@@ -23,6 +23,11 @@ export interface BrowserStreamSocketData extends TerminalSocketData {
     reservation: { expired: boolean; release: () => void; claim: () => void };
 }
 
+export interface BrowserOwnerSocketData {
+    environmentId: string;
+    reservation: { expired: boolean; release: () => void; claim: () => void };
+}
+
 function validHost(host: unknown): host is string {
     if (typeof host !== 'string' || host.length === 0 || host.length > 253) return false;
     if (isIP(host)) return true;
@@ -34,6 +39,10 @@ export function remoteBrowserStreams() {
     const streams = new Map<ServerWebSocket<BrowserStreamSocketData>, Stream>();
     const sessions = new Map<string, StreamSession>();
     let reserved = 0;
+    let ownerReservations = 0;
+    let generation = 0;
+    const owners = new Map<string, { socket: ServerWebSocket<BrowserOwnerSocketData>; revoke: () => void }>();
+    const ownerSockets = new Map<ServerWebSocket<BrowserOwnerSocketData>, { revoke: () => void }>();
 
     /** The authenticated session owner must revoke on disconnect, generation change or environment switch. */
     function createSession(scope: { environmentId: string; generation: number }) {
@@ -61,7 +70,7 @@ export function remoteBrowserStreams() {
     }
 
     function open(request: Request, server: Server<BrowserStreamSocketData>, token: string, direct: boolean) {
-        if (direct || request.headers.has('origin'))
+        if (direct !== false || request.headers.has('origin'))
             return forbidden('Browser streams require a local authenticated connection');
         if (!tokenMatches(request.headers.get('authorization'), token)) return unauthorized();
         const session = sessions.get(request.headers.get('x-clowdy-browser-capability') ?? '');
@@ -98,6 +107,89 @@ export function remoteBrowserStreams() {
         return failure('internal', 'The connection could not be upgraded');
     }
 
+    /** The caller must route this only over a confidential, authenticated SSH channel. */
+    function openOwner(request: Request, server: Server<BrowserOwnerSocketData>, token: string, direct: boolean) {
+        if (direct !== false || request.headers.has('origin')) return forbidden('Browser streams require SSH');
+        if (!tokenMatches(request.headers.get('authorization'), token)) return unauthorized();
+        const environmentId = request.headers.get('x-clowdy-browser-environment');
+        if (!environmentId || !/^env_[a-z0-9]{8,64}$/.test(environmentId))
+            return failure('invalid', 'Invalid environment');
+        if (request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+            return failure('invalid', 'This route is a WebSocket');
+        }
+        if (ownerReservations >= MAX_SESSIONS) return failure('unavailable', 'Too many browser owners');
+        ownerReservations++;
+        let released = false;
+        const reservation = {
+            expired: false,
+            release() {
+                if (released) return;
+                released = true;
+                clearTimeout(timer);
+                ownerReservations--;
+            },
+            claim() {
+                clearTimeout(timer);
+            },
+        };
+        const timer = setTimeout(() => {
+            reservation.expired = true;
+            reservation.release();
+        }, 5000);
+        try {
+            if (server.upgrade(request, { data: { environmentId, reservation } })) return undefined;
+        } catch (error) {
+            reservation.release();
+            throw error;
+        }
+        reservation.release();
+        return failure('internal', 'The connection could not be upgraded');
+    }
+
+    const ownerHandler: WebSocketHandler<BrowserOwnerSocketData> = {
+        maxPayloadLength: 1024,
+        backpressureLimit: 4096,
+        closeOnBackpressureLimit: true,
+        idleTimeout: 120,
+        sendPings: true,
+        open(ws) {
+            if (ws.data.reservation.expired) return ws.close(1008, 'Owner expired');
+            ws.data.reservation.claim();
+            const old = owners.get(ws.data.environmentId);
+            if (old) {
+                old.revoke();
+                old.socket.close(1008, 'Owner replaced');
+            }
+            if (generation >= Number.MAX_SAFE_INTEGER) return ws.close(1008, 'Generation exhausted');
+            let session: ReturnType<typeof createSession>;
+            try {
+                session = createSession({ environmentId: ws.data.environmentId, generation: ++generation });
+            } catch {
+                return ws.close(1008, 'Owner unavailable');
+            }
+            const owner = { socket: ws, revoke: session.revoke };
+            owners.set(ws.data.environmentId, owner);
+            ownerSockets.set(ws, owner);
+            if (ws.send(JSON.stringify({ type: 'owner', generation, capability: session.capability })) <= 0) {
+                session.revoke();
+                ws.close(1008, 'Owner unavailable');
+            }
+        },
+        message(ws) {
+            ownerSockets.get(ws)?.revoke();
+            ws.close(1008, 'Unexpected message');
+        },
+        close(ws) {
+            const owner = ownerSockets.get(ws);
+            if (owner) {
+                owner.revoke();
+                if (owners.get(ws.data.environmentId) === owner) owners.delete(ws.data.environmentId);
+                ownerSockets.delete(ws);
+            }
+            ws.data.reservation.release();
+        },
+    };
+
     const handler: WebSocketHandler<BrowserStreamSocketData> = {
         maxPayloadLength: CHUNK,
         backpressureLimit: WINDOW,
@@ -128,7 +220,7 @@ export function remoteBrowserStreams() {
             ws.data.reservation.release();
         },
     };
-    return { open, handler, createSession };
+    return { open, handler, openOwner, ownerHandler, createSession };
 }
 
 class Stream {

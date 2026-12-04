@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 
 import { openBrowserSshChannel } from './browserSshChannel';
 import { type BrowserStreamChannel } from './browserStream';
+import { isRemoteId } from './validate';
 
 /** Creates a WebSocket exclusively over a verified SSH stdio channel, never a local listener. */
 export async function openBrowserSshWebSocket(
@@ -11,6 +12,94 @@ export async function openBrowserSshWebSocket(
     if (!/^[\x21-\x7e]{1,512}$/.test(options.token) || !/^[a-zA-Z0-9_-]{43}$/.test(options.capability)) {
         throw new Error('Invalid browser channel credentials');
     }
+    return (await openPrivateWebSocket(options, '/v1/remote-browser-stream', {
+        authorization: `Bearer ${options.token}`,
+        'x-clowdy-browser-capability': options.capability,
+    })) as unknown as BrowserStreamChannel;
+}
+
+/** The caller must keep this owner channel open and revoke its proxy on any loss. */
+export async function openBrowserSshOwner(
+    options: Parameters<typeof openBrowserSshChannel>[0] & { token: string; environmentId: string; onLost: () => void }
+): Promise<{ capability: string; generation: number; signal: AbortSignal; close: () => void }> {
+    if (!/^[\x21-\x7e]{1,512}$/.test(options.token) || !isRemoteId(options.environmentId)) {
+        throw new Error('Invalid browser owner credentials');
+    }
+    const socket = await openPrivateWebSocket(
+        options,
+        '/v1/remote-browser-owner',
+        {
+            authorization: `Bearer ${options.token}`,
+            'x-clowdy-browser-environment': options.environmentId,
+        },
+        true
+    );
+    return new Promise((resolve, reject) => {
+        let ready = false;
+        let invalidated = false;
+        const lost = new AbortController();
+        const invalidate = () => {
+            if (invalidated) return;
+            invalidated = true;
+            lost.abort();
+            if (ready) options.onLost();
+        };
+        options.signal.addEventListener('abort', invalidate, { once: true });
+        const timeout = setTimeout(() => socket.terminate(), 10000);
+        socket.on('close', () => {
+            clearTimeout(timeout);
+            options.signal.removeEventListener('abort', invalidate);
+            invalidate();
+            if (!ready) reject(new Error('Browser owner unavailable'));
+        });
+        socket.on('message', (data, binary) => {
+            if (ready || binary || !Buffer.isBuffer(data) || data.length > 1024) {
+                invalidate();
+                return socket.terminate();
+            }
+            try {
+                const value: unknown = JSON.parse(data.toString());
+                if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+                const message = value as Record<string, unknown>;
+                if (
+                    Object.keys(message).length !== 3 ||
+                    message.type !== 'owner' ||
+                    typeof message.capability !== 'string' ||
+                    !/^[a-zA-Z0-9_-]{43}$/.test(message.capability) ||
+                    !Number.isSafeInteger(message.generation) ||
+                    (message.generation as number) < 0
+                )
+                    throw new Error();
+                clearTimeout(timeout);
+                ready = true;
+                resolve({
+                    capability: message.capability,
+                    generation: message.generation as number,
+                    signal: lost.signal,
+                    close: () => {
+                        invalidate();
+                        socket.terminate();
+                    },
+                });
+            } catch {
+                socket.terminate();
+            }
+        });
+        if (options.signal.aborted || socket.readyState !== WebSocket.OPEN) {
+            clearTimeout(timeout);
+            options.signal.removeEventListener('abort', invalidate);
+            socket.terminate();
+            reject(new Error('Browser owner unavailable'));
+        } else socket.resume();
+    });
+}
+
+async function openPrivateWebSocket(
+    options: Parameters<typeof openBrowserSshChannel>[0],
+    path: string,
+    headers: Record<string, string>,
+    pauseOnOpen = false
+): Promise<WebSocket> {
     const channel = await openBrowserSshChannel(options);
     if (options.signal.aborted || channel.destroyed) {
         channel.destroy();
@@ -30,11 +119,8 @@ export async function openBrowserSshWebSocket(
         };
         const deadline = setTimeout(abort, 10000);
         try {
-            socket = new WebSocket('ws://127.0.0.1/v1/remote-browser-stream', {
-                headers: {
-                    authorization: `Bearer ${options.token}`,
-                    'x-clowdy-browser-capability': options.capability,
-                },
+            socket = new WebSocket(`ws://127.0.0.1${path}`, {
+                headers,
                 createConnection: () => channel as Socket,
                 followRedirects: false,
                 handshakeTimeout: 10000,
@@ -74,9 +160,10 @@ export async function openBrowserSshWebSocket(
             if (options.signal.aborted || channel.destroyed) return abort();
             clearTimeout(deadline);
             settled = true;
+            if (pauseOnOpen) socket.pause();
             // Stream cancellation must close the SSH process immediately, not wait for a WebSocket close handshake.
             socket.close = () => socket.terminate();
-            resolve(socket as unknown as BrowserStreamChannel);
+            resolve(socket);
         });
         if (options.signal.aborted) abort();
     });
