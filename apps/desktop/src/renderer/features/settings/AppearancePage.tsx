@@ -121,8 +121,11 @@ export function AppearancePage() {
                             ))}
                         </Box>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Side panel mode" description="Choose how tabs appear in the side panel">
-                        <Box direction="row" gap="lg" role="group" aria-label="Side panel mode">
+                    <SettingsLayout.Row
+                        title="Side rails"
+                        description="Choose how icons and labels appear in the side rails"
+                    >
+                        <Box direction="row" gap="lg" role="group" aria-label="Side rails">
                             {[
                                 { label: 'Normal', shown: true },
                                 { label: 'Compact', shown: false },
@@ -256,7 +259,7 @@ function PreviewCard({
     children: React.ReactNode;
 }) {
     return (
-        <Box gap="md" align="start">
+        <Box gap="md" align="center">
             <Card
                 variant="bordered"
                 size="sm"
@@ -278,7 +281,9 @@ function PreviewCard({
             >
                 {children}
             </Card>
-            <Text variant="sm">{label}</Text>
+            <Text variant="sm" align="center">
+                {label}
+            </Text>
         </Box>
     );
 }
