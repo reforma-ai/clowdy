@@ -30,3 +30,10 @@
     flex: none;
     margin-inline-end: var(--spacing-6);
 }
+
+.favicon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    object-fit: contain;
+}

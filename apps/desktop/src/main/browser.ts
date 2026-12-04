@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from '../shared/bridge';
 import { pickDisplaySource } from './browserCapture';
 import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser, installBrowserDevices } from './browserDevices';
+import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
@@ -17,6 +18,8 @@ interface Tab {
     container: View;
     mask: View;
     error: string | null;
+    favicon?: string;
+    faviconRequest?: AbortController;
     savedUrl?: string;
     savedTitle?: string;
     lazy?: boolean;
@@ -99,6 +102,7 @@ export class BrowserViews {
                     canGoBack: contents.navigationHistory.canGoBack(),
                     canGoForward: contents.navigationHistory.canGoForward(),
                     error,
+                    ...(tab.favicon && { favicon: tab.favicon }),
                     ...(tab.interrupted && { interrupted: true }),
                     ...(tab.control && {
                         control: {
@@ -188,6 +192,7 @@ export class BrowserViews {
         if (activate || this.#selected === null) this.#selected = tab.id;
         this.#secure(contents);
         contents.once('destroyed', () => {
+            tab.faviconRequest?.abort();
             const index = this.#tabs.indexOf(tab);
             if (index < 0) return;
             let unexpectedLease: string | undefined;
@@ -232,6 +237,24 @@ export class BrowserViews {
             tab.error = 'Page stopped';
             this.#show();
             this.#emit();
+        });
+        contents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+            if (mainFrame && !inPlace) {
+                tab.faviconRequest?.abort();
+                tab.faviconRequest = undefined;
+                tab.favicon = undefined;
+                this.#emit();
+            }
+        });
+        contents.on('page-favicon-updated', (_event, urls) => {
+            tab.faviconRequest?.abort();
+            const request = new AbortController();
+            tab.faviconRequest = request;
+            void loadBrowserFavicon(this.#session, urls, request.signal).then(favicon => {
+                if (request.signal.aborted || tab.faviconRequest !== request) return;
+                tab.favicon = favicon;
+                this.#emit();
+            });
         });
         contents.on('did-navigate', () => {
             if (tab.control?.takingOver) return;

@@ -113,6 +113,7 @@ export default function BrowserTab() {
                         key={tab.id}
                         label={tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url || 'New tab'}
                         tooltip={tab.url}
+                        icon={tab.favicon && <img className={styles.favicon} src={tab.favicon} alt="" />}
                         active={tab.id === state.selectedId}
                         closeLabel={`Close ${tab.title || 'tab'}`}
                         onSelect={() => send({ type: 'select', id: tab.id })}

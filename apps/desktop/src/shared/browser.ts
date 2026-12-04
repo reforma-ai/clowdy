@@ -2,6 +2,7 @@
 export interface BrowserTabState {
     id: string;
     title: string;
+    favicon?: string;
     url: string;
     loading: boolean;
     canGoBack: boolean;
