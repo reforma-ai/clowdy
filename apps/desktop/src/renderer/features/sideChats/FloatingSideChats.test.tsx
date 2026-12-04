@@ -115,3 +115,57 @@ it('keeps Ask usable with a bridge that predates page pointer events', async () 
     store.dispose();
     vi.unstubAllGlobals();
 });
+
+it('resizes from layout dimensions during an animation without changing the other dimension', async () => {
+    const store = new RootStore(new FixtureTransport());
+    await store.load();
+    const side = sideChatsOf(store.selectedProjectId!);
+    side.setDocked(false);
+    side.add('c-1');
+    side.resize(480, 736);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const View = observer(FloatingSideChats);
+    await act(async () =>
+        root.render(
+            <RootStoreProvider value={store}>
+                <View />
+            </RootStoreProvider>
+        )
+    );
+    const panel = container.querySelector<HTMLElement>('[data-browser-overlay]')!;
+    Object.defineProperties(panel, {
+        offsetWidth: { configurable: true, value: 480 },
+        offsetHeight: { configurable: true, value: 736 },
+    });
+    panel.getBoundingClientRect = () => ({ width: 471, height: 714 }) as DOMRect;
+    const horizontal = container.querySelector<HTMLElement>('[aria-label="Resize Ask horizontally"]')!;
+    const vertical = container.querySelector<HTMLElement>('[aria-label="Resize Ask vertically"]')!;
+    await act(async () => horizontal.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    expect([side.width, side.height]).toEqual([500, 736]);
+    await act(async () => side.resize(480, 736));
+    await act(async () => vertical.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
+    expect([side.width, side.height]).toEqual([480, 756]);
+    Object.defineProperty(horizontal, 'setPointerCapture', { value: () => {} });
+    await act(async () => side.resize(480, 736));
+    await act(async () => {
+        horizontal.dispatchEvent(
+            new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, screenX: 400, screenY: 400 })
+        );
+        horizontal.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 1, screenX: 380, screenY: 390 })
+        );
+        horizontal.dispatchEvent(
+            new PointerEvent('pointerup', { bubbles: true, pointerId: 1, screenX: 380, screenY: 390 })
+        );
+    });
+    expect([side.width, side.height]).toEqual([500, 736]);
+    Object.defineProperty(panel, 'offsetWidth', { configurable: true, value: 360 });
+    await act(async () => side.resize(360, 736));
+    await act(async () => horizontal.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+    expect([side.width, side.height]).toEqual([360, 736]);
+    act(() => root.unmount());
+    container.remove();
+    store.dispose();
+});

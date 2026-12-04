@@ -32,8 +32,12 @@ const MARK_HALF = 12;
  * swipe until it reaches its end. The message itself is not asked.
  */
 function scrollerBelow(target: EventTarget | null, message: HTMLElement, pull: number): boolean {
-    for (let node = target instanceof Element ? target : null; node && node !== message; node = node.parentElement) {
-        const { overflowX } = getComputedStyle(node);
+    for (
+        let node = target && typeof (target as Element).closest === 'function' ? (target as Element) : null;
+        node && node !== message;
+        node = node.parentElement
+    ) {
+        const { overflowX } = (node.ownerDocument.defaultView ?? window).getComputedStyle(node);
 
         if ((overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay') && sidewaysRoom(node, pull))
             return true;
@@ -62,6 +66,7 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
 
         if (!enabled || !message) return;
 
+        const view = message.ownerDocument.defaultView ?? window;
         let state: SwipeState = IDLE;
         let idle: ReturnType<typeof setTimeout> | undefined;
         let drag: { pointerId: number; x: number; y: number } | undefined;
@@ -71,8 +76,7 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
         const draw = (pulled: SwipeState, pointerY = 0) => {
             const { offset } = pulled;
             const pulling = pulled.phase === 'pulling';
-            const settle =
-                offset === 0 && shown !== 0 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const settle = offset === 0 && shown !== 0 && !view.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
             // The mark stands at the height of the pointer, where the swipe is: the middle of a tall answer can be out of view. Measured once, as the pull starts.
             if (offset !== 0 && shown === 0) {
@@ -215,15 +219,18 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
         lifecycle.onOutsideWheel(event => {
             if (state.phase !== 'pulling') return;
             if (
-                event.target instanceof Element &&
-                event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-modal-overlay]')
+                event.target &&
+                typeof (event.target as Element).closest === 'function' &&
+                (event.target as Element).closest(
+                    '[role="dialog"], [role="alertdialog"], [role="menu"], [data-modal-overlay]'
+                )
             ) {
                 lifecycle.cancel();
                 return;
             }
             onWheel(event);
         });
-        window.addEventListener('blur', blur);
+        view.addEventListener('blur', blur);
         message.addEventListener('pointerdown', onPointerDown);
         message.addEventListener('pointermove', onPointerMove);
         message.addEventListener('pointerup', onPointerEnd);
@@ -232,7 +239,7 @@ export function useSwipeReply<T extends HTMLElement>({ enabled, onReply }: Swipe
         return () => {
             clearTimeout(idle);
             lifecycle.dispose();
-            window.removeEventListener('blur', blur);
+            view.removeEventListener('blur', blur);
             message.removeEventListener('pointerdown', onPointerDown);
             message.removeEventListener('pointermove', onPointerMove);
             message.removeEventListener('pointerup', onPointerEnd);

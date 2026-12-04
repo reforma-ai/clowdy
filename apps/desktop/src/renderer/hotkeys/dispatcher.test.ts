@@ -1005,7 +1005,7 @@ it('clears a pending chord when its window loses focus', async () => {
     const child = new Window();
     define('g c');
     const stop = installDispatcher(registry, child.document as unknown as Document);
-    press(child.document.body, 'g');
+    press(child.document.body as unknown as EventTarget, 'g');
     expect(registry.pending).not.toBeNull();
     child.dispatchEvent(new child.Event('blur'));
     expect(registry.pending).toBeNull();

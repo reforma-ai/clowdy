@@ -47,8 +47,8 @@ function applyWave(rail: HTMLElement, y: number | null) {
 function tickIdFrom(event: PointerEvent<HTMLElement>): string | null {
     const target = event.target;
 
-    if (target instanceof Element) {
-        const tick = target.closest('[data-tick]');
+    if (target && typeof (target as Element).closest === 'function') {
+        const tick = (target as Element).closest('[data-tick]');
 
         if (tick && event.currentTarget.contains(tick)) return tick.getAttribute('data-tick');
     }
@@ -260,7 +260,7 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
                             </Text>
                         </Show>
                     </div>,
-                    document.body
+                    scroller.current?.ownerDocument.body ?? document.body
                 )}
         </div>
     );

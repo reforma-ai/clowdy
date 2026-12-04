@@ -1,4 +1,5 @@
 import { cn } from '@clowdy/lib';
+import { useRef } from 'react';
 import { type AnimateOptions, Streamdown } from 'streamdown';
 
 import styles from './Markdown.module.css';
@@ -19,9 +20,10 @@ export interface MarkdownProps {
 
 /** A message's text as Markdown, rendered into elements (never injected as HTML) by Streamdown, tuned for streaming. */
 export function Markdown({ text, streaming = false, fromPerson = false }: MarkdownProps) {
-    useCopyMessageSelection();
+    const content = useRef<HTMLDivElement>(null);
+    useCopyMessageSelection(content);
     return (
-        <div className={cn(styles.text, fromPerson && styles.person)}>
+        <div ref={content} className={cn(styles.text, fromPerson && styles.person)}>
             <Streamdown
                 {...STREAMDOWN_OPTIONS}
                 // Streamdown's own utility classes get this prefix, so they never clash with the app's.

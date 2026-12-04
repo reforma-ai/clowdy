@@ -1,9 +1,13 @@
+import { toast } from '@clowdy/components/Toast';
 import { useEffect, useRef, useState } from 'react';
+import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
+import { createPortal } from 'react-dom';
 
 import { useRootStore } from '../../stores';
 import styles from './FloatingSideChats.module.css';
 import { SideChatsView } from './SideChatsView';
 import { sideChatsOf } from './sideChatsStore';
+import { useNativeAskOverlay } from './useNativeAskOverlay';
 
 import type { PointerEvent } from 'react';
 
@@ -17,6 +21,14 @@ export function FloatingSideChats() {
     const projectId = root.selectedProjectId;
     const store = projectId ? sideChatsOf(projectId) : undefined;
     const open = root.showsProjectScreen && !!store && !store.docked && store.visible;
+    const projectUi = projectId ? root.ui.forProject(projectId) : undefined;
+    const native = !!(open && projectUi?.sidePanelOpen && projectUi.sidePanelTab === 'browser');
+    const anchor = useRef<HTMLDivElement>(null);
+    const child = useNativeAskOverlay(native, anchor, store?.width ?? 0, store?.height ?? 0, () => {
+        if (!store?.visible || store.docked) return;
+        store.toggle();
+        toast.error({ message: 'Couldn’t open Ask' });
+    });
     useEffect(() => {
         if (open && projectId) {
             setRetainedProject(projectId);
@@ -30,13 +42,14 @@ export function FloatingSideChats() {
         if (!open || !store) return;
         const onPointerDown = (event: globalThis.PointerEvent) => {
             const target = event.target;
-            if (!(target instanceof Element)) return;
+            if (!target || typeof (target as Element).closest !== 'function') return;
+            const element = target as Element;
             if (
-                windowRef.current?.contains(target) ||
-                target.closest('[data-modal-clickout-layer], [data-modal-overlay]')
+                windowRef.current?.contains(element) ||
+                element.closest('[data-modal-clickout-layer], [data-modal-overlay]')
             )
                 return;
-            if (target.closest('#side-chats-toggle')) return;
+            if (element.closest('#side-chats-toggle')) return;
             store.toggle();
         };
         const onKeyDown = (event: KeyboardEvent) => {
@@ -48,7 +61,8 @@ export function FloatingSideChats() {
                 event.ctrlKey ||
                 event.altKey ||
                 event.shiftKey ||
-                document.querySelector('[data-modal-clickout-layer], [data-modal-overlay]')
+                document.querySelector('[data-modal-clickout-layer], [data-modal-overlay]') ||
+                child?.document.querySelector('[data-modal-clickout-layer], [data-modal-overlay]')
             )
                 return;
             event.preventDefault();
@@ -56,12 +70,16 @@ export function FloatingSideChats() {
             store.toggle();
         };
         document.addEventListener('pointerdown', onPointerDown, true);
+        child?.document.addEventListener('pointerdown', onPointerDown, true);
         document.addEventListener('keydown', onKeyDown, true);
+        child?.document.addEventListener('keydown', onKeyDown, true);
         return () => {
             document.removeEventListener('pointerdown', onPointerDown, true);
+            child?.document.removeEventListener('pointerdown', onPointerDown, true);
             document.removeEventListener('keydown', onKeyDown, true);
+            child?.document.removeEventListener('keydown', onKeyDown, true);
         };
-    }, [open, store]);
+    }, [open, store, child]);
     useEffect(() => {
         if (!open || !store) return;
         return window.desktop?.browser?.onPagePointer?.(() => {
@@ -76,30 +94,32 @@ export function FloatingSideChats() {
     const start = (edge: Edge) => (event: PointerEvent<HTMLDivElement>) => {
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        const bounds = windowRef.current?.getBoundingClientRect();
+        const width = windowRef.current?.offsetWidth || store.width;
+        const height = windowRef.current?.offsetHeight || store.height;
         drag.current = {
             edge,
-            x: event.clientX,
-            y: event.clientY,
-            width: bounds?.width ?? store.width,
-            height: bounds?.height ?? store.height,
+            x: event.screenX,
+            y: event.screenY,
+            width: edge === 'top' ? store.width : width,
+            height: edge === 'left' ? store.height : height,
         };
     };
     const move = (event: PointerEvent<HTMLDivElement>) => {
         const current = drag.current;
         if (!current) return;
         store.resize(
-            current.width + (current.edge === 'top' ? 0 : current.x - event.clientX),
-            current.height + (current.edge === 'left' ? 0 : current.y - event.clientY)
+            current.width + (current.edge === 'top' ? 0 : current.x - event.screenX),
+            current.height + (current.edge === 'left' ? 0 : current.y - event.screenY)
         );
     };
     const end = () => {
         drag.current = null;
     };
-    return (
+    const content = (
         <div
             ref={windowRef}
             data-browser-overlay
+            data-native-ask={child ? true : undefined}
             className={styles.window}
             data-closing={closing || undefined}
             aria-hidden={closing || undefined}
@@ -126,11 +146,8 @@ export function FloatingSideChats() {
                 onKeyDown={event => {
                     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
                     event.preventDefault();
-                    const bounds = windowRef.current?.getBoundingClientRect();
-                    store.resize(
-                        bounds?.width ?? store.width,
-                        (bounds?.height ?? store.height) + (event.key === 'ArrowUp' ? 20 : -20)
-                    );
+                    const height = windowRef.current?.offsetHeight || store.height;
+                    store.resize(store.width, height + (event.key === 'ArrowUp' ? 20 : -20));
                 }}
                 onPointerDown={start('top')}
                 onPointerMove={move}
@@ -148,11 +165,8 @@ export function FloatingSideChats() {
                 onKeyDown={event => {
                     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
                     event.preventDefault();
-                    const bounds = windowRef.current?.getBoundingClientRect();
-                    store.resize(
-                        (bounds?.width ?? store.width) + (event.key === 'ArrowLeft' ? 20 : -20),
-                        bounds?.height ?? store.height
-                    );
+                    const width = windowRef.current?.offsetWidth || store.width;
+                    store.resize(width + (event.key === 'ArrowLeft' ? 20 : -20), store.height);
                 }}
                 onPointerDown={start('left')}
                 onPointerMove={move}
@@ -167,5 +181,30 @@ export function FloatingSideChats() {
                 onPointerCancel={end}
             />
         </div>
+    );
+    if (!child)
+        return (
+            <>
+                <div
+                    ref={anchor}
+                    className={styles.window}
+                    style={{ width: store.width, height: store.height, visibility: 'hidden' }}
+                />
+                {content}
+            </>
+        );
+    return (
+        <>
+            <div
+                ref={anchor}
+                data-native-overlay
+                className={styles.window}
+                style={{ width: store.width, height: store.height, visibility: 'hidden' }}
+            />
+            {createPortal(
+                <UNSAFE_PortalProvider getContainer={() => child.document.body}>{content}</UNSAFE_PortalProvider>,
+                child.document.body
+            )}
+        </>
     );
 }

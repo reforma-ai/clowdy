@@ -6,6 +6,7 @@ import type { RemoteBridge } from './remote';
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    askOverlayBounds: 'desktop:ask-overlay-bounds',
     browserCommand: 'desktop:browser-command',
     browserState: 'desktop:browser-state',
     browserFocusAddress: 'desktop:browser-focus-address',
@@ -195,6 +196,7 @@ export interface NotificationTarget {
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
 export interface DesktopBridge {
+    askOverlay?: { setBounds: (bounds: import('./browser').BrowserBounds | null) => Promise<void> };
     browser?: {
         command: (command: BrowserCommand) => Promise<BrowserState>;
         importSources: () => Promise<BrowserImportProfile[]>;

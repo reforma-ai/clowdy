@@ -10,10 +10,8 @@ function touchesOverlay(node: Node, host: HTMLElement): boolean {
         node === host ||
         node.contains(host) ||
         node.matches(OVERLAYS) ||
-        node.matches('[data-browser-overlay]') ||
         node.closest(OVERLAYS) !== null ||
-        node.querySelector(OVERLAYS) !== null ||
-        node.querySelector('[data-browser-overlay]') !== null
+        node.querySelector(OVERLAYS) !== null
     );
 }
 
@@ -44,21 +42,7 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         });
         const x = Math.max(0, Math.ceil(rect.left));
         const y = Math.max(0, Math.ceil(rect.top));
-        let right = Math.min(window.innerWidth, Math.floor(rect.right));
-        // Leave the native page usable beside the floating Ask panel.
-        const floating = document.querySelector<HTMLElement>('[data-browser-overlay]');
-        if (floating) {
-            const box = floating.getBoundingClientRect();
-            if (
-                box.width > 0 &&
-                box.height > 0 &&
-                box.left < right &&
-                box.right > x &&
-                box.top < rect.bottom &&
-                box.bottom > rect.top
-            )
-                right = Math.min(right, Math.floor(box.left) - 4);
-        }
+        const right = Math.min(window.innerWidth, Math.floor(rect.right));
         const bottom = Math.min(window.innerHeight, Math.floor(rect.bottom));
         const bounds =
             !covered && document.visibilityState === 'visible' && right > x && bottom > y
@@ -71,7 +55,7 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         }
 
         // Resizing observers do not fire while a CSS transform moves a panel or overlay.
-        const animated: Element[] = [...overlays, ...(floating ? [floating] : [])];
+        const animated: Element[] = [...overlays];
         for (let node: Element | null = host; node; node = node.parentElement) animated.push(node);
         if (
             animated.some(node =>
@@ -106,7 +90,6 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
             'data-modal-overlay',
             'data-modal-clickout-layer',
             'data-toast',
-            'data-browser-overlay',
         ],
     });
     window.addEventListener('resize', schedule);
