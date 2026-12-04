@@ -1,5 +1,6 @@
 import type { Command, CommandType } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
+import type { BrowserBroker } from '../browser/broker';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { FilesService } from '../files/service';
@@ -28,6 +29,7 @@ import type { WorkflowService } from '../workflows/service';
 
 /** What a command handler may use. */
 export interface Services {
+    browser: BrowserBroker;
     config: Config;
     store: Store;
     runs: RunService;

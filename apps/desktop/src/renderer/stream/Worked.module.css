@@ -15,6 +15,20 @@
     font-weight: 500;
 }
 
+.heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    width: 100%;
+    min-width: 0;
+}
+
+.heading .trigger {
+    min-width: 0;
+    overflow: hidden;
+}
+
 .activity {
     composes: row from './Activity.module.css';
 }

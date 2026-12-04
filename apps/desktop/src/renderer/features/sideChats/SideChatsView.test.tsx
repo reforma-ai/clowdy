@@ -66,10 +66,10 @@ it('reopens a closed conversation and omits one that no longer exists', async ()
     );
     expect(container.textContent).toContain('Chat unavailable');
 
-    await press(container.querySelector<HTMLElement>('[aria-label="New or reopen side chat"]')!);
-    const menu = document.querySelector('[aria-label="Closed side chats"]')!;
+    await press(container.querySelector<HTMLElement>('[aria-label="New or reopen chat"]')!);
+    const menu = document.querySelector('[aria-label="Closed chats"]')!;
     const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    expect(items.map(item => item.textContent)).toEqual(['New side chat', 'Simplify booking']);
+    expect(items.map(item => item.textContent)).toEqual(['New chat', 'Simplify booking']);
     await press(items[1]);
     act(() => side.close('missing'));
 
@@ -95,7 +95,7 @@ it('shows a pending creation while retaining the current conversation', async ()
         )
     );
 
-    expect(container.querySelector('[role="status"][aria-label="Opening side chat"]')).not.toBeNull();
+    expect(container.querySelector('[role="status"][aria-label="Opening chat"]')).not.toBeNull();
     expect(container.textContent).toContain('Simplify booking');
     act(() => side.finish());
 });
@@ -118,7 +118,7 @@ it('shows an empty state after closing the last tab and creates a chat only on r
     act(() => side.close('c-1'));
     expect(side.tabs).toEqual([]);
     expect(side.pending).toBe(0);
-    const button = [...container.querySelectorAll('button')].find(item => item.textContent === 'New side chat')!;
+    const button = [...container.querySelectorAll('button')].find(item => item.textContent === 'New chat')!;
     expect(button).toBeTruthy();
     await press(button);
     await act(async () => {
@@ -143,8 +143,8 @@ it('offers side chats created by another client for reopening', async () => {
             </RootStoreProvider>
         )
     );
-    await press(container.querySelector<HTMLElement>('[aria-label="New or reopen side chat"]')!);
-    const menu = document.querySelector('[aria-label="Closed side chats"]')!;
+    await press(container.querySelector<HTMLElement>('[aria-label="New or reopen chat"]')!);
+    const menu = document.querySelector('[aria-label="Closed chats"]')!;
     const item = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element =>
         element.textContent?.includes('First version')
     )!;

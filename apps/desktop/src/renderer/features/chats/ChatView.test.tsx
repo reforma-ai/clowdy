@@ -1027,7 +1027,7 @@ describe('Fork in a chat', () => {
         expect([...row.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual([
             'Copy message',
             'Reply',
-            'Reply in side chat',
+            'Reply in Ask',
             'Fork',
         ]);
     });

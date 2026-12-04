@@ -7,6 +7,8 @@ export interface BrowserTabState {
     canGoBack: boolean;
     canGoForward: boolean;
     error: string | null;
+    interrupted?: boolean;
+    control?: { chatId: string; leaseId: string; takingOver: boolean; disconnected?: boolean };
 }
 
 export interface BrowserState {
@@ -26,6 +28,7 @@ export type BrowserCommand =
     | { type: 'state' }
     | { type: 'new'; url?: string }
     | { type: 'select' | 'close'; id: string }
+    | { type: 'takeover'; id: string }
     | { type: 'navigate'; url: string }
     | { type: 'back' | 'forward' | 'reload' | 'stop' }
     | { type: 'bounds'; bounds: BrowserBounds | null };

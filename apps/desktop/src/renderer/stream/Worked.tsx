@@ -39,6 +39,8 @@ export interface WorkedProps {
     /** "Worked for 2m 5s". */
     label: string;
     icon?: ReactNode;
+    /** Controls beside the label stay outside the disclosure trigger. */
+    trailing?: ReactNode;
     /** What was done, drawn the way the stream draws it when it is open. */
     children: ReactNode;
     /** Open or closed, when controlled by the caller. Defaults to closed. */
@@ -49,7 +51,7 @@ export interface WorkedProps {
 }
 
 /** The work of a finished turn behind one line; the answer it led to stays outside. A run of tool calls is folded the same way (`ToolGroup`). */
-export function Worked({ label, icon, children, open, onOpenChange, ruled }: WorkedProps) {
+export function Worked({ label, icon, children, open, onOpenChange, ruled, trailing }: WorkedProps) {
     return (
         <Collapsible
             className={cn(styles.worked, ruled && styles.activity)}
@@ -57,7 +59,14 @@ export function Worked({ label, icon, children, open, onOpenChange, ruled }: Wor
             open={open}
             onOpenChange={onOpenChange}
         >
-            <WorkedTrigger label={label} icon={icon} />
+            {trailing ? (
+                <div className={styles.heading}>
+                    <WorkedTrigger label={label} icon={icon} />
+                    {trailing}
+                </div>
+            ) : (
+                <WorkedTrigger label={label} icon={icon} />
+            )}
             <WorkedPanel ruled={ruled}>{children}</WorkedPanel>
         </Collapsible>
     );

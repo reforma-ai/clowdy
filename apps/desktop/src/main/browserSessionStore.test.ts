@@ -31,7 +31,7 @@ describe('browser session restoration', () => {
         store.schedule({
             tabs: [
                 { url: 'https://example.com/?token=secret', title: 'First' },
-                { url: 'http://localhost:3000/', title: 'Local' },
+                { url: 'http://localhost:3000/', title: 'Local', interrupted: true },
             ],
             selected: 1,
         });
@@ -42,7 +42,7 @@ describe('browser session restoration', () => {
         expect(await new BrowserSessionStore(file, cipher()).load()).toEqual({
             tabs: [
                 { url: 'https://example.com/?token=secret', title: 'First' },
-                { url: 'http://localhost:3000/', title: 'Local' },
+                { url: 'http://localhost:3000/', title: 'Local', interrupted: true },
             ],
             selected: 1,
         });
