@@ -1,8 +1,10 @@
+import { toast } from '@clowdy/components/Toast';
 import { FileManagerView } from '@clowdy/file-manager/react';
 import { Message } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef } from 'react';
 
+import { fileUrl } from '../../../shared/browser';
 import { useCommands, useHotkeyScope } from '../../hotkeys';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { mentionFilesIntoComposer, useCanMentionFiles } from '../chats/composerBridge';
@@ -10,6 +12,7 @@ import { FILE_REFERENCE_DRAG_TYPE, fileReferences } from '../chats/fileReference
 import { useAddToChat } from '../chats/useAddToChat';
 import { chosenPrograms, useFolderGit, useOpenApps } from '../openWith';
 import { absolutePath } from '../openWith/openTarget';
+import { useRemoteMode } from '../remote/useRemoteMode';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import {
     currentPlace,
@@ -47,12 +50,27 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
         return path && !isSamePlace(place, currentPlace(project, ui)) ? absolutePath(placePath(place), path) : path;
     });
     const canMentionFiles = useCanMentionFiles();
+    // The browser is this computer's, and so are the files it opens: a path of a remote environment is not one of them.
+    const { remote } = useRemoteMode();
     const openItems = openInMenuItems({
         projectId: project.id,
         place,
         programs: chosenPrograms(apps),
         git,
         inTerminal: relative => void openInTerminal(root, project.id, place, relative),
+        inBrowser: remote
+            ? undefined
+            : path => {
+                  const browser = window.desktop?.browser;
+                  const url = fileUrl(path);
+
+                  if (!browser || !url) return;
+
+                  ui.openSidePanelTab('browser');
+                  void browser
+                      .command({ type: 'new', url })
+                      .catch(() => toast.error({ message: 'Couldn’t open the file in the browser' }));
+              },
     });
 
     // The tree of every place follows the one choice of the window; a place that was not on show when it changed catches up here.

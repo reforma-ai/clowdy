@@ -38,6 +38,7 @@ export interface OpenPrograms {
 
 export type OpenActionId =
     | 'files'
+    | 'browser'
     | 'terminal'
     | 'copyPath'
     | 'copyRelative'
@@ -80,6 +81,8 @@ export interface OpenActionsInput {
     inFiles?: () => void;
     /** Starts a shell of the built-in Terminal tab in the target (a folder only); without it there is no such item. */
     inTerminal?: () => void;
+    /** Shows the target in a page of the built-in Browser tab (a file only); without it there is no such item. */
+    inBrowser?: () => void;
     effects: OpenEffects;
 }
 
@@ -192,6 +195,7 @@ export function openActions({
     missing = false,
     inFiles,
     inTerminal,
+    inBrowser,
     effects,
 }: OpenActionsInput): OpenAction[] {
     const { path, relative, kind } = target;
@@ -206,6 +210,8 @@ export function openActions({
     ) => actions.push({ id, label, group, program, isDisabled, run });
 
     if (inFiles) add('inside', 'files', 'Open in Files', inFiles);
+
+    if (inBrowser && kind === 'file') add('inside', 'browser', 'Open in Browser', inBrowser);
 
     if (inTerminal && kind === 'directory') add('inside', 'terminal', 'Open in Terminal', inTerminal);
 

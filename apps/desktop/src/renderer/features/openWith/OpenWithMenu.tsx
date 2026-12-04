@@ -3,7 +3,7 @@ import { Menu, MenuHeader, MenuItem, MenuSection, MenuSeparator, SubmenuTrigger 
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import { ChevronRight } from '@clowdy/icons/8';
-import { Close, Copy, Folder, Follow, NewChat, Search, Settings, Terminal } from '@clowdy/icons/14';
+import { Close, Copy, Folder, Follow, Globe, NewChat, Search, Settings, Terminal } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -56,6 +56,8 @@ export const actionIcon = (action: OpenAction): ReactNode => {
     switch (action.id) {
         case 'files':
             return <Folder aria-hidden="true" />;
+        case 'browser':
+            return <Globe aria-hidden="true" />;
         case 'terminal':
             return <Terminal aria-hidden="true" />;
         case 'repository':

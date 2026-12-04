@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { clipboard, desktopCapturer, dialog, Menu, shell, View, WebContentsView, webContents } from 'electron';
 
 import { IPC_CHANNELS } from '../shared/bridge';
+import { localFileUrl } from '../shared/browser';
 import { pickDisplaySource } from './browserCapture';
 import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser, installBrowserDevices } from './browserDevices';
@@ -53,6 +54,20 @@ export function browserUrl(input: string): string | null {
     } catch {
         return null;
     }
+}
+
+/**
+ * What the person chose to open: a web address, or a file of this computer. Only a command of the app's own window, its address bar and its Files tab, goes through
+ * here; a page, a link and a redirect are held to `browserUrl`, so no web page opens a file.
+ */
+export function browserUserUrl(input: string): string | null {
+    return browserUrl(input) ?? localFileUrl(input);
+}
+
+/** An address without its fragment, to tell whether two tabs show the same file. */
+function withoutFragment(url: string): string {
+    const hash = url.indexOf('#');
+    return hash === -1 ? url : url.slice(0, hash);
 }
 
 const BROWSER_RADIUS = 12;
@@ -269,6 +284,8 @@ export class BrowserViews {
                 });
         };
         contents.on('will-navigate', event => {
+            // A page that is a file of this computer may link to another file, as a folder of pages does; a web page never may.
+            if (localFileUrl(contents.getURL()) && localFileUrl(event.url)) return;
             if (!browserUrl(event.url) || this.#remoteBlocked(contents, event.url)) {
                 event.preventDefault();
                 offerExternal(event.url);
@@ -442,7 +459,7 @@ export class BrowserViews {
 
     #new(url = 'about:blank'): void {
         if (this.#closingAll) throw new Error('Browser is closing');
-        const safe = browserUrl(url);
+        const safe = browserUserUrl(url);
         if (!safe) throw new Error('Invalid browser address');
         const tab = this.#create();
         tab.savedUrl = safe;
@@ -454,9 +471,23 @@ export class BrowserViews {
         switch (command.type) {
             case 'state':
                 break;
-            case 'new':
-                this.#new(command.url);
+            case 'new': {
+                // A file that is already open is shown again, loaded afresh, rather than opened a second time: it is what the person reopens after the file changed.
+                const file = command.url ? localFileUrl(command.url) : null;
+                const open = file
+                    ? this.#tabs.find(
+                          item =>
+                              withoutFragment(item.view.webContents.getURL() || item.savedUrl || '') ===
+                              withoutFragment(file)
+                      )
+                    : undefined;
+                if (open) {
+                    this.#selected = open.id;
+                    if (open.lazy) this.#activateSelected();
+                    else open.view.webContents.reload();
+                } else this.#new(command.url);
                 break;
+            }
             case 'select':
                 if (this.#tabs.some(item => item.id === command.id)) {
                     this.#selected = command.id;
@@ -470,7 +501,7 @@ export class BrowserViews {
                 break;
             }
             case 'navigate': {
-                const url = browserUrl(command.url);
+                const url = browserUserUrl(command.url);
                 if (!url) throw new Error('Invalid browser address');
                 if (tab) {
                     void tab.view.webContents.loadURL(url).catch(() => undefined);
@@ -770,11 +801,11 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
             return { type: input.type };
         case 'new':
             if (input.url === undefined) return { type: 'new' };
-            if (typeof input.url === 'string' && input.url.length <= 8192 && browserUrl(input.url))
+            if (typeof input.url === 'string' && input.url.length <= 8192 && browserUserUrl(input.url))
                 return { type: 'new', url: input.url };
             break;
         case 'navigate':
-            if (typeof input.url === 'string' && input.url.length <= 8192 && browserUrl(input.url))
+            if (typeof input.url === 'string' && input.url.length <= 8192 && browserUserUrl(input.url))
                 return { type: 'navigate', url: input.url };
             break;
         case 'select':
