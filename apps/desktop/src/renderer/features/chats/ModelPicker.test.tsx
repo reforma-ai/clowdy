@@ -100,9 +100,10 @@ const selectedTab = () =>
     tabs()
         .filter(tab => tab.getAttribute('aria-selected') === 'true')
         .map(tab => tab.getAttribute('aria-label'));
-const flyout = () => document.querySelector<HTMLElement>('[data-model-flyout]');
-const flyoutOptions = () => [...(flyout()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
-const flyoutOptionNamed = (name: string) => flyoutOptions().find(option => option.textContent === name)!;
+const reveal = () =>
+    [...listLayer().querySelectorAll<HTMLButtonElement>('button')].find(
+        button => button.getAttribute('aria-expanded') !== null
+    );
 const onList = () => !listLayer().hasAttribute('inert');
 const onFace = () => !faceLayer().hasAttribute('inert');
 const key = (target: Element, name: string) =>
@@ -137,13 +138,6 @@ async function enterIsCancelled(target: Element) {
     });
 
     return enter.defaultPrevented;
-}
-
-/** Opens the flyout of "More models" with a press, and lets it place itself. */
-async function openFlyout() {
-    await openList();
-    await press(optionNamed('More models'));
-    await settle();
 }
 
 /** A model list of a provider, with the levels each model is given. */
@@ -442,13 +436,13 @@ describe('the list', () => {
         await openList();
 
         // The "Default (recommended)" row is Opus once, as the default, and the daemon marks Claude's four aliases as the main ones.
-        expect(texts(options())).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5', 'More models']);
+        expect(texts(options())).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5']);
         expect(
             options()
                 .filter(option => option.hasAttribute('data-model-id'))
                 .every(option => option.querySelector('svg') !== null)
         ).toBe(true);
-        expect(options().map(option => option.getAttribute('data-engine'))).toEqual([...Array(4).fill('claude'), null]);
+        expect(options().map(option => option.getAttribute('data-engine'))).toEqual(Array(4).fill('claude'));
         expect(listLayer().querySelector('header')).toBeNull();
         expect(listLayer().querySelector('[role="listbox"]')!.getAttribute('aria-label')).toBe('Model');
     });
@@ -500,7 +494,7 @@ describe('the list', () => {
         await openList();
 
         expect(listLayer().querySelector('[role="tablist"]')).toBeNull();
-        expect(texts(options())).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5', 'More models']);
+        expect(texts(options())).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5']);
         expect(
             options()
                 .filter(option => option.hasAttribute('data-engine'))
@@ -1257,14 +1251,7 @@ describe('the provider strip', () => {
         await press(tabNamed('Cursor'));
 
         expect(selectedTab()).toEqual(['Cursor']);
-        expect(texts(options())).toEqual([
-            'Auto',
-            'Grok 4.7',
-            'Grok 4.6',
-            'Composer 2.5',
-            'Claude Opus 5.5',
-            'More models',
-        ]);
+        expect(texts(options())).toEqual(['Auto', 'Grok 4.7', 'Grok 4.6', 'Composer 2.5', 'Claude Opus 5.5']);
         expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([]);
         expect(picks).toEqual([]);
         expect(onList()).toBe(true);
@@ -1448,7 +1435,7 @@ describe('the recent models tab', () => {
         await setup(opus);
         await openList();
 
-        expect(optionNamed('More models')).toBeUndefined();
+        expect(reveal()).toBeUndefined();
 
         tabNamed('Recent models').focus();
         await key(document.activeElement!, 'ArrowRight');
@@ -1649,25 +1636,11 @@ describe('the main models', () => {
         await setup({ engine: 'cursor', model: 'default' });
         await openList();
 
-        expect(texts(options())).toEqual([
-            'Auto',
-            'Grok 4.7',
-            'Grok 4.6',
-            'Composer 2.5',
-            'Claude Opus 5.5',
-            'More models',
-        ]);
+        expect(texts(options())).toEqual(['Auto', 'Grok 4.7', 'Grok 4.6', 'Composer 2.5', 'Claude Opus 5.5']);
 
         await press(tabNamed('Codex'));
 
-        expect(texts(options())).toEqual([
-            'GPT-6.2 Sol',
-            'GPT-6 Sol',
-            'GPT-6 Luna',
-            'GPT-6 Mini',
-            'GPT-6 Codex',
-            'More models',
-        ]);
+        expect(texts(options())).toEqual(['GPT-6.2 Sol', 'GPT-6 Sol', 'GPT-6 Luna', 'GPT-6 Mini', 'GPT-6 Codex']);
     });
 
     it('are the featured rows when the agent marks some, however many', async () => {
@@ -1683,12 +1656,12 @@ describe('the main models', () => {
         await openList();
 
         // Two featured rows, and the model in force (Sonnet, which is not one of them) after them.
-        expect(texts(options())).toEqual(['Fable 5.2', 'Opus 4.6', 'Sonnet 5.5', 'More models']);
+        expect(texts(options())).toEqual(['Fable 5.2', 'Opus 4.6', 'Sonnet 5.5']);
 
-        await press(optionNamed('More models'));
+        await press(reveal());
         await settle();
 
-        expect(texts(flyoutOptions())).toEqual(['Opus 5.5', 'Haiku 5.5', 'Haiku 4.5']);
+        expect(texts(options()).slice(-3)).toEqual(['Opus 5.5', 'Haiku 5.5', 'Haiku 4.5']);
     });
 
     it('show the model in force as an extra row after them when it is not one of them, and the rest are behind "More models"', async () => {
@@ -1702,14 +1675,13 @@ describe('the main models', () => {
             'Composer 2.5',
             'Claude Opus 5.5',
             'GPT-5.5',
-            'More models',
         ]);
         expect(texts(options().filter(option => option.getAttribute('aria-selected') === 'true'))).toEqual(['GPT-5.5']);
 
-        await press(optionNamed('More models'));
+        await press(reveal());
         await settle();
 
-        expect(texts(flyoutOptions())).toEqual([
+        expect(texts(options()).slice(-4)).toEqual([
             'Claude Opus 5',
             'Claude Opus 4.8',
             'Gemini 4 Carbon',
@@ -1721,19 +1693,12 @@ describe('the main models', () => {
         await setup({ engine: 'claude', model: 'claude-opus-4-6', effort: 'high' });
         await openList();
 
-        expect(texts(options())).toEqual([
-            'Opus 5.5',
-            'Fable 5.2',
-            'Sonnet 5.5',
-            'Haiku 5.5',
-            'Opus 4.6',
-            'More models',
-        ]);
+        expect(texts(options())).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 4.6']);
 
-        await press(optionNamed('More models'));
+        await press(reveal());
         await settle();
 
-        expect(texts(flyoutOptions())).toEqual(['Haiku 4.5']);
+        expect(texts(options()).slice(-1)).toEqual(['Haiku 4.5']);
     });
 
     it('have no "More models" row when there is no more', async () => {
@@ -1748,7 +1713,7 @@ describe('the main models', () => {
         await openList();
 
         expect(texts(options())).toEqual(['A', 'B', 'C']);
-        expect(flyout()).toBeNull();
+        expect(reveal()).toBeUndefined();
     });
 
     it('show a model held as the twin of another row as that row, checked', async () => {
@@ -1771,253 +1736,50 @@ describe('the main models', () => {
     });
 });
 
-describe('the flyout of "More models"', () => {
-    const moreRow = () => optionNamed('More models');
-
-    it('has no mark on its row, a chevron at its end, and stays closed until it is asked for', async () => {
+describe('the expanded models', () => {
+    it('reveals and collapses models in the same list without picking one', async () => {
         await setup(opus);
         await openList();
-
-        expect(flyout()).toBeNull();
-        expect(moreRow().querySelector('svg')).not.toBeNull();
-        expect(moreRow().hasAttribute('data-model-id')).toBe(false);
-        expect(moreRow().getAttribute('aria-selected')).not.toBe('true');
-    });
-
-    it("opens on a press with the rest of the provider's models, as rows with a mark", async () => {
-        await setup(opus);
-        await openFlyout();
-
-        expect(flyout()).not.toBeNull();
-        expect(flyout()!.getAttribute('aria-label')).toBe('More models');
-        expect(texts(flyoutOptions())).toEqual(['Opus 4.6', 'Haiku 4.5']);
-        expect(
-            flyoutOptions().every(
-                option => option.querySelector('svg') !== null && option.getAttribute('data-engine') === 'claude'
-            )
-        ).toBe(true);
-        expect(flyout()!.querySelector('[role="listbox"]')!.getAttribute('aria-label')).toBe('More models');
-        // The flyout is a popover of its own, outside the picker's, and the picker stays where it is.
-        expect(dialog()!.contains(flyout())).toBe(false);
-        expect(onList()).toBe(true);
+        const before = texts(options());
+        expect(reveal()!.getAttribute('aria-expanded')).toBe('false');
+        await press(reveal());
+        expect(reveal()!.getAttribute('aria-expanded')).toBe('true');
+        expect(texts(options()).slice(before.length)).toEqual(['Opus 4.6', 'Haiku 4.5']);
         expect(picks).toEqual([]);
+        await press(reveal());
+        expect(texts(options())).toEqual(before);
     });
 
-    it('takes the focus into its list', async () => {
-        await setup(opus);
-        await openFlyout();
-
-        expect(document.activeElement).toBe(flyoutOptionNamed('Opus 4.6'));
-    });
-
-    it.each([
-        ['Enter', 'Enter'],
-        ['Space', ' '],
-        ['ArrowRight', 'ArrowRight'],
-    ])('opens on %s on the row', async (_name, name) => {
+    it('picks an expanded model and returns to the face', async () => {
         await setup(opus);
         await openList();
-        moreRow().focus();
-        await tap(moreRow(), name);
-        await settle();
-
-        expect(flyout()).not.toBeNull();
-        expect(texts(flyoutOptions())).toEqual(['Opus 4.6', 'Haiku 4.5']);
-        expect(onList()).toBe(true);
-        expect(picks).toEqual([]);
-    });
-
-    it('does not open on ArrowRight on a model', async () => {
-        await setup(opus);
-        await openList();
-        await tap(optionNamed('Fable 5.2'), 'ArrowRight');
-        await settle();
-
-        expect(flyout()).toBeNull();
-    });
-
-    it.each([['Escape'], ['ArrowLeft']])(
-        'closes on %s, with the focus back on the row, and the picker stays where it was',
-        async name => {
-            await setup(opus);
-            await openFlyout();
-            await key(document.activeElement!, name);
-            await settle();
-
-            expect(flyout()).toBeNull();
-            expect(document.activeElement).toBe(moreRow());
-            // Escape closes only the layer on top: the list is still there, and so is the popover.
-            expect(onList()).toBe(true);
-            expect(dialog()).not.toBeNull();
-            expect(picks).toEqual([]);
-
-            // And the next Escape goes back to the face, as ever.
-            await key(document.activeElement!, 'Escape');
-
-            expect(onFace()).toBe(true);
-        }
-    );
-
-    it('opens again after it closed', async () => {
-        await setup(opus);
-        await openFlyout();
-        await key(document.activeElement!, 'Escape');
-        await settle();
-        await tap(moreRow(), 'ArrowRight');
-        await settle();
-
-        expect(flyout()).not.toBeNull();
-    });
-
-    it('picks like the list does: with the level the model takes, back to the face, the picker open and the flyout gone', async () => {
-        await setup(opus);
-        await openFlyout();
-        await press(flyoutOptionNamed('Opus 4.6'));
-        await settle();
-
-        expect(picks).toEqual([{ engine: 'claude', model: 'claude-opus-4-6', effort: 'high' }]);
-        expect(onFace()).toBe(true);
-        expect(dialog()).not.toBeNull();
-        expect(flyout()).toBeNull();
-        expect(document.activeElement).toBe(selectModel());
-    });
-
-    it('gives a model with no levels none', async () => {
-        await setup(opus);
-        await openFlyout();
-        await press(flyoutOptionNamed('Haiku 4.5'));
-
-        expect(picks).toEqual([{ engine: 'claude', model: 'claude-haiku-4-5-20251001' }]);
-    });
-
-    it('picks with the keyboard: arrows to a row, Enter', async () => {
-        await setup(opus);
-        await openFlyout();
-
-        expect(document.activeElement).toBe(flyoutOptionNamed('Opus 4.6'));
-
-        await key(document.activeElement!, 'ArrowDown');
-        await tap(document.activeElement!, 'Enter');
-
-        expect(picks).toEqual([{ engine: 'claude', model: 'claude-haiku-4-5-20251001' }]);
-        expect(onFace()).toBe(true);
-    });
-
-    it('cancels what Enter would do on its own on a row of the flyout too', async () => {
-        await setup(opus);
-        await openFlyout();
-
-        expect(await enterIsCancelled(flyoutOptionNamed('Opus 4.6'))).toBe(true);
+        await press(reveal());
+        await press(optionNamed('Opus 4.6'));
         expect(picks).toEqual([{ engine: 'claude', model: 'claude-opus-4-6', effort: 'high' }]);
         expect(onFace()).toBe(true);
     });
 
-    it('lists the rest of the provider the strip shows, and the level a model was last used at', async () => {
-        writeRemembered({ models: {}, efforts: { 'codex/gpt-5.5': 'xhigh' } });
+    it('expands with the keyboard and selects an extra model with Enter', async () => {
         await setup(opus);
         await openList();
+        reveal()!.focus();
+        await tap(reveal()!, 'Enter');
+        expect(reveal()!.getAttribute('aria-expanded')).toBe('true');
+        optionNamed('Opus 4.6').focus();
+        await tap(optionNamed('Opus 4.6'), 'Enter');
+        expect(picks).toEqual([{ engine: 'claude', model: 'claude-opus-4-6', effort: 'high' }]);
+        expect(onFace()).toBe(true);
+    });
+
+    it('resets the expansion when switching providers', async () => {
+        await setup(opus);
+        await openList();
+        await press(reveal());
         await press(tabNamed('Codex'));
-        await press(moreRow());
-        await settle();
-
-        expect(texts(flyoutOptions())).toEqual(['GPT-5.5', 'GPT-5.5 Mini', 'GPT-5.4']);
-
-        await press(flyoutOptionNamed('GPT-5.5'));
-
-        expect(picks).toEqual([{ engine: 'codex', model: 'gpt-5.5', effort: 'xhigh' }]);
-    });
-
-    it('does not close the picker for a press that lands in it, on a row or on its plate', async () => {
-        await setup(opus);
-        await openFlyout();
-
-        const plate = flyout()!;
-
-        await act(async () => {
-            plate.dispatchEvent(new PointerEvent('pointerdown', pointer));
-            plate.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-            plate.dispatchEvent(new PointerEvent('pointerup', pointer));
-            plate.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-            plate.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
-        });
-        await settle();
-
-        expect(dialog()).not.toBeNull();
-        expect(onList()).toBe(true);
-        expect(flyout()).not.toBeNull();
-
-        await press(flyoutOptionNamed('Opus 4.6'));
-        await settle();
-
-        expect(dialog()).not.toBeNull();
-        expect(picks).toHaveLength(1);
-    });
-
-    it('closes, and not the picker, on a press that lands in the picker outside it', async () => {
-        await setup(opus);
-        await openFlyout();
-        await press(listLayer().querySelector('[class*="listTitle"]'));
-        await settle();
-
-        expect(flyout()).toBeNull();
-        expect(dialog()).not.toBeNull();
-        expect(onList()).toBe(true);
-        expect(picks).toEqual([]);
-    });
-
-    it("does not change the height of the picker, which is the list's: the flyout is outside it", async () => {
-        const heights: Record<string, number> = { face: 130, list: 300 };
-
-        vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-            return this.matches('[class*="layer"]')
-                ? this.querySelector('[role="listbox"]')
-                    ? heights.list!
-                    : heights.face!
-                : 0;
-        });
-
-        await setup(opus);
-        await openList();
-
-        const stage = faceLayer().parentElement!;
-
-        expect(stage.style.height).toBe('300px');
-
-        await press(moreRow());
-        await settle();
-
-        expect(flyout()).not.toBeNull();
-        expect(stage.style.height).toBe('300px');
-        expect(stage.contains(flyout())).toBe(false);
-    });
-
-    it('is let go when the list goes back to the face, and does not come back with the list', async () => {
-        await setup(opus);
-        await openFlyout();
-        await key(listLayer(), 'Escape');
-        await settle();
-
-        expect(flyout()).toBeNull();
-
-        await press(selectModel());
-
-        // It does not come back with the list.
-        expect(flyout()).toBeNull();
-    });
-
-    it("turns to another provider's rest when the strip does, and has none for a provider with no more", async () => {
-        await setup(opus, {
-            change: data => {
-                data.agentModels.cursor = models(['a'], ['b']);
-            },
-        });
-        await openFlyout();
-        await key(document.activeElement!, 'Escape');
-        await settle();
-        await press(tabNamed('Cursor'));
-
-        expect(texts(options())).toEqual(['A', 'B']);
-        expect(flyout()).toBeNull();
+        expect(reveal()!.getAttribute('aria-expanded')).toBe('false');
+        await press(tabNamed('Claude Code'));
+        expect(reveal()!.getAttribute('aria-expanded')).toBe('false');
+        expect(optionNamed('Opus 4.6')).toBeUndefined();
     });
 });
 
@@ -2043,19 +1805,5 @@ describe('a press on a row', () => {
 
         expect(picks).toEqual([]);
         expect(onList()).toBe(true);
-    });
-
-    it('does not open the flyout with another button either', async () => {
-        await setup(opus);
-        await openList();
-        await up(optionNamed('More models'), 2);
-        await settle();
-
-        expect(flyout()).toBeNull();
-
-        await up(optionNamed('More models'), 0);
-        await settle();
-
-        expect(flyout()).not.toBeNull();
     });
 });

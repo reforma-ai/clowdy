@@ -8,7 +8,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
-import { Check, ChevronRight } from '@clowdy/icons/14';
+import { Check } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -201,12 +201,12 @@ function Trigger({
     );
 }
 
-/** What lies outside the popover's own box and still belongs to it: a listbox (a press on a row) and the "More models" flyout, which is portalled. */
-const OWN_LAYERS = '[role="listbox"], [data-model-flyout]';
+/** What lies outside the popover's own box and still belongs to it: a listbox (a press on a row). */
+const OWN_LAYERS = '[role="listbox"]';
 
 /**
  * The popover keeps the trigger's rectangle for as long as it is open: the label changes width as a model is chosen, and an anchor that
- * moved would make it jump. A press (or focus) that lands in a list, or in the flyout of "More models", is the picker's own, not an outside press.
+ * moved would make it jump. A press (or focus) that lands in a list is the picker's own, not an outside press.
  */
 function FrozenPopover({ children }: { children: ReactNode }) {
     const isOpen = use(OverlayTriggerStateContext)!.isOpen;
@@ -375,40 +375,6 @@ function ProviderStrip({ tabs, value, active, onChange }: StripProps) {
     );
 }
 
-/**
- * The body of the flyout: it hears the flyout's keys and puts the focus on the first row of its list once the rows are there. React Aria's
- * own `autoFocus` of the list runs before the rows exist and the popover then takes the focus for itself, which leaves the arrows with
- * nothing to move.
- */
-function FlyoutBody({ children, onKeyDown }: { children: ReactNode; onKeyDown: (event: KeyboardEvent) => void }) {
-    const box = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        let frame = 0;
-        let tries = 0;
-
-        const focusFirst = () => {
-            const row = box.current?.querySelector<HTMLElement>('[role="option"]');
-
-            if (row) row.focus();
-            else if (tries++ < 20) frame = requestAnimationFrame(focusFirst);
-        };
-
-        focusFirst();
-
-        return () => cancelAnimationFrame(frame);
-    }, []);
-
-    return (
-        <div ref={box} className={styles.flyoutBody} onKeyDown={onKeyDown}>
-            {children}
-        </div>
-    );
-}
-
-/** The row that opens the flyout. It is a row of the list (the arrows reach it) that picks nothing. */
-const MORE_KEY = 'more';
-
 /** The key of a choice of the picker's own (a delegation role's "Inherit orchestrator"), apart from the keys of models. */
 const alternativeKey = (id: string) => `alternative:${id}`;
 
@@ -427,7 +393,7 @@ interface ListProps {
     providers: readonly PickerProvider[];
     /** The models the person picked last, the latest first: the strip's first tab, when there are several providers to turn between. */
     recent: readonly RecentModel[];
-    /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the flyout) is let go. */
+    /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the expanded models) is let go. */
     active: boolean;
     alternatives?: ModelPickerProps['alternatives'];
     onPickModel: (provider: PickerProvider, model: AgentModel) => void;
@@ -436,23 +402,21 @@ interface ListProps {
 
 /**
  * The second pane: a head row (the title and, when there are several providers, their strip at its end), then the main models of the one the strip shows and a "More models"
- * row that opens a flyout with the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
+ * button that reveals the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
  * tab is the models picked last, across the providers; it opens first when the model in force is one of them.
  */
 function ModelList({ choice, held, providers, recent, active, onPickModel, onPickDefault, alternatives }: ListProps) {
     const [viewed, setViewed] = useState<string>();
-    const [flyoutFor, setFlyoutFor] = useState<string>();
+    const [expandedFor, setExpandedFor] = useState<string>();
     const [wasActive, setWasActive] = useState(active);
-    const moreRow = useRef<HTMLDivElement>(null);
-    const focusRowOnClose = useRef(false);
 
-    // Out of view the list forgets its tab and its flyout, so the next opening starts on the provider in force.
+    // Out of view the list forgets its tab and expanded models, so the next opening starts on the provider in force.
     if (active !== wasActive) {
         setWasActive(active);
 
         if (!active) {
             setViewed(undefined);
-            setFlyoutFor(undefined);
+            setExpandedFor(undefined);
         }
     }
 
@@ -516,25 +480,7 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
             : selected !== undefined && (byKey.has(selected) || selected === 'default-provider')
               ? [selected]
               : [];
-    const flyoutOpen = active && shown !== undefined && flyoutFor === shown.id && moreRows.length > 0;
-
-    const openFlyout = () => {
-        if (shown) setFlyoutFor(shown.id);
-    };
-
-    // Escape and ArrowLeft in the flyout give the focus back to the row that opened it; a press outside it does not take the focus anywhere.
-    // The row is out of reach (`inert`) while the flyout is open, so the focus goes once it is closed.
-    const closeFlyout = (restoreFocus: boolean) => {
-        focusRowOnClose.current = restoreFocus;
-        setFlyoutFor(undefined);
-    };
-
-    useEffect(() => {
-        if (flyoutOpen || !focusRowOnClose.current) return;
-
-        focusRowOnClose.current = false;
-        moreRow.current?.focus();
-    }, [flyoutOpen]);
+    const expanded = shown !== undefined && expandedFor === shown.id;
 
     const pickKey = (key: unknown) => {
         // Keep the currently viewed tab when a saved choice changes under this open list.
@@ -553,16 +499,9 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
             return;
         }
 
-        if (key === MORE_KEY) {
-            openFlyout();
-
-            return;
-        }
-
         const entry = typeof key === 'string' ? byKey.get(key) : undefined;
 
         if (entry) {
-            if (flyoutOpen) closeFlyout(false);
             onPickModel(entry.provider, entry.model);
         }
     };
@@ -584,36 +523,27 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
         );
     };
 
-    // ArrowRight on "More models" opens the flyout, as it would a submenu. It is read here, on the rows, and not on the pane, which also
-    // hears what happens in the flyout (a React event goes up through its portal).
-    const onRowsKeyDown = (event: KeyboardEvent) => {
-        if (event.key !== 'ArrowRight' || !(event.target instanceof Element) || !event.target.closest('[data-more]'))
-            return;
-
-        event.preventDefault();
-        event.stopPropagation();
-        openFlyout();
-    };
-
-    const onFlyoutKeyDown = (event: KeyboardEvent) => {
-        if (event.key !== 'Escape' && event.key !== 'ArrowLeft') return;
-
-        event.preventDefault();
-        event.stopPropagation();
-        closeFlyout(true);
-    };
-
     return (
         <div className={styles.models}>
             <div className={styles.listHead}>
                 <Text className={styles.listTitle}>Select model</Text>
 
                 <Show when={providers.length > 1 && (recentView ? RECENT_TAB : shown?.id)}>
-                    {current => <ProviderStrip tabs={tabs} value={current} active={active} onChange={setViewed} />}
+                    {current => (
+                        <ProviderStrip
+                            tabs={tabs}
+                            value={current}
+                            active={active}
+                            onChange={id => {
+                                setExpandedFor(undefined);
+                                setViewed(id);
+                            }}
+                        />
+                    )}
                 </Show>
             </div>
 
-            <Scrollable className={styles.modelScroll} onKeyDown={onRowsKeyDown}>
+            <Scrollable className={styles.modelScroll}>
                 {!shown && !recentView && (
                     <div className={styles.note}>
                         <Text className={styles.noteText}>No available provider</Text>
@@ -648,6 +578,7 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
                             />
                         ))}
                         <For each={main}>{entry => renderRow(entry)}</For>
+                        {expanded && <For each={moreRows}>{entry => renderRow(entry)}</For>}
                         {defaultProvider && (
                             <ListBoxItem
                                 id="default-provider"
@@ -663,22 +594,27 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
                                 onPointerUp={primary(() => pickKey('default-provider'))}
                             />
                         )}
-
-                        <Show when={moreRows.length > 0}>
-                            <ListBoxItem
-                                key={MORE_KEY}
-                                id={MORE_KEY}
-                                ref={moreRow}
-                                data-more=""
-                                text="More models"
-                                // The room of a mark, so the words stand under the names above.
-                                icon={<span className={styles.markSlot} aria-hidden="true" />}
-                                endAffix={<ChevronRight aria-hidden="true" />}
-                                onPointerUp={primary(openFlyout)}
-                            />
-                        </Show>
                     </ListBox>
                 </Show>
+
+                {shown && moreRows.length > 0 && (
+                    <Button
+                        variant="inline"
+                        color="secondary"
+                        fullWidth
+                        className={styles.reveal}
+                        contentClassName={styles.revealContent}
+                        aria-expanded={expanded}
+                        onPress={() => setExpandedFor(expanded ? undefined : shown.id)}
+                    >
+                        <ChevronDown
+                            className={styles.revealChevron}
+                            data-expanded={expanded || undefined}
+                            aria-hidden="true"
+                        />
+                        {expanded ? 'Show fewer models' : 'Show all models'}
+                    </Button>
+                )}
 
                 <Show when={note}>
                     {current => (
@@ -702,43 +638,6 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
                     )}
                 </Show>
             </Scrollable>
-
-            {/* The flyout is a popover of its own, beside the row, and may reach past the picker's edge: it is where there is room. */}
-            <Show when={shown && moreRows.length > 0}>
-                <Popover
-                    isOpen={flyoutOpen}
-                    onOpenChange={open => {
-                        if (!open) closeFlyout(false);
-                    }}
-                    triggerRef={moreRow}
-                    placement="right top"
-                    offset={16}
-                    spacing="none"
-                    width={240}
-                    className={styles.flyout}
-                    aria-label="More models"
-                    data-model-flyout=""
-                >
-                    <FlyoutBody onKeyDown={onFlyoutKeyDown}>
-                        <Scrollable className={styles.flyoutScroll}>
-                            <ListBox
-                                className={styles.modelList}
-                                aria-label="More models"
-                                size="sm"
-                                selectionMode="single"
-                                disallowEmptySelection
-                                shouldSelectOnPressUp
-                                selectedKeys={[]}
-                                onSelectionChange={keys => {
-                                    if (keys !== 'all') pickKey([...keys][0]);
-                                }}
-                            >
-                                <For each={moreRows}>{entry => renderRow(entry)}</For>
-                            </ListBox>
-                        </Scrollable>
-                    </FlyoutBody>
-                </Popover>
-            </Show>
         </div>
     );
 }
@@ -866,9 +765,8 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
     // does the same: the listbox reports no change when its selected row is chosen again, so nothing else would answer the key. It is
     // read in the capture phase because a row's press handling stops its own Enter and Space before they bubble.
     const onListKeyDown = (event: KeyboardEvent) => {
-        // A pick moves the focus to the model button while Enter is still down, and on a Mac neither the list nor the flyout cancels Enter's own
-        // action, which is a click on whatever has the focus by then: it would press that button and open the list again. This is read
-        // before the next check because the flyout's rows are meant too.
+        // A pick moves the focus to the model button while Enter is still down, and on a Mac the list does not cancel Enter's own
+        // action, which is a click on whatever has the focus by then: it would press that button and open the list again.
         if (
             !direct &&
             event.key === 'Enter' &&
@@ -877,7 +775,6 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
         )
             event.preventDefault();
 
-        // What happens in the flyout comes up through its portal to here: it is the flyout's own (it closes itself on Escape).
         if (!event.currentTarget.contains(event.target as Node)) return;
 
         const chosen =
