@@ -47,9 +47,13 @@ async function resolve(root: RootStore, projectId: OpenTarget['projectId'], plac
     return root.transport.resolvePath(projectId, { folderId: place.folder.id, workspaceId: place.workspace?.id }, path);
 }
 
-/** Search only a bare name, whose intended location is ambiguous. */
+/** Search relative paths, but never reinterpret an explicitly rooted path. */
 const searchable = (path: string) =>
-    path !== '' && path !== '.' && path !== '..' && !/[\\/]/.test(path) && path !== '~';
+    path !== '' &&
+    path !== '.' &&
+    path !== '..' &&
+    path !== '~' &&
+    !/^(?:[\\/]|\.{1,2}[\\/]|~[\\/]|[A-Za-z]:)/.test(path);
 
 function ResolvedMenu({
     path,
@@ -84,12 +88,13 @@ function ResolvedMenu({
         projectId: project.id,
         ...place,
         path: result?.path ?? path,
-        relative: result?.relative ?? (searchable(path) ? path : ''),
+        relative: result?.relative ?? (searchable(path) && !/[\\/]/.test(path) ? path : ''),
         kind: result?.kind ?? kind,
     };
     if (result?.kind && result.relative !== null) return <ExistingMenu target={target} onClose={onClose} />;
     if (result?.kind) return <OutsideMenu path={result.path} kind={result.kind} onClose={onClose} />;
-    if (result && searchable(path) && kind === 'file') return <MissingMenu target={target} onClose={onClose} />;
+    if (result && searchable(path) && kind === 'file')
+        return <MissingMenu target={target} path={path} onClose={onClose} />;
     return (
         <AbsentMenu
             target={target}
@@ -105,8 +110,8 @@ function ExistingMenu({ target, onClose }: { target: OpenTarget; onClose: () => 
     return <OpenWithMenu target={target} git={git} onClose={onClose} aria-label="File actions" />;
 }
 
-function MissingMenu({ target, onClose }: { target: OpenTarget; onClose: () => void }) {
-    const found = useFoundFiles(target, true);
+function MissingMenu({ target, path, onClose }: { target: OpenTarget; path: string; onClose: () => void }) {
+    const found = useFoundFiles({ ...target, relative: path }, true);
     if (found?.length === 1) {
         return <ResolvedMenu path={found[0]!} kind="file" place={placeOf(target)} onClose={onClose} />;
     }

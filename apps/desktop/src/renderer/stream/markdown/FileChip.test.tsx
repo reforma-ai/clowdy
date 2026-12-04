@@ -217,6 +217,97 @@ describe('FileChip', () => {
                 .mocked(openInFiles)
                 .mockImplementation(async (_root, _project, _place, relative) => found.includes(relative));
 
+        const changes = (...paths: string[]) =>
+            vi.spyOn(store.transport, 'getGitChanges').mockResolvedValue({
+                isRepository: true,
+                scope: 'all',
+                files: paths.map(path => ({ path, kind: 'modified', revision: 'revision' })),
+                fileCount: paths.length,
+                additions: 0,
+                deletions: 0,
+                statsComplete: true,
+            });
+
+        it('opens a changed file ahead of other files with the same name', async () => {
+            search('old/plan.md', 'new/plan.md');
+            changes('new/plan.md');
+            gone('old/plan.md', 'new/plan.md');
+            await draw('plan.md');
+            await press();
+            await settle();
+
+            expect(openInFiles).toHaveBeenLastCalledWith(store, FIXTURE_PROJECT_ID, { folder: FOLDER }, 'new/plan.md');
+        });
+
+        it('finds a path suffix when it is not at the project root', async () => {
+            search('docs/feature/plan.md', 'docs/other/plan.md');
+            changes();
+            gone('docs/feature/plan.md');
+            await draw('feature/plan.md');
+            await press();
+            await settle();
+
+            expect(openInFiles).toHaveBeenLastCalledWith(
+                store,
+                FIXTURE_PROJECT_ID,
+                { folder: FOLDER },
+                'docs/feature/plan.md'
+            );
+        });
+
+        it('offers a choice when several changed files match', async () => {
+            search('a/plan.md', 'b/plan.md');
+            changes('a/plan.md', 'b/plan.md');
+            await draw('plan.md');
+            await press();
+            await settle();
+
+            expect(items()).toEqual(['a/plan.md', 'b/plan.md']);
+            expect(openInFiles).not.toHaveBeenCalled();
+        });
+
+        it('searches project files when the Git comparison cannot be read', async () => {
+            search('docs/plan.md');
+            vi.spyOn(store.transport, 'getGitChanges').mockRejectedValue(new Error('unavailable'));
+            gone('docs/plan.md');
+            await draw('plan.md');
+            await press();
+            await settle();
+
+            expect(openInFiles).toHaveBeenLastCalledWith(store, FIXTURE_PROJECT_ID, { folder: FOLDER }, 'docs/plan.md');
+        });
+
+        it('does not guess from an incomplete list of project files', async () => {
+            search('docs/plan.md', ...Array.from({ length: 99 }, (_, index) => `other/plan.md.backup${index}`));
+            changes();
+            await draw('plan.md');
+            await press();
+            await settle();
+
+            expect(openInFiles).not.toHaveBeenCalled();
+            expect(document.body.querySelector('[role="menu"] header')?.textContent).toBe('Not available in this view');
+        });
+
+        it('does not prioritize an incomplete Git comparison', async () => {
+            search('old/plan.md', 'new/plan.md');
+            vi.spyOn(store.transport, 'getGitChanges').mockResolvedValue({
+                isRepository: true,
+                scope: 'all',
+                files: [{ path: 'new/plan.md', kind: 'modified', revision: 'revision' }],
+                fileCount: 501,
+                additions: 0,
+                deletions: 0,
+                statsComplete: true,
+                truncated: true,
+            });
+            await draw('plan.md');
+            await press();
+            await settle();
+
+            expect(items()).toEqual(['old/plan.md', 'new/plan.md']);
+            expect(openInFiles).not.toHaveBeenCalled();
+        });
+
         it('opens the one file that ends with a bare name on a press, with no menu and no toast', async () => {
             const find = search(OPENED);
             gone(OPENED);
