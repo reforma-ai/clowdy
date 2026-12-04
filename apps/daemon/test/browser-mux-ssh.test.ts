@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
@@ -100,8 +99,8 @@ test.skipIf(
             });
             await new Promise<void>(resolve => remote.listen(0, '127.0.0.1', resolve));
             const remotePort = (remote.address() as { port: number }).port;
-            const token = randomBytes(32).toString('hex');
-            const mux = browserMux(token);
+            const mux = browserMux();
+            const token = mux.issue({ generation: 1, signal: new AbortController().signal }).capability;
             const daemon = Bun.serve({
                 hostname: '127.0.0.1',
                 port: 0,

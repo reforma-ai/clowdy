@@ -8,8 +8,6 @@ import { browserMux } from '../src/http/browserMux';
 
 import type { BrowserStreamChannel } from '../../desktop/src/main/remote/browserStream';
 
-const token = 'synthetic-mux-token';
-
 test('multiplexes large independent streams, isolates cancellation, and closes on owner teardown', async () => {
     const sockets: Socket[] = [];
     const remote = createServer(socket => {
@@ -19,7 +17,8 @@ test('multiplexes large independent streams, isolates cancellation, and closes o
     await new Promise<void>(resolve => remote.listen(0, '127.0.0.1', resolve));
     const address = remote.address();
     if (!address || typeof address === 'string') throw new Error('Fixture did not bind');
-    const mux = browserMux(token);
+    const mux = browserMux();
+    const token = mux.issue({ generation: 1, signal: new AbortController().signal }).capability;
     const daemon = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
@@ -93,7 +92,8 @@ test('rejects an incorrect daemon token before opening any TCP stream', async ()
         socket.destroy();
     });
     await new Promise<void>(resolve => remote.listen(0, '127.0.0.1', resolve));
-    const mux = browserMux(token);
+    const mux = browserMux();
+    mux.issue({ generation: 1, signal: new AbortController().signal });
     const daemon = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,

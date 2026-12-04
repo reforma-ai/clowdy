@@ -42,10 +42,64 @@ function equalProof(given: unknown, expected: string): boolean {
     return timingSafeEqual(Buffer.from(given, 'base64url'), Buffer.from(expected, 'base64url'));
 }
 
-/** Experimental and unwired: a high-entropy secret and a private verified SSH path are prerequisites. */
-export function browserMux(token: string) {
+interface Capability {
+    secret: string;
+    generation: number;
+    expiresAt: number;
+    redeemed: boolean;
+    redeemedBy?: Owner;
+    signal: AbortSignal;
+    abort: () => void;
+    timer?: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * One authenticated owner scope per registry, with one generation active at a time. A shared
+ * daemon must route each independently authenticated owner to its own registry: issuing here
+ * revokes every existing owner. The issuer must establish a private, verified SSH channel.
+ */
+export function browserMux() {
     const sockets = new Map<ServerWebSocket<BrowserMuxData>, Owner>();
     let reserved = 0;
+    let current: Capability | undefined;
+    let lastGeneration = -1;
+    const revoke = (capability: Capability) => {
+        if (current !== capability) return;
+        current = undefined;
+        clearTimeout(capability.timer);
+        capability.signal.removeEventListener('abort', capability.abort);
+        for (const owner of sockets.values()) owner.fail();
+    };
+    const issue = (options: { generation: number; signal: AbortSignal; ttlMs?: number }) => {
+        const { generation, signal, ttlMs = 30000 } = options;
+        if (
+            !Number.isSafeInteger(generation) ||
+            generation <= lastGeneration ||
+            signal.aborted ||
+            !Number.isSafeInteger(ttlMs) ||
+            ttlMs < 1 ||
+            ttlMs > 30000
+        )
+            throw new Error('Invalid browser capability');
+        if (current) revoke(current);
+        lastGeneration = generation;
+        const capability: Capability = {
+            secret: randomBytes(32).toString('base64url'),
+            generation,
+            expiresAt: Date.now() + ttlMs,
+            redeemed: false,
+            signal,
+            abort: () => revoke(capability),
+        };
+        current = capability;
+        capability.timer = setTimeout(() => {
+            if (!capability.redeemed) revoke(capability);
+        }, ttlMs);
+        capability.timer.unref();
+        signal.addEventListener('abort', capability.abort, { once: true });
+        if (signal.aborted) revoke(capability);
+        return { capability: capability.secret, generation, revoke: () => revoke(capability) };
+    };
     function open(request: Request, server: Server<BrowserMuxData>, direct: boolean) {
         if (direct !== false || request.headers.has('origin')) return forbidden('Browser multiplexing requires SSH');
         if (request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
@@ -85,7 +139,30 @@ export function browserMux(token: string) {
         open(ws) {
             if (ws.data.expired()) return ws.close(1008, 'Expired');
             ws.data.claim();
-            sockets.set(ws, new Owner(ws, token));
+            const capability = current;
+            if (!capability || capability.redeemed || capability.signal.aborted || Date.now() >= capability.expiresAt)
+                return ws.close(1008, 'Channel unavailable');
+            const owner = new Owner(
+                ws,
+                capability.secret,
+                () => {
+                    if (
+                        current !== capability ||
+                        capability.redeemed ||
+                        capability.signal.aborted ||
+                        Date.now() >= capability.expiresAt
+                    )
+                        return false;
+                    capability.redeemed = true;
+                    capability.redeemedBy = owner;
+                    clearTimeout(capability.timer);
+                    return true;
+                },
+                () => {
+                    if (capability.redeemedBy === owner) revoke(capability);
+                }
+            );
+            sockets.set(ws, owner);
         },
         message(ws, message) {
             sockets.get(ws)?.message(message);
@@ -99,7 +176,7 @@ export function browserMux(token: string) {
             ws.data.release();
         },
     };
-    return { open, handler };
+    return { open, handler, issue };
 }
 
 class Owner {
@@ -117,7 +194,9 @@ class Owner {
 
     constructor(
         readonly ws: ServerWebSocket<BrowserMuxData>,
-        readonly token: string
+        readonly token: string,
+        readonly redeem: () => boolean,
+        readonly onClose: () => void
     ) {
         this.#timer = setTimeout(() => this.fail(), 5000);
     }
@@ -174,6 +253,7 @@ class Owner {
             keys === 2 &&
             equalProof(data.proof, proof(this.token, 'client', this.#client, this.#server))
         ) {
+            if (!this.redeem()) return this.fail();
             const salt = Buffer.concat([
                 Buffer.from(this.#client, 'base64url'),
                 Buffer.from(this.#server, 'base64url'),
@@ -248,8 +328,11 @@ class Owner {
         if (this.#closed) return;
         this.#closed = true;
         clearTimeout(this.#timer);
+        this.#incomingKey?.fill(0);
+        this.#outgoingKey?.fill(0);
         for (const stream of this.#streams.values()) stream.destroy();
         this.#streams.clear();
+        this.onClose();
     }
 }
 

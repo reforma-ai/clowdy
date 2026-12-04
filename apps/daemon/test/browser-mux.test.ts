@@ -5,7 +5,9 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { browserMux } from '../src/http/browserMux';
 import { waitFor } from './helpers';
 
-const token = 'synthetic-daemon-token';
+let token: string;
+let mux: ReturnType<typeof browserMux>;
+let lifetime: AbortController;
 let server: ReturnType<typeof Bun.serve>;
 let remote: Server;
 let accepted: Socket[] = [];
@@ -13,7 +15,9 @@ let targetPort: number;
 let clients: WebSocket[] = [];
 
 beforeEach(async () => {
-    const mux = browserMux(token);
+    mux = browserMux();
+    lifetime = new AbortController();
+    token = mux.issue({ generation: 1, signal: lifetime.signal }).capability;
     server = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
@@ -103,7 +107,7 @@ async function ready() {
 }
 
 test('refuses direct and browser-origin upgrades', async () => {
-    const mux = browserMux(token);
+    const mux = browserMux();
     const url = `http://127.0.0.1:${server.port}/`;
     expect((await fetch(url, { headers: { origin: 'http://example.test' } })).status).toBe(403);
     expect(mux.open(new Request(url), {} as never, true)?.status).toBe(403);
@@ -167,6 +171,102 @@ test('rejects a wrong proof before making any TCP connection', async () => {
     socket.send(JSON.stringify({ type: 'auth', proof: randomBytes(32).toString('base64url') }));
     expect(await closed).toBe(1008);
     expect(accepted.length).toBe(0);
+    const legitimate = await ready();
+    legitimate.socket.close();
+});
+
+test('redeems only one of two concurrently authenticated owners', async () => {
+    const first = await client();
+    const second = await client();
+    const a = randomBytes(32).toString('base64url');
+    const b = randomBytes(32).toString('base64url');
+    first.socket.send(JSON.stringify({ type: 'hello', nonce: a }));
+    second.socket.send(JSON.stringify({ type: 'hello', nonce: b }));
+    await waitFor(() => first.messages.length === 1 && second.messages.length === 1, 'both challenges');
+    const challengeA = JSON.parse(first.messages.shift() as string);
+    const challengeB = JSON.parse(second.messages.shift() as string);
+    const secondClosed = new Promise<number>(resolve => {
+        second.socket.onclose = event => resolve(event.code);
+    });
+    first.socket.send(JSON.stringify({ type: 'auth', proof: mac('client', a, challengeA.nonce) }));
+    second.socket.send(JSON.stringify({ type: 'auth', proof: mac('client', b, challengeB.nonce) }));
+    await waitFor(() => first.messages.length === 1, 'first owner ready');
+    expect(await secondClosed).toBe(1008);
+    expect(first.socket.readyState).toBe(WebSocket.OPEN);
+    first.socket.close();
+});
+
+test('does not permit reuse after owner disconnect', async () => {
+    const owner = await ready();
+    const closed = new Promise<void>(resolve => {
+        owner.socket.onclose = () => resolve();
+    });
+    owner.socket.close();
+    await closed;
+    const stale = await client();
+    const rejected = new Promise<number>(resolve => {
+        stale.socket.onclose = event => resolve(event.code);
+    });
+    expect(await rejected).toBe(1008);
+});
+
+test('revocation immediately closes active owner and rejects stale generation', async () => {
+    const owner = await ready();
+    const closed = new Promise<number>(resolve => {
+        owner.socket.onclose = event => resolve(event.code);
+    });
+    lifetime.abort();
+    expect(await closed).toBe(1008);
+    expect(() => mux.issue({ generation: 1, signal: new AbortController().signal })).toThrow();
+});
+
+test('expired capability cannot authenticate', async () => {
+    token = mux.issue({ generation: 2, signal: new AbortController().signal, ttlMs: 1 }).capability;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const stale = await client();
+    const closed = new Promise<number>(resolve => {
+        stale.socket.onclose = event => resolve(event.code);
+    });
+    expect(await closed).toBe(1008);
+});
+
+test('expiry during a challenge closes the owner before it can redeem', async () => {
+    token = mux.issue({ generation: 2, signal: new AbortController().signal, ttlMs: 100 }).capability;
+    const { socket, messages } = await client();
+    const closed = new Promise<number>(resolve => {
+        socket.onclose = event => resolve(event.code);
+    });
+    const nonce = randomBytes(32).toString('base64url');
+    socket.send(JSON.stringify({ type: 'hello', nonce }));
+    await waitFor(() => messages.length === 1, 'challenge before expiry');
+    expect(await closed).toBe(1008);
+    expect(accepted).toHaveLength(0);
+});
+
+test('replacing the generation revokes an active owner', async () => {
+    const owner = await ready();
+    const closed = new Promise<number>(resolve => {
+        owner.socket.onclose = event => resolve(event.code);
+    });
+    const previous = token;
+    token = mux.issue({ generation: 2, signal: new AbortController().signal }).capability;
+    expect(await closed).toBe(1008);
+    expect(token).not.toBe(previous);
+    const stale = await client();
+    const nonce = randomBytes(32).toString('base64url');
+    stale.socket.send(JSON.stringify({ type: 'hello', nonce }));
+    await waitFor(() => stale.messages.length === 1, 'new generation challenge');
+    const challenge = JSON.parse(stale.messages.shift() as string);
+    const staleClosed = new Promise<number>(resolve => {
+        stale.socket.onclose = event => resolve(event.code);
+    });
+    const staleProof = createHmac('sha256', previous)
+        .update(`client\0${nonce}\0${challenge.nonce}`)
+        .digest('base64url');
+    stale.socket.send(JSON.stringify({ type: 'auth', proof: staleProof }));
+    expect(await staleClosed).toBe(1008);
+    const next = await ready();
+    next.socket.close();
 });
 
 test('rejects a captured client proof on a new channel', async () => {
