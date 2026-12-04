@@ -66,8 +66,8 @@
 
 .activity {
     position: absolute;
-    top: 0;
-    right: 0;
+    top: calc(50% - 10px);
+    right: calc(50% - 12px);
 }
 
 .item:hover,
