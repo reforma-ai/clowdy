@@ -1025,15 +1025,20 @@ describe('the labels of the rail', () => {
 
         expect(tab('Files')!.textContent).toBe('Files');
         expect(settingsItem()).not.toBeUndefined();
+        expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Side chats')).toBe(
+            true
+        );
     });
 
-    it('are dropped when the preference is off, and each item keeps its name for screen readers and its tooltip', async () => {
+    it('are dropped from every item of the rail when the preference is off, and each keeps its name for screen readers and its tooltip', async () => {
         railLabels.setShown(false);
         await draw(<Frame />);
 
-        const items = [...container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Panel tabs"] button')];
+        // Every item of the rail but the mascot in its corner: the tabs, Side chats and Settings.
+        const items = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
+            button => button.getAttribute('aria-label') !== 'Poke mascot'
+        );
 
-        expect(items.map(button => button.textContent)).toEqual(['', '', '', '', '', '']);
         expect(items.map(button => button.getAttribute('aria-label'))).toEqual([
             'Info',
             'Files',
@@ -1041,8 +1046,11 @@ describe('the labels of the rail', () => {
             'Docs',
             'Terminal',
             'Tasks',
+            'Side chats',
+            'Settings',
         ]);
-        expect(container.querySelector('button[aria-label="Settings"]')!.querySelector('[class*="label"]')).toBeNull();
+        expect(items.map(button => button.textContent)).toEqual(items.map(() => ''));
+        expect(items.flatMap(button => [...button.querySelectorAll('[class*="label"]')])).toEqual([]);
     });
 
     it('come back when the preference is turned on again', async () => {

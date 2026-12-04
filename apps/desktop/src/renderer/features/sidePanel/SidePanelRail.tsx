@@ -102,6 +102,7 @@ export function SidePanelRail() {
                     label="Side chats"
                     icon={Message}
                     size={14}
+                    showLabel={railLabels.shown}
                     current={sideChats.docked ? open && shown === 'sideChats' : sideChats.visible}
                     accent
                     tooltip={commandTooltip('Side chats', SIDE_CHATS_COMMAND)}
