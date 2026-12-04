@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { browserAddress, externalBrowserUrl, fileUrl, isBrowsableFile, localFileUrl } from '../shared/browser';
+import {
+    browserAddress,
+    externalBrowserUrl,
+    fileUrl,
+    isBrowsableFile,
+    isWebPage,
+    localFileUrl,
+} from '../shared/browser';
 import { browserUrl, browserUserAgent, browserUserUrl, parseBrowserCommand } from './browser';
 
 describe('browser command boundary', () => {
@@ -145,6 +152,19 @@ describe('a file of this computer in the address bar', () => {
 
     it('is not an address for the system browser, which would run what it finds', () => {
         expect(externalBrowserUrl('file:///Applications/Calculator.app')).toBeNull();
+    });
+
+    it('tells a web page, which the Files tab shows only as source, from the pictures and PDFs it previews', () => {
+        expect(['a.html', 'b.HTM', 'c.xhtml', 'd.svg', 'e.pdf', 'f.png', 'g.md', 'html'].map(isWebPage)).toEqual([
+            true,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ]);
     });
 
     it('offers what the browser shows as it is, and not what it would save', () => {

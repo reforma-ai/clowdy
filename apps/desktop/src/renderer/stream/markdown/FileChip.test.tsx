@@ -141,6 +141,73 @@ describe('FileChip', () => {
         expect(writeText).not.toHaveBeenCalled();
     });
 
+    it('asks whether a web page opens in the Files tab or in the Browser tab, and opens it in the one chosen', async () => {
+        const command = vi.fn(async () => undefined);
+        (window as { desktop?: unknown }).desktop = { browser: { command } };
+        vi.spyOn(store.transport, 'resolvePath').mockResolvedValue({
+            path: '/Users/dev/car-rental/lab/style-picker.html',
+            kind: 'file',
+            relative: 'lab/style-picker.html',
+        });
+        await draw('lab/style-picker.html');
+        await press();
+        await settle();
+
+        expect(items()).toEqual(['Open in Files', 'Open in Browser']);
+        expect(openInFiles).not.toHaveBeenCalled();
+
+        await pressRow(item('Open in Browser'));
+
+        expect(command).toHaveBeenCalledExactlyOnceWith({
+            type: 'new',
+            url: 'file:///Users/dev/car-rental/lab/style-picker.html',
+        });
+        expect(openInFiles).not.toHaveBeenCalled();
+        expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('browser');
+
+        await press();
+        await settle();
+        await pressRow(item('Open in Files'));
+
+        expect(openInFiles).toHaveBeenCalledExactlyOnceWith(
+            store,
+            FIXTURE_PROJECT_ID,
+            { folder: FOLDER },
+            'lab/style-picker.html'
+        );
+    });
+
+    it('opens a web page in the Files tab at once where there is no browser, and any other file at once', async () => {
+        const resolve = vi.spyOn(store.transport, 'resolvePath').mockResolvedValue({
+            path: '/Users/dev/car-rental/lab/style-picker.html',
+            kind: 'file',
+            relative: 'lab/style-picker.html',
+        });
+        await draw('lab/style-picker.html');
+        await press();
+
+        expect(openInFiles).toHaveBeenCalledExactlyOnceWith(
+            store,
+            FIXTURE_PROJECT_ID,
+            { folder: FOLDER },
+            'lab/style-picker.html'
+        );
+        expect(items()).toEqual([]);
+
+        vi.mocked(openInFiles).mockClear();
+        (window as { desktop?: unknown }).desktop = { browser: { command: vi.fn() } };
+        resolve.mockResolvedValue({
+            path: '/Users/dev/car-rental/lab/style-picker.ts',
+            kind: 'file',
+            relative: 'lab/style-picker.ts',
+        });
+        await draw('lab/style-picker.ts');
+        await press();
+
+        expect(openInFiles).toHaveBeenCalledOnce();
+        expect(items()).toEqual([]);
+    });
+
     it('opens an absolute path that is in a folder of the project the same way, by its place in the folder', async () => {
         await draw('/Users/dev/car-rental/src/booking/price.ts');
         await press();

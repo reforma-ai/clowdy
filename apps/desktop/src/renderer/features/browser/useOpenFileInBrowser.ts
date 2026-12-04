@@ -12,7 +12,8 @@ import { useRemoteMode } from '../remote/useRemoteMode';
 export function useOpenFileInBrowser(): ((path: string) => void) | undefined {
     const ui = useProjectUi();
     const { remote } = useRemoteMode();
-    const browser = window.desktop?.browser;
+    // Drawn on a server in a test, where there is no window.
+    const browser = typeof window === 'undefined' ? undefined : window.desktop?.browser;
 
     if (remote || !browser) return undefined;
 

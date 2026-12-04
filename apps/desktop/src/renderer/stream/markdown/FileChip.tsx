@@ -4,8 +4,11 @@ import { For } from '@clowdy/components/For';
 import { Menu, MenuHeader, MenuItem, MenuSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
+import { toast } from '@clowdy/components/Toast';
+import { Folder, Globe } from '@clowdy/icons/14';
 import { useEffect, useState } from 'react';
 
+import { isWebPage } from '../../../shared/browser';
 import { useOpenFileInBrowser } from '../../features/browser/useOpenFileInBrowser';
 import { openInFiles } from '../../features/files/openInFiles';
 import {
@@ -196,6 +199,10 @@ export function FileChip({ path, lines, className }: FileChipProps) {
     const project = useProjectState();
     const ui = useProjectUi();
     const contextMenu = useContextMenu();
+    // A web page has two ways to open: its source in the Files tab, and the page in the Browser tab. A press asks which, in a small menu of its own.
+    const pageMenu = useContextMenu();
+    const [page, setPage] = useState<{ path: string; relative: string }>();
+    const openInBrowser = useOpenFileInBrowser();
     const { onPressStart, isSelectionPress } = useSelectionPress();
     const clean = normalizeChipPath(path);
     const written = path.trim();
@@ -248,25 +255,26 @@ export function FileChip({ path, lines, className }: FileChipProps) {
             return;
         }
 
+        // Opens a file of the project: in the Files tab, or, for a web page where the browser is available, after the choice between that and the browser.
+        const show = async (found: Resolution): Promise<boolean> => {
+            if (!found.kind || found.relative === null) return false;
+
+            if (found.kind === 'file' && openInBrowser && isWebPage(found.relative)) {
+                setPage({ path: found.path, relative: found.relative });
+                pageMenu.openAt(x, y, target.ownerDocument);
+
+                return true;
+            }
+
+            return openInFiles(root, project.id, current, found.relative);
+        };
+
         try {
             const result = await resolve(root, project.id, current, written);
-            if (
-                result.kind &&
-                result.relative !== null &&
-                (await openInFiles(root, project.id, current, result.relative))
-            )
-                return;
+            if (await show(result)) return;
             if (!result.kind && searchable(written) && !isDirectoryPath(path)) {
                 const found = await findChipFiles(root, project.id, current, written);
-                if (found.length === 1) {
-                    const match = await resolve(root, project.id, current, found[0]!);
-                    if (
-                        match.kind &&
-                        match.relative !== null &&
-                        (await openInFiles(root, project.id, current, match.relative))
-                    )
-                        return;
-                }
+                if (found.length === 1 && (await show(await resolve(root, project.id, current, found[0]!)))) return;
             }
         } catch {
             // The menu reports an unknown result instead of claiming the path is absent.
@@ -287,6 +295,32 @@ export function FileChip({ path, lines, className }: FileChipProps) {
             >
                 {label}
             </Chip>
+            <Show when={pageMenu.isOpen && page}>
+                {chosen => (
+                    <Popover {...pageMenu.popoverProps} placement="bottom start" spacing="xs">
+                        <Menu
+                            aria-label="Open page"
+                            size="sm"
+                            onAction={key => {
+                                pageMenu.close();
+
+                                if (key === 'browser') openInBrowser?.(chosen.path);
+                                else
+                                    void openInFiles(root, project.id, current, chosen.relative).then(
+                                        opened => !opened && toast.error({ message: 'Couldn’t open this path' })
+                                    );
+                            }}
+                        >
+                            <MenuItem id="files" icon={<Folder aria-hidden="true" />} textValue="Open in Files">
+                                Open in Files
+                            </MenuItem>
+                            <MenuItem id="browser" icon={<Globe aria-hidden="true" />} textValue="Open in Browser">
+                                Open in Browser
+                            </MenuItem>
+                        </Menu>
+                    </Popover>
+                )}
+            </Show>
             <Show when={contextMenu.isOpen}>
                 <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
                     <ResolvedMenu

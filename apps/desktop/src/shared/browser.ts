@@ -72,6 +72,14 @@ export function fileUrl(path: string): string | null {
 /** What a page of the browser can show without a program of its own: web pages, pictures and the PDF viewer. The row menu of a file offers Open in Browser for these. */
 const BROWSABLE_FILE = /\.(?:html?|xhtml|svg|pdf|png|jpe?g|gif|webp|avif|ico|bmp)$/i;
 
+/** A page that has only its source to show in the Files tab, and its page to show in the browser: the files a press on a chip offers both of. */
+const WEB_PAGE = /\.(?:html?|xhtml)$/i;
+
+/** Whether this file is a web page, which the Files tab shows as source and the browser as a page. */
+export function isWebPage(path: string): boolean {
+    return WEB_PAGE.test(path);
+}
+
 /** Whether the browser shows this file as it is, rather than saving it. */
 export function isBrowsableFile(path: string): boolean {
     return BROWSABLE_FILE.test(path);
