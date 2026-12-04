@@ -669,7 +669,7 @@ describe('the side panel of the window', () => {
 });
 
 describe('the rail of the side panel', () => {
-    it('restores the previous tool when side chats are undocked and the panel reopens', async () => {
+    it('restores the previous tool when Ask are undocked and the panel reopens', async () => {
         const sideChats = sideChatsOf(store.selectedProjectId!);
         act(() => {
             sideChats.rememberPanelTab('terminal');
@@ -677,7 +677,7 @@ describe('the rail of the side panel', () => {
             ui().openSidePanelTab('sideChats');
         });
         await draw(<Frame />);
-        await press(container.querySelector<HTMLElement>('[aria-label="Undock side chats"]')!);
+        await press(container.querySelector<HTMLElement>('[aria-label="Undock Ask"]')!);
 
         expect(sideChats.docked).toBe(false);
         expect(ui().sidePanelOpen).toBe(false);
@@ -772,10 +772,10 @@ describe('the rail of the side panel', () => {
             'Terminal',
             'Tasks',
             'Browser',
-            'Side chats',
+            'Ask',
             'Settings',
         ]);
-        expect(items.find(button => button.textContent === 'Side chats')!.className).toMatch(/bottom/);
+        expect(items.find(button => button.textContent === 'Ask')!.className).toMatch(/bottom/);
         expect(tab('Files')!.className).not.toMatch(/bottom/);
     });
 
@@ -1020,7 +1020,7 @@ describe('the Changes item of the rail', () => {
     });
 });
 
-it('closes and reopens floating side chats with the actual rail button', async () => {
+it('closes and reopens floating Ask with the actual rail button', async () => {
     const side = sideChatsOf(store.selectedProjectId!);
     act(() => {
         side.setDocked(false);
@@ -1034,7 +1034,7 @@ it('closes and reopens floating side chats with the actual rail button', async (
         </>
     );
     const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-        item => item.textContent === 'Side chats'
+        item => item.textContent === 'Ask'
     )!;
     expect(side.visible).toBe(true);
     await press(button);
@@ -1051,16 +1051,14 @@ describe('the labels of the rail', () => {
 
         expect(tab('Files')!.textContent).toBe('Files');
         expect(settingsItem()).not.toBeUndefined();
-        expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Side chats')).toBe(
-            true
-        );
+        expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Ask')).toBe(true);
     });
 
     it('are dropped from every item of the rail when the preference is off, and each keeps its name for screen readers and its tooltip', async () => {
         railLabels.setShown(false);
         await draw(<Frame />);
 
-        // Every item of the rail but the mascot in its corner: the tabs, Side chats and Settings.
+        // Every item of the rail but the mascot in its corner: the tabs, Ask and Settings.
         const items = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
             button => button.getAttribute('aria-label') !== 'Poke mascot'
         );
@@ -1073,7 +1071,7 @@ describe('the labels of the rail', () => {
             'Terminal',
             'Tasks',
             'Browser',
-            'Side chats',
+            'Ask',
             'Settings',
         ]);
         expect(items.map(button => button.textContent)).toEqual(items.map(() => ''));

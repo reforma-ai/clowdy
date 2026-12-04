@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { QuestionOption } from '@clowdy/protocol';
+import type { BrowserBroker } from '../browser/broker';
 import type { Config } from '../config';
 import type { ThreadLimitKey } from '../db/appSettings';
 import type { ToolDefinition } from '../engine/types';
@@ -10,6 +11,7 @@ import type { RunService } from './service';
 import type { ThreadService } from './threads';
 
 export interface ToolDeps {
+    browser?: BrowserBroker;
     store: Store;
     runs: RunService;
     threads: ThreadService;

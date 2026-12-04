@@ -34,6 +34,7 @@ import { configureSnapshotDirectory } from './browser-import/cookie-database';
 import { importFirefoxStorage, writeSiteStorage } from './browser-import/firefox-storage-writer';
 import { BrowserImportService } from './browser-import/service';
 import { BrowserSessionGate } from './browser-import/session-gate';
+import { BrowserControl } from './browserControl';
 import { popupAction } from './browserPopup';
 import { BrowserSessionStore } from './browserSessionStore';
 import { bundleRuntime, installBun, installedRipgrep, installedRtk, pruneBunCopies, updatesDir } from './bundle';
@@ -104,6 +105,7 @@ let quitRequested = false;
 let restartRequested = false;
 const closingBrowserWindows = new Set<number>();
 const browsers = new Map<number, BrowserViews>();
+const browserActiveChats = new Map<number, string>();
 const browserInitializations = new Map<number, Promise<BrowserViews>>();
 let browserSessionStore: BrowserSessionStore | undefined;
 let browserSessionSaveFailed = false;
@@ -111,12 +113,15 @@ let browserSessionSaveFailed = false;
 function saveBrowserState(browser: BrowserViews): void {
     if (browser.closingAll || !browserSessionStore) return;
     const state = browser.state();
+    // A leased tab cannot be restored as an interactive user tab before its outstanding agent delivery is fenced.
+    const tabs = state.tabs.filter(tab => !tab.control);
     browserSessionStore.schedule({
-        tabs: state.tabs.map(tab => ({
+        tabs: tabs.map(tab => ({
             url: browserUrl(tab.url) && !tab.url.startsWith('blob:') ? tab.url : 'about:blank',
             title: tab.title,
+            ...(tab.interrupted && { interrupted: true }),
         })),
-        selected: state.tabs.findIndex(tab => tab.id === state.selectedId),
+        selected: tabs.findIndex(tab => tab.id === state.selectedId),
     });
 }
 
@@ -208,6 +213,15 @@ function start(): void {
     void app.whenReady().then(async () => {
         restrictPermissions(session.defaultSession, trustedOrigin);
         browserSession = session.fromPartition('persist:clowdy-browser');
+        browserSession.webRequest.onBeforeRequest((details, callback) => {
+            callback({
+                cancel:
+                    details.webContentsId !== undefined &&
+                    [...browsers.values()].some(browser =>
+                        browser.blocksRemoteRequest(details.webContentsId!, details.url)
+                    ),
+            });
+        });
         browserSessionStore = new BrowserSessionStore(
             path.join(app.getPath('userData'), 'browser-session.enc'),
             safeStorage,
@@ -301,6 +315,20 @@ function start(): void {
                 throw new Error('Untrusted sender');
             internalLinks = enabled;
         });
+        ipcMain.handle(IPC_CHANNELS.browserActiveChat, (event, chatId: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                (chatId !== null && (typeof chatId !== 'string' || chatId.length > 200))
+            )
+                throw new Error('Untrusted sender');
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (!window) throw new Error('Browser window unavailable');
+            if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
+            else browserActiveChats.delete(window.id);
+            browsers.get(window.id)?.revokeOtherChats(typeof chatId === 'string' ? chatId : null);
+        });
         ipcMain.handle(IPC_CHANNELS.browserCommand, async (event, input: unknown) => {
             if (
                 !event.senderFrame ||
@@ -337,6 +365,7 @@ function start(): void {
                     window.once('closed', () => {
                         browsers.delete(window.id);
                         browserInitializations.delete(window.id);
+                        browserActiveChats.delete(window.id);
                     });
                     window.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => {
                         if (mainFrame) browser.hide();
@@ -496,6 +525,78 @@ function start(): void {
             return undefined;
         });
         const context = currentContext(runtime);
+        const browserControl = new BrowserControl(
+            async (request, isRemote, valid) => {
+                if (isRemote) throw new Error('Browser control is unavailable for remote environments');
+                const window = BrowserWindow.getAllWindows().find(
+                    candidate =>
+                        !candidate.isDestroyed() &&
+                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
+                        browserActiveChats.get(candidate.id) === request.chatId
+                );
+                if (!window) throw new Error('Browser window is unavailable');
+                window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
+                // The renderer opens the panel and initializes its native view and bounds.
+                const deadline = Date.now() + 10_000;
+                let browser = browsers.get(window.id);
+                while (
+                    (!browser || !browser.controlVisible) &&
+                    Date.now() < deadline &&
+                    valid() &&
+                    !window.isDestroyed()
+                ) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    browser = browsers.get(window.id);
+                }
+                if (!valid() || browserActiveChats.get(window.id) !== request.chatId)
+                    throw new Error('Browser control was revoked');
+                if (!browser?.controlVisible || browserSessionGate?.busy) throw new Error('Browser is unavailable');
+                browser.onTakeover = leaseId => browserControl.takeover(leaseId);
+                return browser.controlAction(
+                    request.leaseId,
+                    request.chatId,
+                    request.action,
+                    isRemote,
+                    () => valid() && browserActiveChats.get(window.id) === request.chatId
+                );
+            },
+            (leaseId, disconnected) => {
+                for (const browser of browsers.values()) browser.revokeControl(leaseId, disconnected);
+            },
+            leaseId => {
+                for (const browser of browsers.values()) browser.releaseControl(leaseId);
+            }
+        );
+        let controlRefresh = false;
+        const refreshControl = async () => {
+            if (controlRefresh) return;
+            controlRefresh = true;
+            try {
+                const source = remote.source();
+                const address =
+                    source === 'local'
+                        ? await attachDaemon(context).then(info => info && daemonAddress(info))
+                        : source === 'tunnel'
+                          ? remote.address()
+                          : undefined;
+                if (source !== remote.source()) return;
+                browserControl.setDaemon(address, source !== 'local');
+            } catch {
+                browserControl.setDaemon(undefined, false);
+            } finally {
+                controlRefresh = false;
+            }
+        };
+        const controlTimer = setInterval(() => void refreshControl(), 2000);
+        remote.onChange(() => {
+            browserControl.close();
+            void refreshControl();
+        });
+        void refreshControl();
+        app.on('will-quit', () => {
+            clearInterval(controlTimer);
+            browserControl.close();
+        });
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;
 

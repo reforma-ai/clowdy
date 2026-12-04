@@ -101,13 +101,13 @@ export function SidePanelRail() {
                 <RailItem
                     className={styles.bottom}
                     id="side-chats-toggle"
-                    label="Side chats"
+                    label="Ask"
                     icon={Message}
                     size={14}
                     showLabel={railLabels.shown}
                     current={sideChats.docked ? open && shown === 'sideChats' : sideChats.visible}
                     accent
-                    tooltip={commandTooltip('Side chats', SIDE_CHATS_COMMAND)}
+                    tooltip={commandTooltip('Ask', SIDE_CHATS_COMMAND)}
                     tooltipPlacement="left"
                     onPress={() => {
                         if (sideChats.docked) {

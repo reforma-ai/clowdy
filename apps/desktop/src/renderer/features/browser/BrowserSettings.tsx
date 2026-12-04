@@ -6,6 +6,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
+import { dismissBrowserImportOffer } from './browserImportOffer';
 import { browserPreference } from './browserPreference';
 
 import type { BrowserImportProfile, BrowserImportResult } from '../../../shared/browser';
@@ -147,7 +148,15 @@ export const BrowserSettings = observer(function BrowserSettings() {
                                     setMessage(undefined);
                                     void bridge
                                         .importData(selected)
-                                        .then(result => setMessage(resultMessage(result)))
+                                        .then(result => {
+                                            if (
+                                                result.ok &&
+                                                (result.imported > 0 || (result.siteStorage?.imported ?? 0) > 0) &&
+                                                (!result.siteStorage || result.siteStorage.status === 'complete')
+                                            )
+                                                dismissBrowserImportOffer();
+                                            setMessage(resultMessage(result));
+                                        })
                                         .catch(() => setMessage('Couldn’t import browser data'))
                                         .finally(() => setPending(false));
                                 }}
