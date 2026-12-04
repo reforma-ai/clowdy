@@ -2,7 +2,7 @@
     position: fixed;
     z-index: var(--z-popover);
     right: calc(var(--side-rail-width) + var(--spacing-sm));
-    bottom: var(--spacing-md);
+    bottom: calc(var(--plate-inset) + var(--spacing-sm));
     display: flex;
     max-width: calc(100vw - var(--side-rail-width) - var(--spacing-lg));
     max-height: calc(100vh - var(--titlebar-trailing-height) - var(--spacing-lg));
