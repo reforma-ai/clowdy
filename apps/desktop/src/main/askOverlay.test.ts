@@ -1,0 +1,155 @@
+import { EventEmitter } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({ screen: { getCursorScreenPoint: () => ({ x: 730, y: 210 }) } }));
+
+import {
+    ASK_OVERLAY_NAME,
+    ASK_OVERLAY_URL,
+    allowAskOverlay,
+    attachAskOverlay,
+    registerAskOverlayIpc,
+} from './askOverlay';
+
+function fixture(id: number, zoom = 1) {
+    const contents = Object.assign(new EventEmitter(), {
+        id,
+        mainFrame: { url: 'app://clowdy/' },
+        getZoomFactor: () => zoom,
+    });
+    const parent = Object.assign(new EventEmitter(), {
+        webContents: contents,
+        isDestroyed: () => false,
+        isMinimized: () => false,
+        isVisible: () => true,
+        isFocused: vi.fn(() => false),
+        getContentBounds: () => ({ x: 100, y: 200, width: 800, height: 600 }),
+        getContentSize: () => [800, 600],
+    });
+    const child = Object.assign(new EventEmitter(), {
+        webContents: Object.assign(new EventEmitter(), { setZoomFactor: vi.fn() }),
+        isDestroyed: () => false,
+        isVisible: vi.fn(() => false),
+        isFocused: vi.fn(() => false),
+        setBounds: vi.fn(),
+        showInactive: vi.fn(),
+        hide: vi.fn(),
+        destroy: vi.fn(),
+    });
+    attachAskOverlay(parent as never);
+    let invoke: (event: unknown, bounds: unknown) => void = () => {};
+    let cursor: (event: { sender: typeof contents; senderFrame: unknown; returnValue?: unknown }) => void = () => {};
+    registerAskOverlayIpc({
+        on: (_channel: string, callback: typeof cursor) => {
+            cursor = callback;
+        },
+        handle: (_channel: string, callback: typeof invoke) => {
+            invoke = callback;
+        },
+    } as never);
+    return { parent, contents, child, event: { sender: contents, senderFrame: contents.mainFrame }, invoke, cursor };
+}
+
+describe('native Ask window', () => {
+    it('provides the screen cursor only to the owning trusted app while its child exists', () => {
+        const { parent, contents, child, event, cursor } = fixture(406, 1.25);
+        const before = { ...event, returnValue: undefined as unknown };
+        cursor(before);
+        expect(before.returnValue).toBeNull();
+        allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME);
+        contents.emit('did-create-window', child);
+        const hidden = { ...event, returnValue: undefined as unknown };
+        cursor(hidden);
+        expect(hidden.returnValue).toBeNull();
+        child.isVisible.mockReturnValue(true);
+        const unfocused = { ...event, returnValue: undefined as unknown };
+        cursor(unfocused);
+        expect(unfocused.returnValue).toBeNull();
+        child.isFocused.mockReturnValue(true);
+        const trusted = { ...event, returnValue: undefined as unknown };
+        cursor(trusted);
+        expect(trusted.returnValue).toEqual({ x: 730, y: 210, zoom: 1.25 });
+        child.isFocused.mockReturnValue(false);
+        parent.isFocused.mockReturnValue(true);
+        const parentFocused = { ...event, returnValue: undefined as unknown };
+        cursor(parentFocused);
+        expect(parentFocused.returnValue).toEqual({ x: 730, y: 210, zoom: 1.25 });
+        const untrusted = { ...event, senderFrame: { url: 'https://evil.test' }, returnValue: undefined as unknown };
+        cursor(untrusted);
+        expect(untrusted.returnValue).toBeNull();
+        parent.emit('closed');
+    });
+    it('allows one exact child of a registered app window and rejects other popup requests', () => {
+        const { parent, contents, child } = fixture(401);
+        expect(allowAskOverlay(contents as never, 'https://example.com/', ASK_OVERLAY_NAME)).toBeUndefined();
+        expect(allowAskOverlay(contents as never, ASK_OVERLAY_URL, 'other')).toBeUndefined();
+        expect(allowAskOverlay({ id: 402 } as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME)).toBeUndefined();
+        expect(allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME)?.action).toBe('allow');
+        expect(allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME)).toBeUndefined();
+        contents.emit('did-create-window', child);
+        expect(allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME)).toBeUndefined();
+        parent.emit('closed');
+    });
+
+    it('positions and hides a child, rejects out-of-window bounds and closes it on navigation', () => {
+        const { parent, contents, child, event, invoke } = fixture(403);
+        allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME);
+        contents.emit('did-create-window', child);
+        invoke(event, { x: 20, y: 30, width: 300, height: 400 });
+        expect(child.setBounds).toHaveBeenLastCalledWith({ x: 120, y: 230, width: 300, height: 400 });
+        expect(child.showInactive).toHaveBeenCalled();
+        parent.emit('move');
+        expect(child.setBounds).toHaveBeenCalledTimes(2);
+        child.hide.mockClear();
+        child.showInactive.mockClear();
+        parent.emit('sheet-begin');
+        expect(child.hide).toHaveBeenCalledOnce();
+        invoke(event, { x: 20, y: 30, width: 300, height: 400 });
+        expect(child.showInactive).not.toHaveBeenCalled();
+        parent.emit('sheet-end');
+        expect(child.showInactive).toHaveBeenCalledOnce();
+        expect(() => invoke(event, { x: -1, y: 0, width: 300, height: 400 })).toThrow();
+        expect(() => invoke({ ...event, senderFrame: { url: 'https://evil.test' } }, null)).toThrow();
+        invoke(event, null);
+        expect(child.hide).toHaveBeenCalled();
+        contents.emit('did-start-navigation', {}, 'app://clowdy/#modal', true, true);
+        expect(child.destroy).not.toHaveBeenCalled();
+        contents.emit('did-start-navigation', {}, 'app://clowdy/', false, true);
+        expect(child.destroy).toHaveBeenCalledOnce();
+        parent.emit('closed');
+    });
+
+    it.each([
+        { zoom: 0.8, x: 999, y: 749 },
+        { zoom: 1.25, x: 639, y: 479 },
+    ])('clips fractional zoom rounding at the window edge for $zoom', ({ zoom, x, y }) => {
+        const { parent, contents, child, event, invoke } = fixture(405, zoom);
+        allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME);
+        contents.emit('did-create-window', child);
+        invoke(event, { x, y, width: 1, height: 1 });
+        expect(child.setBounds).toHaveBeenLastCalledWith({ x: 899, y: 799, width: 1, height: 1 });
+        expect(() => invoke(event, { x, y, width: 2, height: 1 })).toThrow();
+        parent.emit('closed');
+    });
+
+    it.each([
+        {
+            zoom: 0.8,
+            bounds: { x: 250, y: 125, width: 500, height: 500 },
+            expected: { x: 300, y: 300, width: 400, height: 400 },
+        },
+        {
+            zoom: 1.25,
+            bounds: { x: 160, y: 80, width: 320, height: 320 },
+            expected: { x: 300, y: 300, width: 400, height: 400 },
+        },
+    ])('places and scales the child at zoom $zoom', ({ zoom, bounds, expected }) => {
+        const { parent, contents, child, event, invoke } = fixture(404, zoom);
+        allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME);
+        contents.emit('did-create-window', child);
+        invoke(event, bounds);
+        expect(child.setBounds).toHaveBeenLastCalledWith(expected);
+        expect(child.webContents.setZoomFactor).toHaveBeenLastCalledWith(zoom);
+        parent.emit('closed');
+    });
+});

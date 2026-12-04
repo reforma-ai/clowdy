@@ -311,7 +311,7 @@ describe('QuestionPanel', () => {
         });
 
         it('leave the choice alone when the click ends a selection of them', async () => {
-            vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'Everyone who' } as Selection);
+            vi.spyOn(document, 'getSelection').mockReturnValue({ toString: () => 'Everyone who' } as Selection);
             await draw(undefined, vi.fn());
             await press(words('Everyone who sees orders'));
             await click(words('Everyone who sees orders'));

@@ -31,11 +31,11 @@ const byElement = new Map<HTMLElement, Session>();
 const roots = new Map<HTMLElement, RootSlot>();
 
 function sessionAt(node: Node, slot: RootSlot): Session | undefined {
-    let element: Element | null = node instanceof Element ? node : node.parentElement;
+    let element: Element | null = node.nodeType === 1 ? (node as Element) : node.parentElement;
 
     while (element) {
-        if (element instanceof HTMLElement) {
-            const session = byElement.get(element);
+        if (element.nodeType === 1) {
+            const session = byElement.get(element as HTMLElement);
 
             if (session && slot.sessions.has(session)) return session;
         }
@@ -48,7 +48,7 @@ function sessionAt(node: Node, slot: RootSlot): Session | undefined {
 }
 
 function onRootWheel(slot: RootSlot, event: WheelEvent) {
-    const node = event.target instanceof Node ? event.target : null;
+    const node = event.target && typeof (event.target as Node).nodeType === 'number' ? (event.target as Node) : null;
 
     if (!node) return;
 
@@ -70,7 +70,7 @@ function onDocumentWheel(event: WheelEvent) {
 
     const node = event.target;
 
-    if (!(node instanceof Node) || active.root.contains(node)) return;
+    if (!node || typeof (node as Node).nodeType !== 'number' || active.root.contains(node as Node)) return;
 
     active.onOutside?.(event);
 }
@@ -130,19 +130,20 @@ function releaseIpc() {
 
 function claim(session: Session) {
     active = session;
-    document.addEventListener('wheel', onDocumentWheel, { capture: true, passive: false });
+    session.element.ownerDocument.addEventListener('wheel', onDocumentWheel, { capture: true, passive: false });
 }
 
 function release(session: Session) {
     if (active !== session) return;
 
     active = undefined;
-    document.removeEventListener('wheel', onDocumentWheel, { capture: true });
+    session.element.ownerDocument.removeEventListener('wheel', onDocumentWheel, { capture: true });
 }
 
 /** DOM wheels still choose the target and perform movement. Native records only supply lifecycle. */
 export function nativeWheel(target: HTMLElement, end: (release: boolean) => void) {
-    const bridge = window.desktop?.nativeScroll;
+    const document = target.ownerDocument;
+    const bridge = document === window.document ? window.desktop?.nativeScroll : undefined;
     const root = target.closest<HTMLElement>(SWIPE_ROOT) ?? target.parentElement ?? document.documentElement;
     let gesture = 0;
     let barrier = 0;

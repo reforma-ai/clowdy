@@ -31,7 +31,7 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
     const box = useRef<HTMLDivElement>(null);
     const hotkeyScope = `selection-reply-${useId()}`;
     const reply = (text: string) => {
-        window.getSelection()?.removeAllRanges();
+        scope.current?.ownerDocument.getSelection()?.removeAllRanges();
         setSelected(null);
         onReply(text);
     };
@@ -50,6 +50,9 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
     );
 
     useEffect(() => {
+        const document = scope.current?.ownerDocument;
+        const window = document?.defaultView;
+        if (!document || !window) return;
         let frame = 0;
         let pressed = false;
 
@@ -158,7 +161,7 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
                         size="xs"
                         preventFocusOnPress
                         onPress={() => {
-                            window.getSelection()?.removeAllRanges();
+                            scope.current?.ownerDocument.getSelection()?.removeAllRanges();
                             setSelected(null);
                             onSideChat(selected.itemId!, selected.text);
                         }}
@@ -169,6 +172,6 @@ export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyPro
                 </>
             )}
         </div>,
-        document.body
+        scope.current?.ownerDocument.body ?? document.body
     );
 }

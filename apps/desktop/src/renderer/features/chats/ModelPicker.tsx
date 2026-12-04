@@ -223,7 +223,7 @@ function FrozenPopover({ children }: { children: ReactNode }) {
             spacing="none"
             width={320}
             aria-label="Model and reasoning effort"
-            shouldCloseOnInteractOutside={target => !(target instanceof Element && target.closest(OWN_LAYERS))}
+            shouldCloseOnInteractOutside={target => !target.closest(OWN_LAYERS)}
             getTargetRect={target => {
                 frozen.current ??= target.getBoundingClientRect();
 
@@ -782,22 +782,15 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
     // does the same: the listbox reports no change when its selected row is chosen again, so nothing else would answer the key. It is
     // read in the capture phase because a row's press handling stops its own Enter and Space before they bubble.
     const onListKeyDown = (event: KeyboardEvent) => {
+        const target = event.target;
+        const element = target && typeof (target as Element).closest === 'function' ? (target as Element) : null;
         // A pick moves the focus to the model button while Enter is still down, and on a Mac the list does not cancel Enter's own
         // action, which is a click on whatever has the focus by then: it would press that button and open the list again.
-        if (
-            !direct &&
-            event.key === 'Enter' &&
-            event.target instanceof Element &&
-            event.target.closest('[role="option"]')
-        )
-            event.preventDefault();
+        if (!direct && event.key === 'Enter' && element?.closest('[role="option"]')) event.preventDefault();
 
         if (!event.currentTarget.contains(event.target as Node)) return;
 
-        const chosen =
-            event.target instanceof Element
-                ? event.target.closest<HTMLElement>('[role="option"][aria-selected="true"]')
-                : null;
+        const chosen = element?.closest<HTMLElement>('[role="option"][aria-selected="true"]') ?? null;
         const inForce = (event.key === 'Enter' || event.key === ' ') && chosen !== null;
 
         // A choice of the picker's own that is in force is picked again by its key, as a press does, and the picker closes.

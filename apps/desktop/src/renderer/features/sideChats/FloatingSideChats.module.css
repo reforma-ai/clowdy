@@ -69,3 +69,11 @@
     height: 16px;
     cursor: nwse-resize;
 }
+
+.window[data-native-ask] {
+    inset: var(--ask-inset-top, 8px) var(--ask-inset-right, 8px) var(--ask-inset-bottom, 8px) var(--ask-inset-left, 8px);
+    width: auto !important;
+    height: auto !important;
+    max-width: none;
+    max-height: none;
+}

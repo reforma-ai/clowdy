@@ -8,11 +8,15 @@ export function useSelectionPress() {
 
     return {
         onPressStart: (event: PressEvent) => {
-            start.current = { x: event.x, y: event.y, text: window.getSelection()?.toString() ?? '' };
+            start.current = {
+                x: event.x,
+                y: event.y,
+                text: event.target.ownerDocument.getSelection()?.toString() ?? '',
+            };
         },
         isSelectionPress: (event: PressEvent) => {
             if (event.pointerType !== 'mouse') return false;
-            const selection = window.getSelection();
+            const selection = event.target.ownerDocument.getSelection();
             const initial = start.current;
 
             return (
