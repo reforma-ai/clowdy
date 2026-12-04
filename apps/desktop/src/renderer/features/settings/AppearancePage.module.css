@@ -93,71 +93,134 @@
 }
 
 .spacePreview {
+    position: relative;
     display: flex;
     width: 100%;
     height: 100%;
     overflow: hidden;
     border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-    background: var(--color-surface);
-}
-.spaceRail {
-    display: none;
-    flex-direction: column;
-    gap: 3px;
-    padding: 4px 2px;
     background: var(--color-secondary-light);
 }
-.spacePreview[data-mode='rail'] .spaceRail {
+.spaceRail {
     display: flex;
-}
-.spaceRail i,
-.spaceHeader i {
-    width: 4px;
-    height: 4px;
-    border-radius: 1px;
-    background: var(--color-primary);
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 17px;
+    padding-top: 3px;
 }
 .spaceSidebar {
     display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    margin: 3px 3px 0;
+    padding: 4px;
+    border-radius: 4px 4px 0 0;
+    background: var(--color-surface);
+}
+.spacePreview[data-mode='rail'] .spaceSidebar {
+    margin-left: 0;
+}
+.spaceSelector {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 3px;
+    height: 13px;
+    padding: 2px 3px;
+    border: 1px solid var(--color-secondary-border);
+    border-radius: 3px;
+}
+.spaceSelector span,
+.spaceTitle {
+    width: 17px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--color-secondary-content);
+}
+.spaceSelector b {
+    width: 4px;
+    height: 4px;
+    margin-left: auto;
+    border-right: 1px solid var(--color-secondary-content);
+    border-bottom: 1px solid var(--color-secondary-content);
+    transform: translateY(-1px) rotate(45deg);
+}
+.spaceTabs {
+    display: flex;
+    position: absolute;
+    top: 2px;
+    left: 5px;
+    gap: 2px;
+    z-index: 1;
+}
+.spacePreview[data-mode='tabs'] .spaceSidebar {
+    margin-top: 15px;
+}
+.spaceSelector i,
+.spaceTabs i,
+.spaceRail i {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--color-primary-muted-light);
+    color: var(--color-primary);
+    font-size: 6px;
+    font-style: normal;
+    font-weight: 600;
+    line-height: 1;
+}
+.spaceTabs i:nth-child(2),
+.spaceRail i:nth-child(2) {
+    background: var(--color-secondary-muted);
+    color: var(--color-text);
+}
+.spaceLines {
+    display: flex;
     flex-direction: column;
     gap: 3px;
-    width: 24px;
-    padding: 4px 3px;
-    border-right: 1px solid var(--color-surface-border);
+    margin-top: 5px;
 }
-.spaceHeader {
-    display: flex;
-    gap: 2px;
-    margin-bottom: 2px;
-}
-.spacePreview:not([data-mode='tabs']) .spaceHeader i:not(:first-child) {
-    display: none;
-}
-.spaceSidebar b,
-.spacePage i {
-    display: block;
+.spaceLines b {
+    width: 75%;
     height: 3px;
     border-radius: 2px;
     background: var(--color-secondary-border);
 }
+.spaceLines b:nth-child(2) {
+    width: 55%;
+}
+.spacePreview:not([data-mode='rail']) .spaceLines b:last-child {
+    display: none;
+}
+.spacePreview[data-mode='tabs'] .spaceSidebar {
+    padding-bottom: 2px;
+}
+.spacePreview[data-mode='tabs'] .spaceLines {
+    margin-top: 3px;
+}
+.spacePreview[data-mode='tabs'] .spaceLines b:nth-child(2) {
+    display: none;
+}
 .spaceDots {
-    margin-top: auto;
-    color: var(--color-secondary-muted-text);
-    font-size: 6px;
-    line-height: 1;
-}
-.spacePreview:not([data-mode='selector']) .spaceDots {
-    visibility: hidden;
-}
-.spacePage {
     display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px 4px;
+    justify-content: center;
+    gap: 3px;
+    margin-top: auto;
+    padding: 2px 0;
 }
-.spacePage i:nth-child(2) {
-    width: 75%;
+.spaceDots i {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--color-secondary-border);
+}
+.spaceDots i:first-child {
+    background: var(--color-primary);
 }
 
 /* System shows both: the halves slide apart a little on hover. */

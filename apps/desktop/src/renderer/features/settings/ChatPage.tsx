@@ -18,6 +18,7 @@ import {
 } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { swipeToReply } from '../chats/swipeReplyPreference';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { modeOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { providerAgents } from './providers/providerView';
@@ -142,6 +143,22 @@ export function ChatPage() {
                     />
                 )}
             </NewChatChoices>
+
+            <SettingsLayout.Section title="Chat info">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Always show chat info"
+                        description="Show chat info when no other side panel is open"
+                    >
+                        <Switch
+                            aria-label="Always show chat info"
+                            size="sm"
+                            isSelected={alwaysShowInfo.enabled}
+                            onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
 
             <SettingsLayout.Section title="Above the composer">
                 <SettingsLayout.Card>

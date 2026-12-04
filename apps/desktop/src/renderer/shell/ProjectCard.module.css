@@ -12,7 +12,7 @@
     min-width: 0;
 }
 
-/* One line for each folder, written out whole and broken where it must (the card's width is set); the main one is the first. The same 2px at the bottom. */
+/* One line per folder, with the main one first. */
 .folders {
     display: flex;
     flex-direction: column;
@@ -28,7 +28,7 @@
     gap: var(--spacing-6);
 }
 
-/* The icon is level with the first line of the path, which may break onto more. */
+/* Keep the folder icon level with the path. */
 .icon {
     display: inline-flex;
     flex-shrink: 0;
@@ -38,5 +38,6 @@
 }
 
 .path {
+    flex: 1;
     min-width: 0;
 }

@@ -9,7 +9,7 @@ import { RailItem, type RailItemProps } from './RailItem';
 let host: HTMLDivElement;
 let root: Root;
 
-function draw(props: Partial<RailItemProps> = {}) {
+function draw(props: Partial<Extract<RailItemProps, { size: number }>> = {}) {
     act(() => {
         root.render(<RailItem label="Files" icon={Folder} size={16} current={false} onPress={() => {}} {...props} />);
     });

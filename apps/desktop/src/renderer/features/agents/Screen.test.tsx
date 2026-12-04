@@ -3972,6 +3972,28 @@ describe('worktree cards', () => {
         expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toBe(ordered[0].name);
     });
 
+    it('keeps the space selector above bottom icon tabs and switches from the tabs', async () => {
+        try {
+            await draw(() => spaceSwitcher.setMode('tabs'));
+            const selector = buttonNamed('Space');
+            const navigation = container.querySelector<HTMLElement>('nav[aria-label="Switch space"]')!;
+            const personal = store.projects.find(candidate => candidate.id === FIXTURE_PERSONAL_PROJECT_ID)!;
+            const button = [...navigation.querySelectorAll('button')].find(item =>
+                item.getAttribute('aria-label')?.startsWith(personal.name)
+            )!;
+
+            expect(selector).not.toBeNull();
+            expect(navigation.closest('[data-project-sidebar]')).toBeNull();
+            await draw(() => button.click());
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+            expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toContain(
+                personal.name
+            );
+        } finally {
+            spaceSwitcher.setMode('selector');
+        }
+    });
+
     it('has no sidebar dots when there is only one space', async () => {
         expect(container.querySelector('nav[aria-label="Switch space"]')).not.toBeNull();
         await draw(() => {

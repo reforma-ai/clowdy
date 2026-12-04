@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { railLabels } from '../sidePanel/railLabelsPreference';
 import { SpaceSwitcher } from './SpaceSwitcher';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,9 +29,52 @@ afterEach(() => {
     act(() => view.unmount());
     container.remove();
     store.dispose();
+    railLabels.setShown(true);
 });
 
 describe('Space switcher', () => {
+    it('shows the space card on hover and focus, and puts space management after the spaces', async () => {
+        await act(async () =>
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Switcher vertical />
+                </RootStoreProvider>
+            )
+        );
+        const nav = container.querySelector('nav')!;
+        const buttons = [...nav.querySelectorAll('button')];
+        const space = buttons.find(button => button.getAttribute('aria-label') === 'Clowdy')!;
+        expect(buttons.at(-1)?.getAttribute('aria-label')).toBe('Manage spaces');
+
+        act(() => space.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+        const card = () => document.body.querySelector<HTMLElement>('[data-project-card]');
+        expect(card()?.textContent).toContain('Clowdy');
+
+        act(() => buttons.at(-1)!.focus());
+        expect(card()).toBeNull();
+        act(() => space.focus());
+        expect(card()?.textContent).toContain('Clowdy');
+        act(() => space.blur());
+        expect(card()).toBeNull();
+    });
+
+    it('shows space labels only in normal mode and updates when the mode changes', async () => {
+        railLabels.setShown(true);
+        await act(async () =>
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Switcher vertical />
+                </RootStoreProvider>
+            )
+        );
+        const button = container.querySelector<HTMLButtonElement>('button[aria-label="Clowdy"]')!;
+        expect(button.textContent).toBe('Clowdy');
+        act(() => railLabels.setShown(false));
+        expect(button.textContent).toBe('');
+        act(() => railLabels.setShown(true));
+        expect(button.textContent).toBe('Clowdy');
+    });
+
     it.each([false, true])('switches spaces in the %s vertical layout', async vertical => {
         await act(async () =>
             view.render(

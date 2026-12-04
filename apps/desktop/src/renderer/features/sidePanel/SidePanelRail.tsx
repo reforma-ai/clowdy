@@ -9,8 +9,10 @@ import { useRootStore } from '../../stores';
 import { SETTINGS_COMMAND } from '../settings/commands';
 import { SIDE_CHATS_COMMAND } from '../sideChats/commands';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { alwaysShowInfo } from './alwaysShowInfo';
 import { CornerMascot } from './CornerMascot';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
+import { panelTabBeforeAsk } from './infoSelection';
 import { panelOrder } from './panelOrder';
 import { railLabels } from './railLabelsPreference';
 import styles from './SidePanelRail.module.css';
@@ -57,6 +59,7 @@ export function SidePanelRail() {
             {available && (
                 <nav ref={tabs} className={styles.tabs} aria-label="Panel tabs">
                     {panelOrder.order.map(tab => {
+                        if (tab === 'info' && alwaysShowInfo.enabled) return null;
                         const label = SIDE_PANEL_TAB_LABELS[tab];
                         const current = open && tab === shown;
                         const hint = commandTooltip(label, sidePanelTabCommand(tab));
@@ -111,7 +114,10 @@ export function SidePanelRail() {
                     tooltipPlacement="left"
                     onPress={() => {
                         if (sideChats.docked) {
-                            if (root.selectedProjectUi) sideChats.rememberPanelTab(root.selectedProjectUi.sidePanelTab);
+                            if (root.selectedProjectUi)
+                                sideChats.rememberPanelTab(
+                                    panelTabBeforeAsk(root.selectedProject, root.selectedProjectUi)
+                                );
                             toggleTab('sideChats');
                         } else sideChats.toggle();
                     }}

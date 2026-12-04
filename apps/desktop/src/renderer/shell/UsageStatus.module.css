@@ -20,6 +20,12 @@
     gap: var(--spacing-sm);
 }
 
+@media (max-width: 760px) {
+    .figures {
+        display: none;
+    }
+}
+
 /*
  * The longer plan window, under the percent. No track: the rest of the text's width is the part still left, and a quiet week is not drawn at all.
  * It sits in the button's own padding, under the line of text.

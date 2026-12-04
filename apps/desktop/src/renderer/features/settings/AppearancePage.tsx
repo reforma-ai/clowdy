@@ -79,34 +79,53 @@ export function AppearancePage() {
                                     onSelect={() => spaceSwitcher.setMode(mode)}
                                 >
                                     <div className={styles.spacePreview} data-mode={mode} aria-hidden="true">
-                                        <div className={styles.spaceRail}>
-                                            <i />
-                                            <i />
-                                            <i />
-                                        </div>
-                                        <div className={styles.spaceSidebar}>
-                                            <div className={styles.spaceHeader}>
-                                                <i />
-                                                <i />
-                                                <i />
+                                        {mode === 'tabs' && (
+                                            <div className={styles.spaceTabs}>
+                                                <i>A</i>
+                                                <i>B</i>
+                                                <i>C</i>
                                             </div>
-                                            <b />
-                                            <b />
-                                            <b />
-                                            <div className={styles.spaceDots}>•••</div>
-                                        </div>
-                                        <div className={styles.spacePage}>
-                                            <i />
-                                            <i />
-                                            <i />
+                                        )}
+                                        {mode === 'rail' && (
+                                            <div className={styles.spaceRail}>
+                                                <i>A</i>
+                                                <i>B</i>
+                                                <i>C</i>
+                                            </div>
+                                        )}
+                                        <div className={styles.spaceSidebar}>
+                                            {mode !== 'rail' ? (
+                                                <div className={styles.spaceSelector}>
+                                                    <i>A</i>
+                                                    <span />
+                                                    <b />
+                                                </div>
+                                            ) : (
+                                                <div className={styles.spaceTitle} />
+                                            )}
+                                            <div className={styles.spaceLines}>
+                                                <b />
+                                                <b />
+                                                <b />
+                                            </div>
+                                            {mode === 'selector' && (
+                                                <div className={styles.spaceDots}>
+                                                    <i />
+                                                    <i />
+                                                    <i />
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                 </PreviewCard>
                             ))}
                         </Box>
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row title="Side panel mode" description="Choose how tabs appear in the side panel">
-                        <Box direction="row" gap="lg" role="group" aria-label="Side panel mode">
+                    <SettingsLayout.Row
+                        title="Side rails"
+                        description="Choose how icons and labels appear in the side rails"
+                    >
+                        <Box direction="row" gap="lg" role="group" aria-label="Side rails">
                             {[
                                 { label: 'Normal', shown: true },
                                 { label: 'Compact', shown: false },
@@ -240,7 +259,7 @@ function PreviewCard({
     children: React.ReactNode;
 }) {
     return (
-        <Box gap="md" align="start">
+        <Box gap="md" align="center">
             <Card
                 variant="bordered"
                 size="sm"
@@ -262,7 +281,9 @@ function PreviewCard({
             >
                 {children}
             </Card>
-            <Text variant="sm">{label}</Text>
+            <Text variant="sm" align="center">
+                {label}
+            </Text>
         </Box>
     );
 }

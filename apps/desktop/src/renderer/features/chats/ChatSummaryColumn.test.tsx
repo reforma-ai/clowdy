@@ -16,8 +16,10 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { gitFactsOf } from '../changes/gitFacts';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
+import { useSidePanel } from '../sidePanel/useSidePanel';
 import { ChatView } from './ChatView';
 
 import type { Editor } from '@tiptap/core';
@@ -86,13 +88,16 @@ const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
 const Chat = observer(ChatView);
 const Panel = observer(SidePanel);
 const Rail = observer(SidePanelRail);
-const Frame = observer(({ chatId }: { chatId: string }) => (
-    <>
-        <Chat chat={store.selectedProject!.chats.get(chatId)!} />
-        {ui().sidePanelOpen && <Panel expanded={ui().sidePanelCoversChat} animateOnMount={false} />}
-        <Rail />
-    </>
-));
+const Frame = observer(({ chatId }: { chatId: string }) => {
+    const panel = useSidePanel();
+    return (
+        <>
+            <Chat chat={store.selectedProject!.chats.get(chatId)!} />
+            {panel.open && <Panel expanded={panel.expanded} animateOnMount={false} />}
+            <Rail />
+        </>
+    );
+});
 
 const settle = async () => {
     for (let round = 0; round < 4; round++)
@@ -145,6 +150,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+    alwaysShowInfo.setEnabled(false);
     act(() => reactRoot.unmount());
     container.remove();
     store.dispose();
@@ -252,6 +258,32 @@ describe('the column', () => {
 });
 
 describe('rail navigation', () => {
+    it('keeps info beside the chat after another panel closes when enabled', async () => {
+        await changeUi(() => {
+            ui().openChat(CHAT_ID);
+            ui().closeSidePanel();
+            alwaysShowInfo.setEnabled(true);
+        });
+        await render(<Frame chatId={CHAT_ID} />);
+        await settle();
+        expect(column()).not.toBeNull();
+        expect(button()).toBeNull();
+        expect(container.querySelector('button[aria-label="Close panel"]')).toBeNull();
+
+        await changeUi(() => ui().openSidePanelTab('terminal'));
+        expect(column()).toBeNull();
+        await changeUi(() => ui().closeSidePanel());
+        expect(column()).not.toBeNull();
+        await changeUi(() => ui().openSidePanelTab('info'));
+        await changeUi(() => ui().openDraft());
+        expect(column()).toBeNull();
+        await changeUi(() => ui().openChat(CHAT_ID));
+        expect(column()).not.toBeNull();
+        await changeUi(() => ui().closeSidePanel());
+        await changeUi(() => alwaysShowInfo.setEnabled(false));
+        expect(column()).toBeNull();
+        expect(button()).not.toBeNull();
+    });
     it('returns to Info after opening a change', async () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
