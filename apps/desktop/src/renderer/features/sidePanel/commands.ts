@@ -29,6 +29,7 @@ export const SIDE_PANEL_TAB_LABELS: Record<SidePanelTab, string> = {
     terminal: 'Terminal',
     tasks: 'Tasks',
     changes: 'Changes',
+    sideChats: 'Side chats',
 };
 
 /** The command that opens the panel on its Terminal tab, or shuts the panel when that tab is already there. */

@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Hotkey } from '@clowdy/components/Hotkey';
-import { Reply } from '@clowdy/icons/14';
+import { NewChat, Reply } from '@clowdy/icons/14';
 import { type MouseEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -14,6 +14,7 @@ export interface SelectionReplyProps {
     scope: RefObject<HTMLElement | null>;
     /** Reply: called with the selected words as they are drawn. The caller quotes them and moves the focus. */
     onReply: (text: string) => void;
+    onSideChat?: (itemId: string, text: string) => void;
 }
 
 /**
@@ -24,7 +25,7 @@ export interface SelectionReplyProps {
  * still selected when it acts. It quotes what is drawn, not the Markdown it came from: a part of a message cannot be traced back to its source, so a whole
  * message is quoted from its row instead.
  */
-export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
+export function SelectionReply({ scope, onReply, onSideChat }: SelectionReplyProps) {
     const [selected, setSelected] = useState<SelectedText | null>(null);
     const box = useRef<HTMLDivElement>(null);
     const hotkeyScope = `selection-reply-${useId()}`;
@@ -148,6 +149,21 @@ export function SelectionReply({ scope, onReply }: SelectionReplyProps) {
                 Reply
                 <Hotkey hotkey={commandPresses(command)[0]} />
             </Button>
+            {onSideChat && selected.itemId && (
+                <Button
+                    variant="filling"
+                    size="xs"
+                    preventFocusOnPress
+                    onPress={() => {
+                        window.getSelection()?.removeAllRanges();
+                        setSelected(null);
+                        onSideChat(selected.itemId!, selected.text);
+                    }}
+                >
+                    <NewChat />
+                    Ask in side chat
+                </Button>
+            )}
         </div>,
         document.body
     );

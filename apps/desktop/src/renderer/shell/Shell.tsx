@@ -7,6 +7,7 @@ import { Screen as AgentsScreen } from '../features/agents';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
+import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { useRootStore } from '../stores';
@@ -61,6 +62,7 @@ export function Shell() {
                 </div>
             </div>
             <SidePanelRail />
+            <FloatingSideChats />
             <SyncBanner />
             <ChordHud />
             <FindBar />

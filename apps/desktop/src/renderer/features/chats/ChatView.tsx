@@ -1,10 +1,12 @@
 import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
+import { toast } from '@clowdy/components/Toast';
 import { useCallback, useMemo, useRef } from 'react';
 
 import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
+import { startSideChat } from '../sideChats/startSideChat';
 import { CancelledAnswerDraft } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
@@ -18,6 +20,7 @@ import { chatScrollMemory } from './chatScrollMemory';
 import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
 import { LastRunBanner } from './LastRunBanner';
+import { clearMessageTarget, useMessageTarget } from './messageNavigation';
 import { chatProgress } from './progress';
 import { ReadOnlyNotice } from './ReadOnlyNotice';
 import { RunningAgents } from './RunningAgents';
@@ -41,7 +44,15 @@ import type { ReactNode } from 'react';
  * that can be written to always has the line, and a read only one has it only when the caller has `controls`.
  *
  */
-export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode }) {
+export function ChatView({
+    chat,
+    controls,
+    sideChat = false,
+}: {
+    chat: Chat;
+    controls?: ReactNode;
+    sideChat?: boolean;
+}) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -57,8 +68,17 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
     const { fork, forking } = useFork(chat);
     const composer = useRef<ComposerHandle>(null);
     const streamView = useRef<StreamViewHandle>(null);
+    const messageTarget = useMessageTarget();
     const summaryColumn = ui.sidePanelOpen && ui.sidePanelTab === 'info';
     const stream = useChatStream(chat);
+    const onMessageRevealed = useCallback(
+        (found: boolean) => {
+            if (!messageTarget) return;
+            clearMessageTarget(messageTarget);
+            if (!found) toast.warning({ message: 'The quoted message is no longer available' });
+        },
+        [messageTarget]
+    );
     const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const handOff = useHandoff(chat, run);
     // The git facts of the chat's place are read again when its run ends, whichever tab shows them.
@@ -84,8 +104,13 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
         (): StreamMessageActions =>
             writable
                 ? {
-                      onReply: message => composer.current?.reply(message),
+                      onReply: message => composer.current?.reply({ ...message, chatId: chat.id }),
                       onQuote: text => composer.current?.quote(text),
+                      onSideChat: (itemId, text) => {
+                          const item = stream?.items.find(candidate => candidate.id === itemId);
+                          if (!item || (item.body.kind !== 'user' && item.body.kind !== 'assistant')) return;
+                          void startSideChat(root, chat, run, itemId, text, item.body.kind);
+                      },
                       swipeToReply: swipes,
                       onFork: fork,
                       forkingId: forking,
@@ -95,7 +120,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                       editBusy,
                   }
                 : {},
-        [writable, swipes, fork, forking, handOff, ownAgent, edit.begin, editBusy]
+        [writable, swipes, fork, forking, handOff, ownAgent, edit.begin, editBusy, chat, root, run, stream]
     );
     const editedId = writable ? edit.session?.itemId : undefined;
     const editDraftKey = edit.session?.draftKey;
@@ -147,12 +172,18 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                     run={run}
                     stream={stream}
                     links={links}
-                    top={<ConversationHeader chat={chat} />}
+                    top={sideChat ? undefined : <ConversationHeader chat={chat} />}
                     scrollMemory={scrollMemory}
+                    revealMessage={
+                        !sideChat && stream?.status === 'ready' && messageTarget?.chatId === chat.id
+                            ? messageTarget.itemId
+                            : undefined
+                    }
+                    onMessageRevealed={onMessageRevealed}
                     messageActions={messageActions}
                     editing={editing}
                     forkedFrom={origin}
-                    emptyState={EMPTY_CHAT}
+                    emptyState={sideChat ? null : EMPTY_CHAT}
                     errorAction={errorAction}
                     ownAnswer={
                         asked && {
@@ -188,6 +219,7 @@ export function ChatView({ chat, controls }: { chat: Chat; controls?: ReactNode 
                         writable ? (
                             <Composer
                                 ref={composer}
+                                simplified={sideChat}
                                 chat={chat}
                                 run={run}
                                 controls={controls}

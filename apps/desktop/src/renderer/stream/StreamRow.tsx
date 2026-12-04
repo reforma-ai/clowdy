@@ -1,4 +1,4 @@
-import { Fragment, useMemo } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 
 import { ApprovalCard } from './ApprovalCard';
 import { AssistantMessage } from './AssistantMessage';
@@ -94,6 +94,7 @@ export function StreamRow({
                     animateEntry={animateEntry}
                     turn={item.id}
                     text={body.text}
+                    reply={body.reply}
                     attachments={body.attachments}
                     at={item.at}
                     actions={actions}
@@ -158,12 +159,18 @@ export function StreamRow({
 export function WorkedRow({
     block,
     context,
+    reveal,
 }: {
     block: Extract<StreamBlock, { kind: 'worked' }>;
     context: StreamRowContext;
+    reveal?: boolean;
 }) {
+    const [open, setOpen] = useState(reveal === true);
+    useEffect(() => {
+        if (reveal) setOpen(true);
+    }, [reveal]);
     return (
-        <Worked label={block.label}>
+        <Worked label={block.label} open={open} onOpenChange={setOpen}>
             {groupToolRuns(
                 block.items.map((item): ItemBlock => ({ kind: 'item', item })),
                 context.childCalls
@@ -197,6 +204,7 @@ function rowActions(
         onEdit,
         editBusy,
         onReply,
+        onSideChat,
         onQuote: _onQuote,
         ...shared
     } = messageActions;
@@ -204,7 +212,9 @@ function rowActions(
     const actions: MessageActionsConfig = { ...shared, show };
 
     // The reply says who wrote the message: the person, or the agent whose answer it is.
-    if (onReply) actions.onReply = text => onReply({ role: body.kind === 'user' ? 'user' : 'assistant', text });
+    if (onReply)
+        actions.onReply = text => onReply({ role: body.kind === 'user' ? 'user' : 'assistant', text, itemId: id });
+    if (onSideChat && answer && body.kind === 'assistant') actions.onSideChat = () => onSideChat(id, body.text);
 
     if (onFork && canFork && answer) {
         actions.onFork = () => onFork(id);

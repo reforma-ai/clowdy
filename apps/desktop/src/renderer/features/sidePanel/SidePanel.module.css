@@ -72,7 +72,8 @@
 .plate[data-tab='docs'],
 .plate[data-tab='changes'],
 .plate[data-tab='terminal'],
-.plate[data-tab='tasks'] {
+.plate[data-tab='tasks'],
+.plate[data-tab='sideChats'] {
     display: flex;
     flex-direction: column;
     overflow: hidden;

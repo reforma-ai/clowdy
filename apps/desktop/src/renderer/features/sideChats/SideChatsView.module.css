@@ -1,0 +1,26 @@
+.view {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+.actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: var(--spacing-xs);
+    padding-inline: var(--spacing-xs);
+}
+
+.add {
+    flex-shrink: 0;
+}
+
+.afterTabs {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+}

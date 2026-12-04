@@ -17,6 +17,7 @@ import type { Services } from '../commands/context';
 export interface EditInput {
     text: string;
     attachmentIds?: readonly string[];
+    reply?: Extract<import('@clowdy/protocol').Command, { type: 'chat.edit' }>['reply'];
     handoffs?: Extract<import('@clowdy/protocol').Command, { type: 'chat.edit' }>['handoffs'];
     handoffDoc?: unknown;
 }
@@ -201,6 +202,7 @@ export async function prepareEdit(
             const sent = sendMessage(services, source.id, {
                 text: input.text,
                 attachmentIds: input.attachmentIds,
+                reply: input.reply,
                 handoffs: input.handoffs,
                 handoffDoc: input.handoffDoc,
                 fresh: sessionId === undefined,
