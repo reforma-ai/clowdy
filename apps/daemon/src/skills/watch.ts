@@ -1,17 +1,17 @@
-import { watch } from 'node:fs';
+import { watchTree } from '../fs/tree-watch';
 
-import type { FSWatcher } from 'node:fs';
+import type { TreeWatch } from '../fs/tree-watch';
 
 const DEBOUNCE_MS = 300;
 
 /**
  * Watches skill folders and calls back once a burst of changes is over (`debounceMs` after the last event).
  * Editors write a file as several events, and git or a copy touches many at once. Debouncing and watching
- * folders rather than files follows Reforma's `skills-sync.ts` (a recursive watch, 300 ms).
+ * folders rather than files follows Reforma's `skills-sync.ts` (a recursive watch, 300 ms). Changes under `.git` and `node_modules` are not heard (`fs/tree-watch.ts`).
  */
 export class FolderWatchers {
     /** One watcher per folder, with whoever listens to it: a folder can be in several projects. */
-    private watchers = new Map<string, { watcher: FSWatcher; listeners: Map<string, () => void> }>();
+    private watchers = new Map<string, { watcher: TreeWatch; listeners: Map<string, () => void> }>();
     private timers = new Map<string, ReturnType<typeof setTimeout>>();
 
     constructor(private debounceMs = DEBOUNCE_MS) {}
@@ -33,11 +33,11 @@ export class FolderWatchers {
 
         try {
             const listeners = new Map([[key, onChange]]);
-            const watcher = watch(dir, { recursive: true }, () =>
-                listeners.forEach((listener, listenerKey) => this.schedule(listenerKey, listener))
-            );
+            const watcher = watchTree(dir, {
+                hear: () => listeners.forEach((listener, listenerKey) => this.schedule(listenerKey, listener)),
+                lost: () => this.drop(dir),
+            });
 
-            watcher.on('error', () => this.drop(dir));
             this.watchers.set(dir, { watcher, listeners });
         } catch {
             // Missing or unwatchable.
