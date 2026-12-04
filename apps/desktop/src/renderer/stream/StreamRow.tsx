@@ -1,7 +1,9 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ApprovalCard } from './ApprovalCard';
 import { AssistantMessage } from './AssistantMessage';
+import { BrowserSitePreview } from './BrowserSitePreview';
+import { browserNavigationUrl } from './browserTool';
 import { CompactionLine } from './CompactionLine';
 import { COMPACT_TOOL } from './compaction';
 import { EditMessage } from './EditMessage';
@@ -12,7 +14,7 @@ import { ReasoningLine } from './ReasoningLine';
 import { SubagentCard } from './SubagentCard';
 import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
-import { ToolCard, ToolImages } from './ToolCard';
+import { ToolCard, ToolImage, ToolImages, ToolImageThumbnail } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
 import { workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
@@ -131,6 +133,11 @@ export function StreamRow({
                 );
             }
 
+            {
+                const url = browserNavigationUrl(body);
+                if (url) return <BrowserNavigationRow url={url} item={item} call={body} />;
+            }
+
             return <ToolCard call={body} item={item} />;
         case 'note':
             return <NoteLine text={body.text} at={item.at} />;
@@ -153,6 +160,37 @@ export function StreamRow({
         case 'error':
             return <ErrorLine text={body.text} action={errorAction?.(item)} />;
     }
+}
+
+function BrowserNavigationRow({
+    url,
+    item,
+    call,
+}: {
+    url: string;
+    item: StreamItem;
+    call: Extract<StreamItem['body'], { kind: 'tool' }>;
+}) {
+    const [source, setSource] = useState<string>();
+    const updateSource = useCallback((_key: string, value?: string) => setSource(value), []);
+    return (
+        <>
+            <BrowserSitePreview
+                url={url}
+                image={
+                    call.images?.[0] && (
+                        <ToolImage image={call.images[0]} item={item} index={0} onSourceChange={updateSource} />
+                    )
+                }
+            />
+            <ToolCard
+                call={call}
+                item={item}
+                skipFirstImage
+                trailingScreenshot={source && <ToolImageThumbnail src={source} index={0} action />}
+            />
+        </>
+    );
 }
 
 /** The work of a finished turn under its "Worked for" line. The tool runs are grouped only when the block changes, and `Worked` mounts them only while open. */

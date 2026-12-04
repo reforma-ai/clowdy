@@ -6,23 +6,30 @@ import { ArrowLeft, ArrowRight, Close, Plus, Refresh } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { browserAddress } from '../../../shared/browser';
+import { useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import styles from './BrowserTab.module.css';
+import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
+import { shouldOfferBrowserImport } from './browserImportOffer';
 
 import type { BrowserCommand, BrowserState } from '../../../shared/browser';
 
 const empty: BrowserState = { tabs: [], selectedId: null };
 
 export default function BrowserTab() {
+    const { ui } = useRootStore();
+    const bridge = window.desktop?.browser;
     const [state, setState] = useState<BrowserState>(empty);
+    const [initialized, setInitialized] = useState(false);
+    const [welcomeOpen, setWelcomeOpen] = useState(() => !!bridge && shouldOfferBrowserImport());
     const [value, setValue] = useState('');
     const [editing, setEditing] = useState(false);
     const host = useRef<HTMLDivElement>(null);
     const addressInput = useRef<HTMLInputElement>(null);
     const warnedAboutRestore = useRef(false);
+    const initialTabPending = useRef(true);
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
-    const bridge = window.desktop?.browser;
     const send = (command: BrowserCommand) =>
         void bridge?.command(command).catch(() => toast.error({ message: 'Couldn’t update the browser' }));
 
@@ -32,6 +39,7 @@ export default function BrowserTab() {
         const off = bridge.onState(next => {
             if (active) {
                 setState(next);
+                if (next.tabs.length > 0) initialTabPending.current = false;
                 if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                     warnedAboutRestore.current = true;
                     toast.error({ message: 'Browser tabs couldn’t be saved or restored' });
@@ -45,14 +53,12 @@ export default function BrowserTab() {
         void bridge.command({ type: 'state' }).then(next => {
             if (!active) return;
             setState(next);
+            if (next.tabs.length > 0) initialTabPending.current = false;
+            setInitialized(true);
             if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                 warnedAboutRestore.current = true;
                 toast.error({ message: 'Browser tabs couldn’t be saved or restored' });
             }
-            if (next.tabs.length === 0)
-                void bridge
-                    .command({ type: 'new' })
-                    .catch(() => toast.error({ message: 'Couldn’t open a browser tab' }));
         });
         return () => {
             active = false;
@@ -61,6 +67,14 @@ export default function BrowserTab() {
             void bridge.command({ type: 'bounds', bounds: null });
         };
     }, [bridge]);
+    useEffect(() => {
+        if (!bridge || !initialized || welcomeOpen || ui.settingsOpen || !initialTabPending.current) return;
+        initialTabPending.current = false;
+        void bridge.command({ type: 'new' }).catch(() => toast.error({ message: 'Couldn’t open a browser tab' }));
+    }, [bridge, initialized, welcomeOpen, ui.settingsOpen]);
+    useEffect(() => {
+        if (!ui.settingsOpen && welcomeOpen && !shouldOfferBrowserImport()) setWelcomeOpen(false);
+    }, [ui.settingsOpen, welcomeOpen]);
     useEffect(() => {
         if (!editing) setValue(selected?.url === 'about:blank' ? '' : (selected?.url ?? ''));
     }, [selected?.url, editing]);
@@ -160,6 +174,14 @@ export default function BrowserTab() {
                 />
             </div>
             <div className={styles.page} ref={host}>
+                <BrowserWelcome
+                    isOpen={welcomeOpen}
+                    onLater={() => setWelcomeOpen(false)}
+                    onImport={() => {
+                        ui.openSettings('browser');
+                        setWelcomeOpen(false);
+                    }}
+                />
                 {selected?.error && <div className={styles.message}>Couldn't load this page</div>}
             </div>
         </div>

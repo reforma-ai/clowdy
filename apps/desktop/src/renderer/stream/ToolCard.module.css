@@ -14,6 +14,20 @@
     padding-inline: var(--spacing-sm);
 }
 
+.root[data-visual] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+}
+
+.root[data-visual] > .collapse {
+    grid-column: 1 / -1;
+}
+
+.root[data-visual] > .images {
+    margin-left: 0;
+}
+
 .header {
     display: flex;
     flex-wrap: nowrap;
@@ -177,6 +191,26 @@
     flex-wrap: wrap;
     gap: var(--spacing-sm);
     margin-left: var(--spacing-20);
+}
+
+.images[data-action] {
+    --thumb: 48px;
+}
+
+.groupImages {
+    --thumb: 48px;
+    display: flex;
+    flex: none;
+    gap: var(--spacing-sm);
+    max-width: min(50%, 16rem);
+    overflow-x: auto;
+}
+
+.hoverImage {
+    display: block;
+    width: min(28rem, 75vw);
+    max-height: 55vh;
+    object-fit: contain;
 }
 
 .imageCard {
