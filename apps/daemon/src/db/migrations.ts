@@ -850,4 +850,10 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE chats ADD COLUMN intermediate_reply TEXT');
         },
     },
+    {
+        version: 49,
+        up(db) {
+            db.run('ALTER TABLE chats ADD COLUMN side_chat INTEGER NOT NULL DEFAULT 0');
+        },
+    },
 ];

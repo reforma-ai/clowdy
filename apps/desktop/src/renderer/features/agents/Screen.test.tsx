@@ -1692,6 +1692,17 @@ describe('the archive', () => {
         expect(titles()[0]).toMatch(/now$/);
     });
 
+    it('keeps archived side chats out of the main archive', async () => {
+        await archive('c-2', true);
+        await archive('c-4', true);
+        await draw(() =>
+            runInAction(() => project().chats.set('c-2', { ...project().chats.get('c-2')!, sideChat: true }))
+        );
+        await openGlobalArchive();
+
+        expect(titles()).toEqual([expect.stringMatching(/^New chat/)]);
+    });
+
     it('opens under the heading and is wider than the column, so a title and its time have room', async () => {
         await openGlobalArchive();
 

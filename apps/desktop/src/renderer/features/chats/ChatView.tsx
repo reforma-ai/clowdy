@@ -169,6 +169,7 @@ export function ChatView({
             >
                 <ConversationView
                     ref={streamView}
+                    compactComposer={sideChat}
                     run={run}
                     stream={stream}
                     links={links}

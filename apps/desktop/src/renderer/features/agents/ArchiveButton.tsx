@@ -24,6 +24,7 @@ import { bringBack, openChat, unarchiveChat } from '../chats/archiveChat';
 import { perform } from '../chats/commands';
 import { deleteChat } from '../chats/deleteChat';
 import { downloadChat } from '../chats/download';
+import { isSideChat } from '../sideChats/sideChatsStore';
 import agentListStyles from './AgentList.module.css';
 import styles from './ArchiveButton.module.css';
 import { ancestorChats, archiveGroups, orchestratorOf } from './agentTree';
@@ -89,11 +90,12 @@ export function ArchiveList({
     const now = Date.now();
     const filter = query.trim().toLocaleLowerCase();
     const [folded, setFolded] = useState<Set<ChatId>>(() => new Set());
-    const matches = chats.filter(chat =>
-        [chat, ...ancestorChats(project.chats, chat.id)].some(candidate =>
-            candidate.title.toLocaleLowerCase().includes(filter)
-        )
-    );
+    const matches = chats.filter(chat => {
+        const lineage = [chat, ...ancestorChats(project.chats, chat.id)];
+        return (
+            !lineage.some(isSideChat) && lineage.some(candidate => candidate.title.toLocaleLowerCase().includes(filter))
+        );
+    });
     // Include ancestors as context, even when they are active or belong to another scoped archive.
     const included = new Map<ChatId, Chat>();
     const latest = new Map<ChatId, number>();

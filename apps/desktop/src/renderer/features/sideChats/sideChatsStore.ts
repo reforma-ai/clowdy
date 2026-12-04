@@ -3,6 +3,8 @@ import { makeAutoObservable, reaction } from 'mobx';
 import { browserStorage, readStored, writeStored } from '../../stores/storage';
 import { SIDE_PANEL_TABS, type SidePanelTab } from '../../stores/UiStore';
 
+import type { Chat } from '@clowdy/protocol';
+
 interface SavedSideChats {
     tabs: string[];
     chats?: string[];
@@ -123,4 +125,9 @@ export function sideChatsOf(projectId: string): SideChatsStore {
         stores.set(projectId, store);
     }
     return store;
+}
+
+/** Include chats created before the daemon stored their side-chat identity. */
+export function isSideChat(chat: Chat): boolean {
+    return chat.sideChat === true || sideChatsOf(chat.projectId).chats.includes(chat.id);
 }

@@ -2555,6 +2555,7 @@ export class FixtureTransport implements Transport {
                 const chat: Chat = {
                     id,
                     projectId: command.projectId,
+                    ...(command.sideChat && { sideChat: true }),
                     title: command.title ?? task?.title ?? 'New chat',
                     mode: command.mode ?? 'autopilot',
                     ...(command.engine && { engine: command.engine }),

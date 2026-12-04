@@ -43,6 +43,12 @@ it('opens an independent side chat in the same worktree with a linked reply card
     expect(created.workspace?.path).toBe(source.workspace?.path);
     expect(ui.chatId).toBe(displayed?.id);
     expect(created.parentChatId).toBeUndefined();
+    const listed = visibleChats([...project.chats.values()], ui.chatOrder);
+    expect(listed.map(chat => chat.id)).not.toContain(chatId);
+    expect(resolveSelection(project.chats, listed, project.runs, chatId, null).chat?.id).toBe(displayed?.id);
+    tabs.close(chatId);
+    expect(visibleChats([...project.chats.values()], ui.chatOrder).map(chat => chat.id)).not.toContain(chatId);
+    tabs.add(chatId);
     expect(replyQuoteOf(chatId)).toEqual({
         chatId: source.id,
         itemId: 'source-item',
