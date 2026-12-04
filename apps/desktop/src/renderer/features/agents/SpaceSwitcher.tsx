@@ -1,10 +1,12 @@
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Plus } from '@clowdy/icons/14';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { RailItem } from '../../shared/RailItem';
+import { ProjectCard } from '../../shell/ProjectCard';
+import { slotOfProject } from '../../shell/projectSwitch';
 import { useRootStore } from '../../stores';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './SpaceSwitcher.module.css';
@@ -13,6 +15,8 @@ import styles from './SpaceSwitcher.module.css';
 export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const root = useRootStore();
     const list = useRef<HTMLDivElement>(null);
+    const rail = useRef<HTMLElement>(null);
+    const [cardRow, setCardRow] = useState<HTMLElement | null>(null);
     const projects = [
         ...root.projects.filter(project => project.personal),
         ...root.projects.filter(project => !project.personal),
@@ -42,7 +46,21 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     });
 
     return (
-        <nav className={vertical ? styles.rail : styles.tabs} aria-label="Switch space">
+        <nav
+            ref={rail}
+            className={vertical ? styles.rail : styles.tabs}
+            aria-label="Switch space"
+            onPointerMove={event => {
+                if (vertical) setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
+            }}
+            onPointerLeave={() => setCardRow(null)}
+            onFocusCapture={event => {
+                if (vertical) setCardRow((event.target as Element).closest<HTMLElement>('[data-space-card-row]'));
+            }}
+            onBlurCapture={event => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setCardRow(null);
+            }}
+        >
             <div ref={list} className={styles.items}>
                 {projects.map(project => {
                     const activity =
@@ -59,27 +77,29 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         .join(', ');
                     if (vertical) {
                         return (
-                            <RailItem
-                                key={project.id}
-                                label={project.name}
-                                ariaLabel={label}
-                                glyph={
-                                    <>
-                                        <ProjectIcon project={project} />
-                                        <span className={styles.activity}>
-                                            <ActivityIndicator
-                                                working={!!activity?.working}
-                                                unread={!!activity?.unread}
-                                                attention={!!activity?.attention}
-                                            />
-                                        </span>
-                                    </>
-                                }
-                                showLabel={railLabels.shown}
-                                current={project.id === root.selectedProjectId}
-                                tooltip={project.name}
-                                onPress={() => root.selectProject(project.id)}
-                            />
+                            <div key={project.id} className={styles.railRow} data-space-card-row={project.id}>
+                                <RailItem
+                                    key={project.id}
+                                    label={project.name}
+                                    ariaLabel={label}
+                                    glyph={
+                                        <>
+                                            <ProjectIcon project={project} />
+                                            <span className={styles.activity}>
+                                                <ActivityIndicator
+                                                    working={!!activity?.working}
+                                                    unread={!!activity?.unread}
+                                                    attention={!!activity?.attention}
+                                                />
+                                            </span>
+                                        </>
+                                    }
+                                    showLabel={railLabels.shown}
+                                    current={project.id === root.selectedProjectId}
+                                    tooltip={null}
+                                    onPress={() => root.selectProject(project.id)}
+                                />
+                            </div>
                         );
                     }
                     return (
@@ -103,19 +123,33 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         </Tooltip>
                     );
                 })}
+                {vertical && (
+                    <RailItem
+                        label="Spaces"
+                        ariaLabel="Manage spaces"
+                        icon={Plus}
+                        size={14}
+                        showLabel={railLabels.shown}
+                        current={false}
+                        tooltip="Manage spaces"
+                        onPress={() => root.ui.openProjectSettings()}
+                    />
+                )}
             </div>
-            {vertical && (
-                <RailItem
-                    label="Spaces"
-                    ariaLabel="Manage spaces"
-                    icon={Plus}
-                    size={14}
-                    showLabel={railLabels.shown}
-                    current={false}
-                    tooltip="Manage spaces"
-                    onPress={() => root.ui.openProjectSettings()}
-                />
-            )}
+            {vertical &&
+                cardRow &&
+                rail.current &&
+                (() => {
+                    const project = projects.find(candidate => candidate.id === cardRow.dataset.spaceCardRow);
+                    return project ? (
+                        <ProjectCard
+                            project={project}
+                            slot={slotOfProject(root.projects, project)}
+                            row={cardRow}
+                            anchor={rail.current}
+                        />
+                    ) : null;
+                })()}
         </nav>
     );
 }

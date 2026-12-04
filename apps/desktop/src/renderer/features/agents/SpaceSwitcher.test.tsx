@@ -33,6 +33,31 @@ afterEach(() => {
 });
 
 describe('Space switcher', () => {
+    it('shows the space card on hover and focus, and puts space management after the spaces', async () => {
+        await act(async () =>
+            view.render(
+                <RootStoreProvider value={store}>
+                    <Switcher vertical />
+                </RootStoreProvider>
+            )
+        );
+        const nav = container.querySelector('nav')!;
+        const buttons = [...nav.querySelectorAll('button')];
+        const space = buttons.find(button => button.getAttribute('aria-label') === 'Clowdy')!;
+        expect(buttons.at(-1)?.getAttribute('aria-label')).toBe('Manage spaces');
+
+        act(() => space.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+        const card = () => document.body.querySelector<HTMLElement>('[data-project-card]');
+        expect(card()?.textContent).toContain('Clowdy');
+
+        act(() => buttons.at(-1)!.focus());
+        expect(card()).toBeNull();
+        act(() => space.focus());
+        expect(card()?.textContent).toContain('Clowdy');
+        act(() => space.blur());
+        expect(card()).toBeNull();
+    });
+
     it('shows space labels only in normal mode and updates when the mode changes', async () => {
         railLabels.setShown(true);
         await act(async () =>

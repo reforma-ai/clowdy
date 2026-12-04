@@ -53,7 +53,10 @@ export function RailItem({
     onPress,
 }: RailItemProps) {
     return (
-        <Tooltip content={tooltip ?? (showLabel ? undefined : label)} placement={tooltipPlacement}>
+        <Tooltip
+            content={tooltip === null ? undefined : (tooltip ?? (showLabel ? undefined : label))}
+            placement={tooltipPlacement}
+        >
             <button
                 type="button"
                 id={id}
