@@ -75,11 +75,11 @@ describe('changesSummary', () => {
     it('is ahead when the branch has commits its base does not, and there is no open pull request', () => {
         expect(changesSummary(status({}, 3), undefined)).toMatchObject({
             stage: 'ahead',
-            stageLine: '3 commits not in origin/main',
+            stageLine: '3 commits not in main',
         });
         expect(changesSummary(status({}, 1), pullRequest({ state: 'closed' }))).toMatchObject({
             stage: 'ahead',
-            stageLine: '1 commit not in origin/main',
+            stageLine: '1 commit not in main',
         });
     });
 
@@ -111,7 +111,7 @@ describe('changesSummary', () => {
 
         expect(changesSummary(status({}, 3), other)).toMatchObject({
             stage: 'ahead',
-            stageLine: '3 commits not in origin/main',
+            stageLine: '3 commits not in main',
         });
         expect(changesSummary(status(), other)?.stage).toBe('clean');
         expect(

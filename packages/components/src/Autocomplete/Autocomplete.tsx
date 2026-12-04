@@ -8,6 +8,7 @@ import { PopoverScroll } from '../Popover';
 import { elementScrollAxisSource, ScrollChromeBars, ScrollChromeRoot, useScrollChrome } from '../Scrollable';
 import { Separator } from '../Separator';
 import { Show } from '../Show';
+import { Spinner } from '../Spinner';
 import styles from './Autocomplete.module.css';
 
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
@@ -20,6 +21,8 @@ export interface AutocompleteProps extends Omit<RACAutocompleteProps, 'children'
     'aria-label'?: string;
     autoFocus?: boolean;
     isDisabled?: boolean;
+    /** The list is still being read: a spinner without words stands at the search field's end, so the list below does not move for it. */
+    isPending?: boolean;
     onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
     inputClassName?: string;
     className?: string;
@@ -44,6 +47,7 @@ export function Autocomplete({
     'aria-label': ariaLabel,
     autoFocus = true,
     isDisabled,
+    isPending = false,
     onKeyDown,
     inputClassName,
     className,
@@ -69,6 +73,7 @@ export function Autocomplete({
                         className={cn(styles.searchInput, inputClassName)}
                     >
                         <Search slot="prefix" aria-hidden size={14} />
+                        {isPending ? <Spinner slot="suffix" size="xs" aria-label="Loading" /> : null}
                     </Input>
 
                     <Separator spacing="xs" />

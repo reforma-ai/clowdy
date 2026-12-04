@@ -2,6 +2,7 @@ import { MergeBase } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
+import { baseDisplayName } from '../changes/baseName';
 import { ComparisonBasePicker } from '../changes/ComparisonBasePicker';
 import { changeComparisonBase } from '../changes/changeComparisonBase';
 import { ChangesItem as SummaryRow } from './ChangesItem';
@@ -17,13 +18,13 @@ export function ComparisonBaseRow({ base, facts }: { base: GitBase; facts: Place
     const selected = 'name' in base ? base.name : undefined;
     const label =
         base.state === 'ready'
-            ? base.name
+            ? baseDisplayName(base.name)
             : base.state === 'no_base'
               ? base.name
-                  ? `${base.name} unavailable`
+                  ? `${baseDisplayName(base.name)} unavailable`
                   : 'Unavailable'
               : base.state === 'no_merge_base'
-                ? `${base.name}, no shared history`
+                ? `${baseDisplayName(base.name)}, no shared history`
                 : 'Unavailable';
     const selectable = facts !== undefined && !facts.changingBase;
 

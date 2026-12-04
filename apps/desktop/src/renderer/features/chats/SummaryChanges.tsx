@@ -3,6 +3,7 @@ import { Text } from '@clowdy/components/Text';
 import { AttentionCircle, Commit, Diff, FilePlus, Message, Oclock, Upload } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
+import { baseDisplayName } from '../changes/baseName';
 import { changesSummary } from '../changes/changesStage';
 import { summarize } from '../changes/gitFacts';
 import { additionsWords, deletionsWords, filesWords } from '../changes/gitSummary';
@@ -148,7 +149,7 @@ export function SummaryChanges({
                     icon={<Diff aria-hidden="true" />}
                     detail={`${base.ahead} ahead, ${base.behind} behind`}
                 >
-                    Compared with {base.name}
+                    Compared with {baseDisplayName(base.name)}
                 </SummaryRow>
             );
 
