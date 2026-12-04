@@ -884,7 +884,7 @@ describe('UiStore', () => {
         expect(ui.sidePanelOpen).toBe(false);
     });
 
-    it('keeps the side panel expanded apart from whether it is open, per project and between sessions', () => {
+    it('keeps each tab expanded independently, per project and between sessions', () => {
         const storage = memoryStorage();
         const store = new UiStore(storage);
         const ui = store.forProject('p1');
@@ -899,7 +899,9 @@ describe('UiStore', () => {
         ui.toggleSidePanel();
         expect(ui.sidePanelExpanded).toBe(true);
         ui.toggleSidePanelTab('terminal');
-        expect([ui.sidePanelOpen, ui.sidePanelExpanded]).toEqual([true, true]);
+        expect([ui.sidePanelOpen, ui.sidePanelExpanded]).toEqual([true, false]);
+        ui.showSidePanelTab('files');
+        expect(ui.sidePanelExpanded).toBe(true);
 
         expect(store.forProject('p2').sidePanelExpanded).toBe(false);
         expect(new UiStore(storage).forProject('p1').sidePanelExpanded).toBe(true);

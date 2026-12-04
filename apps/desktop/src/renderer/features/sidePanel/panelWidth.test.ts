@@ -45,6 +45,17 @@ describe('side panel width', () => {
         expect([readSidePanelWidth(storage, 'info'), readSidePanelWidth(storage)]).toEqual([420, 800]);
     });
 
+    it('remembers each tab width independently', () => {
+        const storage = memory({ 'clowdy:side-panel-width': '1200' });
+        writeSidePanelWidth(storage, 1100, 'browser');
+        writeSidePanelWidth(storage, 650, 'files');
+        expect([
+            readSidePanelWidth(storage, 'browser'),
+            readSidePanelWidth(storage, 'files'),
+            readSidePanelWidth(storage, 'changes'),
+        ]).toEqual([1100, 650, 600]);
+    });
+
     it('limits old and newly saved Info widths without limiting other tabs', () => {
         const storage = memory({ 'clowdy:info-panel-width': '2000', 'clowdy:side-panel-width': '900' });
         expect(readSidePanelWidth(storage, 'info')).toBe(500);
