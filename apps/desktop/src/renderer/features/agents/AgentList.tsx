@@ -777,7 +777,7 @@ export function AgentList({
                                 />
                             </RowControls>
                         ) : null}
-                        {hasContent && <ChatStatus run={undefined} draft />}
+                        {hasContent && <ChatStatus run={undefined} draft className={styles.archiveStatus} />}
                     </>
                 }
             >
