@@ -123,9 +123,9 @@ async function setup(
     const store = new EnvironmentStore(dir, { platform: 'linux', home: '/home/test' });
     const known = new KnownHosts(path.join(dir, 'known_hosts'));
     const secrets = new DirectSecrets(path.join(dir, 'secrets'), {
-        isEncryptionAvailable: () => true,
-        encryptString: value => Buffer.from(value.split('').reverse().join('')),
-        decryptString: value => value.toString().split('').reverse().join(''),
+        isAsyncEncryptionAvailable: async () => true,
+        encryptStringAsync: async value => Buffer.from(value.split('').reverse().join('')),
+        decryptStringAsync: async value => ({ result: value.toString().split('').reverse().join('') }),
     });
     const reloadWindows = vi.fn();
     const daemonChanged = vi.fn();

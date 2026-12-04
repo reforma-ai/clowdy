@@ -9,9 +9,9 @@ export interface SavedBrowserSession {
 }
 
 export interface BrowserSessionCipher {
-    isEncryptionAvailable: () => boolean;
-    encryptString: (value: string) => Buffer;
-    decryptString: (value: Buffer) => string;
+    isAsyncEncryptionAvailable: () => Promise<boolean>;
+    encryptStringAsync: (value: string) => Promise<Buffer>;
+    decryptStringAsync: (value: Buffer) => Promise<{ result: string }>;
 }
 
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
@@ -59,6 +59,7 @@ export class BrowserSessionStore {
     #timer: ReturnType<typeof setTimeout> | undefined;
     #writes: Promise<void> = Promise.resolve();
     #preservingExisting = false;
+    #available = false;
 
     constructor(file: string, cipher: BrowserSessionCipher, onError: () => void = () => undefined) {
         this.#file = file;
@@ -67,11 +68,16 @@ export class BrowserSessionStore {
     }
 
     get available(): boolean {
+        return this.#available;
+    }
+
+    async refreshAvailability(): Promise<boolean> {
         try {
-            return this.#cipher.isEncryptionAvailable();
+            this.#available = await this.#cipher.isAsyncEncryptionAvailable();
         } catch {
-            return false;
+            this.#available = false;
         }
+        return this.#available;
     }
 
     /** Do not overwrite a snapshot that could become readable again after an OS/keychain problem. */
@@ -82,9 +88,12 @@ export class BrowserSessionStore {
     async load(): Promise<SavedBrowserSession | undefined> {
         try {
             const info = await lstat(this.#file);
-            if (!info.isFile() || info.size > MAX_FILE_BYTES || !this.available) throw new Error('Session unavailable');
+            if (!info.isFile() || info.size > MAX_FILE_BYTES || !(await this.refreshAvailability()))
+                throw new Error('Session unavailable');
             const encrypted = await readFile(this.#file);
-            const saved = parseSavedBrowserSession(JSON.parse(this.#cipher.decryptString(encrypted)));
+            const saved = parseSavedBrowserSession(
+                JSON.parse((await this.#cipher.decryptStringAsync(encrypted)).result)
+            );
             if (!saved) throw new Error('Invalid browser session');
             return saved;
         } catch (error) {
@@ -119,8 +128,10 @@ export class BrowserSessionStore {
                 .then(async () => {
                     try {
                         if (this.#preservingExisting) throw new Error('Existing browser session could not be read');
-                        if (!this.available) throw new Error('Secure storage unavailable');
-                        const encrypted = this.#cipher.encryptString(JSON.stringify({ version: 1, ...snapshot }));
+                        if (!(await this.refreshAvailability())) throw new Error('Secure storage unavailable');
+                        const encrypted = await this.#cipher.encryptStringAsync(
+                            JSON.stringify({ version: 1, ...snapshot })
+                        );
                         if (encrypted.length > MAX_FILE_BYTES) throw new Error('Browser session is too large');
                         const temporary = path.join(path.dirname(this.#file), `.browser-session-${randomUUID()}.tmp`);
                         try {
