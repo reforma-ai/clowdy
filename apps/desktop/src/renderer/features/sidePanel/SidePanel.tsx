@@ -82,7 +82,7 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                     )}
                     {chosen === 'browser' && (
                         <Suspense fallback={<PanelLoadingState />}>
-                            <BrowserTab />
+                            <BrowserTab key={ui.projectId} />
                         </Suspense>
                     )}
                     {chosen === 'sideChats' && (

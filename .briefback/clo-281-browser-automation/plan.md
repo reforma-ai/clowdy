@@ -196,6 +196,8 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** Write the agent control from scratch in `browserAgent.ts`: lease states and a per-lease epoch, the CDP debugger attached for the whole lease, and the basic primitives (open, navigate, screenshot, click, type, key and scroll by coordinates) with press and release sent together and the release in a `finally`. Real input on a leased tab is a "user is active" signal, never a revoke. Stop pauses the agent without teardown, handoff is an agent action, and a run's end leaves the page open as an ordinary tab. `browser.ts` keeps the views and exposes a small seam (the tab's contents, bounds, visibility, selection). This replaces the destroy-on-takeover rules of `CLO-546` for local control: tell the `CLO-544` owner first. Remote control stays refused.
 
+**Spaces (decided after this plan, commit `6efad6c14`):** the browser belongs to the space (project), not to a folder or worktree. Every `Tab` in `apps/desktop/src/main/browser.ts` has a `space`; `BrowserViews` shows the shown space's tabs and keeps the others hidden; `new` is refused while no space is shown; cookies and logins stay shared (one session). This stage's agent tab must be created in its chat's space, which is not necessarily the space the window shows: give the tab creation an explicit `space`, and do not show the agent's tab when its space is hidden (the lease keeps running, the user sees it on returning to that space).
+
 - [ ] Complete
   - [ ] `browser.ts` holds no agent-control code; `browserAgent.ts` reaches a tab through the seam
   - [ ] User clicks, keys, scrolls and toolbar navigation on a leased tab no longer revoke or close it; `userActiveMs` appears in results

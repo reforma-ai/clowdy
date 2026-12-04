@@ -71,6 +71,16 @@ describe('browser command boundary', () => {
         expect(() => parseBrowserCommand({ type: 'navigate', url: 'file://nas/share/page.html' }, 1000, 800)).toThrow();
     });
 
+    it('takes the space the window shows, or none, and refuses anything else', () => {
+        expect(parseBrowserCommand({ type: 'space', space: 'prj_a' }, 1000, 800)).toEqual({
+            type: 'space',
+            space: 'prj_a',
+        });
+        expect(parseBrowserCommand({ type: 'space', space: null }, 1000, 800)).toEqual({ type: 'space', space: null });
+        for (const space of ['', 7, undefined, 'x'.repeat(129)])
+            expect(() => parseBrowserCommand({ type: 'space', space }, 1000, 800)).toThrow();
+    });
+
     it('refuses a view outside its owning window', () => {
         expect(() =>
             parseBrowserCommand({ type: 'bounds', bounds: { x: 900, y: 0, width: 200, height: 100 } }, 1000, 800)

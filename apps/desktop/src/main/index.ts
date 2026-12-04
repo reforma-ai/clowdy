@@ -134,13 +134,14 @@ function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
 
 function saveBrowserState(browser: BrowserViews): void {
     if (browser.closingAll || !browserSessionStore) return;
-    const { tabs, selectedId } = browser.state();
+    const { tabs, selected } = browser.snapshot();
     browserSessionStore.schedule({
         tabs: tabs.map(tab => ({
             url: browserUserUrl(tab.url) && !tab.url.startsWith('blob:') ? tab.url : 'about:blank',
             title: tab.title,
+            ...(tab.space !== null && { space: tab.space }),
         })),
-        selected: tabs.findIndex(tab => tab.id === selectedId),
+        selected: Object.fromEntries(selected.map(({ space, index }) => [space ?? '', index])),
     });
 }
 

@@ -15,6 +15,12 @@ export function BrowserLinks() {
             enabled => void browser.setOpenLinksInternally(enabled),
             { fireImmediately: true }
         );
+        // The browser shows the tabs of the space the window shows, and a tab opened now belongs to it.
+        const stopSpace = reaction(
+            () => root.selectedProjectId ?? null,
+            space => void browser.command({ type: 'space', space }).catch(() => undefined),
+            { fireImmediately: true }
+        );
         const stopChat = reaction(
             () => (root.selectedProjectId ? root.ui.forProject(root.selectedProjectId).chatId : null),
             chatId => void browser.setActiveChat?.(chatId),
@@ -33,6 +39,7 @@ export function BrowserLinks() {
         });
         return () => {
             stop();
+            stopSpace();
             stopChat();
             off();
             offControl?.();
