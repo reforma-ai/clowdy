@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { browserAddress } from '../shared/browser';
+import { browserAddress, externalBrowserUrl } from '../shared/browser';
 import { browserUrl, browserUserAgent, parseBrowserCommand } from './browser';
 
 describe('browser command boundary', () => {
@@ -42,6 +42,22 @@ describe('browser command boundary', () => {
 
     it('refuses unrecognized commands', () => {
         expect(() => parseBrowserCommand({ type: 'execute', script: 'alert(1)' }, 1000, 800)).toThrow();
+    });
+
+    it('opens only credential-free web pages in an external browser', () => {
+        expect(parseBrowserCommand({ type: 'openExternal', id: 'tab' }, 1000, 800)).toEqual({
+            type: 'openExternal',
+            id: 'tab',
+        });
+        expect(
+            [
+                'https://example.com/path',
+                'about:blank',
+                'file:///tmp/a',
+                'blob:https://example.com/id',
+                'https://u:p@example.com',
+            ].map(externalBrowserUrl)
+        ).toEqual(['https://example.com/path', null, null, null, null]);
     });
 });
 

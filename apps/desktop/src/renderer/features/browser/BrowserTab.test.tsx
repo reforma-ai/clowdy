@@ -33,11 +33,12 @@ it('shows the full address on focus and selects it when requested by the keyboar
         ],
     };
     let focusAddress = () => {};
+    const command = vi.fn().mockResolvedValue(state);
     Object.defineProperty(window, 'desktop', {
         configurable: true,
         value: {
             browser: {
-                command: vi.fn().mockResolvedValue(state),
+                command,
                 onState: () => () => {},
                 onFocusAddress: (callback: () => void) => {
                     focusAddress = callback;
@@ -58,6 +59,12 @@ it('shows the full address on focus and selects it when requested by the keyboar
         expect(input.value).toBe('https://example.com/path');
         expect(input.selectionStart).toBe(0);
         expect(input.selectionEnd).toBe(input.value.length);
+        const openExternal = container.querySelector<HTMLButtonElement>(
+            'button[aria-label="Open in external browser"]'
+        )!;
+        expect(openExternal.disabled).toBe(false);
+        await act(async () => openExternal.click());
+        expect(command).toHaveBeenCalledWith({ type: 'openExternal', id: 'one' });
         await act(async () => input.blur());
         await act(async () => focusAddress());
         expect(input.value).toBe('https://example.com/path');

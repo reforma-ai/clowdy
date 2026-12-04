@@ -779,6 +779,7 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
             break;
         case 'select':
         case 'close':
+        case 'openExternal':
             if (typeof input.id === 'string' && input.id.length <= 128) return { type: input.type, id: input.id };
             break;
         case 'bounds': {

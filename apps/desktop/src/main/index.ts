@@ -23,7 +23,7 @@ import {
 import { autoUpdater } from 'electron-updater';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
-import { browserAddress } from '../shared/browser';
+import { browserAddress, externalBrowserUrl } from '../shared/browser';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
@@ -401,6 +401,16 @@ function start(): void {
                 throw new Error('Browser window unavailable');
             if (storageGate.busy && command.type !== 'state' && command.type !== 'bounds')
                 throw new Error('Browser site data import is in progress');
+            if (command.type === 'openExternal') {
+                const state = browser.state();
+                const url = externalBrowserUrl(state.tabs.find(tab => tab.id === command.id)?.url ?? '');
+                if (!url) throw new Error('Invalid external browser address');
+                await shell.openExternal(url);
+                return {
+                    ...state,
+                    sessionRestoreAvailable: browserSessionStore?.available && !browserSessionSaveFailed,
+                };
+            }
             return {
                 ...browser.execute(command),
                 sessionRestoreAvailable: browserSessionStore?.available && !browserSessionSaveFailed,

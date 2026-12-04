@@ -1,11 +1,11 @@
 import { Button } from '@clowdy/components/Button';
-import { Input } from '@clowdy/components/Input';
+import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
-import { ArrowLeft, ArrowRight, Close, Plus, Refresh } from '@clowdy/icons/14';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Close, Plus, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { browserAddress } from '../../../shared/browser';
+import { browserAddress, externalBrowserUrl } from '../../../shared/browser';
 import { useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import styles from './BrowserTab.module.css';
@@ -195,7 +195,29 @@ export default function BrowserTab() {
                             addressInput.current?.blur();
                         } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
                     }}
-                />
+                >
+                    <Button
+                        slot="suffix"
+                        data-input-affix={INPUT_CONTROL_AFFIX}
+                        variant="filling"
+                        color="secondary"
+                        size="xs"
+                        iconOnly
+                        aria-label="Open in external browser"
+                        tooltip="Open in external browser"
+                        isDisabled={!selected || !externalBrowserUrl(selected.url)}
+                        onPress={() => {
+                            if (selected)
+                                void bridge
+                                    .command({ type: 'openExternal', id: selected.id })
+                                    .catch(() =>
+                                        toast.error({ message: 'Couldn’t open the page in the external browser' })
+                                    );
+                        }}
+                    >
+                        <ArrowUpRight aria-hidden />
+                    </Button>
+                </Input>
             </div>
             <div className={styles.page} ref={host}>
                 <BrowserWelcome

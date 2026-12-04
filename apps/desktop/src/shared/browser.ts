@@ -28,8 +28,21 @@ export type BrowserCommand =
     | { type: 'new'; url?: string }
     | { type: 'select' | 'close'; id: string }
     | { type: 'navigate'; url: string }
+    | { type: 'openExternal'; id: string }
     | { type: 'back' | 'forward' | 'reload' | 'stop' }
     | { type: 'bounds'; bounds: BrowserBounds | null };
+
+/** Addresses that can be handed to the system browser. */
+export function externalBrowserUrl(value: string): string | null {
+    const url = URL.parse(value);
+    return url &&
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname &&
+        !url.username &&
+        !url.password
+        ? url.href
+        : null;
+}
 
 /** Turn a typed address or search into a web URL. */
 export function browserAddress(value: string): string | null {
