@@ -72,6 +72,11 @@
     background: transparent;
     color: var(--color-secondary-content);
     cursor: pointer;
+    transition: background-color 150ms ease-out;
+}
+
+.item > :first-child {
+    transition: transform 200ms ease-out;
 }
 
 .activity {
@@ -83,6 +88,21 @@
 .item:hover,
 .item[aria-current] {
     background: var(--color-secondary-muted);
+}
+
+.item:hover[aria-current] {
+    background: light-dark(var(--color-dark-a20), var(--color-light-a30));
+}
+
+.item:hover > :first-child {
+    transform: scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .item,
+    .item > :first-child {
+        transition: none;
+    }
 }
 
 .item:focus-visible {
