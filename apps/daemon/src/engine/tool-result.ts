@@ -8,8 +8,6 @@ import type { AgentFile } from '../attachments/message';
 
 const FILES = Symbol('tool-result-files');
 const IMAGE = Symbol('tool-result-image');
-const GUARD = Symbol('tool-result-guard');
-const DELIVERY = Symbol('tool-result-delivery');
 const MAX_RESULT_IMAGE_BYTES = 3 * 1024 * 1024;
 
 /** Associate files without changing the tool's JSON result or exposing paths as new fields. */
@@ -41,29 +39,6 @@ export function withResultImage<T extends object>(result: T, image: ToolImageDat
 export function resultImage(result: unknown): ToolImageData | undefined {
     if (typeof result !== 'object' || result === null) return undefined;
     return (result as { [IMAGE]?: ToolImageData })[IMAGE];
-}
-
-/** The authority to publish a result can expire while the bridge is preparing its response. */
-export function withResultGuard<T extends object>(result: T, valid: () => boolean): T {
-    Object.defineProperty(result, GUARD, { value: valid });
-    return result;
-}
-
-export function resultIsCurrent(result: unknown): boolean {
-    if (typeof result !== 'object' || result === null) return true;
-    const valid = (result as { [GUARD]?: () => boolean })[GUARD];
-    return valid === undefined || valid();
-}
-
-/** A guarded result must stay under the browser lease until its MCP output is written or suppressed. */
-export function withResultDelivery<T extends object>(result: T, acquire: () => (() => void) | undefined): T {
-    Object.defineProperty(result, DELIVERY, { value: acquire });
-    return result;
-}
-
-export function resultDelivery(result: unknown): (() => (() => void) | undefined) | undefined {
-    if (typeof result !== 'object' || result === null) return undefined;
-    return (result as { [DELIVERY]?: () => (() => void) | undefined })[DELIVERY];
 }
 
 /** Elicitation carries only text, so the MCP bridge exchanges this short session-bound ticket for the real result. */

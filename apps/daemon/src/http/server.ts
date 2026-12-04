@@ -1,4 +1,5 @@
 import {
+    browserDesktopMessageSchema,
     FS_VERSION_HEADER,
     MAX_TERMINAL_INPUT_BYTES,
     PROTOCOL_HEADER,
@@ -238,18 +239,13 @@ export function startServer({
                 const connection = browsers.get(socket);
                 if (!connection || typeof message !== 'string') return socket.close(1008, 'Invalid browser message');
                 try {
-                    const data = JSON.parse(message);
-                    if (data && data.type === 'takeover' && typeof data.leaseId === 'string')
-                        services.browser.takeover(connection, data.leaseId);
-                    else if (
-                        data &&
-                        data.type === 'result' &&
-                        typeof data.leaseId === 'string' &&
-                        typeof data.actionId === 'string' &&
-                        (data.error === undefined || (typeof data.error === 'string' && data.error.length <= 2048))
-                    )
-                        services.browser.reply(connection, data.leaseId, data.actionId, data.result, data.error);
-                    else socket.close(1008, 'Invalid browser message');
+                    const data = browserDesktopMessageSchema.safeParse(JSON.parse(message));
+                    if (!data.success) return socket.close(1008, 'Invalid browser message');
+                    if (data.data.type === 'hello') services.browser.hello(connection, data.data);
+                    else {
+                        const { leaseId, actionId, result, error } = data.data;
+                        services.browser.reply(connection, leaseId, actionId, result, error);
+                    }
                 } catch {
                     socket.close(1008, 'Invalid browser message');
                 }

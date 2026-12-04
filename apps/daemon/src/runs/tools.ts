@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 import { readPullRequestAttribution } from '../db/appSettings';
-import { browserTools } from './browser-tools';
 import { chatContactTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
 import { askUserTool } from './run-tools';
@@ -46,7 +45,6 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(run.chatId
             ? [
-                  ...(deps.browser ? browserTools(deps.browser, run) : []),
                   ...threadTools(deps, run),
                   ...workflowTools(deps, run),
                   chatReadTool(deps, run),
