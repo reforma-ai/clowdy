@@ -1,10 +1,18 @@
 import type { Theme } from '@clowdy/constants';
+import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
 import type { RemoteBridge } from './remote';
 
 /** Passed to the preload when the window draws a system material behind transparent pixels. */
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    browserCommand: 'desktop:browser-command',
+    browserState: 'desktop:browser-state',
+    browserFocusAddress: 'desktop:browser-focus-address',
+    browserOpenLink: 'desktop:browser-open-link',
+    browserLinkPreference: 'desktop:browser-link-preference',
+    browserImportSources: 'desktop:browser-import-sources',
+    browserImport: 'desktop:browser-import',
     titlePointer: 'desktop:title-pointer',
     setThemeSource: 'desktop:set-theme-source',
     showNotification: 'desktop:show-notification',
@@ -186,6 +194,15 @@ export interface NotificationTarget {
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
 export interface DesktopBridge {
+    browser?: {
+        command: (command: BrowserCommand) => Promise<BrowserState>;
+        importSources: () => Promise<BrowserImportProfile[]>;
+        importData: (id: string) => Promise<BrowserImportResult>;
+        onState: (listener: (state: BrowserState) => void) => () => void;
+        onFocusAddress: (listener: () => void) => () => void;
+        onOpenLink: (listener: (url: string) => void) => () => void;
+        setOpenLinksInternally: (enabled: boolean) => Promise<void>;
+    };
     titlePointer?: () => Promise<{ x: number; y: number } | null>;
     platform: 'darwin' | 'win32' | 'linux';
     /** Optional for compatibility with older shells. Availability does not guarantee this device reports phases. */

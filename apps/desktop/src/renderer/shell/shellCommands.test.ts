@@ -488,6 +488,7 @@ describe('the keymap', () => {
             'sidePanel.tab.docs',
             'sidePanel.tab.terminal',
             'sidePanel.tab.tasks',
+            'sidePanel.tab.browser',
             ...Array.from({ length: PROJECT_SLOTS }, (_, slot) => projectSwitchCommand(slot)),
             'chats.switchRecent',
             'nav.back',
@@ -840,7 +841,7 @@ describe('the tabs of the side panel', () => {
         runInAction(() => {
             screen.shown = true;
         });
-        digit('6');
+        digit('7');
         digit('1', { shiftKey: true });
         digit('1', { metaKey: false });
         digit('1', { altKey: true });
@@ -852,6 +853,7 @@ describe('the tabs of the side panel', () => {
         expect(commandPresses({ keys: sidePanelTabKeys('info') }, 'win32')).toEqual([['ctrl', '0']]);
         expect(commandPresses({ keys: sidePanelTabKeys('terminal') }, 'win32')).toEqual([['ctrl', '4']]);
         expect(commandPresses({ keys: sidePanelTabKeys('tasks') }, 'win32')).toEqual([['ctrl', '5']]);
+        expect(commandPresses({ keys: sidePanelTabKeys('browser') }, 'win32')).toEqual([['ctrl', '6']]);
         expect(commandPresses({ keys: sidePanelTabKeys('changes') }, 'win32')).toEqual([['ctrl', '2']]);
         expect(commandHint('sidePanel.tab.files', registry)).toEqual([['meta', '1']]);
 

@@ -9,7 +9,13 @@ import path from 'node:path';
 export async function buildMain(outdir: string, define: Record<string, string> = {}): Promise<void> {
     const src = path.resolve(import.meta.dir, '../src');
     const result = await Bun.build({
-        entrypoints: [path.join(src, 'main/index.ts'), path.join(src, 'preload/index.ts')],
+        entrypoints: [
+            path.join(src, 'main/index.ts'),
+            path.join(src, 'main/browser-import/firefoxStorageWorker.ts'),
+            path.join(src, 'preload/index.ts'),
+            path.join(src, 'preload/browserPopup.ts'),
+            path.join(src, 'preload/browserCapture.ts'),
+        ],
         root: src,
         outdir,
         naming: '[dir]/[name].cjs',
@@ -21,4 +27,12 @@ export async function buildMain(outdir: string, define: Record<string, string> =
     });
 
     if (!result.success) throw new AggregateError(result.logs, 'Main or preload failed to bundle');
+    await Bun.write(
+        path.join(outdir, 'main/BB-LICENSE.txt'),
+        Bun.file(path.join(src, 'main/browser-import/BB-LICENSE.txt'))
+    );
+    await Bun.write(
+        path.join(outdir, 'main/THIRD-PARTY-LICENSES.md'),
+        Bun.file(path.resolve(import.meta.dir, '../../../THIRD-PARTY-LICENSES.md'))
+    );
 }

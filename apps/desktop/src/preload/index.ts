@@ -45,6 +45,27 @@ const remote: RemoteBridge = {
 };
 
 const desktop: DesktopBridge = {
+    browser: {
+        command: command => ipcRenderer.invoke(IPC_CHANNELS.browserCommand, command),
+        importSources: () => ipcRenderer.invoke(IPC_CHANNELS.browserImportSources),
+        importData: id => ipcRenderer.invoke(IPC_CHANNELS.browserImport, id),
+        onState: listener => {
+            const handler = (_event: unknown, state: Parameters<typeof listener>[0]) => listener(state);
+            ipcRenderer.on(IPC_CHANNELS.browserState, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserState, handler);
+        },
+        onFocusAddress: listener => {
+            const handler = () => listener();
+            ipcRenderer.on(IPC_CHANNELS.browserFocusAddress, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserFocusAddress, handler);
+        },
+        onOpenLink: listener => {
+            const handler = (_event: unknown, url: string) => listener(url);
+            ipcRenderer.on(IPC_CHANNELS.browserOpenLink, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserOpenLink, handler);
+        },
+        setOpenLinksInternally: enabled => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, enabled),
+    },
     titlePointer: () => ipcRenderer.invoke(IPC_CHANNELS.titlePointer),
     platform: process.platform as DesktopBridge['platform'],
     material: process.argv.includes(WINDOW_MATERIAL_ARGUMENT),
