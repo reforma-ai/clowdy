@@ -69,7 +69,9 @@ Stage 2 turns this into types and validators in `packages/protocol`. Until then 
 | --- | --- | --- |
 | `getAXState({ mode?: 'viewport' \| 'full' \| 'interactive', full?: boolean })` | `observe` | header, numbered lines, focus footer, or a diff |
 | `find({ role?, name?, text?, max? })` | `find` | matching lines |
-| `click(ref \| { x, y })`, `typeText(ref \| null, text)`, `pressKey(ref \| null, key)`, `setValue(ref, value)`, `selectOption(ref, option)`, `scroll(ref \| [x, y], direction, pages?)` | `click`, `type`, `key`, `setValue`, `select`, `scroll` | a short outcome line |
+| `click(target, { count?, button?, modifiers? })`, `hover(target)`, `drag(from, to, { steps? })`, `typeText(ref \| null, text)`, `pressKey(ref \| null, key)`, `setValue(ref, value)`, `selectOption(ref, option)`, `scroll(ref \| [x, y], direction, pages?)` | `click`, `hover`, `drag`, `type`, `key`, `setValue`, `select`, `scroll` | a short outcome line |
+
+A `target` is a ref or `{ x, y }` in CSS pixels of the viewport.
 | `goto(url)`, `back()`, `forward()`, `reload()` | `navigate` | a short outcome line |
 | `screenshot({ clip?, fullPage? })` | `screenshot` | an image block |
 | `wait(ms)` up to 10,000 | none, a daemon timer | nothing |
@@ -209,7 +211,9 @@ Stage 2 turns this into types and validators in `packages/protocol`. Until then 
 **This stage:** Act by ref. Resolve the ref, scroll it into view, check occlusion with `DOM.getNodeForLocation`, then click through the existing `#dispatchInput` path. Type with focus plus `Input.insertText`, set values and options with `callFunctionOn` for native `<select>`, and keep coordinates as the fallback for canvas and custom widgets. Element-level calls that do not generate input events need their own guard against a concurrent user. Failures use the exact model-facing errors of the Contract.
 
 - [ ] Complete
-  - [ ] `click`, `type`, `key`, `setValue`, `select`, `scroll` by ref, and `click` by `x, y`
+  - [ ] `click`, `type`, `key`, `setValue`, `select`, `scroll` by ref, and `click` by `x, y`; `click` takes a count (double click), a button (right click) and modifiers
+  - [ ] `hover` moves the pointer first, so `:hover` styles and hover menus react (today's click sends a press and release with no move before it)
+  - [ ] `drag(from, to)` presses, moves in steps and releases as one uninterruptible sequence, with the release in a `finally`; user input during a drag aborts it and releases. It works on a slider, a sortable list and a canvas in the fixture. Native HTML5 drag and drop needs drag interception (`Input.setInterceptDrags`, `Input.dispatchDragEvent`); the stage's first check probes that in Electron 45, and if it fails `drag` answers `Native drag and drop is not available for this element.` for those elements
   - [ ] Stale, missing, covered, off-screen, disabled and hidden refs fail with the contract's sentences, naming the blocking ref when it is in the tree
   - [ ] Works on a checkbox, switch, native `<select>`, shadow DOM, a same-origin iframe, an out-of-process iframe and a React-controlled input in a fixture
   - [ ] Navigation (`goto`, back, forward, reload) returns the new URL, title and generation
@@ -221,7 +225,7 @@ Stage 2 turns this into types and validators in `packages/protocol`. Until then 
 - `apps/desktop/scripts/check-browser-agent-main.cjs`, `apps/daemon/test/browser-electron.test.ts` — extend the fixture page and cases
 - `apps/desktop/src/main/browser.test.ts`, `browserSnapshot.test.ts` — error-message and resolution cases
 
-**Done when:** An isolated Electron check drives the fixture form entirely by ref and every failure case returns its exact sentence.
+**Done when:** An isolated Electron check drives the fixture form entirely by ref, hovers a menu open, drags a slider and a sortable list item, and every failure case returns its exact sentence.
 **Verify:** Focused desktop tests, then the isolated Electron check under the check rules.
 **Commits:** None yet.
 
