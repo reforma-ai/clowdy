@@ -1,0 +1,258 @@
+// @vitest-environment happy-dom
+import { openConfirmModal } from '@clowdy/components/modals';
+import { toast } from '@clowdy/components/Toast';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { TransportError } from '../../daemon/transport';
+import { ArchiveSettings } from './ArchiveSettings';
+import { named } from './accessibleName';
+
+import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
+import type { ArchiveRetention } from '@clowdy/protocol';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const transport = vi.hoisted(() => ({
+    getArchiveRetention: vi.fn(),
+    setArchiveRetention: vi.fn(),
+    previewArchiveRetention: vi.fn(),
+}));
+const toasts = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock('../../stores', () => ({ useRootStore: () => ({ transport }) }));
+vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
+vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
+
+const TITLE = 'Delete archived chats';
+let container: HTMLDivElement;
+let root: Root;
+
+const settle = () =>
+    act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+    });
+const press = (target: Element) =>
+    act(async () => {
+        const pointer = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
+        target.dispatchEvent(new PointerEvent('pointerdown', pointer));
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        target.dispatchEvent(new PointerEvent('pointerup', pointer));
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        (target as HTMLElement).click();
+    });
+const select = () => named<HTMLButtonElement>(container, 'button', TITLE)!;
+/** What the select shows. */
+const shown = () => select().textContent;
+const choose = async (label: string) => {
+    await press(select());
+    await press(
+        [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === label)!
+    );
+    await settle();
+};
+const lastConfirm = () => vi.mocked(openConfirmModal).mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+
+/** Opens the page with the daemon holding `value`, and a preview that finds `chats` chats for any other choice. */
+async function open(value: ArchiveRetention = 30, chats = 0) {
+    transport.getArchiveRetention.mockResolvedValue({ value });
+    transport.setArchiveRetention.mockImplementation(async (next: ArchiveRetention) => ({ value: next }));
+    transport.previewArchiveRetention.mockImplementation(async (next: ArchiveRetention) => ({ value: next, chats }));
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root.render(<ArchiveSettings />));
+    await settle();
+}
+
+beforeEach(() => {
+    vi.mocked(openConfirmModal).mockReset();
+    toasts.error.mockReset();
+    for (const method of Object.values(transport)) method.mockReset();
+});
+
+afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+});
+
+describe('Settings > Chat > Archive', () => {
+    it('shows the choice the daemon reports, 30 days while nothing was chosen', async () => {
+        await open(30);
+
+        expect(container.textContent).toContain('Archive');
+        expect(container.textContent).toContain(TITLE);
+        expect(container.textContent).toContain(
+            'Archived chats and their files are deleted for good, but worktrees and branches stay'
+        );
+        expect(shown()).toContain('After 30 days');
+        expect(select().disabled).toBe(false);
+    });
+
+    it('shows another choice when the daemon holds one', async () => {
+        await open(7);
+
+        expect(shown()).toContain('After 7 days');
+
+        act(() => root.unmount());
+        container.remove();
+        await open('never');
+
+        expect(shown()).toContain('Never');
+    });
+
+    it('offers never and each number of days', async () => {
+        await open(30);
+        await press(select());
+
+        expect([...document.body.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual([
+            'Never',
+            'After 3 days',
+            'After 7 days',
+            'After 10 days',
+            'After 14 days',
+            'After 30 days',
+        ]);
+    });
+
+    it('keeps the select off and says so when the setting cannot be loaded, without showing 30 days', async () => {
+        transport.getArchiveRetention.mockRejectedValue(new TransportError('Not found', 404));
+        container = document.createElement('div');
+        document.body.append(container);
+        root = createRoot(container);
+        await act(async () => root.render(<ArchiveSettings />));
+        await settle();
+
+        expect(container.textContent).toContain("Couldn't load this setting");
+        expect(container.textContent).not.toContain('Archived chats and their files');
+        expect(select().disabled).toBe(true);
+        expect(shown()).not.toContain('30');
+    });
+
+    it('keeps the select off while the setting loads', async () => {
+        transport.getArchiveRetention.mockReturnValue(new Promise(() => undefined));
+        container = document.createElement('div');
+        document.body.append(container);
+        root = createRoot(container);
+        await act(async () => root.render(<ArchiveSettings />));
+
+        expect(select().disabled).toBe(true);
+    });
+
+    it('saves never at once, without asking the daemon how many chats go and without a confirmation', async () => {
+        await open(30, 5);
+        await choose('Never');
+
+        expect(transport.previewArchiveRetention).not.toHaveBeenCalled();
+        expect(openConfirmModal).not.toHaveBeenCalled();
+        expect(transport.setArchiveRetention).toHaveBeenCalledExactlyOnceWith('never');
+        expect(shown()).toContain('Never');
+    });
+
+    it('saves a choice at once when it would delete no chat', async () => {
+        await open(30, 0);
+        await choose('After 7 days');
+
+        expect(transport.previewArchiveRetention).toHaveBeenCalledExactlyOnceWith(7);
+        expect(openConfirmModal).not.toHaveBeenCalled();
+        expect(transport.setArchiveRetention).toHaveBeenCalledExactlyOnceWith(7);
+        expect(shown()).toContain('After 7 days');
+    });
+
+    it('asks first when the choice would delete chats, and saves nothing until the person confirms', async () => {
+        await open(30, 3);
+        await choose('After 14 days');
+
+        expect(transport.previewArchiveRetention).toHaveBeenCalledExactlyOnceWith(14);
+        expect(openConfirmModal).toHaveBeenCalledOnce();
+        expect(lastConfirm()).toMatchObject({
+            title: 'Delete archived chats after 14 days?',
+            confirmLabel: 'Delete 3 chats',
+            destructive: true,
+            initialFocus: 'cancel',
+        });
+        expect(lastConfirm().message).toBe(
+            '3 archived chats are older than 14 days. They will be deleted for good with their files, and this cannot be undone. Worktrees and branches stay.'
+        );
+        expect(transport.setArchiveRetention).not.toHaveBeenCalled();
+        // Cancel closes the dialog and nothing else: the select keeps the choice in force.
+        expect(shown()).toContain('After 30 days');
+    });
+
+    it('saves the choice once confirmed, and the select shows it', async () => {
+        await open(30, 3);
+        await choose('After 14 days');
+        await act(async () => lastConfirm().onConfirm());
+
+        expect(transport.setArchiveRetention).toHaveBeenCalledExactlyOnceWith(14);
+        expect(shown()).toContain('After 14 days');
+    });
+
+    it('says 1 archived chat in the singular', async () => {
+        await open(30, 1);
+        await choose('After 3 days');
+
+        expect(lastConfirm().confirmLabel).toBe('Delete 1 chat');
+        expect(lastConfirm().message).toBe(
+            '1 archived chat is older than 3 days. It will be deleted for good with its files, and this cannot be undone. Worktrees and branches stay.'
+        );
+    });
+
+    it('saves nothing and says so when the daemon cannot count the chats', async () => {
+        await open(30, 3);
+        transport.previewArchiveRetention.mockRejectedValue(new Error('Refused'));
+        await choose('After 7 days');
+
+        expect(toasts.error).toHaveBeenCalledExactlyOnceWith({
+            title: "Couldn't check the archive",
+            message: 'Refused',
+        });
+        expect(openConfirmModal).not.toHaveBeenCalled();
+        expect(transport.setArchiveRetention).not.toHaveBeenCalled();
+        expect(shown()).toContain('After 30 days');
+        expect(select().disabled).toBe(false);
+    });
+
+    it('keeps the old choice and says so when a choice with nothing to delete cannot be saved', async () => {
+        await open(30, 0);
+        transport.setArchiveRetention.mockRejectedValue(new Error('Disk is full'));
+        await choose('After 10 days');
+
+        expect(toasts.error).toHaveBeenCalledExactlyOnceWith({
+            title: "Couldn't save the setting",
+            message: 'Disk is full',
+        });
+        expect(shown()).toContain('After 30 days');
+        expect(select().disabled).toBe(false);
+    });
+
+    it('keeps the old choice and lets the dialog report it when a confirmed choice cannot be saved', async () => {
+        await open(30, 2);
+        await choose('After 7 days');
+        transport.setArchiveRetention.mockRejectedValue(new Error('Disk is full'));
+        await act(async () => {
+            await expect(lastConfirm().onConfirm()).rejects.toThrow('Disk is full');
+        });
+
+        expect(shown()).toContain('After 30 days');
+        expect(select().disabled).toBe(false);
+    });
+
+    it('does nothing when the choice in force is chosen again', async () => {
+        await open(7, 4);
+        await choose('After 7 days');
+
+        expect(transport.previewArchiveRetention).not.toHaveBeenCalled();
+        expect(transport.setArchiveRetention).not.toHaveBeenCalled();
+        expect(openConfirmModal).not.toHaveBeenCalled();
+        expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it('moves from never to a number of days through the same question', async () => {
+        await open('never', 6);
+        await choose('After 30 days');
+
+        expect(transport.previewArchiveRetention).toHaveBeenCalledExactlyOnceWith(30);
+        expect(lastConfirm().confirmLabel).toBe('Delete 6 chats');
+    });
+});

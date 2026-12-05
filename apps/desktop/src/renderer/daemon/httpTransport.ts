@@ -20,6 +20,9 @@ import {
 import type {
     AgentInfo,
     AgentModels,
+    ArchiveRetention,
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
     Attachment,
     ChatId,
     ChatWorkspaceRemoval,
@@ -816,6 +819,18 @@ export class HttpTransport implements Transport {
 
     setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
         return this.#write(ROUTES.pullRequestAttribution, { enabled, migrate });
+    }
+
+    getArchiveRetention(): Promise<ArchiveRetentionSettings> {
+        return this.#get(ROUTES.archiveRetention);
+    }
+
+    setArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionSettings> {
+        return this.#write(ROUTES.archiveRetention, { value });
+    }
+
+    previewArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionPreview> {
+        return this.#get(ROUTES.archiveRetentionPreview(value));
     }
 
     getHealth(signal?: AbortSignal): Promise<Health> {

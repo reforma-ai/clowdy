@@ -2,6 +2,9 @@ import type { FileSystemProvider, SearchService } from '@clowdy/file-manager/pro
 import type {
     AgentInfo,
     AgentModels,
+    ArchiveRetention,
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
     Attachment,
     ChatId,
     ChatWorkspaceRemoval,
@@ -414,6 +417,12 @@ export interface Transport {
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
+    /** When the daemon deletes archived chats for good: the choice in force, 30 days while the person chose nothing. */
+    getArchiveRetention: () => Promise<ArchiveRetentionSettings>;
+    /** Stores the choice. Answers the one in force. */
+    setArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionSettings>;
+    /** How many chats, threads included, the daemon would delete now with that choice. Nothing is deleted. */
+    previewArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionPreview>;
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */
