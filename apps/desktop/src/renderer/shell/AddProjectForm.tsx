@@ -4,23 +4,13 @@ import { Input } from '@clowdy/components/Input';
 import { useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { folderNames } from '@clowdy/protocol';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
 import styles from './AddProjectForm.module.css';
 import { FolderList } from './FolderList';
+import { folderEntries, withFolders } from './folderPaths';
 
 import type { RootStore } from '../stores';
-
-interface FolderEntry {
-    path: string;
-    name: string;
-}
-
-/** `added` after `folders`, leaving out the ones the list has already: a project has a folder once. */
-function withFolders(folders: readonly string[], added: readonly string[]): string[] {
-    return [...new Set([...folders, ...added])];
-}
 
 /**
  * "Add project": a name and the folders, the first of which is the main one, where the agents work. The name follows the main folder
@@ -41,9 +31,8 @@ export function AddProjectForm({ root }: { root: RootStore }) {
     const [typedName, setTypedName] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [isPending, setIsPending] = useState(false);
-    const names = folderNames(folders.map(path => ({ path })));
-    const entries = folders.map((path, index): FolderEntry => ({ path, name: names[index] ?? path }));
-    const mainName = names[0] ?? '';
+    const entries = folderEntries(folders);
+    const mainName = entries[0]?.name ?? '';
     const name = (typedName ?? mainName).trim();
     const canSubmit = folders.length > 0 || name !== '';
     // A refusal names the folders as they were sent; once the list changes it no longer describes it.
