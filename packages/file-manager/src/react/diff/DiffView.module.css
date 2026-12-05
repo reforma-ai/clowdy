@@ -87,6 +87,11 @@
     background-color: var(--color-danger-muted-light) !important;
 }
 
+.root[data-wrap] .content :global(.cm-deletedChunk) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .content :global(.cm-deletedChunk .cm-deletedText) {
     background: var(--color-danger-muted) !important;
 }

@@ -36,6 +36,7 @@ const DIFF_TIMEOUT_MS = 200;
 
 /** The host's extensions live in a compartment, so a new set replaces the old one without building the state again. */
 const hostExtensions = new Compartment();
+const lineWrapping = new Compartment();
 
 export interface DiffViewProps {
     /** The file's path: its extension picks the language and its name labels the text for screen readers. */
@@ -50,6 +51,8 @@ export interface DiffViewProps {
     lazy?: boolean;
     /** The lines the box should hold before the editor is built; the guess from the two texts when not given. */
     estimatedLines?: number;
+    /** Wrap long lines to fit the view. */
+    wrap?: boolean;
     className?: string;
 }
 
@@ -188,6 +191,7 @@ function createState(
                   })
                 : allAdded,
             hostExtensions.of(host),
+            lineWrapping.of([]),
         ],
     });
 }
@@ -203,6 +207,7 @@ export function DiffView({
     extensions,
     lazy = false,
     estimatedLines,
+    wrap = false,
     className,
 }: DiffViewProps) {
     const [view, setView] = useState<EditorView | null>(null);
@@ -251,10 +256,17 @@ export function DiffView({
         }
     }, [view, extensions]);
 
+    useLayoutEffect(() => {
+        if (view && lineWrapping.get(view.state) !== undefined) {
+            view.dispatch({ effects: lineWrapping.reconfigure(wrap ? EditorView.lineWrapping : []) });
+        }
+    }, [view, wrap, path, original, modified, language]);
+
     return (
         <ScrollChromeRoot
             rootRef={chrome.rootRef}
             className={cn(styles.root, className)}
+            data-wrap={wrap || undefined}
             data-state={view ? 'ready' : 'idle'}
             // Until the editor stands, a box of about the height it will take keeps the cards below from jumping.
             style={view ? undefined : { minHeight: `calc(${boxLines} * var(--leading-md) + var(--spacing-16))` }}
