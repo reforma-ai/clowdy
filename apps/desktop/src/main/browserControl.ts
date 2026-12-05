@@ -6,7 +6,7 @@ import {
     terminalTokenProtocol,
 } from '@clowdy/protocol';
 
-import type { BrowserHello, BrowserResultMessage } from '@clowdy/protocol';
+import type { BrowserActionRequest, BrowserHello, BrowserResult, BrowserResultMessage } from '@clowdy/protocol';
 import type { DaemonAddress } from './remote/connection';
 
 /** An id the daemon could echo back: the contract caps them, and a longer one would only make the daemon close the socket. */
@@ -21,6 +21,18 @@ const echoable = (value: unknown): value is string =>
 export class BrowserControl {
     #socket?: WebSocket;
     #identity = '';
+
+    readonly #ended = new Set<string>();
+    constructor(
+        private readonly endLease: (leaseId: string) => void = () => undefined,
+        private readonly execute?: (request: BrowserActionRequest, valid: () => boolean) => Promise<BrowserResult>,
+        private readonly disconnect: () => void = () => undefined
+    ) {}
+
+    state(leaseId: string, state: 'active' | 'paused' | 'handed_off' | 'ended'): void {
+        if (this.#socket?.readyState === WebSocket.OPEN)
+            this.#socket.send(JSON.stringify({ type: 'state', leaseId, state }));
+    }
 
     setDaemon(address: DaemonAddress | undefined, remote: boolean): void {
         const identity = address ? `${address.url}\0${address.token}\0${remote}` : '';
@@ -60,12 +72,37 @@ export class BrowserControl {
                 else socket.close();
                 return;
             }
+            if (request.data.type === 'end') {
+                this.#ended.add(request.data.leaseId);
+                this.endLease(request.data.leaseId);
+                return;
+            }
             const { leaseId, actionId } = request.data;
-            answer({
-                leaseId,
-                actionId,
-                error: remote ? BROWSER_ERROR.remoteUnavailable : BROWSER_ERROR.unsupported,
-            });
+            const action = request.data;
+            if (remote || !this.execute) {
+                answer({
+                    leaseId,
+                    actionId,
+                    error: remote ? BROWSER_ERROR.remoteUnavailable : BROWSER_ERROR.unsupported,
+                });
+                return;
+            }
+            const valid = () => socket === this.#socket && !this.#ended.has(leaseId);
+            void this.execute(action, valid).then(
+                result => {
+                    if (!valid()) return;
+                    answer({ leaseId, actionId, result });
+                    if (action.action.type === 'handoff') this.state(leaseId, 'handed_off');
+                },
+                error => {
+                    if (valid())
+                        answer({
+                            leaseId,
+                            actionId,
+                            error: error instanceof Error ? error.message.slice(0, 2048) : 'Browser action failed',
+                        });
+                }
+            );
         });
         socket.addEventListener('close', () => {
             if (this.#socket === socket) this.close();
@@ -79,6 +116,8 @@ export class BrowserControl {
         const socket = this.#socket;
         this.#socket = undefined;
         this.#identity = '';
+        this.#ended.clear();
+        if (socket) this.disconnect();
         socket?.close();
     }
 }

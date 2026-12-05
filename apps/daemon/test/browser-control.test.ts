@@ -65,7 +65,8 @@ test('authenticated desktop actions return and persist the capture for the origi
     const engine = new GateEngine();
     const h = await startHarness({}, { engines: gateEngines(engine) });
     try {
-        const { owner, runId } = await startedRun(h, 'test');
+        const project = h.openRepo();
+        const { owner, runId } = await startedRun(h, 'test', project.id);
         const desktop = await connectDesktop(h, hello);
         await greeted(h, owner);
         const broker = h.daemon.services.browser;
@@ -83,10 +84,12 @@ test('authenticated desktop actions return and persist the capture for the origi
         const rows = await toolRows(h, runId);
         expect({
             url: opened.result.url,
+            space: desktop.requests[0].spaceId,
             lease: typeof opened.leaseId,
             rows: rows.map(row => ({ name: row.name, image: row.images?.[0]?.mimeType })),
         }).toEqual({
             url: 'https://example.test/',
+            space: project.id,
             lease: 'string',
             rows: [{ name: 'browser_open', image: 'image/png' }],
         });

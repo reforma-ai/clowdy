@@ -72,7 +72,15 @@ describe('browser actions', () => {
     });
 });
 
-const request = { type: 'action', actionId: 'a', leaseId: 'l', runId: 'r', chatId: 'c', action: valid.open };
+const request = {
+    type: 'action',
+    actionId: 'a',
+    leaseId: 'l',
+    runId: 'r',
+    chatId: 'c',
+    spaceId: 'p',
+    action: valid.open,
+};
 const result = {
     url: 'https://example.test/',
     title: 'Example',

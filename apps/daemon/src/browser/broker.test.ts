@@ -3,11 +3,11 @@ import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@
 
 import { BrowserBroker } from './broker';
 
-import type { BrowserActionRequest, BrowserHello } from '@clowdy/protocol';
+import type { BrowserActionRequest, BrowserHello, BrowserRequest } from '@clowdy/protocol';
 import type { BrowserConnection } from './broker';
 
 function desktop() {
-    const messages: BrowserActionRequest[] = [];
+    const messages: BrowserRequest[] = [];
     let closed = false;
     const connection: BrowserConnection = {
         send: message => {
@@ -127,6 +127,72 @@ describe('browser leases', () => {
         });
     });
 
+    it('can request attachment to the page the user selected', async () => {
+        const { broker, client } = connected();
+        const opening = broker.open(owner, 'about:blank', signal(), { attachSelected: true });
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        expect(request.action).toEqual({ type: 'open', url: 'about:blank', attachSelected: true });
+        broker.reply(client.connection, request.leaseId, request.actionId, page());
+        await opening;
+    });
+
+    it('rejects an interrupted action and ignores its late reply after resume', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        const interrupted = broker.action(owner, leaseId, { type: 'observe' }, signal());
+        const old = client.messages.at(-1) as BrowserActionRequest;
+        broker.state(client.connection, leaseId, 'paused');
+        await expect(interrupted).rejects.toThrow(BROWSER_ERROR.paused);
+        await expect(broker.action(owner, leaseId, { type: 'observe' }, signal())).rejects.toThrow(
+            BROWSER_ERROR.paused
+        );
+        broker.state(client.connection, leaseId, 'active');
+        const next = broker.action(owner, leaseId, { type: 'observe' }, signal());
+        const current = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, leaseId, old.actionId, { ...page(), text: 'stale' });
+        broker.reply(client.connection, leaseId, current.actionId, { ...page(), text: 'fresh' });
+        expect((await next).result.text).toBe('fresh');
+    });
+
+    it('keeps a paused opening for the same run to resume', async () => {
+        const { broker, client } = connected();
+        const opening = broker.open(owner, 'https://example.test/', signal());
+        const first = client.messages.at(-1) as BrowserActionRequest;
+        broker.state(client.connection, first.leaseId, 'paused');
+        await expect(opening).rejects.toThrow(BROWSER_ERROR.paused);
+        await expect(broker.open(owner, 'https://example.test/', signal())).rejects.toThrow(BROWSER_ERROR.paused);
+        expect(client.messages.some(message => message.type === 'end')).toBe(false);
+        broker.state(client.connection, first.leaseId, 'active');
+        const retry = broker.open(owner, 'https://example.test/', signal());
+        const second = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, first.leaseId, first.actionId, page());
+        broker.reply(client.connection, second.leaseId, second.actionId, page());
+        expect((await retry).leaseId).toBe(first.leaseId);
+    });
+
+    it('retries a hidden opening on the same lease after the user shows it', async () => {
+        const { broker, client } = connected();
+        const opening = broker.open(owner, 'https://example.test/', signal());
+        const first = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, first.leaseId, first.actionId, undefined, BROWSER_ERROR.tabHidden);
+        await expect(opening).rejects.toThrow(BROWSER_ERROR.tabHidden);
+        const retry = broker.open(owner, 'https://example.test/', signal());
+        const second = client.messages.at(-1) as BrowserActionRequest;
+        expect(second.leaseId).toBe(first.leaseId);
+        broker.reply(client.connection, second.leaseId, second.actionId, page());
+        await retry;
+    });
+
+    it('does not cancel an opening when the same run opens again concurrently', async () => {
+        const { broker, client } = connected();
+        const opening = broker.open(owner, 'https://example.test/', signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        await expect(broker.open(owner, 'https://example.test/', signal())).rejects.toThrow('busy');
+        broker.reply(client.connection, request.leaseId, request.actionId, page());
+        expect((await opening).leaseId).toBe(request.leaseId);
+        expect(client.messages.some(message => message.type === 'end')).toBe(false);
+    });
+
     it('allows one pending action per lease', async () => {
         const { broker, client } = connected();
         const { leaseId } = await opened(broker, client);
@@ -141,7 +207,24 @@ describe('browser leases', () => {
         broker.hello(client.connection, hello());
         const { leaseId } = await opened(broker, client);
         await expect(broker.action(owner, leaseId, { type: 'observe' }, signal())).rejects.toThrow('timed out');
+        expect(client.messages.at(-1)).toEqual({ type: 'end', leaseId });
         await expect(broker.action(owner, leaseId, { type: 'observe' }, signal())).rejects.toThrow('unavailable');
+    });
+
+    it('drops a late reply after timeout while a new lease is opening', async () => {
+        const broker = new BrowserBroker(10);
+        const client = desktop();
+        broker.connect(client.connection);
+        broker.hello(client.connection, hello());
+        const { leaseId } = await opened(broker, client);
+        const timed = broker.action(owner, leaseId, { type: 'observe' }, signal());
+        const old = client.messages.at(-1) as BrowserActionRequest;
+        await expect(timed).rejects.toThrow('timed out');
+        const reopening = broker.open(owner, 'https://example.test/', signal());
+        const next = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, old.leaseId, old.actionId, { ...page(), text: 'stale' });
+        broker.reply(client.connection, next.leaseId, next.actionId, { ...page(), text: 'fresh' });
+        expect((await reopening).result.text).toBe('fresh');
     });
 
     it('rejects pending work on disconnect and refuses new tabs', async () => {

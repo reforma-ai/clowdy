@@ -219,6 +219,38 @@ export default function BrowserTab() {
                     </Button>
                 </Input>
             </div>
+            {selected?.control && (
+                <div className={styles.toolbar}>
+                    <span>
+                        {selected.control.phase === 'active'
+                            ? 'Agent is working'
+                            : selected.control.phase === 'paused'
+                              ? 'Paused'
+                              : 'Handed off to you'}
+                    </span>
+                    <Button
+                        size="xs"
+                        variant="filling"
+                        color="secondary"
+                        onPress={() =>
+                            send({
+                                type:
+                                    selected.control?.phase === 'active'
+                                        ? 'agentPause'
+                                        : selected.control?.phase === 'paused'
+                                          ? 'agentResume'
+                                          : 'agentDone',
+                            })
+                        }
+                    >
+                        {selected.control.phase === 'active'
+                            ? 'Stop'
+                            : selected.control.phase === 'paused'
+                              ? 'Resume'
+                              : 'Done'}
+                    </Button>
+                </div>
+            )}
             <div className={styles.page} ref={host}>
                 <BrowserWelcome
                     isOpen={welcomeOpen}

@@ -14,7 +14,7 @@ import { z } from 'zod';
  */
 
 /** The version of this contract; see the notes above for when to raise it. */
-export const BROWSER_CONTRACT_VERSION = 1;
+export const BROWSER_CONTRACT_VERSION = 2;
 
 /** A lease is what a run holds over one tab: it works, the user paused it, the agent handed the page to the user, or it is over. Only a crashed page or an input that cannot be sent destroys the page. */
 export const BROWSER_LEASE_STATES = ['active', 'paused', 'handed_off', 'ended'] as const;
@@ -45,7 +45,7 @@ export const BROWSER_HANDOFF_REASONS = ['authentication', 'captcha', 'user_reque
 
 /** The actions of one tab. `open` makes the tab a lease holds; every other action names that lease in its request. */
 export const browserActionSchema = z.discriminatedUnion('type', [
-    z.object({ type: z.literal('open'), url }).strict(),
+    z.object({ type: z.literal('open'), url, attachSelected: z.boolean().optional() }).strict(),
     // Either an address to go to or a step in the page's history, never both.
     z
         .object({
@@ -190,17 +190,23 @@ export const browserResultSchema = z
 export type BrowserResult = z.infer<typeof browserResultSchema>;
 
 /** The daemon asks for one action. `runId` and `chatId` are the lease's, set by the daemon. */
-export const browserRequestSchema = z
+export const browserActionRequestSchema = z
     .object({
         type: z.literal('action'),
         actionId: id,
         leaseId: id,
         runId: id,
         chatId: id,
+        spaceId: id,
         action: browserActionSchema,
     })
     .strict();
-export type BrowserActionRequest = z.infer<typeof browserRequestSchema>;
+export type BrowserActionRequest = z.infer<typeof browserActionRequestSchema>;
+
+/** A lease has ended; the desktop must stop its work and release control of its tab. */
+export const browserEndRequestSchema = z.object({ type: z.literal('end'), leaseId: id }).strict();
+export const browserRequestSchema = z.discriminatedUnion('type', [browserActionRequestSchema, browserEndRequestSchema]);
+export type BrowserRequest = z.infer<typeof browserRequestSchema>;
 
 /**
  * The desktop's first message. `actions` are the names it answers, as text: a newer desktop may list one this daemon has never heard of, or add a field
@@ -226,7 +232,12 @@ export const browserResultMessageSchema = z
 export type BrowserResultMessage = z.infer<typeof browserResultMessageSchema>;
 
 /** What the daemon accepts from the desktop. */
+export const browserStateMessageSchema = z
+    .object({ type: z.literal('state'), leaseId: id, state: z.enum(['active', 'paused', 'handed_off', 'ended']) })
+    .strict();
+
 export const browserDesktopMessageSchema = z.discriminatedUnion('type', [
+    browserStateMessageSchema,
     browserHelloSchema,
     browserResultMessageSchema,
 ]);
