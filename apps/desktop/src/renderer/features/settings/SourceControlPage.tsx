@@ -139,16 +139,12 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="Pull requests">
-                <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Clowdy attribution"
                         description={
                             attributionError
                                 ? 'Could not load the attribution setting; try choosing a preference again'
-                                : 'Add a link to pull requests created by Clowdy'
+                                : 'Credit Clowdy on commits and pull requests'
                         }
                     >
                         {attributionError ? (

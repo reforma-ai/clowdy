@@ -2033,11 +2033,12 @@ withScripts('GitRemote', () => {
             join(bin, 'git'),
             [
                 '#!/bin/sh',
-                `echo "start $*" >> '${log}'`,
+                // One line per run: a commit's message has line breaks (its trailer), and a break inside a line would be read as a run of its own.
+                `printf 'start %s\\n' "$(printf '%s' "$*" | tr '\\n' ' ')" >> '${log}'`,
                 'sleep 0.3',
                 `'${real}' "$@"`,
                 'code=$?',
-                `echo "end $*" >> '${log}'`,
+                `printf 'end %s\\n' "$(printf '%s' "$*" | tr '\\n' ' ')" >> '${log}'`,
                 'exit $code',
             ].join('\n')
         );
