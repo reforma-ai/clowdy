@@ -62,7 +62,7 @@ export function browserTools(broker: BrowserBroker, run: Run, runs?: RunService,
         ),
         defineTool(
             'computer_js',
-            'Control macOS apps and the embedded browser with JavaScript. Bindings persist in this chat until 30 minutes idle or a failed call. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getState(), app.click(elementId), app.typeText(elementId, text), app.pressKey(elementId, key, modifiers), app.scroll(direction, amount, elementId), or app.screenshot({window: 0}). Read the app before acting; element IDs and window indices come from that state. Event-based input requires the target window to be frontmost, and unconfirmed input should be checked before retrying. Use await cua.getTab() for the embedded browser; its usual site approvals apply. Use a short title in the user’s language.',
+            'Control macOS apps and the embedded browser with JavaScript. Bindings persist in this chat until 30 minutes idle or a failed call. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getAXState() or app.getScreenshot(), app.click(index or [x,y]), app.typeText(text, index?), app.pressKey(key), and app.scroll(target, direction, distance?). Coordinates refer to the latest screenshot of the selected window. Event-based input requires the target window to be frontmost; verify unconfirmed input. Use cua.getBrowser(), cua.listTabs(), cua.getTab() or cua.createBrowserTab() for the embedded browser; its usual site approvals apply. Unsupported methods and options report an error. Use a short title in the user’s language.',
             schema,
             execute(true),
             { cli: {} }

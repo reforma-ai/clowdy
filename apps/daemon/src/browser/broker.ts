@@ -101,13 +101,29 @@ export class BrowserBroker {
         return this.#connection !== undefined;
     }
 
+    async tabs(owner: BrowserOwner, signal: AbortSignal): Promise<string> {
+        const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (!spaceId) throw new Error('Browser run is no longer active');
+        if (!this.#connection || this.#hellos.get(this.#connection)?.version !== BROWSER_CONTRACT_VERSION)
+            throw new Error(BROWSER_ERROR.updateRequired);
+        return this.native(owner, 'browser_tabs', JSON.stringify({ spaceId }), signal);
+    }
+
+    async closeTab(owner: BrowserOwner, tabId: string, signal: AbortSignal): Promise<void> {
+        const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (!spaceId) throw new Error('Browser run is no longer active');
+        if (!this.#connection || this.#hellos.get(this.#connection)?.version !== BROWSER_CONTRACT_VERSION)
+            throw new Error(BROWSER_ERROR.updateRequired);
+        await this.native(owner, 'browser_close_tab', JSON.stringify({ spaceId, tabId }), signal);
+    }
+
     onStop(listener: () => void): void {
         this.#stopListeners.add(listener);
     }
 
     async native(
         owner: BrowserOwner,
-        name: 'list_apps' | 'get_app_state' | 'click' | 'type_text' | 'press_key' | 'scroll' | 'screenshot',
+        name: import('@clowdy/protocol').NativeComputerRequest['name'],
         args: string,
         signal: AbortSignal
     ): Promise<string> {
@@ -165,6 +181,15 @@ export class BrowserBroker {
     valid(owner: BrowserOwner, leaseId: string): boolean {
         const lease = this.#leases.get(leaseId);
         return !!lease && lease.runId === owner.runId && lease.chatId === owner.chatId && this.#active(owner);
+    }
+
+    /** Release one owned control lease while leaving the page open. */
+    release(owner: BrowserOwner, leaseId: string): void {
+        const lease = this.#leases.get(leaseId);
+        if (!lease || !this.valid(owner, leaseId)) throw new Error('Browser lease is unavailable');
+        if (lease.state !== 'active') throw new Error(BROWSER_ERROR.paused);
+        if (lease.operation || lease.pending || lease.staged) throw new Error('Browser tab is busy');
+        this.#end(leaseId, 'Browser tab changed', false);
     }
 
     /** Clear the title when the serial browser call ends, without reading the page. */
@@ -267,7 +292,15 @@ export class BrowserBroker {
         owner: BrowserOwner,
         url: string,
         signal: AbortSignal,
-        options?: { attachSelected?: boolean; resume?: boolean; callTitle?: string }
+        options?: {
+            attachSelected?: boolean;
+            resume?: boolean;
+            newTab?: boolean;
+            blank?: boolean;
+            navigateSelected?: boolean;
+            tabId?: string;
+            callTitle?: string;
+        }
     ): Promise<{ leaseId: string; actionId: string; result: BrowserResult }> {
         owner = { ...owner };
         const connection = this.#connection;
@@ -278,6 +311,7 @@ export class BrowserBroker {
             ([, lease]) =>
                 lease.connection === connection && lease.runId === owner.runId && lease.chatId === owner.chatId
         );
+        if (existing && options?.newTab) throw new Error('Multiple controlled tabs are not supported yet');
         if (existing && existing[1].state !== 'active') throw new Error(BROWSER_ERROR.paused);
         const leaseId = existing?.[0] ?? randomUUID();
         const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
@@ -292,6 +326,10 @@ export class BrowserBroker {
                     url,
                     ...(options?.attachSelected !== undefined && { attachSelected: options.attachSelected }),
                     ...(options?.resume && { resume: true }),
+                    ...(options?.newTab && { newTab: true }),
+                    ...(options?.blank && { blank: true }),
+                    ...(options?.navigateSelected && { navigateSelected: true }),
+                    ...(options?.tabId && { tabId: options.tabId }),
                 },
                 signal,
                 undefined,

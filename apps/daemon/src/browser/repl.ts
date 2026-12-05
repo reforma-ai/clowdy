@@ -1,4 +1,4 @@
-import { BROWSER_ERROR, browserActionSchema, browserContextSchema } from '@clowdy/protocol';
+import { BROWSER_ERROR, browserActionSchema, browserContextSchema, browserTabInventorySchema } from '@clowdy/protocol';
 
 import { cut } from '../runs/tool-kit';
 import { BRIDGE_SOURCE } from '../sandbox/bridge';
@@ -47,32 +47,171 @@ const tab = {
  requestUserTakeover: (reason,message) => call({type:'handoff',reason,message})
 };
 const log = value => host.log(typeof value === 'string' ? value : toText(value,'log'));
-let selectedApp;
-const native = (name, args={}) => call({type:'native',name,args});
-const cua = {
- getTab: async () => tab,
- listApps: () => native('list_apps'),
- getApp: async app => ({
-   getState: async (options={}) => { const value = await native('get_app_state',{...options,app}); selectedApp=app; return value; },
-   click: element_id => { if(selectedApp!==app) throw new Error('Read this app before acting'); return native('click',{element_id}); },
-   typeText: (element_id,text) => { if(selectedApp!==app) throw new Error('Read this app before acting'); return native('type_text',{element_id,text}); },
-   pressKey: (element_id,key,modifiers=[]) => { if(selectedApp!==app) throw new Error('Read this app before acting'); return native('press_key',{element_id,key,modifiers}); },
-   scroll: (direction,amount=5,element_id) => { if(selectedApp!==app) throw new Error('Read this app before acting'); return native('scroll',{direction,amount,...(element_id ? {element_id}: {})}); },
-   screenshot: (options={}) => { if(selectedApp!==app) throw new Error('Read this app before capture'); if(Object.keys(options).some(key=>key!=='window')) throw new Error('Screenshot accepts only a window index'); return native('screenshot',{app,...(options.window === undefined ? {} : {window:options.window})}); }
- })
+const unsupported = name => { throw new Error(name+' is not supported by the embedded browser'); };
+const checkIab = value => { if (value !== undefined && value !== 'iab') unsupported('Browser '+value); };
+const stateOptions = options => {
+  if (!options || typeof options !== 'object' || Object.keys(options).some(key => !['disableDiffing','emit'].includes(key))) throw new Error('Invalid observation options');
+  return options;
 };
+const bytes = base64 => {
+  const chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const size=base64.length*3/4-(base64.endsWith('==')?2:base64.endsWith('=')?1:0);
+  const result=new Uint8Array(size); let p=0;
+  for(let i=0;i<base64.length;i+=4) {
+    const a=chars.indexOf(base64[i]), b=chars.indexOf(base64[i+1]);
+    const c=base64[i+2]==='='?0:chars.indexOf(base64[i+2]), d=base64[i+3]==='='?0:chars.indexOf(base64[i+3]);
+    if(a<0||b<0||c<0||d<0) throw new Error('Invalid screenshot data');
+    const n=(a<<18)|(b<<12)|(c<<6)|d;
+    if(p<size)result[p++]=(n>>16)&255; if(p<size)result[p++]=(n>>8)&255; if(p<size)result[p++]=n&255;
+  }
+  return result;
+};
+const base64 = data => {
+  if(!(data instanceof Uint8Array))throw new Error('emitImage requires image bytes');
+  const chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; let result='';
+  for(let i=0;i<data.length;i+=3){ const n=(data[i]<<16)|((data[i+1]||0)<<8)|(data[i+2]||0); result+=chars[(n>>18)&63]+chars[(n>>12)&63]+(i+1<data.length?chars[(n>>6)&63]:'=')+(i+2<data.length?chars[n&63]:'='); }
+  return result;
+};
+const nodeRepl = {
+  write: value => host.log(typeof value==='string'?value:toText(value,'output')),
+  emitImage: async value => { const data=value instanceof Uint8Array?value:value?.bytes; await call({type:'cuaEmitImage',data:base64(data)}); }
+};
+const clickOptions = options => {
+  if (!options || typeof options !== 'object' || Object.keys(options).some(key => !['mouseButton','clickCount','key','button','count','modifiers'].includes(key))) throw new Error('Unsupported click options');
+  const result={};
+  if(options.button!==undefined)result.button=options.button;
+  if(options.count!==undefined)result.count=options.count;
+  if(options.modifiers!==undefined)result.modifiers=options.modifiers;
+  if(options.mouseButton!==undefined) {
+    const button={l:'left',r:'right',m:'middle',left:'left',right:'right',middle:'middle'}[options.mouseButton];
+    if(!button)throw new Error('Invalid mouse button'); result.button=button;
+  }
+  if(options.clickCount!==undefined)result.count=options.clickCount;
+  if(options.key!==undefined){
+    const mods={cmd:'meta',command:'meta',meta:'meta',ctrl:'control',control:'control',alt:'alt',option:'alt',shift:'shift'};
+    const keys=String(options.key).toLowerCase().split('+');
+    if(keys.some(key=>!mods[key]))throw new Error('Unsupported click modifier'); result.modifiers=keys.map(key=>mods[key]);
+  }
+  return result;
+};
+const direction = value => ({u:'up',d:'down',l:'left',r:'right',up:'up',down:'down',left:'left',right:'right'})[value] || value;
+let currentTabId;
+const compatibleTab = {
+ get id() { const live=host.tabId(); if(live)currentTabId=live; return currentTabId; },
+ ...tab,
+ getAXState: async (options={}) => { if(!options || typeof options!=='object' || Object.keys(options).some(key=>!['disableDiffing','emit','full','mode'].includes(key)))throw new Error('Invalid observation options'); const state=await tab.getAXState({...(options.disableDiffing||options.full?{full:true}:{}),...(options.mode?{mode:options.mode}:{})}); if(options.emit!==false)host.log(state); return state; },
+ getScreenshot: async (options={}) => { const o=stateOptions(options); if(o.disableDiffing!==undefined)throw new Error('Invalid screenshot options'); return bytes(await call({type:'cuaScreenshot',emit:o.emit!==false})); },
+ getAXStateAndScreenshot: async (options={}) => { const state=await compatibleTab.getAXState(options); const screenshot=await compatibleTab.getScreenshot({emit:options.emit}); return {state,screenshot}; },
+ click: async (value,options={}) => { await tab.click(value,clickOptions(options)); },
+ drag: async (from,to) => { await tab.drag(from,to); },
+ scroll: async (value,dir,pages) => { await tab.scroll(value,direction(dir),pages); },
+ typeText: async (ref,text) => { await tab.typeText(ref,text); },
+ pressKey: async (ref,key,options={}) => { if(Object.keys(options).length)unsupported('Key options'); await tab.pressKey(ref,key); },
+ paste: async () => unsupported('Paste'),
+ setValue: async (ref,value) => { await tab.setValue(ref,value); },
+ selectText: async (ref,text,options={}) => { if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['prefix','suffix','selectionType'].includes(k)))throw new Error('Invalid text selection options'); await call({type:'selectText',ref,text,...options}); },
+ performSecondaryAction: async () => unsupported('Secondary actions'),
+ goto: async url => { await tab.goto(url); }, back: async () => { await tab.back(); },
+ forward: async () => { await tab.forward(); }, reload: async () => { await tab.reload(); },
+ close: async () => { const id=host.tabId()||currentTabId; if(!id)throw new Error('No browser tab is selected'); await call({type:'cuaCloseTab',tabId:id}); if(currentTabId===id)currentTabId=undefined; },
+ markDeliverable: async () => unsupported('Marking tabs deliverable'),
+ markHandoff: async () => unsupported('Marking tabs for handoff')
+};
+const boundTab = id => {
+  const on = operation => call({type:'cuaOnTab',tabId:id,operation});
+  const stateArgs = options => { if(!options || typeof options!=='object' || Object.keys(options).some(key=>!['disableDiffing','emit','full','mode'].includes(key)))throw new Error('Invalid observation options'); return {...(options.disableDiffing||options.full?{full:true}:{}),...(options.mode?{mode:options.mode}:{})}; };
+  return deepFreeze({id,
+    getAXState:async (options={})=>{const state=await on({type:'observe',...stateArgs(options)});if(options.emit!==false)host.log(state);return state;},
+    getScreenshot:async (options={})=>{const o=stateOptions(options);if(o.disableDiffing!==undefined)throw new Error('Invalid screenshot options');return bytes(await on({type:'cuaScreenshot',emit:o.emit!==false}));},
+    getAXStateAndScreenshot:async (options={})=>{const result=parse(await on({type:'cuaObserveAndScreenshot',options:stateArgs(options),emit:options.emit!==false}));if(options.emit!==false)host.log(result.state);return {state:result.state,screenshot:bytes(result.image)};},
+    click:async (value,options={})=>{await on({type:'click',target:target(value),...clickOptions(options)});},
+    drag:async (from,to)=>{await on({type:'drag',from:target(from),to:target(to)});},
+    scroll:async (value,dir,pages)=>{await on({type:'scroll',target:target(value),direction:direction(dir),...(pages!==undefined?{pages}:{})});},
+    typeText:async (ref,text)=>{await on({type:'type',ref,text});},
+    pressKey:async (ref,key,options={})=>{if(Object.keys(options).length)unsupported('Key options');await on({type:'key',ref,key});},
+    paste:compatibleTab.paste, setValue:async (ref,value)=>{await on({type:'setValue',ref,value});},
+    selectText:async (ref,text,options={})=>{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['prefix','suffix','selectionType'].includes(k)))throw new Error('Invalid text selection options');await on({type:'selectText',ref,text,...options});}, performSecondaryAction:compatibleTab.performSecondaryAction,
+    goto:async url=>{await on({type:'goto',url});}, back:async ()=>{await on({type:'navigate',history:'back'});},
+    forward:async ()=>{await on({type:'navigate',history:'forward'});}, reload:async ()=>{await on({type:'navigate',history:'reload'});},
+    close:async ()=>{await call({type:'cuaCloseTab',tabId:id}); if(currentTabId===id)currentTabId=undefined;}, markDeliverable:compatibleTab.markDeliverable, markHandoff:compatibleTab.markHandoff});
+};
+const browser = {browserId:'iab',documentation:async ()=>'Clowdy embedded browser supports space-scoped tab inventory, creation and selection. Only tabs created by this chat can be closed; handoff markers are not yet supported.'};
+let selectedApp;
+let nextNativeRef = Math.floor(Math.random() * 1073741824) * 1048576;
+const native = (name, args={}, extra={}) => call({type:'native',name,args,...extra});
+const nativeInput = async (name,args) => { const result=await native(name,args); if(result.startsWith('handed control to the user:'))throw new Error(result); return result; };
+const appTarget = app => {
+  let ids = new Map(), selectedWindow, focusedId;
+  const element = value => {
+    if(typeof value==='string')return value; // legacy callers
+    if(!Number.isSafeInteger(value)||!ids.has(value))throw new Error('Accessibility element is stale or missing');
+    return ids.get(value);
+  };
+  const windowId = async () => {
+    if(selectedWindow!==undefined)return selectedWindow;
+    const info=parse(await native('select_app_window',{app})); selectedWindow=info.window_id; return selectedWindow;
+  };
+  const requireApp = () => { if(selectedApp!==app) throw new Error('Read this app before acting'); };
+  const state = async (options={}) => {
+    const o=stateOptions(options); const value=await native('get_app_state',{app}); selectedApp=app; ids=new Map(); focusedId=value.match(/\\[(e[0-9]+)\\][^\\n]*\\(focused\\)/)?.[1];
+    const result=value.replace(/\\[(e[0-9]+)\\]/g,(_,id)=>{ if(!Number.isSafeInteger(++nextNativeRef))throw new Error('Accessibility reference limit reached'); ids.set(nextNativeRef,id); return String(nextNativeRef); });
+    if(o.emit!==false)host.log(result); return result;
+  };
+  const screenshot = async (options={}) => {
+    const o=stateOptions(options); if(o.disableDiffing!==undefined)throw new Error('Invalid screenshot options');
+    const window_id=await windowId(); await native('select_app_window',{app,window_id}); return bytes(await native('window_screenshot',{app,window_id},{returnImage:true,emit:o.emit!==false}));
+  };
+  return {
+    getState: async (options={}) => { const value=await native('get_app_state',{...options,app}); selectedApp=app; return value; },
+    getAXState: state,
+    getScreenshot: screenshot,
+    getAXStateAndScreenshot: async (options={}) => ({state:await state(options),screenshot:await screenshot({emit:options.emit})}),
+    click: async (target,options={}) => {
+      if(!options||typeof options!=='object'||Array.isArray(options))throw new Error('Invalid native click options');
+      if(options.clickCount!==undefined&&(!Number.isInteger(options.clickCount)||options.clickCount<1||options.clickCount>3))throw new Error('clickCount must be an integer between 1 and 3');
+      if(Array.isArray(target)) { if(target.length!==2||Object.keys(options).some(k=>!['mouseButton','clickCount','key','durationMs'].includes(k)))throw new Error('Unsupported native click options');
+        if(options.durationMs!==undefined&&(!Number.isInteger(options.durationMs)||options.durationMs<0||options.durationMs>5000))throw new Error('durationMs must be an integer between 0 and 5000');
+        if(options.key!==undefined&&(typeof options.key!=='string'||options.key.toLowerCase().split('+').some(k=>!['cmd','command','meta','shift','ctrl','control','alt','option'].includes(k))))throw new Error('Invalid click modifier');
+        const button=options.mouseButton===undefined?undefined:({l:'left',r:'right',m:'middle',left:'left',right:'right',middle:'middle'})[options.mouseButton]; if(options.mouseButton!==undefined&&!button)throw new Error('Invalid mouse button');
+        await native('window_click',{app,window_id:await windowId(),x:target[0],y:target[1],...(options.clickCount!==undefined?{click_count:options.clickCount}:{}),...(button!==undefined?{mouse_button:button}:{}),...(options.key!==undefined?{key:options.key}:{}),...(options.durationMs!==undefined?{duration_ms:options.durationMs}:{})}); return; }
+      if(Object.keys(options).some(k=>!['mouseButton','clickCount'].includes(k)) || (options.mouseButton!==undefined&&!['left','l'].includes(options.mouseButton)))throw new Error('Unsupported native element click options'); requireApp(); await native('click',{element_id:element(target),...(options.clickCount!==undefined?{click_count:options.clickCount}:{})});
+    },
+    drag: async (from,to) => { if(!Array.isArray(from)||from.length!==2||!Array.isArray(to)||to.length!==2)throw new Error('Drag requires two screenshot coordinates'); await native('window_drag',{app,window_id:await windowId(),x:from[0],y:from[1],to_x:to[0],to_y:to[1]}); },
+    scroll: async (target,dir,distance) => { const pixel=distance!==null&&typeof distance==='object'; if(!pixel&&distance!==undefined&&(!Number.isInteger(distance)||distance<1||distance>100))throw new Error('Scroll amount must be an integer between 1 and 100'); if(pixel&&(!Number.isInteger(distance.pixels)||distance.pixels<1||distance.pixels>100000||Object.keys(distance).some(k=>k!=='pixels')))throw new Error('pixels must be an integer between 1 and 100000'); if(typeof target==='number'){if(pixel)throw new Error('Pixel scroll requires screenshot coordinates');requireApp(); await native('scroll',{element_id:element(target),direction:direction(dir),...(distance!==undefined?{amount:distance}:{})});return;} if(!Array.isArray(target)||target.length!==2)throw new Error('Native scroll requires an element index or screenshot coordinates'); await native('window_scroll',{app,window_id:await windowId(),x:target[0],y:target[1],direction:direction(dir),...(pixel?{pixels:distance.pixels}:distance!==undefined?{amount:distance}:{})}); },
+    typeText: async (text,index) => { if(typeof index==='string' && /^e[0-9]+$/.test(text)) { requireApp(); return nativeInput('type_text',{element_id:text,text:index}); } requireApp(); const id=index===undefined?focusedId:element(index); if(!id)throw new Error('Read the app and focus a text field first'); await nativeInput('type_text',{element_id:id,text}); },
+    pressKey: async (key,options,modifiers=[]) => { if(typeof options==='string' && /^e[0-9]+$/.test(key)) { requireApp(); return nativeInput('press_key',{element_id:key,key:options,modifiers}); } requireApp(); if(options!==undefined&&(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='durationMs')))throw new Error('Native key options are not supported'); if(typeof key!=='string'||!key)throw new Error('Invalid key'); if(options?.durationMs!==undefined&&(!Number.isInteger(options.durationMs)||options.durationMs<0||options.durationMs>5000))throw new Error('durationMs must be an integer between 0 and 5000'); if(!focusedId)throw new Error('Read the app and focus the target first'); const parts=String(key).split('+'); const actual=parts.pop(); if(!actual)throw new Error('Invalid key'); await nativeInput('press_key',{element_id:focusedId,key:actual,modifiers:parts,...(options?.durationMs!==undefined?{duration_ms:options.durationMs}:{})}); },
+    paste: async () => { throw new Error('Native paste is not supported'); },
+    selectText: async (index,text,options={}) => { requireApp(); if(Object.keys(options).some(k=>!['prefix','suffix','selectionType'].includes(k)))throw new Error('Invalid text selection options'); await native('select_text_exact',{element_id:element(index),text,...(options.prefix!==undefined?{prefix:options.prefix}:{}),...(options.suffix!==undefined?{suffix:options.suffix}:{}),...(options.selectionType!==undefined?{selection_type:options.selectionType}:{})}); },
+    setValue: async (index,value) => { requireApp(); await native('set_value',{element_id:element(index),value}); },
+    performSecondaryAction: async (index,action) => { requireApp(); await native('secondary_action',{element_id:element(index),action}); },
+    screenshot: (options={}) => { if(selectedApp!==app) throw new Error('Read this app before capture'); if(Object.keys(options).some(key=>key!=='window')) throw new Error('Screenshot accepts only a window index'); return native('screenshot',{app,...(options.window === undefined ? {} : {window:options.window})}); }
+  };
+};
+const cua = {
+ getBrowser: async (options={}) => { if(Object.keys(options).some(key=>!['id','url'].includes(key)))unsupported('Browser selection'); checkIab(options.id); await call({type:'cuaBrowserAvailable',...(options.url!==undefined?{url:options.url}:{})}); return browser; },
+ listBrowsers: async (options={}) => { if(Object.keys(options).some(key=>key!=='emit'))throw new Error('Invalid browser options'); const value=parse(await call({type:'cuaListBrowsers'})); if(options.emit!==false)host.log(toText(value,'browsers')); return value; },
+ listTabs: async (options={}) => { if(!options||typeof options!=='object'||Object.keys(options).some(key=>!['browser','emit'].includes(key)))throw new Error('Invalid tab inventory options');checkIab(options.browser); const value=parse(await call({type:'cuaListTabs'}));if(options.emit!==false)host.log(toText(value,'tabs'));return value; },
+ createBrowserTab: async (browserId,url,options={}) => { if(browserId!=='iab')unsupported('Browser '+browserId); if(url!==undefined&&(typeof url!=='string'||!url))throw new Error('Invalid browser tab URL'); if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(key=>key!=='visible')||(options.visible!==undefined&&options.visible!==true))unsupported('Browser tab options'); const result=parse(await call({type:'cuaCreateAndObserve',url})); currentTabId=result.id; host.log(result.state); return boundTab(result.id); },
+ getState: async (options={}) => { let apps=[],browsers=[],tabs=[]; const errors=[]; try { apps=await cua.listApps({emit:false}); } catch(error){ errors.push('App inventory: '+String(error)); } try { browsers=await cua.listBrowsers({emit:false}); tabs=await cua.listTabs({emit:false}); } catch(error){ errors.push('Browser inventory: '+String(error)); } const value={apps,browsers:browsers.map(x=>({...x,tabs})),...(errors.length?{errors}:{})}; if(options.emit!==false)host.log(toText(value,'state')); return value; },
+ getTab: async (reference,options={}) => { if(Object.keys(options).some(key=>key!=='browser'))throw new Error('Invalid browser options'); checkIab(options.browser); if(reference!==undefined){ const result=parse(await call({type:'cuaBindAndObserve',reference})); currentTabId=result.id; host.log(result.state); return boundTab(result.id); } return compatibleTab; },
+ computer: {target:'mac'},
+ listApps: async (options={}) => { if(Object.keys(options).some(key=>key!=='emit'))throw new Error('Invalid app inventory options'); const value=parse(await native('list_apps_structured')); if(options.emit!==false)host.log(toText(value,'apps')); return value; },
+ getApp: async app => { if(typeof app!=='string'||!app)throw new Error('Expected a macOS app name, bundle ID or path'); const value=appTarget(app); try { await value.getAXState(); } catch(error) { host.log('Accessibility observation unavailable: '+String(error)); } return value; }
+};
+
 const refuse = name => defineProperty(globalThis,name,{get:()=>{throw new Error(name+' is unavailable')},set:()=>{throw new Error(name+' is unavailable')},configurable:false});
 refuse('eval'); refuse('Function');
 const construct = function(){throw new Error('Dynamic code is unavailable')};
 for (const prototype of [getPrototypeOf(function(){}),getPrototypeOf(async function(){}),getPrototypeOf(function*(){}),getPrototypeOf(async function*(){})]) defineProperty(prototype,'constructor',{value:construct,writable:false,configurable:false});
-freeze(Math); freeze(JSON); deepFreeze(tab);
-for (const [name,value] of [['tab',tab],['cua',deepFreeze(cua)],['log',freeze(log)]]) defineProperty(globalThis,name,{get:()=>value,configurable:false});
+freeze(Math); freeze(JSON); deepFreeze(tab); deepFreeze(compatibleTab); deepFreeze(browser);
+for (const [name,value] of [['tab',tab],['cua',deepFreeze(cua)],['log',freeze(log)],['nodeRepl',deepFreeze(nodeRepl)]]) defineProperty(globalThis,name,{get:()=>value,configurable:false});
 return body => then.call(body(), value => toText(value,'result'));
 }`;
 
 interface ComputerSession {
     sandbox: Promise<SandboxRun>;
-    localAttachment?: { url: string; generation: number };
+    localAttachments: Map<string, { url: string; generation: number }>;
+    blankTabs: Set<string>;
     busy: boolean;
     idle?: ReturnType<typeof setTimeout>;
     closing?: boolean;
@@ -117,6 +256,8 @@ function computerSession(
         }
         entry = {
             busy: false,
+            localAttachments: new Map(),
+            blankTabs: new Set(),
             sandbox: createEngine(SANDBOX_LIMITS.heapBytes).then(
                 engine =>
                     new SandboxRun(engine, {
@@ -204,6 +345,7 @@ export class BrowserRepl {
     private manual = false;
     private busy = false;
     private currentUrl?: string;
+    private currentTabId?: string;
     private localAttachment?: { url: string; generation: number; leaseId: string };
     private currentGeneration?: number;
     private locationUnknown = false;
@@ -258,6 +400,7 @@ export class BrowserRepl {
         let count = 0;
         let acted = false;
         let observed = false;
+        let suppressAutomaticCapture = false;
         let handedOff = false;
         let handoffText = '';
         let timedOut = false;
@@ -266,7 +409,9 @@ export class BrowserRepl {
             ? ''
             : persistent
               ? `Computer JavaScript on macOS:
-Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder') and await app.getState(). With element IDs from that state use app.click(id), app.typeText(id, text), app.pressKey(id, key, modifiers), or app.scroll(direction, amount, id). Capture an observed window with app.screenshot({window: 0}). Read again after a stale-reference error. Event-based input requires the target window to be frontmost; verify unconfirmed input before retrying.
+Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder'). Call await app.getAXState() for numbered elements, or await app.getScreenshot() for window screenshot bytes even when accessibility is unavailable. Click an index with app.click(index), or click a screenshot pixel with app.click([x,y]); use app.drag([x1,y1],[x2,y2]) and app.scroll([x,y], direction, distance) for coordinate input. Capture the current window before coordinate input; it must remain unchanged and frontmost. app.typeText(text, index?) and app.pressKey(key) require a verified focused element or index. Re-read after a stale-reference error and verify unconfirmed input.
+
+Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Native paste is not supported yet; right and middle clicks and pixel scrolling require screenshot coordinates. The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; handoff markers are not supported yet.
 
 The embedded browser facade is available as await cua.getTab() and uses the same site approvals as the browser tool.
 
@@ -320,6 +465,17 @@ ${MANUAL.replace(
             }
             allowed.add(url.origin);
         };
+        const browserTabs = async (actionSignal: AbortSignal) => {
+            let value: unknown;
+            try {
+                value = JSON.parse(await this.broker.tabs(this.owner, actionSignal));
+            } catch {
+                throw new Error('Browser tab inventory is unavailable');
+            }
+            const parsed = browserTabInventorySchema.safeParse(value);
+            if (!parsed.success) throw new Error('Browser tab inventory is invalid');
+            return parsed.data;
+        };
         let queue: Promise<void> = Promise.resolve();
         const controller = new AbortController();
         const stop = () => {
@@ -348,16 +504,228 @@ ${MANUAL.replace(
             historyOnly = false
         ): Promise<string> => {
             if (handedOff) throw new Error('Browser control was handed to the user');
+            if (raw.type === 'cuaEmitImage') {
+                if (
+                    typeof raw.data !== 'string' ||
+                    raw.data.length > 4 * 1024 * 1024 ||
+                    !/^[A-Za-z0-9+/]*={0,2}$/.test(raw.data)
+                )
+                    throw new Error('Invalid image data');
+                const data = Buffer.from(raw.data, 'base64');
+                const mimeType = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+                    ? 'image/png'
+                    : data[0] === 255 && data[1] === 216
+                      ? 'image/jpeg'
+                      : undefined;
+                if (image && image.mimeType === mimeType && image.data === raw.data) return '';
+                if (!mimeType || image)
+                    throw new Error(image ? 'Only one screenshot is allowed per call' : 'Unsupported image data');
+                image = { mimeType, data: raw.data };
+                return '';
+            }
+            if (raw.type === 'cuaBrowserAvailable' || raw.type === 'cuaListBrowsers') {
+                if (!this.broker.connected) throw new Error('Browser desktop is unavailable');
+                if (raw.type === 'cuaBrowserAvailable' && raw.url !== undefined) {
+                    if (typeof raw.url !== 'string') throw new Error('Invalid browser URL');
+                    await approve(raw.url, actionSignal);
+                    if (!this.leaseId || !this.broker.valid(this.owner, this.leaseId))
+                        await action({ type: 'resume' }, actionSignal);
+                    if (this.currentUrl !== raw.url) throw new Error('No controlled tab matches that URL');
+                }
+                return raw.type === 'cuaListBrowsers'
+                    ? JSON.stringify([{ id: 'iab', name: 'Clowdy', type: 'iab' }])
+                    : '';
+            }
+            if (raw.type === 'cuaOnTab') {
+                if (
+                    typeof raw.tabId !== 'string' ||
+                    !raw.tabId ||
+                    typeof raw.operation !== 'object' ||
+                    raw.operation === null ||
+                    Array.isArray(raw.operation)
+                )
+                    throw new Error('Invalid tab operation');
+                const operation = raw.operation as Record<string, unknown>;
+                const allowed = [
+                    'observe',
+                    'cuaScreenshot',
+                    'cuaObserveAndScreenshot',
+                    'click',
+                    'drag',
+                    'scroll',
+                    'type',
+                    'key',
+                    'setValue',
+                    'selectText',
+                    'goto',
+                    'navigate',
+                ];
+                if (typeof operation.type !== 'string' || !allowed.includes(operation.type))
+                    throw new Error('Invalid tab operation');
+                await action({ type: 'cuaSwitchTab', tabId: raw.tabId }, actionSignal);
+                if (session?.entry.blankTabs.has(raw.tabId) && operation.type !== 'goto')
+                    throw new Error('Blank tabs expose no content; navigate to an approved URL first');
+                return action(operation, actionSignal);
+            }
+            if (raw.type === 'cuaObserveAndScreenshot') {
+                if (typeof raw.options !== 'object' || raw.options === null || Array.isArray(raw.options))
+                    throw new Error('Invalid observation options');
+                const state = await action(
+                    { ...(raw.options as Record<string, unknown>), type: 'observe' },
+                    actionSignal
+                );
+                const data = await action({ type: 'cuaScreenshot', emit: raw.emit !== false }, actionSignal);
+                return JSON.stringify({ state, image: data });
+            }
+            if (raw.type === 'cuaBindAndObserve' || raw.type === 'cuaCreateAndObserve') {
+                const create = raw.type === 'cuaCreateAndObserve';
+                const id = await action(
+                    create ? { type: 'cuaCreateTab', url: raw.url } : { type: 'cuaBindTab', reference: raw.reference },
+                    actionSignal
+                );
+                const state = session?.entry.blankTabs.has(id)
+                    ? 'Blank tab is ready. Navigate to an approved URL before reading or interacting with it.'
+                    : await action({ type: 'cuaInitialObservation', created: create }, actionSignal);
+                return JSON.stringify({ id, state });
+            }
+            if (raw.type === 'cuaListTabs') {
+                const tabs: Array<{ id: string; browserId: string; url?: string; title?: string }> = [];
+                for (const tab of await browserTabs(actionSignal)) {
+                    if (tab.url) await approve(tab.url, actionSignal);
+                    const { ownedBlank: _ownedBlank, ...publicTab } = tab;
+                    tabs.push({ ...publicTab, browserId: 'iab' });
+                }
+                return JSON.stringify(tabs);
+            }
+            if (raw.type === 'cuaBindTab') {
+                const reference = raw.reference;
+                if (
+                    typeof reference !== 'string' &&
+                    (typeof reference !== 'object' ||
+                        reference === null ||
+                        Array.isArray(reference) ||
+                        Object.keys(reference).length !== 1 ||
+                        typeof (reference as Record<string, unknown>).url !== 'string')
+                )
+                    throw new Error('Only the controlled tab ID or URL is supported');
+                if (typeof reference !== 'string') {
+                    const requested = (reference as { url: string }).url;
+                    const url = URL.parse(requested);
+                    if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:'))
+                        throw new Error('Selecting tabs by URL requires an HTTP or HTTPS URL');
+                    await approve(url.href, actionSignal);
+                }
+                const matches = (await browserTabs(actionSignal)).filter(tab =>
+                    typeof reference === 'string'
+                        ? tab.id === reference
+                        : tab.url === (reference as { url: string }).url
+                );
+                if (matches.length !== 1)
+                    throw new Error(matches.length ? 'Tab reference is ambiguous' : 'No tab matches that reference');
+                await action({ type: 'cuaSwitchTab', tabId: matches[0].id }, actionSignal);
+                return matches[0].id;
+            }
+            if (raw.type === 'cuaCloseTab') {
+                if (typeof raw.tabId !== 'string' || !raw.tabId) throw new Error('Invalid tab ID');
+                if (this.leaseId && this.broker.valid(this.owner, this.leaseId) && this.currentTabId === raw.tabId) {
+                    this.broker.release(this.owner, this.leaseId);
+                    this.leaseId = undefined;
+                    this.currentTabId = undefined;
+                    this.currentUrl = undefined;
+                    this.currentGeneration = undefined;
+                    this.localAttachment = undefined;
+                    this.locationUnknown = false;
+                }
+                await this.broker.closeTab(this.owner, raw.tabId, actionSignal);
+                session?.entry.localAttachments.delete(raw.tabId);
+                session?.entry.blankTabs.delete(raw.tabId);
+                return '';
+            }
+            if (raw.type === 'cuaSwitchTab') {
+                if (typeof raw.tabId !== 'string' || !raw.tabId) throw new Error('Invalid tab ID');
+                if (this.leaseId && this.broker.valid(this.owner, this.leaseId) && this.currentTabId === raw.tabId)
+                    return '';
+                const match = (await browserTabs(actionSignal)).find(tab => tab.id === raw.tabId);
+                if (!match) throw new Error('Browser tab is unavailable');
+                if (match.ownedBlank) session?.entry.blankTabs.add(raw.tabId);
+                else if (match.url) session?.entry.blankTabs.delete(raw.tabId);
+                const saved = session?.entry.localAttachments.get(raw.tabId);
+                const url = match.url ?? saved?.url;
+                const blank = !url && match.ownedBlank === true;
+                if (!url && !blank) throw new Error('This tab requires an explicit selected-file attachment');
+                if (match.url) await approve(match.url, actionSignal);
+                if (this.leaseId && this.broker.valid(this.owner, this.leaseId))
+                    this.broker.release(this.owner, this.leaseId);
+                this.leaseId = undefined;
+                this.currentTabId = undefined;
+                this.currentUrl = undefined;
+                this.currentGeneration = undefined;
+                this.localAttachment = undefined;
+                this.locationUnknown = false;
+                if (blank) {
+                    this.currentTabId = raw.tabId;
+                    return '';
+                }
+                await action({ type: 'cuaSelectOpen', tabId: raw.tabId, url }, actionSignal);
+                return '';
+            }
+            if (raw.type === 'cuaCreateTab') {
+                if (this.leaseId && this.broker.valid(this.owner, this.leaseId))
+                    this.broker.release(this.owner, this.leaseId);
+                this.leaseId = undefined;
+                this.currentTabId = undefined;
+                this.currentUrl = undefined;
+                this.currentGeneration = undefined;
+                this.localAttachment = undefined;
+                this.locationUnknown = false;
+                const blank = raw.url === undefined;
+                await action(
+                    { type: 'cuaCreateOpen', url: blank ? 'https://example.com/' : raw.url, blank },
+                    actionSignal
+                );
+                if (!this.currentTabId) throw new Error('Desktop did not provide a tab ID');
+                return this.currentTabId;
+            }
+            if (raw.type === 'cuaInitialObservation') {
+                try {
+                    return await action({ type: 'observe' }, actionSignal);
+                } catch (error) {
+                    if (
+                        refused ||
+                        actionSignal.aborted ||
+                        controller.signal.aborted ||
+                        sandbox.stopped ||
+                        (error instanceof Error &&
+                            (error.message === BROWSER_ERROR.paused || error.message === BROWSER_ERROR.tabHidden))
+                    )
+                        throw error;
+                    // The page was already created. Do not retry or publish an unverified automatic capture.
+                    acted = false;
+                    observed = true;
+                    suppressAutomaticCapture = true;
+                    return `Tab ${raw.created ? 'created' : 'selected'}, but its initial accessibility observation failed. The tab remains open; use its ID to recover, and navigate to the approved URL again before further actions if necessary.`;
+                }
+            }
             if (raw.type === 'native') {
                 if (!persistent) throw new Error('Native computer actions require the computer CLI');
                 const names = [
                     'list_apps',
+                    'list_apps_structured',
                     'get_app_state',
                     'click',
                     'type_text',
                     'press_key',
                     'scroll',
                     'screenshot',
+                    'list_app_windows',
+                    'select_app_window',
+                    'window_screenshot',
+                    'window_click',
+                    'window_drag',
+                    'window_scroll',
+                    'set_value',
+                    'select_text_exact',
+                    'secondary_action',
                 ] as const;
                 if (
                     typeof raw.name !== 'string' ||
@@ -401,9 +769,13 @@ ${MANUAL.replace(
                     (capture.mimeType === 'image/png' || capture.mimeType === 'image/jpeg') &&
                     capture.data
                 ) {
-                    if (image) throw new Error('Only one screenshot is allowed per call');
-                    image = { mimeType: capture.mimeType, data: capture.data };
+                    if (raw.emit !== false) {
+                        if (image) throw new Error('Only one screenshot is allowed per call');
+                        image = { mimeType: capture.mimeType, data: capture.data };
+                    }
+                    if (raw.returnImage === true) return capture.data;
                 }
+                if (raw.returnImage === true) throw new Error('Native screenshot was unavailable');
                 return text;
             }
             if (raw.type === 'wait') {
@@ -425,11 +797,19 @@ ${MANUAL.replace(
             }
             if (this.leaseId && !this.broker.valid(this.owner, this.leaseId)) this.leaseId = undefined;
             const attach = raw.type === 'attachSelected';
-            const goto = raw.type === 'goto';
+            const create = raw.type === 'cuaCreateOpen';
+            const blank = create && raw.blank === true;
+            const blankId =
+                this.currentTabId && session?.entry.blankTabs.has(this.currentTabId) ? this.currentTabId : undefined;
+            const select = raw.type === 'cuaSelectOpen';
+            const goto = raw.type === 'goto' || create;
             const resume = raw.type === 'resume';
-            if (persistent && !this.leaseId && !attach && !goto && !resume)
+            const cuaScreenshot = raw.type === 'cuaScreenshot';
+            if (blankId && !goto && !attach && !select)
+                throw new Error('Blank tabs expose no content; navigate to an approved URL first');
+            if (persistent && !this.leaseId && !attach && !goto && !resume && !select)
                 await action({ type: 'resume' }, actionSignal);
-            if (this.locationUnknown && !goto && !attach) throw new Error('Open a page before continuing');
+            if (this.locationUnknown && !goto && !attach && !select) throw new Error('Open a page before continuing');
             // The probe is best effort: it does not bind later input to this document.
             if (this.leaseId && !goto && !attach) {
                 let context: BrowserContext;
@@ -447,14 +827,27 @@ ${MANUAL.replace(
                 ? { type: 'open', url: 'https://example.com/', resume: true }
                 : attach
                   ? { type: 'open', url: 'https://example.com/', attachSelected: true }
-                  : goto
-                    ? { type: this.leaseId ? 'navigate' : 'open', url: raw.url }
-                    : raw;
+                  : select
+                    ? { type: 'open', url: raw.url, tabId: raw.tabId }
+                    : goto
+                      ? {
+                            type: this.leaseId ? 'navigate' : 'open',
+                            url: raw.url,
+                            ...(!this.leaseId && create ? { newTab: true, ...(blank && { blank: true }) } : {}),
+                            ...(!this.leaseId && !create && blankId ? { tabId: blankId, navigateSelected: true } : {}),
+                        }
+                      : cuaScreenshot
+                        ? { type: 'screenshot' }
+                        : raw;
             const parsed = browserActionSchema.safeParse(candidate);
             if (!parsed.success) throw new Error('Invalid browser action');
             const request: BrowserAction = parsed.data;
             if (
-                (request.type === 'open' && !attach && !resume) ||
+                (request.type === 'open' &&
+                    !attach &&
+                    !resume &&
+                    !blank &&
+                    !(select && typeof raw.url === 'string' && raw.url.startsWith('file:'))) ||
                 (request.type === 'navigate' && request.url !== undefined)
             ) {
                 let url: URL;
@@ -477,6 +870,10 @@ ${MANUAL.replace(
                     response = await this.broker.open(this.owner, request.url, actionSignal, {
                         ...(attach && { attachSelected: true }),
                         ...(resume && { resume: true }),
+                        ...(create && { newTab: true }),
+                        ...(blank && { blank: true }),
+                        ...(!create && !this.leaseId && blankId && { tabId: blankId, navigateSelected: true }),
+                        ...(select && request.tabId && { tabId: request.tabId }),
                         ...(callTitle && { callTitle }),
                     });
                     this.leaseId = response.leaseId;
@@ -504,6 +901,10 @@ ${MANUAL.replace(
                     BROWSER_ERROR.remoteUnavailable,
                     BROWSER_ERROR.unsupported,
                     BROWSER_ERROR.invalidAction,
+                    'This element does not support text selection',
+                    'Secure fields require user input',
+                    'Text selection must match exactly once',
+                    'Text selection failed',
                 ];
                 const refs = [
                     'ref' in request ? request.ref : undefined,
@@ -525,38 +926,54 @@ ${MANUAL.replace(
             }
             const result = response.result;
             try {
+                if (create && !result.tabId) throw new Error('Desktop did not provide a tab ID');
+                if (select && result.tabId !== raw.tabId) throw new Error('Browser tab identity changed');
+                if (!create && this.currentTabId && result.tabId && this.currentTabId !== result.tabId)
+                    throw new Error('Browser tab identity changed');
                 if (attach && result.url.startsWith('file:'))
                     this.localAttachment = { url: result.url, generation: result.generation, leaseId: this.leaseId! };
-                if (resume && result.url.startsWith('file:') && session?.entry.localAttachment) {
-                    const saved = session.entry.localAttachment;
+                const saved = result.tabId ? session?.entry.localAttachments.get(result.tabId) : undefined;
+                if ((resume || select) && result.url.startsWith('file:') && saved) {
                     if (saved.url !== result.url || saved.generation !== result.generation)
                         throw new Error('Selected file has changed');
                     const context = await this.broker.probe(this.owner, this.leaseId!, actionSignal, callTitle);
                     if (context.top.kind !== 'local-file') throw new Error('Selected file identity is unavailable');
                     this.localAttachment = { ...saved, leaseId: this.leaseId! };
                 }
-                await approve(result.url, actionSignal, result.generation);
+                if (blank) {
+                    if (result.url !== 'about:blank' || !result.tabId) throw new Error('Blank tab identity changed');
+                } else await approve(result.url, actionSignal, result.generation);
                 if (!this.broker.publishApproved(this.owner, this.leaseId!, response.actionId))
                     throw new Error('Browser lease is unavailable');
-                if (session && attach && this.localAttachment)
-                    session.entry.localAttachment = {
+                if (session && attach && this.localAttachment && result.tabId)
+                    session.entry.localAttachments.set(result.tabId, {
                         url: this.localAttachment.url,
                         generation: this.localAttachment.generation,
-                    };
-                else if (session && (goto || result.url !== session.entry.localAttachment?.url))
-                    session.entry.localAttachment = undefined;
+                    });
+                else if (session && result.tabId && (goto || (saved && result.url !== saved.url)))
+                    session.entry.localAttachments.delete(result.tabId);
             } catch (error) {
                 this.locationUnknown = true;
                 this.broker.discardResult(this.owner, this.leaseId!, response.actionId);
                 throw error;
             }
+            if (blank) {
+                session?.entry.blankTabs.add(result.tabId!);
+                this.currentTabId = result.tabId;
+                this.currentUrl = undefined;
+                this.locationUnknown = false;
+                suppressAutomaticCapture = true;
+                return '';
+            }
+            if (blankId && goto) session?.entry.blankTabs.delete(blankId);
             if (result.uiImage || (historyOnly && result.image)) uiImage = result.uiImage ?? result.image;
             this.currentUrl = result.url;
+            this.currentTabId = result.tabId ?? this.currentTabId;
             this.currentGeneration = result.generation;
             this.locationUnknown = false;
             if (request.type === 'screenshot') {
                 if (!result.image) throw new Error('Browser screenshot was unavailable');
-                if (!historyOnly) image = result.image;
+                if (!historyOnly && (!cuaScreenshot || raw.emit !== false)) image = result.image;
             }
             if (request.type === 'observe') observed = true;
             else if (!['screenshot', 'logs', 'find'].includes(request.type)) {
@@ -570,6 +987,7 @@ ${MANUAL.replace(
                     'Browser control was handed to the user';
                 sandbox.stop(new Error(handoffText));
             }
+            if (cuaScreenshot) return result.image!.data;
             const outcome =
                 result.text ??
                 (request.type === 'open' || request.type === 'navigate'
@@ -585,7 +1003,7 @@ ${MANUAL.replace(
                     source: persistent
                         ? RUNTIME.replace(
                               "return body => then.call(body(), value => toText(value,'result'));",
-                              "return promise => then.call(promise, result => toText(result.value,'result'));"
+                              "return promise => then.call(promise, result => { const value=result.value; return toText(value instanceof Uint8Array ? null : value && value.screenshot instanceof Uint8Array ? {state:value.state} : value,'result'); });"
                           )
                         : RUNTIME,
                     file: 'browser-runtime.js',
@@ -593,6 +1011,7 @@ ${MANUAL.replace(
                 argsText: 'null',
                 script: { source: persistent ? code : `(async () => {${code}\n})`, file: 'browser.js' },
                 host: define => {
+                    define('tabId', () => sandbox.string(this.currentTabId ?? ''));
                     define('log', value => {
                         if (logs.length < 24_001) logs += `${sandbox.read(value).slice(0, 24_001)}\n`;
                         return undefined;
@@ -635,7 +1054,15 @@ ${MANUAL.replace(
                 if (++count > 200) throw new Error('Browser call exceeded 200 actions');
                 diff = await action({ type: 'observe' }, controller.signal);
             }
-            if (this.leaseId && count > 0 && !handedOff && !uiImage && !controller.signal.aborted && count < 200) {
+            if (
+                this.leaseId &&
+                count > 0 &&
+                !handedOff &&
+                !uiImage &&
+                !suppressAutomaticCapture &&
+                !controller.signal.aborted &&
+                count < 200
+            ) {
                 count++;
                 try {
                     await action({ type: 'screenshot' }, controller.signal, true);

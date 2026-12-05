@@ -4,6 +4,7 @@ import { clipboard, dialog, Menu, shell, View, WebContentsView, webContents } fr
 import { IPC_CHANNELS } from '../../shared/bridge';
 import { localFileUrl } from '../../shared/browser';
 import { browserUrl, browserUserUrl } from './browserAddressPolicy';
+import { closeBrowserContents, refuseAgentBeforeUnload } from './browserClose';
 import { controlledPages, registerControlledPage } from './browserControlledPages';
 import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser } from './browserDevices';
@@ -55,6 +56,7 @@ export class BrowserViews {
     readonly #tabs: Tab[] = [];
     readonly #popups = new Map<number, BaseWindow>();
     readonly #closeWaiters = new Map<number, () => void>();
+    readonly #agentClosing = new Set<number>();
     #closingAll = false;
     #closeAllTask: Promise<boolean> | undefined;
     /** The space the window shows: its tabs are on show, the tabs of the other spaces are kept, hidden. */
@@ -107,6 +109,48 @@ export class BrowserViews {
             this.controlVisible &&
             this.#tabs.some(tab => tab.id === id && !tab.view.webContents.isDestroyed() && tab.error === null)
         );
+    }
+
+    /** Metadata for the requesting space only; local files never disclose their paths or titles here. */
+    agentTabs(space: string): Array<{ id: string; url?: string; title?: string }> {
+        return this.#tabsOf(space)
+            .filter(tab => !tab.view.webContents.isDestroyed())
+            .map(tab => {
+                const address = tab.view.webContents.getURL() || tab.savedUrl || '';
+                const url = URL.parse(address);
+                if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return { id: tab.id };
+                const title = tab.view.webContents.getTitle() || tab.savedTitle || '';
+                return { id: tab.id, url: address, ...(title && { title }) };
+            });
+    }
+
+    agentTabIsBlank(space: string, id: string): boolean {
+        const tab = this.#tabs.find(item => item.space === space && item.id === id);
+        return !!tab && !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL() === 'about:blank';
+    }
+
+    /** Resolve only after destruction or a completed beforeunload refusal. */
+    closeAgentTab(space: string, id: string): Promise<boolean> {
+        const tab = this.#tabs.find(item => item.space === space && item.id === id);
+        if (!tab || this.#closingAll) throw new Error('Browser tab is unavailable');
+        const contents = tab.view.webContents;
+        if (this.#agentClosing.has(contents.id)) throw new Error('Browser tab is already closing');
+        this.#agentClosing.add(contents.id);
+        try {
+            return closeBrowserContents(contents, this.#closeWaiters).then(
+                closed => {
+                    this.#agentClosing.delete(contents.id);
+                    return closed;
+                },
+                error => {
+                    this.#agentClosing.delete(contents.id);
+                    throw error;
+                }
+            );
+        } catch (error) {
+            this.#agentClosing.delete(contents.id);
+            throw error;
+        }
     }
 
     selectAgentTab(id: string, space: string): void {
@@ -460,6 +504,7 @@ export class BrowserViews {
             }
         });
         contents.on('will-prevent-unload', event => {
+            if (refuseAgentBeforeUnload(contents, this.#agentClosing, this.#closeWaiters)) return;
             const controlled = controlledPages.get(contents);
             if (controlled) {
                 try {
@@ -714,6 +759,8 @@ export class BrowserViews {
             ];
             for (const contents of pages) {
                 if (contents.isDestroyed()) continue;
+                // Do not replace the waiter for an already pending agent close.
+                if (this.#closeWaiters.has(contents.id)) return false;
                 const closed = await new Promise<boolean>(resolve => {
                     const id = contents.id;
                     let settled = false;

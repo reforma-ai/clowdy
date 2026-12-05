@@ -219,6 +219,8 @@ final class OutlineWalk {
     var depthLimited = false
     /// Web areas, whose pages post their notifications there and not on the app.
     var webAreas: [AXUIElement] = []
+    /// A selected window root was traversed and supplied an AX children array.
+    var observedWindow = false
     /// Some applications expose cycles in their accessibility children.
     private var ancestors: [AXUIElement] = []
 
@@ -264,6 +266,9 @@ final class OutlineWalk {
         }
         let facts = readFacts(el)
         let role = facts.role
+        if depth == 1, role == "AXWindow", axCopy(el, kAXChildrenAttribute as String) as? [AXUIElement] != nil {
+            observedWindow = true
+        }
 
         // Out of view: skip it and everything inside. Zero-size elements are
         // kept, because web content overflows zero-size wrappers.

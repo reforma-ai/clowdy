@@ -52,3 +52,49 @@ it('does not offer settings actions in an older shell without the bridge', async
     expect([...element.querySelectorAll('button')].every(button => button.disabled)).toBe(true);
     await act(async () => root.unmount());
 });
+
+it('shows an unreadable window as a control issue rather than a permission denial', async () => {
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            platform: 'darwin',
+            systemAccess: {
+                open: vi.fn(),
+                status: vi
+                    .fn()
+                    .mockResolvedValue({ accessibility: 'allowed', screen: 'allowed', computerIssue: 'window' }),
+            },
+        },
+    });
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<SystemAccessPage />));
+    expect(element.textContent).toContain('An app window could not be read');
+    expect(element.textContent).not.toContain('permission denied');
+    await act(async () => root.unmount());
+});
+
+it('offers the relevant settings pane after a reported screen access issue', async () => {
+    const open = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            platform: 'darwin',
+            systemAccess: {
+                open,
+                status: vi
+                    .fn()
+                    .mockResolvedValue({ accessibility: 'unknown', screen: 'unknown', computerIssue: 'screen' }),
+            },
+        },
+    });
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<SystemAccessPage />));
+    const button = [...element.querySelectorAll('button')].find(item => item.textContent === 'Open system settings')!;
+    await act(async () => button.click());
+    expect(open).toHaveBeenCalledWith('screen');
+    await act(async () => root.unmount());
+});

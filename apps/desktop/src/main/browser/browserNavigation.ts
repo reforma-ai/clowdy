@@ -12,7 +12,11 @@ export async function navigateBrowser(
     const contents = lease.contents;
     if (
         action.type === 'open' &&
-        (action.resume || action.attachSelected || (completedHandoff && action.url === contents.getURL()))
+        (action.resume ||
+            action.attachSelected ||
+            action.blank ||
+            (action.tabId && !action.navigateSelected) ||
+            (completedHandoff && action.url === contents.getURL()))
     )
         return;
     if (action.type === 'open' || action.url) {

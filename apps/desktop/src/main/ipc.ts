@@ -16,6 +16,7 @@ import {
     type UpdateStatus,
 } from '../shared/bridge';
 import { REMOTE_CHANNELS } from '../shared/remote';
+import { computerIssue } from './computer/diagnostics';
 import { LegacyReads, LegacyWatches } from './legacyWatch';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
@@ -138,10 +139,12 @@ export function registerIpc(
         assertTrustedSender(event, trustedOrigin);
         if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');
         const screenStatus = systemPreferences.getMediaAccessStatus('screen');
+        const issue = computerIssue();
         return {
             accessibility: systemPreferences.isTrustedAccessibilityClient(false) ? 'allowed' : 'unknown',
             // macOS can report an ungranted screen preflight before the first request.
             screen: screenStatus === 'granted' ? 'allowed' : 'unknown',
+            ...(issue && { computerIssue: issue }),
         };
     });
     ipcMain.handle(IPC_CHANNELS.systemAccessOpen, async (event, kind: unknown) => {

@@ -30,7 +30,8 @@ export function visiblePoint(
 export async function resolveBrowserElement(
     lease: ElementLease,
     ref: number,
-    check: () => void
+    check: () => void,
+    options: { scroll?: boolean } = {}
 ): Promise<{ objectId: string; session?: string; point: Point }> {
     const issued = lease.snapshot.resolve(ref);
     const serial = lease.userSerial;
@@ -76,11 +77,13 @@ export async function resolveBrowserElement(
     if (!state.result?.value?.connected) throw new Error(BROWSER_ERROR.staleRef(ref));
     if (state.result.value.disabled) throw new Error(BROWSER_ERROR.disabledRef(ref));
     if (!state.result.value.visible) throw new Error(BROWSER_ERROR.hiddenRef(ref));
-    try {
-        await send('DOM.scrollIntoViewIfNeeded', { backendNodeId: issued.backendNodeId });
-    } catch {
-        guard();
-        throw new Error(BROWSER_ERROR.offscreenRef(ref));
+    if (options.scroll !== false) {
+        try {
+            await send('DOM.scrollIntoViewIfNeeded', { backendNodeId: issued.backendNodeId });
+        } catch {
+            guard();
+            throw new Error(BROWSER_ERROR.offscreenRef(ref));
+        }
     }
     guard();
     const box = await send('DOM.getBoxModel', { backendNodeId: issued.backendNodeId });
@@ -140,8 +143,10 @@ export async function resolveBrowserElement(
         const rootSend = (method: string, params: object) => lease.contents.debugger.sendCommand(method, params);
         const owner = await rootSend('DOM.getFrameOwner', { frameId });
         guard();
-        await rootSend('DOM.scrollIntoViewIfNeeded', { backendNodeId: owner.backendNodeId });
-        guard();
+        if (options.scroll !== false) {
+            await rootSend('DOM.scrollIntoViewIfNeeded', { backendNodeId: owner.backendNodeId });
+            guard();
+        }
         const frameBox = await rootSend('DOM.getBoxModel', { backendNodeId: owner.backendNodeId });
         guard();
         point.x += frameBox.model.content[0];

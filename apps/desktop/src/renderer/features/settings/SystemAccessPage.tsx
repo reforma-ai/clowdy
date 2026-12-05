@@ -9,6 +9,13 @@ const labels = {
     allowed: 'Allowed for Clowdy',
     unknown: 'Status unknown',
 } as const;
+const issues = {
+    accessibility: 'The computer helper could not use Accessibility',
+    screen: 'The computer helper could not use Screen Recording',
+    window: 'An app window could not be read. Try again or use a screenshot',
+    helper: 'The computer helper stopped or could not start. Try again',
+    other: 'Computer control could not complete an action. Try again',
+} as const;
 
 export function SystemAccessPage() {
     const [status, setStatus] = useState<SystemAccessStatus | null>(null);
@@ -68,6 +75,29 @@ export function SystemAccessPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            {status?.computerIssue && (
+                <SettingsLayout.Section
+                    title="Most recent computer control issue"
+                    description={issues[status.computerIssue]}
+                >
+                    {(status.computerIssue === 'accessibility' || status.computerIssue === 'screen') && (
+                        <SettingsLayout.Card>
+                            <SettingsLayout.Row
+                                title="Check access"
+                                description="Open macOS settings for the computer helper"
+                            >
+                                <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onPress={() => open(status.computerIssue === 'screen' ? 'screen' : 'accessibility')}
+                                >
+                                    Open system settings
+                                </Button>
+                            </SettingsLayout.Row>
+                        </SettingsLayout.Card>
+                    )}
+                </SettingsLayout.Section>
+            )}
             <SettingsLayout.Section title="Other access">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row

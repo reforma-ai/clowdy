@@ -5,10 +5,12 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { app } from 'electron';
 
+import { computerHelperFailed, recordComputerResult } from './diagnostics';
+
 interface Session {
     child: ChildProcessWithoutNullStreams;
     directory: string;
-    pending?: { id: string; resolve: (result: string) => void; reject: (error: Error) => void };
+    pending?: { id: string; name: string; resolve: (result: string) => void; reject: (error: Error) => void };
     idle?: ReturnType<typeof setTimeout>;
 }
 
@@ -74,6 +76,7 @@ export class NativeComputer {
                 const pending = current.pending;
                 if (!pending) return;
                 if (Buffer.byteLength(line) > 4 * 1024 * 1024) {
+                    computerHelperFailed();
                     this.stop(request.chatId, 'Computer response is too large');
                     return;
                 }
@@ -82,21 +85,32 @@ export class NativeComputer {
                     if (value.id !== pending.id) return;
                     current.pending = undefined;
                     if (value.error) pending.reject(new Error(value.error.message ?? 'Native computer action failed'));
-                    else pending.resolve(JSON.stringify(value.result));
+                    else {
+                        recordComputerResult(pending.name, value.result);
+                        pending.resolve(JSON.stringify(value.result));
+                    }
                 } catch {
+                    computerHelperFailed();
                     this.stop(request.chatId, 'Invalid response from computer helper');
                 }
             });
             child.on('error', () => {
-                if (this.sessions.get(request.chatId) === current)
+                if (this.sessions.get(request.chatId) === current) {
+                    computerHelperFailed();
                     this.stop(request.chatId, 'Computer helper could not start');
+                }
             });
             child.stdin.on('error', () => {
-                if (this.sessions.get(request.chatId) === current)
+                if (this.sessions.get(request.chatId) === current) {
+                    computerHelperFailed();
                     this.stop(request.chatId, 'Computer helper input failed');
+                }
             });
             child.on('exit', () => {
-                if (this.sessions.get(request.chatId) === current) this.stop(request.chatId, 'Computer helper stopped');
+                if (this.sessions.get(request.chatId) === current) {
+                    computerHelperFailed();
+                    this.stop(request.chatId, 'Computer helper stopped');
+                }
             });
         }
         if (session.pending) {
@@ -108,7 +122,7 @@ export class NativeComputer {
         try {
             const args = JSON.parse(request.arguments) as unknown;
             return await new Promise<string>((resolve, reject) => {
-                current.pending = { id: request.actionId, resolve, reject };
+                current.pending = { id: request.actionId, name: request.name, resolve, reject };
                 current.child.stdin.write(
                     `${JSON.stringify({ jsonrpc: '2.0', id: request.actionId, method: 'tools/call', params: { name: request.name, arguments: args } })}\n`
                 );

@@ -14,7 +14,7 @@ import { z } from 'zod';
  */
 
 /** The version of this contract; see the notes above for when to raise it. */
-export const BROWSER_CONTRACT_VERSION = 4;
+export const BROWSER_CONTRACT_VERSION = 5;
 
 /** A lease is what a run holds over one tab: it works, the user paused it, the agent handed the page to the user, or it is over. Only a crashed page or an input that cannot be sent destroys the page. */
 export const BROWSER_LEASE_STATES = ['active', 'paused', 'handed_off', 'ended'] as const;
@@ -83,6 +83,10 @@ export const browserActionSchema = z.discriminatedUnion('type', [
             url,
             attachSelected: z.boolean().optional(),
             resume: z.boolean().optional(),
+            newTab: z.boolean().optional(),
+            blank: z.boolean().optional(),
+            navigateSelected: z.boolean().optional(),
+            tabId: id.optional(),
         })
         .strict(),
     /** Origin and document identities only; never page content. */
@@ -147,6 +151,16 @@ export const browserActionSchema = z.discriminatedUnion('type', [
         })
         .strict(),
     z.object({ type: z.literal('setValue'), ref, value: z.string().max(MAX_BROWSER_TYPED_CHARS) }).strict(),
+    z
+        .object({
+            type: z.literal('selectText'),
+            ref,
+            text: z.string().min(1).max(MAX_BROWSER_TYPED_CHARS),
+            prefix: z.string().max(MAX_BROWSER_TYPED_CHARS).optional(),
+            suffix: z.string().max(MAX_BROWSER_TYPED_CHARS).optional(),
+            selectionType: z.enum(['text', 'cursor_before', 'cursor_after']).optional(),
+        })
+        .strict(),
     z.object({ type: z.literal('select'), ref, option: z.string().min(1).max(1000) }).strict(),
     z
         .object({
@@ -210,6 +224,20 @@ const image = z
     .strict();
 export type BrowserImage = z.infer<typeof image>;
 
+/** Space-scoped browser metadata; file and opaque addresses are withheld. */
+export const browserTabInventorySchema = z
+    .array(
+        z
+            .object({
+                id,
+                url: url.optional(),
+                title: z.string().max(2048).optional(),
+                ownedBlank: z.literal(true).optional(),
+            })
+            .strict()
+    )
+    .max(1000);
+
 /** What every action answers with: where the tab is now, and what the action produced. The desktop clips `url` and `title` to these limits: a longer one fails the action. */
 export const browserResultSchema = z
     .object({
@@ -217,6 +245,8 @@ export const browserResultSchema = z
         title: z.string().max(2048),
         /** Moves on every change of the main frame's document and when the renderer is lost; a ref read in an older one is stale. */
         generation: z.number().int().min(0),
+        /** The actual desktop tab ID, when supplied by the desktop. */
+        tabId: id.optional(),
         text: z.string().max(MAX_BROWSER_RESULT_TEXT_CHARS).optional(),
         /** For the model, only when it asked for it (`screenshot`). */
         image: image.optional(),
@@ -258,10 +288,31 @@ export const nativeComputerRequestSchema = z
         actionId: id,
         runId: id,
         chatId: id,
-        name: z.enum(['list_apps', 'get_app_state', 'click', 'type_text', 'press_key', 'scroll', 'screenshot']),
+        name: z.enum([
+            'list_apps',
+            'list_apps_structured',
+            'get_app_state',
+            'click',
+            'type_text',
+            'press_key',
+            'scroll',
+            'screenshot',
+            'list_app_windows',
+            'select_app_window',
+            'window_screenshot',
+            'window_click',
+            'window_drag',
+            'window_scroll',
+            'set_value',
+            'select_text_exact',
+            'secondary_action',
+            'browser_tabs',
+            'browser_close_tab',
+        ]),
         arguments: z.string().max(32000),
     })
     .strict();
+export type NativeComputerRequest = z.infer<typeof nativeComputerRequestSchema>;
 export const nativeComputerCancelSchema = z
     .object({ type: z.literal('native-computer-cancel'), actionId: id })
     .strict();

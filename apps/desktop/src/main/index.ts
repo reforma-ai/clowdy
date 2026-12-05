@@ -599,7 +599,39 @@ function start(): void {
             },
             () => browserAgent.endAll(),
             (id, title) => browserAgent.setCallTitle(id, title),
-            nativeComputer
+            nativeComputer,
+            async ({ chatId, spaceId }) => {
+                const window = BrowserWindow.getAllWindows().find(
+                    candidate =>
+                        !candidate.isDestroyed() &&
+                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
+                        browserActiveChats.get(candidate.id) === chatId
+                );
+                const browser = window && browsers.get(window.id);
+                if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
+                    throw new Error(BROWSER_ERROR.tabHidden);
+                return JSON.stringify(
+                    browser
+                        .agentTabs(spaceId)
+                        .map(tab =>
+                            browserAgent.ownsBlankTab(chatId, spaceId, tab.id, browser)
+                                ? { ...tab, ownedBlank: true }
+                                : tab
+                        )
+                );
+            },
+            async ({ chatId, spaceId, tabId }, signal) => {
+                const window = BrowserWindow.getAllWindows().find(
+                    candidate =>
+                        !candidate.isDestroyed() &&
+                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
+                        browserActiveChats.get(candidate.id) === chatId
+                );
+                const browser = window && browsers.get(window.id);
+                if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
+                    throw new Error(BROWSER_ERROR.tabHidden);
+                await browserAgent.closeCreatedTab(chatId, spaceId, tabId, browser, signal);
+            }
         );
         let controlRefresh = false;
         const refreshControl = async () => {

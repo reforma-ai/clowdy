@@ -8,6 +8,7 @@ import { BrowserFrameInventory } from './browserFrameInventory';
 import { INPUT_ACK_TIMEOUT_MS, inputAcknowledgement, keyEvent } from './browserInput';
 import { navigateBrowser } from './browserNavigation';
 import { captureBrowserScreenshot } from './browserScreenshot';
+import { SELECT_TEXT_FUNCTION } from './browserSelectText';
 import { BrowserSnapshot } from './browserSnapshot';
 
 import type { BrowserActionRequest, BrowserContext, BrowserResult } from '@clowdy/protocol';
@@ -20,6 +21,16 @@ type Notification = Phase | 'ended';
 type InterruptCause = 'user' | 'control' | 'end';
 type Point = { x: number; y: number };
 type Target = Point | { ref: number };
+type SavedBrowserTab = {
+    chat: string;
+    view: BrowserViews;
+    tab: string;
+    space: string;
+    cleanup: () => void;
+    created: boolean;
+    handoff?: 'pending' | 'done';
+    local?: { url: string; frame: string; generation: number };
+};
 const RESOURCE_CLEANUP_TIMEOUT_MS = 6_000;
 
 // This is an extra frame-replacement fence, not a document capability or input lock.
@@ -48,18 +59,81 @@ export class BrowserAgent {
     readonly #quarantined = new Set<Lease>();
     readonly #dialogWaiters = new Map<string, () => void>();
     readonly #snapshots = new WeakMap<WebContents, BrowserSnapshot>();
-    readonly #tabs = new Map<
-        string,
-        {
-            view: BrowserViews;
-            tab: string;
-            space: string;
-            cleanup: () => void;
-            handoff?: 'pending' | 'done';
-            local?: { url: string; frame: string; generation: number };
-        }
-    >();
+    readonly #tabs = new Map<string, SavedBrowserTab>();
+    readonly #lastTabs = new Map<string, string>();
+    readonly #closing = new Set<string>();
     constructor(private readonly state: (id: string, phase: Notification) => void) {}
+
+    #tabKey(chat: string, tab: string): string {
+        return JSON.stringify([chat, tab]);
+    }
+    #savedTab(chat: string, tab = this.#lastTabs.get(chat)): SavedBrowserTab | undefined {
+        return tab ? this.#tabs.get(this.#tabKey(chat, tab)) : undefined;
+    }
+    #forgetTab(chat: string, tab: string): void {
+        const key = this.#tabKey(chat, tab);
+        this.#tabs.get(key)?.cleanup();
+        this.#tabs.delete(key);
+        if (this.#lastTabs.get(chat) === tab) this.#lastTabs.delete(chat);
+    }
+
+    /** Close only this chat's explicitly created tab after all control resources have detached. */
+    async closeCreatedTab(
+        chat: string,
+        space: string,
+        tab: string,
+        view: BrowserViews,
+        signal: AbortSignal
+    ): Promise<void> {
+        const key = this.#tabKey(chat, tab);
+        const saved = this.#savedTab(chat, tab);
+        if (!saved || !saved.created || saved.view !== view || saved.space !== space || saved.handoff === 'pending')
+            throw new Error('Only a tab created by this chat can be closed');
+        if (this.#closing.has(key)) throw new Error('Browser tab close is still pending');
+        this.#closing.add(key);
+        let closing: Promise<boolean> | undefined;
+        try {
+            const deadline = Date.now() + RESOURCE_CLEANUP_TIMEOUT_MS;
+            while ([...this.#quarantined].some(item => item.view === view && item.tab === tab)) {
+                if (signal.aborted) throw new Error('Browser tab close was cancelled');
+                if (Date.now() >= deadline) throw new Error('Browser tab cleanup is still pending');
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            if (signal.aborted) throw new Error('Browser tab close was cancelled');
+            if (
+                this.#savedTab(chat, tab) !== saved ||
+                [...this.#leases.values()].some(item => item.view === view && item.tab === tab)
+            )
+                throw new Error('Browser tab is unavailable or still controlled');
+            closing = view.closeAgentTab(space, tab);
+            // A cancellation after dispatch cannot undo beforeunload. Keep this tab isolated
+            // until destruction or an observed refusal, even if the caller has gone away.
+            void closing.finally(() => this.#closing.delete(key));
+            const closed = await Promise.race([
+                closing,
+                new Promise<never>((_, reject) => {
+                    const abort = () => reject(new Error('Browser tab close outcome is pending'));
+                    if (signal.aborted) abort();
+                    else signal.addEventListener('abort', abort, { once: true });
+                    void closing!.finally(() => signal.removeEventListener('abort', abort));
+                }),
+            ]);
+            if (!closed) throw new Error('Browser tab close was refused');
+        } finally {
+            if (!closing) this.#closing.delete(key);
+        }
+    }
+
+    ownsBlankTab(chat: string, space: string, tab: string, view: BrowserViews): boolean {
+        const saved = this.#savedTab(chat, tab);
+        return (
+            !!saved?.created &&
+            saved.view === view &&
+            saved.space === space &&
+            !this.#closing.has(this.#tabKey(chat, tab)) &&
+            view.agentTabIsBlank(space, tab)
+        );
+    }
 
     viewForLease(id: string): BrowserViews | undefined {
         return this.#leases.get(id)?.view;
@@ -145,7 +219,7 @@ export class BrowserAgent {
     end(id: string): void {
         const lease = this.#leases.get(id);
         if (!lease) return;
-        const previous = this.#tabs.get(lease.chat);
+        const previous = this.#savedTab(lease.chat, lease.tab);
         if (previous?.view === lease.view && previous.tab === lease.tab) {
             previous.local = undefined;
             if (
@@ -174,14 +248,13 @@ export class BrowserAgent {
         this.#leases.delete(id);
         if (lease.running || lease.dialog || lease.answering || lease.cursor || lease.inventory) {
             this.#quarantined.add(lease);
-            const saved = this.#tabs.get(lease.chat);
+            const saved = this.#savedTab(lease.chat, lease.tab);
             if (
                 (lease.running || lease.dialog || lease.answering) &&
                 saved?.view === lease.view &&
                 saved.tab === lease.tab
             ) {
-                saved.cleanup();
-                this.#tabs.delete(lease.chat);
+                this.#forgetTab(lease.chat, lease.tab);
             }
         }
         lease.cancelNavigation?.();
@@ -625,6 +698,7 @@ export class BrowserAgent {
             title: lease.contents.getTitle(),
             generation: lease.snapshot.generation,
             ...result,
+            tabId: lease.tab,
             ...(notices.length && { notices }),
         };
     }
@@ -652,8 +726,26 @@ export class BrowserAgent {
     async #execute(request: BrowserActionRequest, view: BrowserViews, activate = true): Promise<BrowserResult> {
         let lease = this.#leases.get(request.leaseId);
         let completedHandoff = false;
+        if (
+            request.action.type === 'open' &&
+            request.action.blank &&
+            (!request.action.newTab || request.action.navigateSelected)
+        )
+            throw new Error('Blank creation requires a new browser tab');
+        if (
+            request.action.type === 'open' &&
+            request.action.navigateSelected &&
+            (!request.action.tabId || request.action.newTab || request.action.resume || request.action.attachSelected)
+        )
+            throw new Error('Invalid blank-tab navigation');
         if (request.action.type === 'open' && request.action.resume && request.action.attachSelected)
             throw new Error('A resumed tab cannot attach a selected page');
+        if (
+            request.action.type === 'open' &&
+            request.action.newTab &&
+            (request.action.resume || request.action.attachSelected || request.action.tabId || lease)
+        )
+            throw new Error('A new tab cannot reuse an existing browser lease');
         if (lease && request.action.type === 'open' && request.action.attachSelected)
             throw new Error('A browser tab is already controlled');
         if (lease && request.action.type === 'open' && activate) view.selectAgentTab(lease.tab, lease.space);
@@ -661,26 +753,55 @@ export class BrowserAgent {
             if (request.action.type !== 'open') throw new Error('Browser lease is unavailable');
             if (this.#leases.size + this.#quarantined.size >= 16)
                 throw new Error('Too many browser tabs are controlled or waiting to finish');
-            const previous = this.#tabs.get(request.chatId);
+            const requestedTab = request.action.tabId;
+            const closingTab = requestedTab ?? this.#lastTabs.get(request.chatId);
+            if (!request.action.newTab && closingTab && this.#closing.has(this.#tabKey(request.chatId, closingTab)))
+                throw new Error('Browser tab close is still pending');
+            const previous = request.action.newTab ? undefined : this.#savedTab(request.chatId, request.action.tabId);
+            const last = this.#savedTab(request.chatId);
+            if (request.action.newTab && last?.handoff === 'pending') throw new Error(BROWSER_ERROR.paused);
             if (previous?.handoff === 'pending') throw new Error(BROWSER_ERROR.paused);
-            if (request.action.resume && (!previous || previous.view !== view || previous.space !== request.spaceId))
+            if (
+                request.action.resume &&
+                !request.action.tabId &&
+                (!previous || previous.view !== view || previous.space !== request.spaceId)
+            )
                 throw new Error('The previous browser page is unavailable');
             completedHandoff = previous?.handoff === 'done';
-            const tab = view.agentTab(
-                request.spaceId,
-                previous?.view === view && previous.space === request.spaceId ? previous.tab : undefined,
-                request.action.attachSelected,
-                activate,
-                request.action.resume
-            );
-            if ([...this.#quarantined].some(item => item.contents === tab.contents))
-                throw new Error('Browser debugger is unavailable');
             if (
-                [...this.#tabs.entries()].some(
-                    ([chat, owned]) => chat !== request.chatId && owned.view === view && owned.tab === tab.id
+                requestedTab &&
+                [...this.#tabs.values()].some(
+                    owned => owned.chat !== request.chatId && owned.view === view && owned.tab === requestedTab
                 )
             )
                 throw new Error('This browser tab belongs to another chat');
+            const tab = view.agentTab(
+                request.spaceId,
+                request.action.tabId ??
+                    (previous?.view === view && previous.space === request.spaceId ? previous.tab : undefined),
+                request.action.attachSelected,
+                activate,
+                request.action.resume || !!request.action.tabId
+            );
+            if (requestedTab && tab.id !== requestedTab) throw new Error('Browser tab is unavailable');
+            if (
+                request.action.navigateSelected &&
+                (!previous?.created ||
+                    previous.view !== view ||
+                    previous.space !== request.spaceId ||
+                    tab.contents.getURL() !== 'about:blank')
+            )
+                throw new Error('The owned blank tab is unavailable');
+            if ([...this.#quarantined].some(item => item.contents === tab.contents))
+                throw new Error('Browser debugger is unavailable');
+            if (
+                [...this.#tabs.values()].some(
+                    owned => owned.chat !== request.chatId && owned.view === view && owned.tab === tab.id
+                )
+            )
+                throw new Error('This browser tab belongs to another chat');
+            if (request.action.tabId && tab.contents.getURL().startsWith('file:') && !previous?.local)
+                throw new Error('Local pages require an existing selected-file attachment');
             if (tab.contents.debugger.isAttached()) throw new Error('Browser debugger is unavailable');
             tab.contents.debugger.attach('1.3');
             let snapshot = this.#snapshots.get(tab.contents);
@@ -694,7 +815,7 @@ export class BrowserAgent {
                 tab.contents.on('render-process-gone', () => currentSnapshot.navigation());
             }
             const resumedLocal =
-                request.action.resume &&
+                (request.action.resume || request.action.tabId) &&
                 previous?.local &&
                 tab.contents.getURL() === previous.local.url &&
                 selectedFrameIdentity(tab.contents) === previous.local.frame &&
@@ -761,17 +882,22 @@ export class BrowserAgent {
                 },
             });
             this.#leases.set(request.leaseId, lease);
-            previous?.cleanup();
+            const saved = this.#savedTab(request.chatId, tab.id);
+            saved?.cleanup();
             const forget = () => {
-                if (this.#tabs.get(request.chatId)?.tab === tab.id) this.#tabs.delete(request.chatId);
+                this.#forgetTab(request.chatId, tab.id);
             };
             tab.contents.once('destroyed', forget);
-            this.#tabs.set(request.chatId, {
+            this.#tabs.set(this.#tabKey(request.chatId, tab.id), {
+                chat: request.chatId,
                 view,
                 tab: tab.id,
                 space: request.spaceId,
                 cleanup: () => tab.contents.off('destroyed', forget),
+                created: !!request.action.newTab || !!saved?.created,
+                ...(saved?.local && { local: saved.local }),
             });
+            this.#lastTabs.set(request.chatId, tab.id);
             this.bind(view);
             view.agentChanged();
             if (typeof tab.contents.debugger.on === 'function') {
@@ -808,10 +934,9 @@ export class BrowserAgent {
                 if (lease.ended || !lease.running) return;
                 // An unacknowledged command can still affect its old page. Keep
                 // that page open, but do not let a new lease attach to it.
-                const saved = this.#tabs.get(lease.chat);
+                const saved = this.#savedTab(lease.chat, lease.tab);
                 if (saved?.view === lease.view && saved.tab === lease.tab) {
-                    saved.cleanup();
-                    this.#tabs.delete(lease.chat);
+                    this.#forgetTab(lease.chat, lease.tab);
                 }
                 try {
                     this.state(lease.id, 'ended');
@@ -1173,6 +1298,49 @@ export class BrowserAgent {
                     );
                     break;
                 }
+                case 'selectText': {
+                    const serial = lease.userSerial;
+                    const element = await resolveBrowserElement(lease, action.ref, () => this.#check(lease, epoch), {
+                        scroll: false,
+                    });
+                    const guard = () => {
+                        this.#check(lease, epoch);
+                        this.#checkTarget(lease, { ref: action.ref });
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    };
+                    const select = async (preview: boolean) => {
+                        const result = await contents.debugger.sendCommand(
+                            'Runtime.callFunctionOn',
+                            {
+                                objectId: element.objectId,
+                                functionDeclaration: SELECT_TEXT_FUNCTION,
+                                arguments: [
+                                    { value: action.text },
+                                    { value: action.prefix ?? '' },
+                                    { value: action.suffix ?? '' },
+                                    { value: action.selectionType ?? 'text' },
+                                    { value: preview },
+                                ],
+                                returnByValue: true,
+                            },
+                            element.session
+                        );
+                        // The selection may already have run; interruption means its outcome is uncertain.
+                        guard();
+                        if (result.exceptionDetails || result.result?.value === 'unsupported')
+                            throw new Error('This element does not support text selection');
+                        if (result.result?.value === 'secure') throw new Error('Secure fields require user input');
+                        if (result.result?.value === 'ambiguous')
+                            throw new Error('Text selection must match exactly once');
+                        if (result.result?.value !== 'ok') throw new Error('Text selection failed');
+                    };
+                    guard();
+                    await select(true);
+                    await contents.debugger.sendCommand('DOM.focus', { objectId: element.objectId }, element.session);
+                    guard();
+                    await select(false);
+                    break;
+                }
                 case 'setValue':
                 case 'select': {
                     const serial = lease.userSerial;
@@ -1266,7 +1434,7 @@ export class BrowserAgent {
                     lease.phase = 'handed_off';
                     lease.epoch++;
                     {
-                        const tab = this.#tabs.get(lease.chat);
+                        const tab = this.#savedTab(lease.chat, lease.tab);
                         if (tab) tab.handoff = 'pending';
                     }
                     lease.view.agentChanged();

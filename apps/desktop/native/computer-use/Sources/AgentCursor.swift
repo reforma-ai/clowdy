@@ -25,9 +25,8 @@ import Foundation
 // not a wall-clock idle after the last move. The overlay stays up across
 // mid-task pauses; it fades once desktop tools/call traffic stops.
 //
-// The look is the soft translucent bubble (lavender glow, rounded
-// arrow, spring follow with tilt/squash, idle breathe) — never a
-// system-style pointer. No click ring and no settle wobble.
+// The cursor shape comes from Clowdy's synced computer-use icon. Its tip is
+// the input point; the 16 × 17 point artwork is independent of display scale.
 
 // Named by the identity (see Identity.swift) so an embedding app's overlay has
 // its own bundle id and does not share Launch Services state with a standalone
@@ -933,25 +932,28 @@ private final class OverlayController: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Soft translucent bubble: lavender glow, rounded arrow, path heading,
-/// idle breathe. No click ring.
+/// The synced black-and-white pointer, drawn as a vector at native backing scale.
 private final class BubbleView: NSView {
     var phase: CGFloat = 0
     /// Unused for drawing now (no squash); kept so motion code can still assign it.
     var velocity: CGVector = .zero
     /// Path heading in radians (2D spin only); upright (0) when landed.
     var tilt: CGFloat = 0
+    private let cursor = NSImage(data: ClowdyCursorAsset.data)
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let cursor else { return }
         let point = NSPoint(x: OverlayController.hotspot, y: bounds.maxY - OverlayController.hotspot)
-        let ring = NSBezierPath(ovalIn: NSRect(x: point.x - 9, y: point.y - 9, width: 18, height: 18))
-        NSColor(calibratedRed: 0.13, green: 0.42, blue: 0.90, alpha: 0.9).setFill()
-        ring.fill()
-        NSColor.white.setStroke()
-        ring.lineWidth = 2
-        ring.stroke()
-        let center = NSBezierPath(ovalIn: NSRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4))
-        NSColor.white.setFill()
-        center.fill()
+        // The artwork's pointed end is at (2, 1) in its 16 × 17 SVG viewBox.
+        let artwork = NSRect(x: point.x - 2, y: point.y - 16, width: 16, height: 17)
+        // AppKit ignores SVG filters; approximate the asset's shadow here.
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.15)
+        shadow.shadowOffset = NSSize(width: -0.5, height: -1)
+        shadow.shadowBlurRadius = 1
+        shadow.set()
+        cursor.draw(in: artwork)
+        NSGraphicsContext.restoreGraphicsState()
     }
 }

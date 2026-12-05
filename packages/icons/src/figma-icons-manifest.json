@@ -3644,6 +3644,12 @@
                     "fingerprint": "5c867e8b6593a82c2ada47c47b8f396773d8277ceac96625c10a18ee63a908f6",
                     "name": "none",
                     "sourceHash": "51358bc86fc8e43ab75786a022c42896999b5cdcb3cbb4e9c095638a697c7891"
+                },
+                "16925:334": {
+                    "file": "computer-use..svg",
+                    "fingerprint": "6e328048b2d531e7614ba3381ac5bdcdd51c169076b77673bf31fa30754afc48",
+                    "name": "computer-use",
+                    "sourceHash": "775ddf62c10c01cdae539df5664edcc9569d0c31f5919c0a942daa467cc252e7"
                 }
             },
             "nodeId": "5398:46774"

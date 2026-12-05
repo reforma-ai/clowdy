@@ -124,6 +124,57 @@ it('refuses native computer actions from a remote daemon', () => {
     control.close();
 });
 
+it('forwards tab close with chat identity and aborts it on cancellation', async () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const closeTab = vi.fn(
+        (_request: { chatId: string; spaceId: string; tabId: string }, signal: AbortSignal) =>
+            new Promise<void>((_resolve, reject) =>
+                signal.addEventListener('abort', () => reject(new Error('Close cancelled')))
+            )
+    );
+    const control = new BrowserControl(undefined, undefined, undefined, undefined, undefined, undefined, closeTab);
+    control.setDaemon(address, false);
+    const socket = Socket.latest;
+    socket.receive({
+        type: 'native-computer',
+        actionId: 'a',
+        runId: 'r',
+        chatId: 'c',
+        name: 'browser_close_tab',
+        arguments: JSON.stringify({ spaceId: 'p', tabId: 't' }),
+    });
+    expect(closeTab).toHaveBeenCalledOnce();
+    expect(closeTab.mock.calls[0][0]).toEqual({ chatId: 'c', spaceId: 'p', tabId: 't' });
+    socket.receive({ type: 'native-computer-cancel', actionId: 'a' });
+    expect(closeTab.mock.calls[0][1].aborted).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent(socket)).toContainEqual({ type: 'native-computer-result', actionId: 'a', error: 'Close cancelled' });
+    control.close();
+});
+
+it('refuses remote tab close without invoking the callback', () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const closeTab = vi.fn(async () => {});
+    const control = new BrowserControl(undefined, undefined, undefined, undefined, undefined, undefined, closeTab);
+    control.setDaemon(address, true);
+    Socket.latest.receive({
+        type: 'native-computer',
+        actionId: 'a',
+        runId: 'r',
+        chatId: 'c',
+        name: 'browser_close_tab',
+        arguments: JSON.stringify({ spaceId: 'p', tabId: 't' }),
+    });
+    expect(closeTab).not.toHaveBeenCalled();
+    expect(sent(Socket.latest)).toContainEqual({
+        type: 'native-computer-result',
+        actionId: 'a',
+        error: BROWSER_ERROR.remoteUnavailable,
+    });
+    control.close();
+});
+
 it('forwards local native actions and their cancellation to the desktop helper', async () => {
     vi.stubGlobal('WebSocket', Socket);
     const native = { execute: vi.fn(async () => '{"content":[]}'), cancel: vi.fn(), close: vi.fn() };

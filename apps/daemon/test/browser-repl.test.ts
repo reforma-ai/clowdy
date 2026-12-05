@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION } from '@clowdy/protocol';
+import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
 import { BrowserRepl } from '../src/browser/repl';
@@ -20,10 +20,59 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
     const messages: BrowserRequest[] = [];
     let contextLocal = selectedFile;
     let generation = 1;
+    let observationError: string | undefined;
+    const tabs = new Map([['tab-1', selectedFile ? 'file:///example.html' : 'https://example.test/']]);
+    const leases = new Map<string, string>();
+    let lastTab = 'tab-1';
+    let opened = false;
+    let nextTab = 1;
     const connection: BrowserConnection = {
         send(message) {
             messages.push(message);
+            if (message.type === 'native-computer' && message.name === 'browser_tabs') {
+                queueMicrotask(() =>
+                    broker.nativeReply(
+                        connection,
+                        message.actionId,
+                        JSON.stringify(
+                            [...tabs].map(([id, url]) =>
+                                url === 'about:blank'
+                                    ? { id, ownedBlank: true }
+                                    : url.startsWith('file:')
+                                      ? { id }
+                                      : { id, url, title: 'Example' }
+                            )
+                        )
+                    )
+                );
+                return;
+            }
+            if (message.type === 'native-computer' && message.name === 'browser_close_tab') {
+                const { tabId } = JSON.parse(message.arguments);
+                tabs.delete(tabId);
+                queueMicrotask(() => broker.nativeReply(connection, message.actionId, ''));
+                return;
+            }
             if (message.type !== 'action') return;
+            if (message.action.type === 'open') {
+                let id = message.action.tabId ?? lastTab;
+                if (message.action.newTab) {
+                    id = opened ? `tab-${++nextTab}` : 'tab-1';
+                    tabs.set(id, message.action.blank ? 'about:blank' : message.action.url);
+                }
+                if (message.action.navigateSelected) tabs.set(id, message.action.url);
+                leases.set(message.leaseId, id);
+                lastTab = id;
+                opened = true;
+            }
+            if (message.action.type === 'navigate' && message.action.url)
+                tabs.set(leases.get(message.leaseId) ?? lastTab, message.action.url);
+            if (message.action.type === 'observe' && observationError) {
+                const error = observationError;
+                observationError = undefined;
+                queueMicrotask(() => broker.reply(connection, message.leaseId, message.actionId, undefined, error));
+                return;
+            }
             if (message.action.type === 'context') {
                 queueMicrotask(() =>
                     broker.reply(connection, message.leaseId, message.actionId, {
@@ -43,9 +92,10 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
             }
             queueMicrotask(() =>
                 broker.reply(connection, message.leaseId, message.actionId, {
-                    url: selectedFile ? 'file:///example.html' : 'https://example.test/',
+                    url: tabs.get(leases.get(message.leaseId) ?? lastTab) ?? 'https://example.test/',
                     title: 'Example',
                     generation,
+                    tabId: leases.get(message.leaseId) ?? lastTab,
                     ...(message.action.type === 'observe'
                         ? { text: '+ 2 button "Done"' }
                         : silentActions
@@ -71,6 +121,9 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
         setGeneration: (value: number) => {
             generation = value;
         },
+        failObservation: (error: string) => {
+            observationError = error;
+        },
     };
 }
 const signal = () => new AbortController().signal;
@@ -93,6 +146,327 @@ test('a retained tab uses the current run to open a page', async () => {
     await later.execute('await page.goto("https://example.test/")', signal(), 'Second', true);
     const request = messages.find(message => message.type === 'action' && message.action.type === 'open');
     expect(request).toMatchObject({ type: 'action', runId: 'run-2', chatId: 'chat-1' });
+});
+
+test('no-argument tab retains legacy observation and click options', async () => {
+    const { repl, messages } = setup();
+    await repl.execute(
+        'let legacy = await cua.getTab(); await legacy.goto("https://example.test/"); await legacy.getAXState({mode:"interactive",full:true}); await legacy.click(2,{button:"left"})',
+        signal(),
+        'Legacy options',
+        true
+    );
+    expect(browserActions(messages)).toContainEqual({ type: 'observe', mode: 'interactive', full: true });
+    expect(browserActions(messages)).toContainEqual({ type: 'click', target: { ref: 2 }, button: 'left' });
+});
+
+test('CUA selects a controlled tab by URL and returns screenshot bytes in the persistent session', async () => {
+    const { repl, messages } = setup();
+    await repl.execute('await tab.goto("https://example.test/")', signal(), 'Open', true);
+    const selected = await repl.execute(
+        'let chosen = await cua.getTab({url:"https://example.test/"},{browser:"iab"});',
+        signal(),
+        'Select',
+        true
+    );
+    expect(selected.text).toContain('button');
+    const shot = await repl.execute(
+        'let pixels = await chosen.getScreenshot({emit:false}); [pixels[0],pixels[1],pixels[2],pixels[3]]',
+        signal(),
+        'Capture',
+        true
+    );
+    expect(shot.text).toContain('[137,80,78,71]');
+    expect(shot.image).toBeUndefined();
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(1);
+});
+
+test('blank tabs expose metadata only and reattach for approved navigation', async () => {
+    const { repl, messages } = setup();
+    const created = await repl.execute(
+        'let blank=await cua.createBrowserTab("iab"); blank.id',
+        signal(),
+        'Blank',
+        true
+    );
+    expect(created.text).toContain('tab-1');
+    expect(browserActions(messages)).toContainEqual({
+        type: 'open',
+        url: 'https://example.com/',
+        newTab: true,
+        blank: true,
+    });
+    expect(browserActions(messages).some(action => action.type === 'observe')).toBe(false);
+    const listed = await repl.execute('await cua.listTabs({emit:false})', signal(), 'List', true);
+    expect(listed.text).toContain('tab-1');
+    expect(listed.text).not.toContain('about:blank');
+    expect(listed.text).not.toContain('ownedBlank');
+    await repl.execute(
+        'let another=await cua.createBrowserTab("iab","https://example.test/other")',
+        signal(),
+        'Other',
+        true
+    );
+    const rebound = await repl.execute(
+        'let again=await cua.getTab("tab-1",{browser:"iab"}); again.id',
+        signal(),
+        'Rebind',
+        true
+    );
+    expect(rebound.text).toContain('tab-1');
+    expect(rebound.text).toContain('Blank tab is ready');
+    await repl.execute('await again.goto("https://example.test/approved")', signal(), 'Navigate', true);
+    expect(browserActions(messages)).toContainEqual({
+        type: 'open',
+        url: 'https://example.test/approved',
+        tabId: 'tab-1',
+        navigateSelected: true,
+    });
+});
+
+test('an owned blank tab can be rebound after JS state expires', async () => {
+    const { broker } = setup();
+    const first = new BrowserRepl(broker, owner, async () => true, 20);
+    await first.execute('let blank=await cua.createBrowserTab("iab")', signal(), 'Blank', true);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    const later = new BrowserRepl(broker, { runId: 'run-2', chatId: owner.chatId }, async () => true, 20);
+    const rebound = await later.execute(
+        'let recovered=await cua.getTab("tab-1",{browser:"iab"}); recovered.id',
+        signal(),
+        'Recover',
+        true
+    );
+    expect(rebound.text).toContain('tab-1');
+    expect(rebound.text).toContain('Blank tab is ready');
+    await later.execute('await recovered.goto("https://example.test/approved")', signal(), 'Navigate', true);
+});
+
+test('blank tab navigation respects site denial without issuing navigation', async () => {
+    const { repl, messages } = setup(false, false);
+    await repl.execute('let blank=await cua.createBrowserTab("iab")', signal(), 'Blank', true);
+    await expect(
+        repl.execute('await blank.goto("https://example.test/private")', signal(), 'Deny', true)
+    ).rejects.toThrow('Site access was denied');
+    expect(browserActions(messages).some(action => action.type === 'navigate')).toBe(false);
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(1);
+});
+
+test('blank tab refuses page content before navigation', async () => {
+    const { repl, messages } = setup();
+    await repl.execute('let blank=await cua.createBrowserTab("iab")', signal(), 'Blank', true);
+    await expect(repl.execute('await blank.getScreenshot()', signal(), 'Read', true)).rejects.toThrow(
+        'Blank tabs expose no content'
+    );
+    expect(browserActions(messages).some(action => action.type === 'screenshot')).toBe(false);
+});
+
+test('a bound browser tab sends text selection with its target and options', async () => {
+    const { repl, messages } = setup();
+    await repl.execute(
+        'let a=await cua.createBrowserTab("iab","https://example.test/a"); let b=await cua.createBrowserTab("iab","https://example.test/b")',
+        signal(),
+        'Create',
+        true
+    );
+    await repl.execute(
+        'await a.selectText(2,"beta",{prefix:"alpha ",suffix:" end",selectionType:"cursor_after"}); await b.getAXState({emit:false})',
+        signal(),
+        'Select',
+        true
+    );
+    expect(browserActions(messages)).toContainEqual({
+        type: 'selectText',
+        ref: 2,
+        text: 'beta',
+        prefix: 'alpha ',
+        suffix: ' end',
+        selectionType: 'cursor_after',
+    });
+    await expect(
+        repl.execute('await a.performSecondaryAction(2,"AXShowMenu")', signal(), 'Action', true)
+    ).rejects.toThrow('not supported');
+});
+
+test('a bound tab closes without releasing a different controlled tab', async () => {
+    const { repl, messages } = setup();
+    await repl.execute(
+        'let a=await cua.createBrowserTab("iab","https://example.test/a"); let b=await cua.createBrowserTab("iab","https://example.test/b")',
+        signal(),
+        'Create',
+        true
+    );
+    await repl.execute('await a.close(); await b.getAXState({emit:false})', signal(), 'Close', true);
+    const close = messages.find(message => message.type === 'native-computer' && message.name === 'browser_close_tab');
+    expect(close?.type === 'native-computer' && JSON.parse(close.arguments)).toEqual({
+        spaceId: 'chat-1',
+        tabId: 'tab-1',
+    });
+    const tabs = await repl.execute('await cua.listTabs({emit:false})', signal(), 'Inventory', true);
+    expect(tabs.text).not.toContain('tab-1');
+    expect(tabs.text).toContain('tab-2');
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(2);
+});
+
+test('CUA creates a first tab and binds its real desktop ID without reopening it', async () => {
+    const { repl, messages } = setup();
+    const created = await repl.execute(
+        'let first=await cua.createBrowserTab("iab","https://example.test/"); first.id',
+        signal(),
+        'Create',
+        true
+    );
+    expect(created.text).toContain('tab-1');
+    expect(browserActions(messages)).toContainEqual({ type: 'open', url: 'https://example.test/', newTab: true });
+    const selected = await repl.execute(
+        'let again=await cua.getTab("tab-1",{browser:"iab"}); again.id',
+        signal(),
+        'Select',
+        true
+    );
+    expect(selected.text).toContain('tab-1');
+    const browser = await repl.execute(
+        'let selectedBrowser=await cua.getBrowser({url:"https://example.test/"}); selectedBrowser.browserId',
+        signal(),
+        'Find browser',
+        true
+    );
+    expect(browser.text).toContain('iab');
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(1);
+    const second = await repl.execute(
+        'let second=await cua.createBrowserTab("iab","https://example.test/other"); second.id',
+        signal(),
+        'Second',
+        true
+    );
+    expect(second.text).toContain('tab-2');
+    const both = await repl.execute('await cua.listTabs({emit:false})', signal(), 'Inventory', true);
+    expect(both.text).toContain('tab-1');
+    expect(both.text).toContain('tab-2');
+    const switched = await repl.execute(
+        'await first.getAXState(); await second.getAXState(); [first.id,second.id]',
+        signal(),
+        'Switch',
+        true
+    );
+    expect(switched.text).toContain('["tab-1","tab-2"]');
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(4);
+    expect(browserActions(messages).filter(action => action.type === 'navigate')).toHaveLength(0);
+});
+
+test('a created tab remains bound when its initial observation fails', async () => {
+    const { repl, messages, failObservation } = setup();
+    failObservation('Temporary observation failure');
+    const result = await repl.execute(
+        'let created=await cua.createBrowserTab("iab","https://example.test/"); created.id',
+        signal(),
+        'Create',
+        true
+    );
+    expect(result.text).toContain('initial accessibility observation failed');
+    expect(result.text).toContain('tab-1');
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(1);
+    const recovery = await repl.execute(
+        'await created.goto("https://example.test/"); await created.getAXState(); created.id',
+        signal(),
+        'Recover',
+        true
+    );
+    expect(recovery.text).toContain('tab-1');
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(1);
+});
+
+test('a paused initial observation is not swallowed by tab creation', async () => {
+    const { repl, messages, failObservation } = setup();
+    failObservation(BROWSER_ERROR.paused);
+    await expect(
+        repl.execute('await cua.createBrowserTab("iab","https://example.test/")', signal(), 'Create', true)
+    ).rejects.toThrow(BROWSER_ERROR.paused);
+    expect(browserActions(messages).filter(action => action.type === 'open')).toHaveLength(1);
+    expect(browserActions(messages).filter(action => action.type === 'navigate')).toHaveLength(0);
+});
+
+test('a tab obtained without a reference exposes its ID after navigation and resume', async () => {
+    const { broker, repl } = setup();
+    const first = await repl.execute(
+        'let handle=await cua.getTab(); await handle.goto("https://example.test/"); handle.id',
+        signal(),
+        'Open',
+        true
+    );
+    expect(first.text).toContain('tab-1');
+    broker.closeRun('run-1');
+    const later = new BrowserRepl(broker, { runId: 'run-2', chatId: 'chat-1' }, async () => true);
+    const resumed = await later.execute('await handle.getAXState(); handle.id', signal(), 'Resume', true);
+    expect(resumed.text).toContain('tab-1');
+});
+
+test('CUA does not silently bind a different URL or an unsupported browser', async () => {
+    const { repl } = setup();
+    await repl.execute('await tab.goto("https://example.test/")', signal(), 'Open', true);
+    await expect(
+        repl.execute('await cua.getTab({url:"https://other.test/"},{browser:"iab"})', signal(), 'Select', true)
+    ).rejects.toThrow('No tab matches');
+    await expect(repl.execute('await cua.getBrowser({id:"chrome"})', signal(), 'Browser', true)).rejects.toThrow(
+        'not supported'
+    );
+});
+
+test('tab selection checks the requested site before revealing whether it exists', async () => {
+    const { repl, messages } = setup(false, false);
+    await expect(
+        repl.execute('await cua.getTab({url:"https://denied.test/private"})', signal(), 'Select', true)
+    ).rejects.toThrow('Site access was denied');
+    expect(messages.some(message => message.type === 'native-computer' && message.name === 'browser_tabs')).toBe(false);
+});
+
+test('concurrent tab actions bind the requested tab atomically', async () => {
+    const { repl, messages } = setup();
+    await repl.execute(
+        'let a=await cua.createBrowserTab("iab","https://example.test/a"); let b=await cua.createBrowserTab("iab","https://example.test/b");',
+        signal(),
+        'Create',
+        true
+    );
+    await repl.execute('await Promise.all([a.click(1),b.click(1)])', signal(), 'Click', true);
+    await repl.execute(
+        'await Promise.all([a.goto("https://example.test/a2"),b.goto("https://example.test/b2")])',
+        signal(),
+        'Navigate',
+        true
+    );
+    await repl.execute(
+        'await Promise.all([a.getScreenshot({emit:false}),b.getScreenshot({emit:false})]); "captured"',
+        signal(),
+        'Capture',
+        true
+    );
+    const leaseTab = new Map<string, string>();
+    const targets: Record<string, string[]> = { click: [], navigate: [], screenshot: [] };
+    for (const message of messages) {
+        if (message.type !== 'action') continue;
+        if (message.action.type === 'open') {
+            const tab = message.action.tabId ?? (message.action.url.endsWith('/a') ? 'tab-1' : 'tab-2');
+            leaseTab.set(message.leaseId, tab);
+        } else if (message.action.type in targets)
+            targets[message.action.type].push(leaseTab.get(message.leaseId) ?? 'missing');
+    }
+    expect(targets.click).toEqual(['tab-1', 'tab-2']);
+    expect(targets.navigate).toEqual(['tab-1', 'tab-2']);
+    expect(targets.screenshot).toEqual(['tab-1', 'tab-2']);
+});
+
+test('CUA tab inventory returns approved space-scoped metadata', async () => {
+    const { repl } = setup();
+    const result = await repl.execute('await cua.listTabs({browser:"iab",emit:false})', signal(), 'List', true);
+    expect(result.text).toContain('"id":"tab-1"');
+    expect(result.text).toContain('"browserId":"iab"');
+});
+
+test('CUA tab inventory does not reveal a denied tab URL or title', async () => {
+    const { repl } = setup(false, false);
+    await expect(repl.execute('await cua.listTabs({browser:"iab"})', signal(), 'List', true)).rejects.toThrow(
+        'Site access was denied'
+    );
 });
 
 test('a retained tab resumes its previous page and can observe with the browser alpha approval', async () => {
@@ -241,29 +615,219 @@ test('native app discovery and actions use the current chat desktop connection',
         'Act',
         true
     );
-    expect({ output: output.text.includes('done'), calls }).toEqual({
+    expect({ output: output.text.includes('Button'), calls }).toEqual({
         output: true,
         calls: [
+            { name: 'get_app_state', args: { app: 'Fixture' } },
             { name: 'get_app_state', args: { app: 'Fixture' } },
             { name: 'click', args: { element_id: 'e3' } },
         ],
     });
 });
 
+test('native screenshot bytes and coordinate input work when the accessibility tree fails', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const calls: { name: string; args: unknown }[] = [];
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'native-computer') return;
+            calls.push({ name: message.name, args: JSON.parse(message.arguments) });
+            const result =
+                message.name === 'get_app_state'
+                    ? { isError: true, content: [{ type: 'text', text: 'AX unavailable' }] }
+                    : message.name === 'select_app_window'
+                      ? { content: [{ type: 'text', text: '{"window_id":41,"width":100,"height":80}' }] }
+                      : message.name === 'window_screenshot'
+                        ? { content: [{ type: 'image', mimeType: 'image/png', data: png }] }
+                        : { content: [{ type: 'text', text: 'sent' }] };
+            queueMicrotask(() => broker.nativeReply(connection, message.actionId, JSON.stringify(result)));
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    const result = await repl.execute(
+        'let app = await cua.getApp("Fixture"); let image = await app.getScreenshot({emit:false}); await app.click([10,20]); await app.click([10,20],{mouseButton:"r",clickCount:2,key:"cmd+shift",durationMs:45}); await app.scroll([10,20],"down",{pixels:120}); [image[0], image.length]',
+        signal(),
+        'Screenshot and click',
+        true
+    );
+    expect(result.text).toContain('[137,68]');
+    expect(result.image).toBeUndefined();
+    expect(calls).toContainEqual({ name: 'window_click', args: { app: 'Fixture', window_id: 41, x: 10, y: 20 } });
+    expect(calls).toContainEqual({
+        name: 'window_click',
+        args: {
+            app: 'Fixture',
+            window_id: 41,
+            x: 10,
+            y: 20,
+            mouse_button: 'right',
+            click_count: 2,
+            key: 'cmd+shift',
+            duration_ms: 45,
+        },
+    });
+    expect(calls).toContainEqual({
+        name: 'window_scroll',
+        args: { app: 'Fixture', window_id: 41, x: 10, y: 20, direction: 'down', pixels: 120 },
+    });
+    const invalid = await repl.execute(
+        'let errors=[]; for (const fn of [()=>app.click([1,2],{key:"cmd+bogus"}),()=>app.click([1,2],{durationMs:-1}),()=>app.scroll([1,2],"down",{pixels:0}),()=>app.scroll([1,2],"down",101)]) { try { await fn() } catch(e) { errors.push(String(e)) } } errors.length',
+        signal(),
+        'Invalid options',
+        true
+    );
+    expect(invalid.text).toContain('4');
+    expect(calls.filter(call => call.name === 'window_click')).toHaveLength(2);
+    expect(calls.filter(call => call.name === 'window_scroll')).toHaveLength(1);
+    const emitted = await repl.execute('await nodeRepl.emitImage(image)', signal(), 'Emit screenshot', true);
+    expect(emitted.image).toEqual({ mimeType: 'image/png', data: png });
+    const emittedTwice = await repl.execute(
+        'await nodeRepl.emitImage(await app.getScreenshot())',
+        signal(),
+        'Emit once',
+        true
+    );
+    expect(emittedTwice.image).toEqual({ mimeType: 'image/png', data: png });
+});
+
+test('numeric native references are not reused after another observation', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const calls: string[] = [];
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'native-computer') return;
+            calls.push(message.name);
+            queueMicrotask(() =>
+                broker.nativeReply(
+                    connection,
+                    message.actionId,
+                    JSON.stringify({
+                        content: [{ type: 'text', text: '[e3] Button' }],
+                    })
+                )
+            );
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    await expect(
+        repl.execute(
+            'let app=await cua.getApp("Fixture"); let state=await app.getAXState({emit:false}); let old=Number(state.match(/\\d+/)[0]); await app.getAXState({emit:false}); await app.click(old)',
+            signal(),
+            'Stale reference',
+            true
+        )
+    ).rejects.toThrow('stale or missing');
+    expect(calls).not.toContain('click');
+});
+
+test('native target methods map focused input and fresh numeric elements to helper actions', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const calls: { name: string; args: unknown }[] = [];
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'native-computer') return;
+            calls.push({ name: message.name, args: JSON.parse(message.arguments) });
+            const text = message.name === 'get_app_state' ? '[e123] TextField "Input" (focused)' : 'sent';
+            queueMicrotask(() =>
+                broker.nativeReply(
+                    connection,
+                    message.actionId,
+                    JSON.stringify({
+                        content: [{ type: 'text', text }],
+                    })
+                )
+            );
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    await repl.execute(
+        'let app=await cua.getApp("Fixture"); let state=await app.getAXState({emit:false}); let index=Number(state.match(/\\d+/)[0]); await app.typeText("hello"); await app.pressKey("cmd+a"); await app.pressKey("cmd+a",{durationMs:90}); await app.setValue(index,"hello"); await app.selectText(index,"ell",{selectionType:"cursor_after"}); await app.click(index,{clickCount:2,mouseButton:"l"});',
+        signal(),
+        'Input',
+        true
+    );
+    expect(calls).toContainEqual({ name: 'type_text', args: { element_id: 'e123', text: 'hello' } });
+    expect(calls).toContainEqual({ name: 'press_key', args: { element_id: 'e123', key: 'a', modifiers: ['cmd'] } });
+    expect(calls).toContainEqual({
+        name: 'press_key',
+        args: { element_id: 'e123', key: 'a', modifiers: ['cmd'], duration_ms: 90 },
+    });
+    expect(calls).toContainEqual({ name: 'set_value', args: { element_id: 'e123', value: 'hello' } });
+    expect(calls).toContainEqual({ name: 'click', args: { element_id: 'e123', click_count: 2 } });
+    await expect(repl.execute('await app.click(index,{mouseButton:"right"})', signal(), 'Click', true)).rejects.toThrow(
+        'Unsupported native element click options'
+    );
+    expect(calls).toContainEqual({
+        name: 'select_text_exact',
+        args: { element_id: 'e123', text: 'ell', selection_type: 'cursor_after' },
+    });
+});
+
+test.each([1.5, '2', 0, 4])('native click refuses invalid click count %s before dispatch', async count => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const calls: string[] = [];
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'native-computer') return;
+            calls.push(message.name);
+            queueMicrotask(() =>
+                broker.nativeReply(
+                    connection,
+                    message.actionId,
+                    JSON.stringify({
+                        content: [{ type: 'text', text: '[e123] Button' }],
+                    })
+                )
+            );
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    await expect(
+        repl.execute(
+            `let app=await cua.getApp("Fixture"); await app.click([1,2],{clickCount:${JSON.stringify(count)}})`,
+            signal(),
+            'Invalid click count',
+            true
+        )
+    ).rejects.toThrow('clickCount must be an integer');
+    expect(calls).not.toContain('window_click');
+});
+
 test('native app access refuses a non-index window before contacting the desktop', async () => {
     const broker = new BrowserBroker();
     brokers.push(broker);
     const messages: string[] = [];
-    broker.connect({ send: message => messages.push(message.type), close() {} });
+    const connection: BrowserConnection = {
+        send: message => {
+            messages.push(message.type);
+            if (message.type === 'native-computer')
+                queueMicrotask(() =>
+                    broker.nativeReply(
+                        connection,
+                        message.actionId,
+                        JSON.stringify({ content: [{ type: 'text', text: '[e3] Button' }] })
+                    )
+                );
+        },
+        close() {},
+    };
+    broker.connect(connection);
     const repl = new BrowserRepl(broker, owner);
-    await expect(
-        repl.execute(
-            'let app = await cua.getApp("Finder"); await app.getState({window:"agent"})',
-            signal(),
-            'Read',
-            true
-        )
-    ).rejects.toThrow();
+    await repl.execute('let app = await cua.getApp("Finder")', signal(), 'Select', true);
+    messages.length = 0;
+    await expect(repl.execute('await app.getState({window:"agent"})', signal(), 'Read', true)).rejects.toThrow();
     expect(messages).toEqual([]);
 });
 

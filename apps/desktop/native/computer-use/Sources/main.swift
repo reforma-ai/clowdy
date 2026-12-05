@@ -306,7 +306,10 @@ func resolveApp(_ query: String) -> ResolvedApp? {
     }
 
     var matches: [NSRunningApplication]
-    if let pid = Int32(trimmed), running.contains(where: { $0.processIdentifier == pid }) {
+    if trimmed.hasPrefix("/") {
+        let requested = URL(fileURLWithPath: trimmed).standardizedFileURL.resolvingSymlinksInPath().path
+        matches = running.filter { $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path == requested }
+    } else if let pid = Int32(trimmed), running.contains(where: { $0.processIdentifier == pid }) {
         matches = running.filter { $0.processIdentifier == pid }
     } else if Int32(trimmed) != nil {
         // Numeric query that is not a live PID (e.g. app name "2048"): exact name
@@ -966,21 +969,25 @@ func backgroundClick(_ target: WindowTarget, at point: CGPoint, clickCount: Int)
                            screen: point, clickState: 0, button: 0, subtype: 3, groupID: group)
     }
     usleep(12_000)
-    var delivered = false
     guard clickCount > 0 else { return false }
     for i in 1...clickCount {
-        guard targetIsFrontmost(pid: target.pid, windowID: target.wid) else { return delivered }
+        guard targetIsFrontmost(pid: target.pid, windowID: target.wid) else { return false }
         guard let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else { return delivered }
-        SkyLight.postMouse(down, pid: target.pid, wid: target.wid, windowOrigin: target.origin,
-                           screen: point, clickState: Int64(i), button: 0, subtype: 3, groupID: group)
-        delivered = true
+              let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else { return false }
+        guard PendingInput.begin({
+            guard targetIsFrontmost(pid: target.pid, windowID: target.wid) else { return false }
+            SkyLight.postMouse(down, pid: target.pid, wid: target.wid, windowOrigin: target.origin,
+                               screen: point, clickState: Int64(i), button: 0, subtype: 3, groupID: group)
+            return true
+        }, release: {
+            SkyLight.postMouse(up, pid: target.pid, wid: target.wid, windowOrigin: target.origin,
+                               screen: point, clickState: Int64(i), button: 0, subtype: 3, groupID: group)
+        }) else { return false }
         usleep(28_000)
-        SkyLight.postMouse(up, pid: target.pid, wid: target.wid, windowOrigin: target.origin,
-                           screen: point, clickState: Int64(i), button: 0, subtype: 3, groupID: group)
+        PendingInput.finish()
         if i < clickCount { usleep(80_000) }
     }
-    return delivered
+    return true
 }
 
 func backgroundScroll(_ target: WindowTarget, at point: CGPoint, dx: Int32, dy: Int32, steps: Int) -> Bool {
@@ -1128,7 +1135,8 @@ func postClick(at point: CGPoint, clickCount: Int = 1, pid: pid_t) {
 /// decides where it goes: a single process (the agent) or the global HID tap
 /// (remote control).
 @discardableResult
-func synthesizeTypedText(_ text: String, deliver: (CGEvent?) -> Void) -> Bool {
+func synthesizeTypedText(_ text: String, deliver: (CGEvent?) -> Void,
+                         deliverPair: ((CGEvent, CGEvent) -> Bool)? = nil) -> Bool {
     guard let src = agentEventSource() else { return false }
     // Send in small UTF-16 chunks: keyboardSetUnicodeString has a length cap,
     // and per-chunk events keep long strings from being dropped.
@@ -1138,8 +1146,12 @@ func synthesizeTypedText(_ text: String, deliver: (CGEvent?) -> Void) -> Bool {
               let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { return false }
         down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
         up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
-        deliver(down)
-        deliver(up)
+        if let deliverPair {
+            guard deliverPair(down, up) else { return false }
+        } else {
+            deliver(down)
+            deliver(up)
+        }
         usleep(8_000)
     }
     return true
@@ -1198,19 +1210,13 @@ func postTargetedKey(_ event: CGEvent?, pid: pid_t, windowID: UInt32, checkFocus
 }
 
 func typeText(_ text: String, pid: pid_t, windowID: UInt32) -> Bool {
-    var downSent = false
-    var allSent = true
-    let created = synthesizeTypedText(text) { event in
-        guard let event else { allSent = false; return }
-        if event.type == .keyDown {
-            downSent = postTargetedKey(event, pid: pid, windowID: windowID)
-            allSent = allSent && downSent
-        } else if event.type == .keyUp && downSent {
-            allSent = postTargetedKey(event, pid: pid, windowID: windowID, checkFocus: false) && allSent
-            downSent = false
-        }
-    }
-    return created && allSent
+    return synthesizeTypedText(text, deliver: { _ in }, deliverPair: { down, up in
+        guard PendingInput.begin({ postTargetedKey(down, pid: pid, windowID: windowID) }, release: {
+            _ = postTargetedKey(up, pid: pid, windowID: windowID, checkFocus: false)
+        }) else { return false }
+        PendingInput.finish()
+        return true
+    })
 }
 
 /// What an accessibility insert did.
@@ -1470,7 +1476,8 @@ func resolveKey(_ key: String) -> Result<(code: CGKeyCode, shift: Bool), String>
 
 /// Key-press counterpart of `synthesizeTypedText`. Returns a message when the
 /// key or a modifier cannot be resolved, and nothing when it was sent.
-func synthesizeKeyPress(_ key: String, modifiers: [String], deliver: (CGEvent?) -> Void) -> String? {
+func synthesizeKeyPress(_ key: String, modifiers: [String], deliver: (CGEvent?) -> Void,
+                        deliverPair: ((CGEvent, CGEvent) -> Void)? = nil) -> String? {
     var flags: CGEventFlags = []
     for m in modifiers.map({ $0.lowercased() }) {
         switch m {
@@ -1495,25 +1502,22 @@ func synthesizeKeyPress(_ key: String, modifiers: [String], deliver: (CGEvent?) 
     }
     down.flags = flags
     up.flags = flags
-    deliver(down)
-    deliver(up)
+    if let deliverPair { deliverPair(down, up) }
+    else { deliver(down); deliver(up) }
     return nil
 }
 
-func pressKey(_ key: String, modifiers: [String], pid: pid_t, windowID: UInt32) -> String? {
-    var downSent = false
-    var allSent = true
-    let error = synthesizeKeyPress(key, modifiers: modifiers) { event in
-        guard let event else { allSent = false; return }
-        if event.type == .keyDown {
-            downSent = postTargetedKey(event, pid: pid, windowID: windowID)
-            allSent = allSent && downSent
-        } else if event.type == .keyUp && downSent {
-            allSent = postTargetedKey(event, pid: pid, windowID: windowID, checkFocus: false) && allSent
-            downSent = false
-        }
-    }
-    return error ?? (allSent ? nil : "focus changed; verify the result before retrying")
+func pressKey(_ key: String, modifiers: [String], pid: pid_t, windowID: UInt32, durationMs: Int = 0) -> String? {
+    var completed = false
+    let error = synthesizeKeyPress(key, modifiers: modifiers, deliver: { _ in }, deliverPair: { down, up in
+        guard PendingInput.begin({ postTargetedKey(down, pid: pid, windowID: windowID) }, release: {
+            _ = postTargetedKey(up, pid: pid, windowID: windowID, checkFocus: false)
+        }) else { return }
+        if durationMs > 0 { usleep(useconds_t(durationMs * 1_000)) }
+        PendingInput.finish()
+        completed = true
+    })
+    return error ?? (completed ? nil : "focus changed; verify the result before retrying")
 }
 
 // MARK: - Tool implementations
@@ -1575,7 +1579,7 @@ let statefulActions: Set<String> = [
     "click", "type_text", "press_key", "scroll", "right_click", "drag", "set_value", "hover", "select_text",
 ]
 
-func toolGetAppState(_ args: [String: Any]) -> String {
+func toolGetAppState(_ args: [String: Any], diagnostic: ((String) -> Void)? = nil, observed: (() -> Void)? = nil) -> String {
     guard let query = args["app"] as? String else { return "error: missing required argument 'app'" }
     guard let resolved = resolveApp(query) else { return "error: no running app matching \(query)" }
     if let refusal = PolicyStore.checkApp(resolved.app) { return refusal }
@@ -1609,6 +1613,7 @@ func toolGetAppState(_ args: [String: Any]) -> String {
     guard all.allSatisfy({
         axString($0, kAXRoleAttribute as String) == "AXWindow" && pidOf($0) == app.processIdentifier
     }) else {
+        diagnostic?("window")
         return "error: app returned an invalid accessibility window; try again after it is ready"
     }
     var windows = Array(all.enumerated())
@@ -1691,6 +1696,7 @@ func toolGetAppState(_ args: [String: Any]) -> String {
         dialogOpen = true
         dialogNames += walk.dialogNames
     }
+    if walk.observedWindow { observed?() }
     // Watched from here on, so return_state can tell background notifications apart.
     _ = AXEventMonitor.shared.watch(app.processIdentifier)
     AXEventMonitor.shared.watchWebAreas(walk.webAreas, pid: app.processIdentifier)
@@ -1809,8 +1815,8 @@ func resolveTargetPid(_ args: [String: Any], element: AXUIElement? = nil) -> Res
 
 func toolClick(_ args: [String: Any]) -> String {
     guard let id = args["element_id"] as? String, !id.isEmpty else { return "error: click requires a current element id" }
-    let clickCount = (args["click_count"] as? Int) ?? 1
-    guard clickCount > 0, clickCount <= 3 else {
+    let clickCount = strictInputInteger(args["click_count"]) ?? 1
+    guard (args["click_count"] == nil || strictInputInteger(args["click_count"]) != nil), clickCount > 0, clickCount <= 3 else {
         return "error: click_count must be an integer between 1 and 3"
     }
 
@@ -1867,7 +1873,7 @@ func toolClick(_ args: [String: Any]) -> String {
             return checkedToggle(el, id: id, before: toggleBefore, at: center)
                 ?? "clicked \(id) at (\(Int(center.x)), \(Int(center.y))) in background"
         }
-        return "error: could not deliver the click to the requested window"
+        return "error: the click may not have completed; inspect the window before retrying"
     }
 
     if let x = args["x"] as? Double, let y = args["y"] as? Double {
@@ -1904,13 +1910,12 @@ func toolClick(_ args: [String: Any]) -> String {
         if let target, backgroundClick(target, at: point, clickCount: clickCount) {
             return "clicked at (\(Int(x)), \(Int(y))) in background"
         }
-        guard let pid = target?.pid else {
+        guard target != nil else {
             return refuseGlobalInput(
                 "click (\(Int(x)), \(Int(y)))",
                 "No app window was found at that point. Pass `app`, or click an element_id from get_app_state.")
         }
-        postClick(at: point, clickCount: clickCount, pid: pid)
-        return "clicked at (\(Int(x)), \(Int(y))) by posting to pid \(pid)"
+        return "error: the click may not have completed; inspect the window before retrying"
     }
     return "error: provide either element_id, or both x and y"
 }
@@ -2027,7 +2032,7 @@ func toolTypeText(_ args: [String: Any]) -> String {
         case .success(let center): point = center
         }
         guard backgroundClick(window, at: point, clickCount: 1) else {
-            return "error: the requested field could not be focused"
+            return "error: the requested field may not have been focused; inspect it before retrying"
         }
         usleep(150_000)
     }
@@ -2050,8 +2055,13 @@ func toolPressKey(_ args: [String: Any]) -> String {
     }
     if let refusal = refuseSecureFieldInput(target, id) { return refusal }
     guard let pid = pidOf(target) else { return "error: the target app is unavailable" }
+    guard args["modifiers"] == nil || args["modifiers"] is [String] else { return "error: modifiers must be an array of key names" }
     let mods = (args["modifiers"] as? [String]) ?? []
-    if key.lowercased() == "a", mods.map({ $0.lowercased() }) == ["cmd"],
+    let duration = strictInputInteger(args["duration_ms"]) ?? 0
+    if args["duration_ms"] != nil && (strictInputInteger(args["duration_ms"]) == nil || duration < 0 || duration > 5000) {
+        return "error: duration_ms must be an integer between 0 and 5000"
+    }
+    if duration == 0, key.lowercased() == "a", mods.map({ $0.lowercased() }) == ["cmd"],
        let value = axCopy(target, kAXValueAttribute as String) as? String {
         var selectable: DarwinBoolean = false
         if AXUIElementIsAttributeSettable(target, kAXSelectedTextRangeAttribute as CFString, &selectable) == .success,
@@ -2071,7 +2081,7 @@ func toolPressKey(_ args: [String: Any]) -> String {
     let chord = mods.isEmpty ? key : mods.joined(separator: "+") + "+" + key
     var err: String?
     guard let window = owningAXWindow(target), let windowID = SkyLight.windowID(window),
-          withTargetedKeyboard(target, pid: pid, keys: 1, { err = pressKey(key, modifiers: mods, pid: pid, windowID: windowID) }) else {
+          withTargetedKeyboard(target, pid: pid, keys: 1, { err = pressKey(key, modifiers: mods, pid: pid, windowID: windowID, durationMs: duration) }) else {
         return "error: could not safely focus the requested element and window"
     }
     if let err { return "error: \(err)" }
@@ -2486,8 +2496,7 @@ func captureErrorText(_ what: String) -> String {
     }
     guard failure?.system ?? true else { return text + "." }
     if !CGPreflightScreenCaptureAccess() {
-        text += ". Screen Recording is not granted to the app that runs this server"
-            + " (System Settings > Privacy & Security > Screen & System Audio Recording)."
+        text += ". Screen Recording is not available to the computer helper. Check Clowdy Settings > System Access"
     } else {
         text += ". Screen Recording is granted; if this persists, quit and reopen the app"
             + " that runs this server."
@@ -3077,12 +3086,17 @@ func toolSetValue(_ args: [String: Any]) -> String {
     case .success(let fresh):
         el = fresh
     }
-    if let refusal = refuseSecureFieldInput(el, id) { return refusal }
+    if axString(el, kAXRoleAttribute as String) == "AXSecureTextField" || axString(el, kAXSubroleAttribute as String) == "AXSecureTextField" {
+        return "error: secure fields require user input"
+    }
     // Setting AXValue replaces field contents atomically, which is far more
     // reliable than select-all-then-type for long strings.
     let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, value as CFString)
     if err != .success {
         return "error: could not set value on \(id) (AX error \(err.rawValue)); try click + type_text instead"
+    }
+    guard let confirmed = axCopy(el, kAXValueAttribute as String) as? String, confirmed == value else {
+        return "error: the app did not confirm the requested value; inspect it before retrying"
     }
     return "set \(id) to \(value.count) characters"
 }
@@ -3107,6 +3121,57 @@ func toolSelectText(_ args: [String: Any]) -> String {
     if err != .success { return "error: could not select text on \(id) (AX error \(err.rawValue))" }
     let selected = axString(el, kAXSelectedTextAttribute as String) ?? ""
     return "selected \(selected.count) characters in \(id)"
+}
+
+func toolSelectExactText(_ args: [String: Any]) -> String {
+    guard let id = args["element_id"] as? String, let needle = args["text"] as? String, !needle.isEmpty else {
+        return "error: a target element and nonempty text are required"
+    }
+    let el: AXUIElement
+    switch Registry.fresh(id) {
+    case .failure(let message): return message
+    case .success(let fresh): el = fresh
+    }
+    if axString(el, kAXRoleAttribute as String) == "AXSecureTextField" || axString(el, kAXSubroleAttribute as String) == "AXSecureTextField" {
+        return "error: secure fields require user input"
+    }
+    guard let text = axString(el, kAXValueAttribute as String) else { return "error: target text is unavailable" }
+    let source = text as NSString
+    let prefix = (args["prefix"] as? String) ?? ""
+    let suffix = (args["suffix"] as? String) ?? ""
+    let selection = (args["selection_type"] as? String) ?? "text"
+    guard ["text", "cursor_before", "cursor_after"].contains(selection) else { return "error: invalid selection type" }
+    var offset = 0
+    var matches: [NSRange] = []
+    while offset < source.length {
+        let found = source.range(of: needle, options: [], range: NSRange(location: offset, length: source.length - offset))
+        if found.location == NSNotFound { break }
+        let before = source.substring(to: found.location)
+        let after = source.substring(from: NSMaxRange(found))
+        if before.hasSuffix(prefix) && after.hasPrefix(suffix) { matches.append(found) }
+        offset = found.location + 1
+    }
+    guard matches.count == 1, let match = matches.first else { return "error: text selection must match exactly once" }
+    var range = CFRange(location: selection == "cursor_after" ? NSMaxRange(match) : match.location,
+                        length: selection == "text" ? match.length : 0)
+    guard let value = AXValueCreate(.cfRange, &range) else { return "error: could not build selection" }
+    let result = AXUIElementSetAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, value)
+    return result == .success ? "selection sent; verify the result" : "error: could not select text (AX error \(result.rawValue))"
+}
+
+func toolSecondaryAction(_ args: [String: Any]) -> String {
+    guard let id = args["element_id"] as? String, let name = args["action"] as? String, !name.isEmpty else {
+        return "error: an element and action are required"
+    }
+    let el: AXUIElement
+    switch Registry.fresh(id) {
+    case .failure(let message): return message
+    case .success(let fresh): el = fresh
+    }
+    let requested = name.hasPrefix("AX") ? name : "AX" + name
+    guard axActions(el).contains(requested) else { return "error: this element does not offer that action" }
+    let result = AXUIElementPerformAction(el, requested as CFString)
+    return result == .success ? "action sent; verify the result" : "error: action failed (AX error \(result.rawValue))"
 }
 
 // MARK: - Chrome agent window
@@ -6413,6 +6478,20 @@ func callTool(_ name: String, _ args: [String: Any]) -> [String: Any] {
         let out = toolWait(args)
         return textResult(out, isError: out.hasPrefix("error:"))
     }
+    if name == "list_apps_structured" {
+        let value = coordinateAppList()
+        return textResult(value, isError: value.hasPrefix("error:"))
+    }
+    if name == "list_app_windows" || name == "select_app_window" {
+        let value = name == "list_app_windows" ? coordinateWindowList(args) : coordinateWindowSelect(args)
+        return textResult(value, isError: value.hasPrefix("error:"))
+    }
+    if name == "window_screenshot" { return coordinateScreenshot(args) }
+    if ["window_click", "window_drag", "window_scroll"].contains(name) {
+        var diagnostic: String?
+        let value = coordinateWindowAction(name, args, diagnostic: { diagnostic = $0 })
+        return textResult(value, isError: value.hasPrefix("error:"), diagnostic: diagnostic)
+    }
     if name == "zoom" {
         guard let x0 = args["x0"] as? Double, let y0 = args["y0"] as? Double,
               let x1 = args["x1"] as? Double, let y1 = args["y1"] as? Double,
@@ -6486,7 +6565,7 @@ func callTool(_ name: String, _ args: [String: Any]) -> [String: Any] {
         else {
             return textResult(
                 captureErrorText("a window of \(resolved.app.localizedName ?? query)"),
-                isError: true)
+                isError: true, diagnostic: CGPreflightScreenCaptureAccess() ? nil : "screen")
         }
         return imageResult(
             shot, label: "window of \(resolved.app.localizedName ?? query)")
@@ -6507,9 +6586,18 @@ func callTool(_ name: String, _ args: [String: Any]) -> [String: Any] {
 
     if !AXIsProcessTrusted() {
         return textResult(
-            "Accessibility permission is not granted to the host app. Enable it in "
-            + "System Settings → Privacy & Security → Accessibility, then restart the app.",
-            isError: true)
+            "Accessibility is not available to the computer helper. Check Clowdy Settings > System Access",
+            isError: true, diagnostic: "accessibility")
+    }
+    if name == "set_value" || name == "select_text_exact" || name == "secondary_action" {
+        let result = name == "set_value" ? toolSetValue(args) : name == "select_text_exact" ? toolSelectExactText(args) : toolSecondaryAction(args)
+        return textResult(result, isError: result.hasPrefix("error:"))
+    }
+    if name == "get_app_state" {
+        var diagnostic: String?
+        var observed = false
+        let out = toolGetAppState(args, diagnostic: { diagnostic = $0 }, observed: { observed = true })
+        return textResult(out, isError: out.hasPrefix("error:"), diagnostic: diagnostic, observation: observed ? "window" : nil)
     }
     let out = dispatch(name, args)
     return textResult(out, isError: out.hasPrefix("error:"))
@@ -6534,8 +6622,11 @@ func respondError(id: Any, code: Int, message: String, data: [String: Any]? = ni
     send(["jsonrpc": "2.0", "id": id, "error": error])
 }
 
-func textResult(_ s: String, isError: Bool = false) -> [String: Any] {
-    ["content": [["type": "text", "text": s]], "isError": isError]
+func textResult(_ s: String, isError: Bool = false, diagnostic: String? = nil, observation: String? = nil) -> [String: Any] {
+    var result: [String: Any] = ["content": [["type": "text", "text": s]], "isError": isError]
+    if isError, let diagnostic { result["diagnostic"] = diagnostic }
+    if !isError, let observation { result["observation"] = observation }
+    return result
 }
 
 // `--profile` may appear anywhere; it is consumed first so every mode below
@@ -6633,6 +6724,7 @@ func installExitCleanupSignals() {
         signal(sig, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: sig, queue: .global(qos: .userInitiated))
         source.setEventHandler {
+            PendingInput.shutdown()
             cleanupAgentBrowserTabsOnExit()
             AgentCursor.shared.hide()
             PrivateExecutable.removeLink()

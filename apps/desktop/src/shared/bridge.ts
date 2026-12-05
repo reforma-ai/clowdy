@@ -228,6 +228,7 @@ export type SystemAccessKind = 'accessibility' | 'screen' | 'notifications' | 'd
 export interface SystemAccessStatus {
     accessibility: 'allowed' | 'unknown';
     screen: 'allowed' | 'unknown';
+    computerIssue?: 'accessibility' | 'screen' | 'window' | 'helper' | 'other';
 }
 
 export interface DesktopBridge {

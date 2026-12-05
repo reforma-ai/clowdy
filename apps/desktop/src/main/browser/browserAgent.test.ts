@@ -22,6 +22,7 @@ vi.mock('electron', () => ({
 
 import recorded from '../../../scripts/fixtures/browser-observation/recorded.json';
 import { BrowserAgent } from './browserAgent';
+import { SELECT_TEXT_FUNCTION } from './browserSelectText';
 
 import type { BrowserActionRequest } from '@clowdy/protocol';
 import type { WebContents } from 'electron';
@@ -722,6 +723,17 @@ it('resumes a previous chat page without navigating it again', async () => {
     await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
     agent.end('l');
     await vi.waitFor(() => expect(attached).toBe(false));
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test', tabId: 'tab' }),
+                leaseId: 'other',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow('belongs to another chat');
+    expect(contents.loadURL).toHaveBeenCalledTimes(1);
     await agent.execute(
         { ...request({ type: 'open', url: 'https://example.com/', resume: true }), leaseId: 'next' },
         view
@@ -729,6 +741,244 @@ it('resumes a previous chat page without navigating it again', async () => {
     expect(contents.loadURL).toHaveBeenCalledTimes(1);
     expect(view.agentTab).toHaveBeenLastCalledWith('p', 'tab', undefined, true, true);
     agent.end('next');
+});
+
+it('keeps separate owned tab identities across switching without navigating or closing other pages', async () => {
+    const tabs = new Map<string, any>();
+    const create = (id: string) => {
+        let attached = false;
+        let url = 'about:blank';
+        const debug = Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        });
+        return Object.assign(new EventEmitter(), {
+            debugger: debug,
+            isDestroyed: () => false,
+            getURL: () => url,
+            getTitle: () => id,
+            loadURL: vi.fn(async (value: string) => {
+                url = value;
+            }),
+        });
+    };
+    const view = {
+        agentTab: (_space: string, existing?: string) => {
+            const id = existing ?? `tab-${tabs.size + 1}`;
+            if (!tabs.has(id)) tabs.set(id, create(id));
+            return { id, contents: tabs.get(id) };
+        },
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    const first = await agent.execute(request({ type: 'open', url: 'https://example.test/a', newTab: true }), view);
+    expect(first.tabId).toBe('tab-1');
+    agent.end('l');
+    const second = await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.test/b', newTab: true }), leaseId: 'second' },
+        view
+    );
+    expect(second.tabId).toBe('tab-2');
+    agent.end('second');
+    const back = await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.test/a', tabId: 'tab-1' }), leaseId: 'back' },
+        view
+    );
+    expect(back.tabId).toBe('tab-1');
+    expect(tabs.get('tab-1').loadURL).toHaveBeenCalledTimes(1);
+    expect(tabs.get('tab-2').loadURL).toHaveBeenCalledTimes(1);
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test/b', tabId: 'tab-2' }),
+                leaseId: 'other',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow('belongs to another chat');
+    agent.end('back');
+});
+
+it('navigates a selected blank tab only while its owned document is still blank', async () => {
+    let attached = false;
+    let url = 'about:blank';
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        }),
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => '',
+        loadURL: vi.fn(async (value: string) => {
+            url = value;
+        }),
+    });
+    const view = {
+        agentTab: () => ({ id: 'blank-tab', contents }),
+        agentTabIsBlank: () => url === 'about:blank',
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    const created = await agent.execute(
+        request({ type: 'open', url: 'https://example.com/', newTab: true, blank: true }),
+        view
+    );
+    expect(created.url).toBe('about:blank');
+    expect(agent.ownsBlankTab('c', 'p', 'blank-tab', view)).toBe(true);
+    expect(agent.ownsBlankTab('other', 'p', 'blank-tab', view)).toBe(false);
+    expect(agent.ownsBlankTab('c', 'other-space', 'blank-tab', view)).toBe(false);
+    expect(contents.loadURL).not.toHaveBeenCalled();
+    agent.end('l');
+    url = 'https://unapproved.test';
+    expect(agent.ownsBlankTab('c', 'p', 'blank-tab', view)).toBe(false);
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test/', tabId: 'blank-tab', navigateSelected: true }),
+                leaseId: 'changed',
+            },
+            view
+        )
+    ).rejects.toThrow('owned blank tab is unavailable');
+    expect(contents.loadURL).not.toHaveBeenCalled();
+    url = 'about:blank';
+    const navigated = await agent.execute(
+        {
+            ...request({ type: 'open', url: 'https://example.test/', tabId: 'blank-tab', navigateSelected: true }),
+            leaseId: 'navigate',
+        },
+        view
+    );
+    expect(navigated.url).toBe('https://example.test/');
+    expect(contents.loadURL).toHaveBeenCalledOnce();
+    agent.end('navigate');
+});
+
+it('closes only a chat-created tab and isolates a cancelled close until refusal or destruction', async () => {
+    let attached = false;
+    let url = 'about:blank';
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async () => ({}),
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => '',
+        loadURL: async (value: string) => {
+            url = value;
+        },
+    });
+    let closeOutcome = Promise.withResolvers<boolean>();
+    let closeStarted = Promise.withResolvers<void>();
+    const close = vi.fn(() => {
+        closeStarted.resolve();
+        return closeOutcome.promise;
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+        closeAgentTab: close,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test', newTab: true }), view);
+    agent.end('l');
+    await expect(agent.closeCreatedTab('other', 'p', 'tab', view, new AbortController().signal)).rejects.toThrow(
+        'created by this chat'
+    );
+    await expect(agent.closeCreatedTab('c', 'other-space', 'tab', view, new AbortController().signal)).rejects.toThrow(
+        'created by this chat'
+    );
+    const abortedBefore = new AbortController();
+    abortedBefore.abort();
+    await expect(agent.closeCreatedTab('c', 'p', 'tab', view, abortedBefore.signal)).rejects.toThrow('cancelled');
+    expect(close).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    const closing = agent.closeCreatedTab('c', 'p', 'tab', view, controller.signal);
+    await closeStarted.promise;
+    controller.abort();
+    await expect(closing).rejects.toThrow('outcome is pending');
+    await expect(
+        agent.execute(
+            { ...request({ type: 'open', url: 'https://example.test', tabId: 'tab' }), leaseId: 'pending' },
+            view
+        )
+    ).rejects.toThrow('close is still pending');
+    closeOutcome.resolve(false);
+    await Promise.resolve();
+    await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.test', tabId: 'tab' }), leaseId: 'again' },
+        view
+    );
+    agent.end('again');
+    closeOutcome = Promise.withResolvers<boolean>();
+    closeStarted = Promise.withResolvers<void>();
+    const completed = agent.closeCreatedTab('c', 'p', 'tab', view, new AbortController().signal);
+    await closeStarted.promise;
+    contents.emit('destroyed');
+    closeOutcome.resolve(true);
+    await expect(completed).resolves.toBeUndefined();
+    await expect(agent.closeCreatedTab('c', 'p', 'tab', view, new AbortController().signal)).rejects.toThrow(
+        'created by this chat'
+    );
+});
+
+it('refuses to close a pre-existing user page', async () => {
+    let attached = false;
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        }),
+        isDestroyed: () => false,
+        getURL: () => 'https://example.test',
+        getTitle: () => '',
+        loadURL: async () => {},
+    });
+    const close = vi.fn();
+    const view = {
+        agentTab: () => ({ id: 'user-tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+        closeAgentTab: close,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test', tabId: 'user-tab' }), view);
+    agent.end('l');
+    await expect(agent.closeCreatedTab('c', 'p', 'user-tab', view, new AbortController().signal)).rejects.toThrow(
+        'created by this chat'
+    );
+    expect(close).not.toHaveBeenCalled();
 });
 
 it.each(['unchanged', 'frame replaced', 'document reloaded', 'different file'])(
@@ -1246,9 +1496,111 @@ it('rejects a native drag without interception and releases the pointer', async 
     agent.end('l');
 });
 
+it.each(['secure', 'unsupported', 'ambiguous', 'interrupted'] as const)(
+    'checks selection before focus and detects interruption after selection: %s',
+    async scenario => {
+        let recording = true;
+        let index = 0;
+        let backendNodeId = 0;
+        let attached = false;
+        let finishSelection!: () => void;
+        let selectionStarted!: () => void;
+        const waiting = new Promise<void>(resolve => {
+            finishSelection = resolve;
+        });
+        const started = new Promise<void>(resolve => {
+            selectionStarted = resolve;
+        });
+        const focus = vi.fn();
+        const scroll = vi.fn();
+        let selections = 0;
+        const contents = {
+            debugger: {
+                attach: () => {
+                    attached = true;
+                },
+                detach: () => {
+                    attached = false;
+                },
+                isAttached: () => attached,
+                sendCommand: async (
+                    method: string,
+                    params: { backendNodeId?: number; functionDeclaration?: string }
+                ) => {
+                    if (recording) {
+                        const entry = recorded.initialRecording[index++];
+                        if (!('result' in entry)) throw new Error('Out of process');
+                        return entry.result;
+                    }
+                    if (method === 'DOM.resolveNode') {
+                        backendNodeId = params.backendNodeId!;
+                        return { object: { objectId: 'target' } };
+                    }
+                    if (method === 'Runtime.callFunctionOn' && params.functionDeclaration === SELECT_TEXT_FUNCTION) {
+                        selections++;
+                        if (scenario !== 'interrupted') return { result: { value: scenario } };
+                        if (selections === 2) {
+                            selectionStarted();
+                            await waiting;
+                        }
+                        return { result: { value: 'ok' } };
+                    }
+                    if (method === 'Runtime.callFunctionOn')
+                        return { result: { value: { connected: true, disabled: false, visible: true } } };
+                    if (method === 'DOM.getBoxModel') return { model: { content: [0, 0, 20, 0, 20, 20, 0, 20] } };
+                    if (method === 'Page.getLayoutMetrics')
+                        return { cssVisualViewport: { clientWidth: 100, clientHeight: 100 } };
+                    if (method === 'DOM.getNodeForLocation') return { backendNodeId };
+                    if (method === 'DOM.focus') focus();
+                    if (method === 'DOM.scrollIntoViewIfNeeded') scroll();
+                    return {};
+                },
+            },
+            on: () => undefined,
+            once: () => undefined,
+            off: () => undefined,
+            isDestroyed: () => false,
+            loadURL: async () => undefined,
+            getURL: () => 'https://example.test',
+            getTitle: () => 'Fixture',
+        };
+        const view = {
+            agentTab: () => ({ id: 'tab', contents }),
+            agentVisible: () => true,
+            agentChanged: () => undefined,
+        } as unknown as BrowserViews;
+        const agent = new BrowserAgent(() => {});
+        await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+        await agent.execute(request({ type: 'observe' }), view);
+        recording = false;
+        const pending = agent.execute(request({ type: 'selectText', ref: 1, text: 'hello' }), view);
+        if (scenario === 'interrupted') {
+            await waitForActionEvent(started, pending);
+            view.onAgentInput?.(contents as unknown as WebContents);
+            finishSelection();
+            await expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
+            expect(focus).toHaveBeenCalledOnce();
+            expect(selections).toBe(2);
+        } else {
+            const error =
+                scenario === 'secure'
+                    ? 'Secure fields'
+                    : scenario === 'unsupported'
+                      ? 'does not support'
+                      : 'match exactly once';
+            await expect(pending).rejects.toThrow(error);
+            expect(focus).not.toHaveBeenCalled();
+            expect(selections).toBe(1);
+        }
+        expect(scroll).not.toHaveBeenCalled();
+        agent.end('l');
+    }
+);
+
 it.each([
     ['typing', { type: 'type', ref: 1, text: 'hello' }],
     ['a key press', { type: 'key', ref: 1, key: 'Enter' }],
+    ['text selection', { type: 'selectText', ref: 1, text: 'hello' }],
 ] as const)('does not send %s when the user interrupts focus', async (_name, action) => {
     let finishFocus!: () => void;
     const focus = new Promise<void>(resolve => {
@@ -1273,13 +1625,17 @@ it.each([
                 attached = false;
             },
             isAttached: () => attached,
-            sendCommand: async (method: string, params: { backendNodeId?: number; objectGroup?: string }) => {
+            sendCommand: async (
+                method: string,
+                params: { backendNodeId?: number; objectGroup?: string; functionDeclaration?: string }
+            ) => {
                 if (recording) {
                     const entry = recorded.initialRecording[index++];
                     if (!('result' in entry)) throw new Error('Out of process');
                     return entry.result;
                 }
                 if (method.startsWith('Input.')) input.push(method);
+                if (params?.functionDeclaration === SELECT_TEXT_FUNCTION) return { result: { value: 'ok' } };
                 if (method === 'DOM.resolveNode') {
                     objectGroups.add(params.objectGroup!);
                     backendNodeId = params.backendNodeId!;

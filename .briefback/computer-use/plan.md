@@ -145,3 +145,19 @@ The supplied CUA TypeScript interface and examples are the contract. The baselin
 - [ ] Verify real disposable native and embedded-browser happy paths, Finder where feasible, and focused session/authorization tests. Record any unavailable provider, image delivery, platform and output behavior honestly; independently review changes.
 
 Files: `apps/desktop/native/computer-use/Sources/` for native selection and input, `packages/protocol/src/browser.ts` for dispatch, `apps/daemon/src/browser/repl.ts` for the persistent JS API, related focused tests, and this feature's Briefback documents. Keep all work uncommitted in the shared checkout; parent owns README and integration.
+
+### Compatibility stage evidence
+
+The coordinate screenshot path is implemented and passed a disposable native fixture through CLI/bridge/desktop/helper; the fixture's button click was observed. A Finder scratch window was independently identified by its frontmost PID and title, its screenshot was obtained despite AX failure, and a coordinate click returned without error; its effect was not observed. Drag and scroll returned without error on the disposable fixture, without an observable effect assertion. The current stage remains incomplete: the full browser tab inventory/creation/selection/lifecycle and several signatures and output semantics remain unsupported, as detailed in `compatibility.md`; Finder AX remains unresolved. Do not call this exact parity.
+
+### Follow-up at 32ce27fd9
+
+A fresh integrated native CLI fixture now passed the earlier `setValue` → `selectText` → click sequence; the original mismatch was not reproduced and its cause remains unknown. System Access now retains only a sanitized, structured most-recent helper issue and links confirmed permission failures to the corresponding settings. An invalid AX window is shown as a window-reading issue, not a permission denial. A successful AX status clears an issue only when the helper confirms that it read a window. No app names, window text or raw helper errors are stored in the status.
+
+A separate Finder interaction attempt did not verify the requested scratch window was foreground and stopped before input; do not count it as a behavioral Finder pass. A real provider was unavailable in the isolated environment. Browser tab work continues below; the CUA matrix remains the acceptance list.
+
+The current candidate also creates and inventories multiple embedded tabs and switches stable handles without closing pages. The initial create/observe/click/screenshot flow and a two-page create/list/switch fixture passed via an isolated Electron instance and mock desktop socket. Independent source review found cross-tab queue interleaving and pre-approval URL-disclosure risks; fixes and focused regression tests were rechecked in source. `tab.close()` and other entries listed in `compatibility.md` remain explicitly unsupported, so this stage is not complete. System Access diagnostics and real native value checks are recorded in `research/prototype.md`.
+
+### Current checkpoint
+
+The preceding close limitation is superseded: owned-tab close, beforeunload refusal and URL-less tab creation passed isolated Electron fixtures. Browser text selection passed separate input and simple contenteditable fixtures; independent review rechecked the no-scroll preflight. Remaining contract gaps include rich or offscreen text selection, paste, tab lifecycle markers and browser secondary AX actions. Native added click and scroll options have not had their effects observed. Exact compatibility, real-model screenshot delivery, actual idle expiry, packaged permissions and a verified Finder click effect remain open. See `compatibility.md` and `research/prototype.md` for scope and commands. The user's Figma cursor asset is embedded in the native build, but its one visual check could not locate the overlay and did not verify its appearance or hotspot.
