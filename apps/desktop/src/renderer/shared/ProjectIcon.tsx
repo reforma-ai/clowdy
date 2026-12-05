@@ -1,5 +1,5 @@
 import { Image } from '@clowdy/components/Image';
-import { Home } from '@clowdy/icons/14';
+import { HomeFilled } from '@clowdy/icons/14';
 
 import { useProjectIcon } from '../stores';
 import styles from './ProjectIcon.module.css';
@@ -20,7 +20,7 @@ export function ProjectIcon({ project, size = 16 }: ProjectIconProps) {
     const src = useProjectIcon(project);
 
     if (!src) {
-        if (project.personal) return <Home />;
+        if (project.personal) return <HomeFilled />;
         const name = project.name.trim();
         let hash = 0;
         for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0;
