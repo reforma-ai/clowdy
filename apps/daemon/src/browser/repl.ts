@@ -95,6 +95,7 @@ const clickOptions = options => {
   return result;
 };
 const direction = value => ({u:'up',d:'down',l:'left',r:'right',up:'up',down:'down',left:'left',right:'right'})[value] || value;
+const pasteOptions = options => { if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='format')||!['text','md','html'].includes(options.format??'text'))throw new Error('Invalid paste options');return options.format??'text'; };
 let currentTabId;
 const compatibleTab = {
  get id() { const live=host.tabId(); if(live)currentTabId=live; return currentTabId; },
@@ -107,15 +108,15 @@ const compatibleTab = {
  scroll: async (value,dir,pages) => { await tab.scroll(value,direction(dir),pages); },
  typeText: async (ref,text) => { await tab.typeText(ref,text); },
  pressKey: async (ref,key,options={}) => { if(Object.keys(options).length)unsupported('Key options'); await tab.pressKey(ref,key); },
- paste: async () => unsupported('Paste'),
+ paste: async (ref,text,options={}) => { await call({type:'paste',ref,text,format:pasteOptions(options)}); },
  setValue: async (ref,value) => { await tab.setValue(ref,value); },
  selectText: async (ref,text,options={}) => { if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['prefix','suffix','selectionType'].includes(k)))throw new Error('Invalid text selection options'); await call({type:'selectText',ref,text,...options}); },
  performSecondaryAction: async () => unsupported('Secondary actions'),
  goto: async url => { await tab.goto(url); }, back: async () => { await tab.back(); },
  forward: async () => { await tab.forward(); }, reload: async () => { await tab.reload(); },
  close: async () => { const id=host.tabId()||currentTabId; if(!id)throw new Error('No browser tab is selected'); await call({type:'cuaCloseTab',tabId:id}); if(currentTabId===id)currentTabId=undefined; },
- markDeliverable: async () => unsupported('Marking tabs deliverable'),
- markHandoff: async () => unsupported('Marking tabs for handoff')
+ markDeliverable: async () => { await call({type:'markTab',marker:'deliverable'}); },
+ markHandoff: async () => { await call({type:'markTab',marker:'handoff'}); }
 };
 const boundTab = id => {
   const on = operation => call({type:'cuaOnTab',tabId:id,operation});
@@ -129,13 +130,13 @@ const boundTab = id => {
     scroll:async (value,dir,pages)=>{await on({type:'scroll',target:target(value),direction:direction(dir),...(pages!==undefined?{pages}:{})});},
     typeText:async (ref,text)=>{await on({type:'type',ref,text});},
     pressKey:async (ref,key,options={})=>{if(Object.keys(options).length)unsupported('Key options');await on({type:'key',ref,key});},
-    paste:compatibleTab.paste, setValue:async (ref,value)=>{await on({type:'setValue',ref,value});},
+    paste:async (ref,text,options={})=>{await on({type:'paste',ref,text,format:pasteOptions(options)});}, setValue:async (ref,value)=>{await on({type:'setValue',ref,value});},
     selectText:async (ref,text,options={})=>{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['prefix','suffix','selectionType'].includes(k)))throw new Error('Invalid text selection options');await on({type:'selectText',ref,text,...options});}, performSecondaryAction:compatibleTab.performSecondaryAction,
     goto:async url=>{await on({type:'goto',url});}, back:async ()=>{await on({type:'navigate',history:'back'});},
     forward:async ()=>{await on({type:'navigate',history:'forward'});}, reload:async ()=>{await on({type:'navigate',history:'reload'});},
-    close:async ()=>{await call({type:'cuaCloseTab',tabId:id}); if(currentTabId===id)currentTabId=undefined;}, markDeliverable:compatibleTab.markDeliverable, markHandoff:compatibleTab.markHandoff});
+    close:async ()=>{await call({type:'cuaCloseTab',tabId:id}); if(currentTabId===id)currentTabId=undefined;}, markDeliverable:async ()=>{await on({type:'markTab',marker:'deliverable'});}, markHandoff:async ()=>{await on({type:'markTab',marker:'handoff'});}});
 };
-const browser = {browserId:'iab',documentation:async ()=>'Clowdy embedded browser supports space-scoped tab inventory, creation and selection. Only tabs created by this chat can be closed; handoff markers are not yet supported.'};
+const browser = {browserId:'iab',documentation:async ()=>'Clowdy embedded browser supports space-scoped tab inventory, creation and selection. Only tabs created by this chat can be closed. Tab markers keep the tab open and do not transfer control.'};
 let selectedApp;
 let nextNativeRef = Math.floor(Math.random() * 1073741824) * 1048576;
 const native = (name, args={}, extra={}) => call({type:'native',name,args,...extra});
@@ -180,7 +181,7 @@ const appTarget = app => {
     scroll: async (target,dir,distance) => { const pixel=distance!==null&&typeof distance==='object'; if(!pixel&&distance!==undefined&&(!Number.isInteger(distance)||distance<1||distance>100))throw new Error('Scroll amount must be an integer between 1 and 100'); if(pixel&&(!Number.isInteger(distance.pixels)||distance.pixels<1||distance.pixels>100000||Object.keys(distance).some(k=>k!=='pixels')))throw new Error('pixels must be an integer between 1 and 100000'); if(typeof target==='number'){if(pixel)throw new Error('Pixel scroll requires screenshot coordinates');requireApp(); await native('scroll',{element_id:element(target),direction:direction(dir),...(distance!==undefined?{amount:distance}:{})});return;} if(!Array.isArray(target)||target.length!==2)throw new Error('Native scroll requires an element index or screenshot coordinates'); await native('window_scroll',{app,window_id:await windowId(),x:target[0],y:target[1],direction:direction(dir),...(pixel?{pixels:distance.pixels}:distance!==undefined?{amount:distance}:{})}); },
     typeText: async (text,index) => { if(typeof index==='string' && /^e[0-9]+$/.test(text)) { requireApp(); return nativeInput('type_text',{element_id:text,text:index}); } requireApp(); const id=index===undefined?focusedId:element(index); if(!id)throw new Error('Read the app and focus a text field first'); await nativeInput('type_text',{element_id:id,text}); },
     pressKey: async (key,options,modifiers=[]) => { if(typeof options==='string' && /^e[0-9]+$/.test(key)) { requireApp(); return nativeInput('press_key',{element_id:key,key:options,modifiers}); } requireApp(); if(options!==undefined&&(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='durationMs')))throw new Error('Native key options are not supported'); if(typeof key!=='string'||!key)throw new Error('Invalid key'); if(options?.durationMs!==undefined&&(!Number.isInteger(options.durationMs)||options.durationMs<0||options.durationMs>5000))throw new Error('durationMs must be an integer between 0 and 5000'); if(!focusedId)throw new Error('Read the app and focus the target first'); const parts=String(key).split('+'); const actual=parts.pop(); if(!actual)throw new Error('Invalid key'); await nativeInput('press_key',{element_id:focusedId,key:actual,modifiers:parts,...(options?.durationMs!==undefined?{duration_ms:options.durationMs}:{})}); },
-    paste: async () => { throw new Error('Native paste is not supported'); },
+    paste: async (text,options={}) => { requireApp(); if(!focusedId)throw new Error('Read the app and focus the target first'); await nativeInput('paste',{element_id:focusedId,text,format:pasteOptions(options)}); },
     selectText: async (index,text,options={}) => { requireApp(); if(Object.keys(options).some(k=>!['prefix','suffix','selectionType'].includes(k)))throw new Error('Invalid text selection options'); await native('select_text_exact',{element_id:element(index),text,...(options.prefix!==undefined?{prefix:options.prefix}:{}),...(options.suffix!==undefined?{suffix:options.suffix}:{}),...(options.selectionType!==undefined?{selection_type:options.selectionType}:{})}); },
     setValue: async (index,value) => { requireApp(); await native('set_value',{element_id:element(index),value}); },
     performSecondaryAction: async (index,action) => { requireApp(); await native('secondary_action',{element_id:element(index),action}); },
@@ -411,7 +412,7 @@ export class BrowserRepl {
               ? `Computer JavaScript on macOS:
 Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder'). Call await app.getAXState() for numbered elements, or await app.getScreenshot() for window screenshot bytes even when accessibility is unavailable. Click an index with app.click(index), or click a screenshot pixel with app.click([x,y]); use app.drag([x1,y1],[x2,y2]) and app.scroll([x,y], direction, distance) for coordinate input. Capture the current window before coordinate input; it must remain unchanged and frontmost. app.typeText(text, index?) and app.pressKey(key) require a verified focused element or index. Re-read after a stale-reference error and verify unconfirmed input.
 
-Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Native paste is not supported yet; right and middle clicks and pixel scrolling require screenshot coordinates. The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; handoff markers are not supported yet.
+Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Right and middle native clicks and pixel scrolling require screenshot coordinates. The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; tab markers do not transfer control.
 
 The embedded browser facade is available as await cua.getTab() and uses the same site approvals as the browser tool.
 
@@ -555,6 +556,8 @@ ${MANUAL.replace(
                     'scroll',
                     'type',
                     'key',
+                    'paste',
+                    'markTab',
                     'setValue',
                     'selectText',
                     'goto',
@@ -563,7 +566,21 @@ ${MANUAL.replace(
                 if (typeof operation.type !== 'string' || !allowed.includes(operation.type))
                     throw new Error('Invalid tab operation');
                 await action({ type: 'cuaSwitchTab', tabId: raw.tabId }, actionSignal);
-                if (session?.entry.blankTabs.has(raw.tabId) && operation.type !== 'goto')
+                if (session?.entry.blankTabs.has(raw.tabId) && operation.type === 'markTab') {
+                    if (
+                        Object.keys(operation).some(key => key !== 'type' && key !== 'marker') ||
+                        (operation.marker !== 'deliverable' && operation.marker !== 'handoff')
+                    )
+                        throw new Error('Invalid tab marker');
+                    await this.broker.markBlankTab(this.owner, raw.tabId, operation.marker, actionSignal);
+                    suppressAutomaticCapture = true;
+                    return '';
+                }
+                if (
+                    session?.entry.blankTabs.has(raw.tabId) &&
+                    operation.type !== 'goto' &&
+                    operation.type !== 'markTab'
+                )
                     throw new Error('Blank tabs expose no content; navigate to an approved URL first');
                 return action(operation, actionSignal);
             }
@@ -715,6 +732,7 @@ ${MANUAL.replace(
                     'click',
                     'type_text',
                     'press_key',
+                    'paste',
                     'scroll',
                     'screenshot',
                     'list_app_windows',

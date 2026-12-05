@@ -2045,6 +2045,44 @@ func toolTypeText(_ args: [String: Any]) -> String {
     return "sent \(text.count) characters to the requested field; verify the result"
 }
 
+func toolPaste(_ args: [String: Any]) -> String {
+    guard let text = args["text"] as? String, let id = args["element_id"] as? String else {
+        return "error: paste requires text and a current element id"
+    }
+    let format = (args["format"] as? String) ?? "text"
+    guard ["text", "md", "html"].contains(format) else { return "error: unsupported paste format" }
+    let board = NSPasteboard.general
+    let initialCount = board.changeCount
+    var previous: [NSPasteboardItem] = []
+    for item in board.pasteboardItems ?? [] {
+        let copy = NSPasteboardItem()
+        for type in item.types {
+            guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
+                return "error: could not preserve the current clipboard"
+            }
+        }
+        previous.append(copy)
+    }
+    guard board.changeCount == initialCount else { return "error: clipboard changed while preparing paste" }
+    board.clearContents()
+    let clearedCount = board.changeCount
+    guard board.setString(text, forType: format == "html" ? .html : .string) else {
+        if board.changeCount == clearedCount { board.clearContents(); _ = board.writeObjects(previous) }
+        return "error: could not prepare clipboard"
+    }
+    let ourCount = board.changeCount
+    let result = toolPressKey(["element_id": id, "key": "v", "modifiers": ["cmd"]])
+    // The receiving process consumes the pasteboard asynchronously.
+    Thread.sleep(forTimeInterval: 0.15)
+    if board.changeCount == ourCount {
+        board.clearContents()
+        if !previous.isEmpty && !board.writeObjects(previous) {
+            return "error: paste was sent but the previous clipboard could not be restored"
+        }
+    }
+    return result
+}
+
 func toolPressKey(_ args: [String: Any]) -> String {
     guard let key = args["key"] as? String else { return "error: missing required argument 'key'" }
     guard let id = args["element_id"] as? String, !id.isEmpty else { return "error: a current element id is required" }
@@ -6319,6 +6357,7 @@ func dispatchTool(_ name: String, _ args: [String: Any]) -> String {
     case "click": return toolClick(args)
     case "type_text": return toolTypeText(args)
     case "press_key": return toolPressKey(args)
+    case "paste": return toolPaste(args)
     case "scroll": return toolScroll(args)
     case "activate_app": return toolActivateApp(args)
     case "launch_app": return toolLaunchApp(args)

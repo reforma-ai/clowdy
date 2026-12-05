@@ -22,6 +22,7 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
     let generation = 1;
     let observationError: string | undefined;
     const tabs = new Map([['tab-1', selectedFile ? 'file:///example.html' : 'https://example.test/']]);
+    const markers = new Map<string, string>();
     const leases = new Map<string, string>();
     let lastTab = 'tab-1';
     let opened = false;
@@ -30,6 +31,12 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
         send(message) {
             messages.push(message);
             if (message.type === 'native-computer' && message.name === 'browser_tabs') {
+                const args = JSON.parse(message.arguments);
+                if (args.marker) {
+                    markers.set(args.tabId, args.marker);
+                    queueMicrotask(() => broker.nativeReply(connection, message.actionId, ''));
+                    return;
+                }
                 queueMicrotask(() =>
                     broker.nativeReply(
                         connection,
@@ -37,7 +44,7 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
                         JSON.stringify(
                             [...tabs].map(([id, url]) =>
                                 url === 'about:blank'
-                                    ? { id, ownedBlank: true }
+                                    ? { id, ownedBlank: true, ...(markers.has(id) && { marker: markers.get(id) }) }
                                     : url.startsWith('file:')
                                       ? { id }
                                       : { id, url, title: 'Example' }
@@ -215,6 +222,19 @@ test('blank tabs expose metadata only and reattach for approved navigation', asy
     );
     expect(rebound.text).toContain('tab-1');
     expect(rebound.text).toContain('Blank tab is ready');
+    await repl.execute('await again.markDeliverable(); await again.markHandoff()', signal(), 'Mark', true);
+    const blankMarks = messages
+        .flatMap(message =>
+            message.type === 'native-computer' && message.name === 'browser_tabs' ? [JSON.parse(message.arguments)] : []
+        )
+        .filter(value => value.marker);
+    expect(blankMarks.map(value => [value.tabId, value.marker])).toEqual([
+        ['tab-1', 'deliverable'],
+        ['tab-1', 'handoff'],
+    ]);
+    const marked = await repl.execute('await cua.listTabs({emit:false})', signal(), 'List marked', true);
+    expect(marked.text).toContain('handoff');
+    expect(browserActions(messages).some(action => action.type === 'handoff')).toBe(false);
     await repl.execute('await again.goto("https://example.test/approved")', signal(), 'Navigate', true);
     expect(browserActions(messages)).toContainEqual({
         type: 'open',
@@ -285,6 +305,22 @@ test('a bound browser tab sends text selection with its target and options', asy
     await expect(
         repl.execute('await a.performSecondaryAction(2,"AXShowMenu")', signal(), 'Action', true)
     ).rejects.toThrow('not supported');
+});
+
+test('bound tab paste and markers stay on their target without handing control off', async () => {
+    const { repl, messages } = setup();
+    await repl.execute('let a=await cua.createBrowserTab("iab","https://example.test/a")', signal(), 'Create', true);
+    await repl.execute(
+        'await a.paste(2,"<b>hello</b>",{format:"html"}); await a.markDeliverable(); await a.markHandoff()',
+        signal(),
+        'Paste and mark',
+        true
+    );
+    const actions = browserActions(messages);
+    expect(actions).toContainEqual({ type: 'paste', ref: 2, text: '<b>hello</b>', format: 'html' });
+    expect(actions).toContainEqual({ type: 'markTab', marker: 'deliverable' });
+    expect(actions).toContainEqual({ type: 'markTab', marker: 'handoff' });
+    expect(actions.some(action => action.type === 'handoff')).toBe(false);
 });
 
 test('a bound tab closes without releasing a different controlled tab', async () => {
@@ -750,12 +786,13 @@ test('native target methods map focused input and fresh numeric elements to help
     broker.connect(connection);
     const repl = new BrowserRepl(broker, owner);
     await repl.execute(
-        'let app=await cua.getApp("Fixture"); let state=await app.getAXState({emit:false}); let index=Number(state.match(/\\d+/)[0]); await app.typeText("hello"); await app.pressKey("cmd+a"); await app.pressKey("cmd+a",{durationMs:90}); await app.setValue(index,"hello"); await app.selectText(index,"ell",{selectionType:"cursor_after"}); await app.click(index,{clickCount:2,mouseButton:"l"});',
+        'let app=await cua.getApp("Fixture"); let state=await app.getAXState({emit:false}); let index=Number(state.match(/\\d+/)[0]); await app.typeText("hello"); await app.paste("<b>hello</b>",{format:"html"}); await app.pressKey("cmd+a"); await app.pressKey("cmd+a",{durationMs:90}); await app.setValue(index,"hello"); await app.selectText(index,"ell",{selectionType:"cursor_after"}); await app.click(index,{clickCount:2,mouseButton:"l"});',
         signal(),
         'Input',
         true
     );
     expect(calls).toContainEqual({ name: 'type_text', args: { element_id: 'e123', text: 'hello' } });
+    expect(calls).toContainEqual({ name: 'paste', args: { element_id: 'e123', text: '<b>hello</b>', format: 'html' } });
     expect(calls).toContainEqual({ name: 'press_key', args: { element_id: 'e123', key: 'a', modifiers: ['cmd'] } });
     expect(calls).toContainEqual({
         name: 'press_key',

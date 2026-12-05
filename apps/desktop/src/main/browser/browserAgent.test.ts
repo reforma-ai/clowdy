@@ -18,7 +18,13 @@ vi.mock('./browserCursor', () => ({
 vi.mock('electron', () => ({
     nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
     screen: { getAllDisplays: () => [{ scaleFactor: 2 }] },
+    clipboard: { writeText: vi.fn(async () => {}), write: vi.fn(async () => {}) },
+    ClipboardItem: class {
+        constructor(public data: unknown) {}
+    },
 }));
+
+import { clipboard } from 'electron';
 
 import recorded from '../../../scripts/fixtures/browser-observation/recorded.json';
 import { BrowserAgent } from './browserAgent';
@@ -64,6 +70,58 @@ it('leaves an action available for its outcome assertion after the event', async
     await waitForActionEvent(Promise.resolve(), action.promise);
     action.reject(new Error('Action interrupted'));
     await expect(action.promise).rejects.toThrow('Action interrupted');
+});
+
+it('pastes into the controlled tab and records markers without handing off', async () => {
+    let attached = false;
+    const paste = vi.fn();
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        }),
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Fixture',
+        paste,
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentTabIsBlank: () => true,
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const state = vi.fn();
+    const agent = new BrowserAgent(state);
+    await agent.execute(request({ type: 'open', url: 'https://example.test', newTab: true }), view);
+    await agent.execute(request({ type: 'paste', ref: null, text: 'hello', format: 'text' }), view);
+    expect(clipboard.writeText).toHaveBeenCalledWith('hello');
+    expect(paste).toHaveBeenCalledOnce();
+    await agent.execute(request({ type: 'paste', ref: null, text: '<b>hello</b>', format: 'html' }), view);
+    expect(clipboard.write).toHaveBeenCalledOnce();
+    expect(paste).toHaveBeenCalledTimes(2);
+    await agent.execute(request({ type: 'markTab', marker: 'deliverable' }), view);
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('deliverable');
+    await agent.execute(request({ type: 'markTab', marker: 'handoff' }), view);
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('handoff');
+    expect(agent.tabMarker('other-chat', 'p', 'tab', view)).toBeUndefined();
+    agent.markBlankTab('c', 'p', 'tab', view, 'deliverable');
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('deliverable');
+    expect(() => agent.markBlankTab('other-chat', 'p', 'tab', view, 'handoff')).toThrow('unavailable');
+    expect(state).not.toHaveBeenCalledWith('l', 'handed_off');
+    agent.end('l');
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('deliverable');
+    await agent.execute(request({ type: 'open', url: 'https://example.test', resume: true }), view);
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('deliverable');
+    agent.end('l');
+    expect(paste).toHaveBeenCalledTimes(2);
 });
 
 const dragSourceResponse = (method: string, nativeDrag = false) => {

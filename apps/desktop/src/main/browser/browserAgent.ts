@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BROWSER_ERROR, browserCallTitleSchema } from '@clowdy/protocol';
+import { ClipboardItem, clipboard } from 'electron';
 
 import { observeLeaseEvents } from './browserAgentEvents';
 import { BrowserCursor } from './browserCursor';
@@ -29,6 +30,7 @@ type SavedBrowserTab = {
     cleanup: () => void;
     created: boolean;
     handoff?: 'pending' | 'done';
+    marker?: 'deliverable' | 'handoff';
     local?: { url: string; frame: string; generation: number };
 };
 const RESOURCE_CLEANUP_TIMEOUT_MS = 6_000;
@@ -133,6 +135,22 @@ export class BrowserAgent {
             !this.#closing.has(this.#tabKey(chat, tab)) &&
             view.agentTabIsBlank(space, tab)
         );
+    }
+
+    markBlankTab(
+        chat: string,
+        space: string,
+        tab: string,
+        view: BrowserViews,
+        marker: 'deliverable' | 'handoff'
+    ): void {
+        if (!this.ownsBlankTab(chat, space, tab, view)) throw new Error('Browser tab is unavailable');
+        this.#savedTab(chat, tab)!.marker = marker;
+    }
+
+    tabMarker(chat: string, space: string, tab: string, view: BrowserViews): 'deliverable' | 'handoff' | undefined {
+        const saved = this.#savedTab(chat, tab);
+        return saved?.view === view && saved.space === space ? saved.marker : undefined;
     }
 
     viewForLease(id: string): BrowserViews | undefined {
@@ -896,6 +914,7 @@ export class BrowserAgent {
                 cleanup: () => tab.contents.off('destroyed', forget),
                 created: !!request.action.newTab || !!saved?.created,
                 ...(saved?.local && { local: saved.local }),
+                ...(saved?.marker && { marker: saved.marker }),
             });
             this.#lastTabs.set(request.chatId, tab.id);
             this.bind(view);
@@ -1256,6 +1275,34 @@ export class BrowserAgent {
                             }
                         }
                     }
+                    break;
+                }
+                case 'paste': {
+                    const serial = lease.userSerial;
+                    if (action.ref !== null) {
+                        const element = await resolveBrowserElement(lease, action.ref, () => this.#check(lease, epoch));
+                        this.#check(lease, epoch);
+                        await contents.debugger.sendCommand(
+                            'DOM.focus',
+                            { objectId: element.objectId },
+                            element.session
+                        );
+                        this.#check(lease, epoch);
+                        this.#checkTarget(lease, { ref: action.ref });
+                    }
+                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    if (action.format === 'html')
+                        await clipboard.write([new ClipboardItem({ 'text/html': action.text })]);
+                    else await clipboard.writeText(action.text);
+                    this.#check(lease, epoch);
+                    if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                    contents.paste();
+                    break;
+                }
+                case 'markTab': {
+                    const tab = this.#savedTab(lease.chat, lease.tab);
+                    if (!tab) throw new Error('Browser tab is unavailable');
+                    tab.marker = action.marker;
                     break;
                 }
                 case 'type': {
