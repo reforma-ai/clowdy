@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { keepEqual } from '../../changes/keepEqual';
 import { onFolderGitRefresh } from '../../openWith/useFolderGit';
 
 import type { ProjectId, ProjectInfo } from '@clowdy/protocol';
@@ -8,6 +9,10 @@ import type { ProjectId, ProjectInfo } from '@clowdy/protocol';
 /** How often the page asks again while it is open: agents start and stop, and the folder or its remote may change outside Clowdy. */
 const POLL_MS = 10_000;
 const HEAD_POLL_MS = 60_000;
+
+/** The answer for a project, as the last one for it if they say the same. */
+const keepKnown = (previous: ProjectInfo | undefined, next: ProjectInfo): ProjectInfo =>
+    previous ? keepEqual(previous, next) : next;
 
 /**
  * What the daemon reads about each project (`getProjectsInfo`): asked when the page opens, when the list of projects changes and, unless `poll` is
@@ -49,17 +54,21 @@ export function useProjectsInfo({
             entries => {
                 if (request !== latest.current) return;
 
-                setInfo(
-                    known =>
-                        new Map(
-                            entries.map(entry => [
-                                entry.projectId,
-                                (projectAnswers.current.get(entry.projectId) ?? 0) > request
-                                    ? (known.get(entry.projectId) ?? entry)
-                                    : entry,
-                            ])
-                        )
-                );
+                setInfo(known => {
+                    const next = new Map(
+                        entries.map(entry => [
+                            entry.projectId,
+                            (projectAnswers.current.get(entry.projectId) ?? 0) > request
+                                ? (known.get(entry.projectId) ?? entry)
+                                : keepKnown(known.get(entry.projectId), entry),
+                        ])
+                    );
+
+                    // The same answer in new objects keeps the very Map, so what reads it is not drawn again.
+                    return next.size === known.size && [...next].every(([id, value]) => known.get(id) === value)
+                        ? known
+                        : next;
+                });
                 setFailed(false);
             },
             () => {
@@ -78,7 +87,11 @@ export function useProjectsInfo({
                     const entry = entries.find(candidate => candidate.projectId === projectId);
                     if (!entry) return;
                     projectAnswers.current.set(projectId, request);
-                    setInfo(known => new Map(known).set(projectId, entry));
+                    setInfo(known => {
+                        const kept = keepKnown(known.get(projectId), entry);
+
+                        return known.get(projectId) === kept ? known : new Map(known).set(projectId, kept);
+                    });
                 },
                 () => undefined
             );

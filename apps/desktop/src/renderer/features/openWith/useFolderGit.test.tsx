@@ -54,6 +54,36 @@ afterEach(() => {
 });
 
 describe('useFolderGit', () => {
+    it('is not drawn again for a read that answers with the same branch in new objects', async () => {
+        const daemon = {
+            getGitHead: vi.fn(async () => ({ branch: 'next' })),
+            getProjectsInfo: vi.fn(async () => info({ 'f-a': 'next' })),
+        };
+        const store = { transport: daemon } as unknown as RootStore;
+        const renders = vi.fn();
+        const Counted = () => {
+            renders();
+
+            return <span>{useFolderGit('p-1', 'f-a')?.branch ?? 'none'}</span>;
+        };
+
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Counted />
+                </RootStoreProvider>
+            )
+        );
+        expect(shown()).toBe('next');
+        renders.mockClear();
+
+        await act(async () => void window.dispatchEvent(new Event('focus')));
+        await act(async () => void window.dispatchEvent(new Event('focus')));
+
+        expect(daemon.getProjectsInfo).toHaveBeenCalledTimes(3);
+        expect(renders).not.toHaveBeenCalled();
+    });
+
     it('shows the quick head before the project and its worktrees finish loading, then reuses it on remount', async () => {
         const reads: Array<(head: { branch?: string }) => void> = [];
         const daemon = {

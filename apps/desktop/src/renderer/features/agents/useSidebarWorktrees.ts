@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 
 import { useProjectState } from '../../stores';
-import { useProjectWorktrees } from '../worktrees/useProjectWorktrees';
+import { useProjectWorktreeFolders } from '../worktrees/useProjectWorktrees';
 
 import type { FolderWorktrees } from '@clowdy/protocol';
 
@@ -9,7 +9,7 @@ import type { FolderWorktrees } from '@clowdy/protocol';
 export function useSidebarWorktrees(enabled: boolean): FolderWorktrees[] | undefined {
     const project = useProjectState();
     const projectId = project.id;
-    const { folders: read, reload } = useProjectWorktrees(projectId, enabled);
+    const { folders: read, reload } = useProjectWorktreeFolders(projectId, enabled);
     const links = enabled
         ? JSON.stringify(
               [...project.chats.values()]

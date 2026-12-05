@@ -1,5 +1,6 @@
 import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
+import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { homeFolder } from '../shared/homeFolder';
@@ -298,7 +299,12 @@ export class RootStore {
             if (request !== this.#agentsSeq) return;
 
             runInAction(() => {
-                this.agents = agents;
+                // The daemon answers with the same agents in new objects, as JSON does, on every focus and `agents.changed`: what did not change stays the object it was, so the
+                // badges, the model pickers and the settings that read it are not drawn again for a read that found nothing.
+                const kept = keepEqual(this.agents, agents);
+
+                if (kept !== this.agents) this.agents = kept;
+
                 this.agentsStatus = 'ready';
                 this.agentsError = '';
             });
