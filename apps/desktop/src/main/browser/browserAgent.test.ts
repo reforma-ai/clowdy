@@ -10,6 +10,7 @@ vi.mock('./browserCursor', () => ({
         async navigation() {}
         async move() {}
         async track() {}
+        async click() {}
         async setPaused() {}
         async setVisible() {}
         async dispose() {}

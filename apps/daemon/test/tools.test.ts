@@ -3,6 +3,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { BrowserBroker } from '../src/browser/broker';
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
 import { getTask, upsertTask } from '../src/db/tasks';
@@ -83,6 +84,18 @@ async function setup(
 
 describe('the tool vocabulary', () => {
     const sharedShellTools = ['board_post', 'board_list', 'lock_acquire', 'lock_release', 'computer_cleanup'];
+    test('computer CLI remains registered when the desktop is disconnected', async () => {
+        const { h, orchestrator } = await setup();
+        const broker = new BrowserBroker();
+        const tools = toolsFor({ ...toolDeps(h.daemon.services), browser: broker }, orchestrator, 'default');
+        const computer = tools.find(tool => tool.name === 'computer_js');
+        expect(computer?.cli).toBeDefined();
+        expect(tools.some(tool => tool.name === 'browser')).toBe(false);
+        await expect(
+            computer!.execute({ title: 'Browser', code: 'await cua.getBrowser()' }, new AbortController().signal)
+        ).rejects.toThrow('unavailable');
+        broker.stop();
+    });
     test('an agent reads the current attribution preference each time it consults the command', async () => {
         const { h, exec, orchestrator } = await setup();
         expect(await exec(orchestrator, 'git_pr_attribution')).toEqual({ enabled: true });

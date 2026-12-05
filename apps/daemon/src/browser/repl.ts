@@ -3,6 +3,7 @@ import { BROWSER_ERROR, browserActionSchema, browserContextSchema, browserTabInv
 import { cut } from '../runs/tool-kit';
 import { BRIDGE_SOURCE } from '../sandbox/bridge';
 import { createEngine, SANDBOX_LIMITS, SandboxRun } from '../sandbox/engine';
+import { prepareComputerScript } from './computer-script';
 
 import type { BrowserAction, BrowserContext, BrowserImage } from '@clowdy/protocol';
 import type { BrowserBroker, BrowserOwner } from './broker';
@@ -49,6 +50,8 @@ const tab = {
 const log = value => host.log(typeof value === 'string' ? value : toText(value,'log'));
 const unsupported = name => { throw new Error(name+' is not supported by the embedded browser'); };
 const checkIab = value => { if (value !== undefined && value !== 'iab') unsupported('Browser '+value); };
+const MAX_STATE = 16000;
+const clipState = text => text.length > MAX_STATE ? text.slice(0,MAX_STATE)+'\\n[Accessibility tree cut: '+MAX_STATE+' of '+text.length+' characters shown. Read all of it with getAXState({emit:false}) and search it in the script]' : text;
 const stateOptions = options => {
   if (!options || typeof options !== 'object' || Object.keys(options).some(key => !['disableDiffing','emit'].includes(key))) throw new Error('Invalid observation options');
   return options;
@@ -156,7 +159,7 @@ const appTarget = app => {
   const state = async (options={}) => {
     const o=stateOptions(options); const value=await native('get_app_state',{app}); selectedApp=app; ids=new Map(); focusedId=value.match(/\\[(e[0-9]+)\\][^\\n]*\\(focused\\)/)?.[1];
     const result=value.replace(/\\[(e[0-9]+)\\]/g,(_,id)=>{ if(!Number.isSafeInteger(++nextNativeRef))throw new Error('Accessibility reference limit reached'); ids.set(nextNativeRef,id); return String(nextNativeRef); });
-    if(o.emit!==false)host.log(result); return result;
+    if(o.emit!==false)host.log(clipState(result)); return result;
   };
   const screenshot = async (options={}) => {
     const o=stateOptions(options); if(o.disableDiffing!==undefined)throw new Error('Invalid screenshot options');
@@ -178,7 +181,7 @@ const appTarget = app => {
       if(Object.keys(options).some(k=>!['mouseButton','clickCount'].includes(k)) || (options.mouseButton!==undefined&&!['left','l'].includes(options.mouseButton)))throw new Error('Unsupported native element click options'); requireApp(); await native('click',{element_id:element(target),...(options.clickCount!==undefined?{click_count:options.clickCount}:{})});
     },
     drag: async (from,to) => { if(!Array.isArray(from)||from.length!==2||!Array.isArray(to)||to.length!==2)throw new Error('Drag requires two screenshot coordinates'); await native('window_drag',{app,window_id:await windowId(),x:from[0],y:from[1],to_x:to[0],to_y:to[1]}); },
-    scroll: async (target,dir,distance) => { const pixel=distance!==null&&typeof distance==='object'; if(!pixel&&distance!==undefined&&(!Number.isInteger(distance)||distance<1||distance>100))throw new Error('Scroll amount must be an integer between 1 and 100'); if(pixel&&(!Number.isInteger(distance.pixels)||distance.pixels<1||distance.pixels>100000||Object.keys(distance).some(k=>k!=='pixels')))throw new Error('pixels must be an integer between 1 and 100000'); if(typeof target==='number'){if(pixel)throw new Error('Pixel scroll requires screenshot coordinates');requireApp(); await native('scroll',{element_id:element(target),direction:direction(dir),...(distance!==undefined?{amount:distance}:{})});return;} if(!Array.isArray(target)||target.length!==2)throw new Error('Native scroll requires an element index or screenshot coordinates'); await native('window_scroll',{app,window_id:await windowId(),x:target[0],y:target[1],direction:direction(dir),...(pixel?{pixels:distance.pixels}:distance!==undefined?{amount:distance}:{})}); },
+    scroll: async (target,dir,distance) => { const pixel=distance!==null&&typeof distance==='object'; if(!pixel&&distance!==undefined&&(!Number.isInteger(distance)||distance<1||distance>100))throw new Error('Scroll amount must be an integer between 1 and 100; scroll further with {pixels: n} and screenshot coordinates'); if(pixel&&(!Number.isInteger(distance.pixels)||distance.pixels<1||distance.pixels>100000||Object.keys(distance).some(k=>k!=='pixels')))throw new Error('pixels must be an integer between 1 and 100000'); if(typeof target==='number'){if(pixel)throw new Error('Pixel scroll requires screenshot coordinates');requireApp(); await native('scroll',{element_id:element(target),direction:direction(dir),...(distance!==undefined?{amount:distance}:{})});return;} if(!Array.isArray(target)||target.length!==2)throw new Error('Native scroll requires an element index or screenshot coordinates'); await native('window_scroll',{app,window_id:await windowId(),x:target[0],y:target[1],direction:direction(dir),...(pixel?{pixels:distance.pixels}:distance!==undefined?{amount:distance}:{})}); },
     typeText: async (text,index) => { if(typeof index==='string' && /^e[0-9]+$/.test(text)) { requireApp(); return nativeInput('type_text',{element_id:text,text:index}); } requireApp(); const id=index===undefined?focusedId:element(index); if(!id)throw new Error('Read the app and focus a text field first'); await nativeInput('type_text',{element_id:id,text}); },
     pressKey: async (key,options,modifiers=[]) => { if(typeof options==='string' && /^e[0-9]+$/.test(key)) { requireApp(); return nativeInput('press_key',{element_id:key,key:options,modifiers}); } requireApp(); if(options!==undefined&&(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>k!=='durationMs')))throw new Error('Native key options are not supported'); if(typeof key!=='string'||!key)throw new Error('Invalid key'); if(options?.durationMs!==undefined&&(!Number.isInteger(options.durationMs)||options.durationMs<0||options.durationMs>5000))throw new Error('durationMs must be an integer between 0 and 5000'); if(!focusedId)throw new Error('Read the app and focus the target first'); const parts=String(key).split('+'); const actual=parts.pop(); if(!actual)throw new Error('Invalid key'); await nativeInput('press_key',{element_id:focusedId,key:actual,modifiers:parts,...(options?.durationMs!==undefined?{duration_ms:options.durationMs}:{})}); },
     paste: async (text,options={}) => { requireApp(); if(!focusedId)throw new Error('Read the app and focus the target first'); await nativeInput('paste',{element_id:focusedId,text,format:pasteOptions(options)}); },
@@ -316,6 +319,13 @@ function output(parts: string[], preserveLast = false): string {
     return cut(prefix, 24_000 - notice.length - kept.length - 1) + notice + '\n' + kept;
 }
 
+/** What a native answer means when the app has no window on this desktop: the helper sees only windows that are on screen. */
+function windowHint(text: string): string {
+    return /\bwindows=0\b|select one current app window/.test(text)
+        ? `${text}\nThe app has no window on this desktop: it may be on another desktop (Space), minimized or hidden. Ask the user to bring it to the current desktop, then read it again`
+        : text;
+}
+
 export interface BrowserReplResult {
     text: string;
     image?: BrowserImage;
@@ -344,6 +354,7 @@ export async function approveBrowserContext(
 export class BrowserRepl {
     private leaseId?: string;
     private manual = false;
+    private computerManual = false;
     private busy = false;
     private currentUrl?: string;
     private currentTabId?: string;
@@ -362,7 +373,8 @@ export class BrowserRepl {
         code: string,
         signal: AbortSignal,
         callTitle?: string,
-        persistent = false
+        persistent = false,
+        computerSkillAvailable = false
     ): Promise<BrowserReplResult> {
         if (Buffer.byteLength(code, 'utf8') > 32 * 1024) throw new Error('Browser script exceeds 32 KiB');
         if (signal.aborted) throw new Error('Browser call was cancelled');
@@ -406,10 +418,11 @@ export class BrowserRepl {
         let handoffText = '';
         let timedOut = false;
         let leaseStop: string | undefined;
-        const manual = this.manual
-            ? ''
-            : persistent
-              ? `Computer JavaScript on macOS:
+        const manual =
+            (persistent ? this.computerManual : this.manual) || computerSkillAvailable
+                ? ''
+                : persistent
+                  ? `Computer JavaScript on macOS:
 Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder'). Call await app.getAXState() for numbered elements, or await app.getScreenshot() for window screenshot bytes even when accessibility is unavailable. Click an index with app.click(index), or click a screenshot pixel with app.click([x,y]); use app.drag([x1,y1],[x2,y2]) and app.scroll([x,y], direction, distance) for coordinate input. Capture the current window before coordinate input; it must remain unchanged and frontmost. app.typeText(text, index?) and app.pressKey(key) require a verified focused element or index. Re-read after a stale-reference error and verify unconfirmed input.
 
 Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Right and middle native clicks and pixel scrolling require screenshot coordinates. The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; tab markers do not transfer control.
@@ -418,7 +431,7 @@ The embedded browser facade is available as await cua.getTab() and uses the same
 
 ${MANUAL.replace(
     'Each call runs in a fresh sandbox: variables do not persist.',
-    'Bindings persist across calls in this chat until 30 minutes idle or a failed call resets the context.'
+    'Bindings persist across calls in this chat until 30 minutes idle. A failed call keeps them, a timeout or cancellation resets them, and a top-level let or const can be declared again.'
 )
     .replaceAll('return await ', 'await ')
     .replace('return a value or use log(value)', 'leave a final expression or use log(value)')
@@ -426,8 +439,9 @@ ${MANUAL.replace(
         ' A successful navigation or input normally gets an automatic accessibility diff if no later observation was made.',
         ''
     )}`
-              : MANUAL;
-        this.manual = true;
+                  : MANUAL;
+        if (persistent) this.computerManual = true;
+        else this.manual = true;
         let image: BrowserImage | undefined;
         let uiImage: BrowserImage | undefined;
         let logs = '';
@@ -780,7 +794,7 @@ ${MANUAL.replace(
                     .filter(item => item.type === 'text')
                     .map(item => item.text ?? '')
                     .join('\n');
-                if (result.isError) throw new Error(text || 'Native computer action failed');
+                if (result.isError) throw new Error(windowHint(text) || 'Native computer action failed');
                 const capture = result.content?.find(item => item.type === 'image');
                 if (
                     capture &&
@@ -794,7 +808,7 @@ ${MANUAL.replace(
                     if (raw.returnImage === true) return capture.data;
                 }
                 if (raw.returnImage === true) throw new Error('Native screenshot was unavailable');
-                return text;
+                return windowHint(text);
             }
             if (raw.type === 'wait') {
                 if (typeof raw.ms !== 'number' || !Number.isFinite(raw.ms) || raw.ms < 0 || raw.ms > 10_000)
@@ -1027,7 +1041,10 @@ ${MANUAL.replace(
                     file: 'browser-runtime.js',
                 },
                 argsText: 'null',
-                script: { source: persistent ? code : `(async () => {${code}\n})`, file: 'browser.js' },
+                script: {
+                    source: persistent ? prepareComputerScript(code) : `(async () => {${code}\n})`,
+                    file: 'browser.js',
+                },
                 host: define => {
                     define('tabId', () => sandbox.string(this.currentTabId ?? ''));
                     define('log', value => {

@@ -121,6 +121,14 @@ export const claude: Provider = {
                 effect: on => ({ env: { ENABLE_CLAUDEAI_MCP_SERVERS: on ? null : 'false' } }),
             },
             {
+                id: 'chrome',
+                label: 'Claude Code Chrome integration',
+                description:
+                    'Allow Claude Code to use its Chrome integration when enabled in Claude Code. Changes apply when a new session starts.',
+                default: true,
+                effect: on => (on ? {} : { providerData: { extraArgs: { 'no-chrome': null } } }),
+            },
+            {
                 id: 'subagents',
                 label: 'Enable sub-agents',
                 description:
@@ -181,11 +189,15 @@ export const claude: Provider = {
 
 function foldToolRules(effects: readonly SettingEffect[], meta: Record<string, unknown> | undefined) {
     const rules = effects.map(
-        effect => effect.providerData as { allowedTools?: string[]; disallowedTools?: string[] } | undefined
+        effect =>
+            effect.providerData as
+                | { allowedTools?: string[]; disallowedTools?: string[]; extraArgs?: Record<string, string | null> }
+                | undefined
     );
     const allowedTools = rules.flatMap(rule => rule?.allowedTools ?? []);
     const disallowedTools = rules.flatMap(rule => rule?.disallowedTools ?? []);
-    if (!allowedTools.length && !disallowedTools.length) return { sessionMeta: meta };
+    const extraArgs = Object.assign({}, ...rules.map(rule => rule?.extraArgs ?? {}));
+    if (!allowedTools.length && !disallowedTools.length && !Object.keys(extraArgs).length) return { sessionMeta: meta };
     const record = (value: unknown): value is Record<string, unknown> =>
         typeof value === 'object' && value !== null && !Array.isArray(value);
     const claudeCode = record(meta?.claudeCode) ? meta.claudeCode : {};
@@ -199,6 +211,9 @@ function foldToolRules(effects: readonly SettingEffect[], meta: Record<string, u
                 ...claudeCode,
                 options: {
                     ...options,
+                    ...(Object.keys(extraArgs).length && {
+                        extraArgs: { ...(record(options.extraArgs) ? options.extraArgs : {}), ...extraArgs },
+                    }),
                     ...union('disallowedTools', disallowedTools),
                     ...union('allowedTools', allowedTools),
                 },

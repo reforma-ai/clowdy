@@ -4,6 +4,7 @@ import { readPullRequestAttribution } from '../db/appSettings';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
+import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
 import { orchestratorTaskTools } from './task-tools';
 import { threadTools } from './thread-tools';
@@ -44,7 +45,15 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
         ),
         ...coordinationTools(deps.store, run),
         ...(run.chatId ? [computerCleanupTool()] : []),
-        ...(deps.browser?.connected && run.chatId ? browserTools(deps.browser, run, deps.runs, deps.store) : []),
+        ...(deps.browser && run.chatId
+            ? browserTools(
+                  deps.browser,
+                  run,
+                  deps.runs,
+                  deps.store,
+                  computerSkillAvailable(deps.config.systemSkillsDir)
+              ).filter(tool => tool.name !== 'browser' || deps.browser?.connected)
+            : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(run.chatId
             ? [

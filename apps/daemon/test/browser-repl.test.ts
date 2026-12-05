@@ -3,6 +3,7 @@ import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@
 
 import { BrowserBroker } from '../src/browser/broker';
 import { BrowserRepl } from '../src/browser/repl';
+import { browserTools } from '../src/runs/browser-tools';
 
 import type { BrowserRequest } from '@clowdy/protocol';
 import type { BrowserConnection } from '../src/browser/broker';
@@ -614,12 +615,46 @@ test('stopping the broker interrupts a computer wait without a browser lease', a
     await expect(pending).rejects.toThrow('Computer daemon stopped');
 });
 
-test('a failed computer call discards its context and the next call can start again', async () => {
+test('a failed computer call keeps its context, and a name that failed to initialise can be declared again', async () => {
     const { repl } = setup();
     await repl.execute('let saved = 9', signal(), 'First', true);
-    await expect(repl.execute('throw new Error("failed")', signal(), 'Fail', true)).rejects.toThrow();
-    await expect(repl.execute('saved', signal(), 'After failure', true)).rejects.toThrow();
+    await expect(repl.execute('throw new Error("failed")', signal(), 'Fail', true)).rejects.toThrow('failed');
+    expect((await repl.execute('saved', signal(), 'After failure', true)).text).toContain('9');
+    await expect(
+        repl.execute('const broken = await Promise.reject(new Error("no value"))', signal(), 'Fail on init', true)
+    ).rejects.toThrow('no value');
+    await expect(repl.execute('1 +', signal(), 'Syntax error', true)).rejects.toThrow('SyntaxError');
+    expect((await repl.execute('const broken = saved + 1; broken', signal(), 'Declare again', true)).text).toContain(
+        '10'
+    );
+});
+
+test('a cancelled computer call discards its context', async () => {
+    const { repl } = setup();
+    await repl.execute('let kept = 9', signal(), 'First', true);
+    const controller = new AbortController();
+    const pending = repl.execute('await tab.wait(10000)', controller.signal, 'Wait', true);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    await expect(repl.execute('kept', signal(), 'After cancel', true)).rejects.toThrow();
     expect((await repl.execute('21 * 2', signal(), 'New session', true)).text).toContain('42');
+});
+
+test('a computer call can declare a top-level let or const again and return its result at the end', async () => {
+    const { repl } = setup();
+    await repl.execute('let page = 1; const list = [1, 2]', signal(), 'First', true);
+    const second = await repl.execute(
+        'let page = await Promise.resolve(page + 1); const list = [...list, 3];\nreturn { page, list };',
+        signal(),
+        'Second',
+        true
+    );
+    expect(second.text).toContain('{"page":2,"list":[1,2,3]}');
+    await expect(
+        repl.execute('if (page) return 1; await Promise.resolve()', signal(), 'Early return', true)
+    ).rejects.toThrow('must be its last statement');
+    expect((await repl.execute('page', signal(), 'Still there', true)).text).toContain('2');
 });
 
 test('native app discovery and actions use the current chat desktop connection', async () => {
@@ -727,6 +762,65 @@ test('native screenshot bytes and coordinate input work when the accessibility t
         true
     );
     expect(emittedTwice.image).toEqual({ mimeType: 'image/png', data: png });
+});
+
+test('a long accessibility tree is cut when emitted and whole when returned', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const tree = `[e1] Window\n${'[e2] Button "Item"\n'.repeat(2000)}[e3] Button "Last"`;
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'native-computer') return;
+            queueMicrotask(() =>
+                broker.nativeReply(
+                    connection,
+                    message.actionId,
+                    JSON.stringify({ content: [{ type: 'text', text: tree }] })
+                )
+            );
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    const emitted = await repl.execute('let app = await cua.getApp("Fixture")', signal(), 'Bind', true);
+    expect(emitted.text).toContain('Accessibility tree cut: 16000 of ');
+    expect(emitted.text).not.toContain('Last');
+    expect(emitted.text).not.toContain('Output truncated');
+    const whole = await repl.execute('(await app.getAXState({emit:false})).includes("Last")', signal(), 'Whole', true);
+    expect(whole.text).toContain('true');
+});
+
+test('an app with no window on this desktop gets a hint, and a scroll past its limit says what to use', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'native-computer') return;
+            const result =
+                message.name === 'get_app_state'
+                    ? { content: [{ type: 'text', text: 'Fixture [fixture] pid=1 frontmost=false windows=0' }] }
+                    : {
+                          isError: true,
+                          content: [
+                              { type: 'text', text: 'error: select one current app window from list_app_windows' },
+                          ],
+                      };
+            queueMicrotask(() => broker.nativeReply(connection, message.actionId, JSON.stringify(result)));
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    const bound = await repl.execute('let app = await cua.getApp("Fixture")', signal(), 'Bind', true);
+    expect(bound.text).toContain('another desktop (Space)');
+    const failure = await repl.execute('await app.getScreenshot()', signal(), 'Capture', true).catch(error => error);
+    expect(String(failure)).toContain('select one current app window');
+    expect(String(failure)).toContain('another desktop (Space)');
+    const scroll = await repl
+        .execute('await app.scroll([1, 2], "up", 200)', signal(), 'Scroll', true)
+        .catch(error => error);
+    expect(String(scroll)).toContain('{pixels: n}');
 });
 
 test('numeric native references are not reused after another observation', async () => {
@@ -905,6 +999,30 @@ test('a script opens, acts and receives a diff; the manual is sent once', async 
         images: [undefined, undefined],
         actions: ['open', 'click', 'observe', 'observe'],
     });
+});
+
+test('the computer skill suppresses both manuals, preserving results and fallback guides', async () => {
+    const { repl } = setup();
+    const first = await repl.execute('6 * 7', signal(), 'Calculate', true, true);
+    expect(first.text).toContain('42');
+    expect(first.text).not.toContain('Computer JavaScript on macOS:');
+    const browser = await repl.execute('return 7', signal(), 'Browser', false, true);
+    expect(browser.text).toContain('7');
+    expect(browser.text).not.toContain('Browser JavaScript:');
+    const fallback = setup().repl;
+    expect((await fallback.execute('6 * 7', signal(), 'Fallback', true)).text).toContain(
+        'Computer JavaScript on macOS:'
+    );
+    expect((await fallback.execute('return 7', signal())).text).toContain('Browser JavaScript:');
+});
+
+test('the browser MCP tool omits its guide when the computer skill is available', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const tool = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as never, undefined, undefined, true)[0]!;
+    const result = await tool.execute({ title: 'Result', code: 'return 7' }, signal());
+    expect(String(result)).toContain('7');
+    expect(String(result)).not.toContain('Browser JavaScript:');
 });
 
 test('navigation and actions return useful outcomes when the desktop supplies only metadata', async () => {

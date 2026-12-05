@@ -5,7 +5,14 @@ import { LAST_USED } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { infoPath, lockPath } from '../src/instance';
-import { boundNote, firstMessage, skillPrompt, systemPrompt, taskMessage } from '../src/runs/prompts';
+import {
+    boundNote,
+    computerUsePrompt,
+    firstMessage,
+    skillPrompt,
+    systemPrompt,
+    taskMessage,
+} from '../src/runs/prompts';
 import { toolsFor } from '../src/runs/tools';
 import { isolated } from './gitRepos';
 import {
@@ -532,6 +539,20 @@ describe('the prompts of a run', () => {
         expect(skillPrompt(empty)).not.toContain('<skill');
         expect(skillPrompt(empty)).toContain(`${join(empty, 'skills', '<name>', 'SKILL.md')}`);
         expect(skillPrompt(undefined)).toBe('');
+    });
+
+    test('computer routing requires both the registered CLI and the materialized skill', () => {
+        const dir = tempDir();
+        expect(computerUsePrompt(dir, true)).toBe('');
+        mkdirSync(join(dir, 'skills', 'computer-use'), { recursive: true });
+        writeFileSync(join(dir, 'skills', 'computer-use', 'SKILL.md'), '---\nname: computer-use\n---\n');
+        expect(computerUsePrompt(dir, true)).toBe('');
+        writeFileSync(join(dir, 'skills', 'computer-use', 'SKILL.md'), '# Computer use');
+        expect(computerUsePrompt(dir, false)).toBe('');
+        const prompt = computerUsePrompt(dir, true);
+        expect(prompt).toContain(join(dir, 'skills', 'computer-use', 'SKILL.md'));
+        expect(prompt).toContain('unless the user chose another browser');
+        expect(prompt).toContain('Web search remains available');
     });
 
     test("a run of a chat is told about threads and the command, and a thread's run whose thread it is, how to report and whom it may write to", () => {

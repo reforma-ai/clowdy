@@ -126,6 +126,24 @@ it('follows successive drag positions without waiting for animated movement', as
     await cursor.dispose();
 });
 
+it('animates a click around the cursor tip and returns to rest', async () => {
+    const animate = vi.spyOn(SVGElement.prototype, 'animate');
+    const { cursor } = fixture();
+    await cursor.start();
+    await cursor.track({ x: 80, y: 90 });
+    await cursor.click();
+    expect(animate).toHaveBeenCalledWith(
+        [
+            { transform: 'rotate(0deg) scale(1)', offset: 0, easing: 'ease-in-out' },
+            { transform: 'rotate(-2deg) scale(0.99)', offset: 1 / 3, easing: 'ease-in-out' },
+            { transform: 'rotate(0deg) scale(1)', offset: 1 },
+        ],
+        { duration: 180 }
+    );
+    await cursor.dispose();
+    animate.mockRestore();
+});
+
 it('waits for two frames before reporting a tracked position and a hidden cursor', async () => {
     const frames: FrameRequestCallback[] = [];
     const request = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {

@@ -12,7 +12,13 @@ import type { ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { RunService } from './service';
 
-export function browserTools(broker: BrowserBroker, run: Run, runs?: RunService, store?: Store): ToolDefinition[] {
+export function browserTools(
+    broker: BrowserBroker,
+    run: Run,
+    runs?: RunService,
+    store?: Store,
+    computerSkillAvailable = false
+): ToolDefinition[] {
     if (!run.chatId) return [];
     const repl = new BrowserRepl(
         broker,
@@ -28,7 +34,7 @@ export function browserTools(broker: BrowserBroker, run: Run, runs?: RunService,
         async ({ code, title }: z.infer<typeof schema>, signal: AbortSignal) => {
             const started = store && beginBrowserCall(store, run.id, title, cli ? code : undefined);
             try {
-                const result = await repl.execute(code, signal, title, cli);
+                const result = await repl.execute(code, signal, title, cli, computerSkillAvailable);
                 if (signal.aborted) throw new Error('Browser call was cancelled');
                 const outgoing = result.image ? withResultImage(new String(result.text), result.image) : result.text;
                 if (store && started)
@@ -56,13 +62,17 @@ export function browserTools(broker: BrowserBroker, run: Run, runs?: RunService,
     return [
         defineTool(
             'browser',
-            'Control the embedded browser with JavaScript. Start with await tab.goto("https://example.com/") or await tab.attachSelected() for the selected local file page. The first script run includes a guide. Use a short title in the user’s language.',
+            computerSkillAvailable
+                ? 'Control the embedded browser with JavaScript. Read clowdy:computer-use for the browser guide. Use a short title in the user’s language.'
+                : 'Control the embedded browser with JavaScript. Start with await tab.goto("https://example.com/") or await tab.attachSelected() for the selected local file page. The first script run includes a guide. Use a short title in the user’s language.',
             schema,
             execute(false)
         ),
         defineTool(
             'computer_js',
-            'Control macOS apps and the embedded browser with JavaScript. Bindings persist in this chat until 30 minutes idle or a failed call. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getAXState() or app.getScreenshot(), app.click(index or [x,y]), app.typeText(text, index?), app.pressKey(key), and app.scroll(target, direction, distance?). Coordinates refer to the latest screenshot of the selected window. Event-based input requires the target window to be frontmost; verify unconfirmed input. Use cua.getBrowser(), cua.listTabs(), cua.getTab() or cua.createBrowserTab() for the embedded browser; its usual site approvals apply. Unsupported methods and options report an error. Use a short title in the user’s language.',
+            computerSkillAvailable
+                ? 'Control the embedded browser and local macOS apps with persistent JavaScript. Use clowdy:computer-use for the guide; desktop availability and site approvals apply. Use a short title in the user’s language.'
+                : 'Control macOS apps and the embedded browser with JavaScript. Bindings persist in this chat until 30 minutes idle; a failed call keeps them and a top-level let or const can be declared again. A final expression or a return at the end gives the result. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getAXState() or app.getScreenshot(), app.click(index or [x,y]), app.typeText(text, index?), app.pressKey(key), and app.scroll(target, direction, distance?; 1 to 100, or {pixels: n} with coordinates). Coordinates refer to the latest screenshot of the selected window. Event-based input requires the target window to be frontmost; verify unconfirmed input. Use cua.getBrowser(), cua.listTabs(), cua.getTab() or cua.createBrowserTab() for the embedded browser; its usual site approvals apply. Unsupported methods and options report an error. Use a short title in the user’s language.',
             schema,
             execute(true),
             { cli: {} }

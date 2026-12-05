@@ -622,14 +622,22 @@ eachProtocol('a turn on an ACP agent', protocol => {
         expect(await heard()).not.toHaveProperty('_meta');
     });
 
-    test('the options an adapter reads reach it as the _meta of the session', async () => {
-        const meta = { claudeCode: { options: { disallowedTools: ['AskUserQuestion'] } } };
-        const { session } = use({ sessionMeta: meta }).start('info');
-        const events = await collect(session);
+    test('the options an adapter reads reach new and resumed sessions', async () => {
+        const meta = { claudeCode: { options: { extraArgs: { 'no-chrome': null } } } };
+        const rigged = use({ sessionMeta: meta });
+        const heard = async (options: Parameters<Rig['start']>[1]) => {
+            const { session } = rigged.start('info', options);
+            const events = await collect(session);
 
-        await session.close();
+            await session.close();
+            return { info: JSON.parse(textOf(events)), opened: events.find(event => event.type === 'session') };
+        };
 
-        expect(JSON.parse(textOf(events))).toMatchObject({ meta });
+        expect(await heard({})).toMatchObject({ info: { meta } });
+        expect(await heard({ resumeSessionId: 'earlier-7' })).toMatchObject({
+            info: { meta },
+            opened: { type: 'session', sessionId: 'earlier-7' },
+        });
     });
 
     test('an agent without the system prompt capability gets it in front of the first message', async () => {

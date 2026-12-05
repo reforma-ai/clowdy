@@ -298,7 +298,7 @@ export interface SandboxRunOptions {
     ) => SandboxRuntimeError;
     /** Called once, as the run ends and before its promise settles: where a consumer takes back what it put on the run. It must not throw. */
     onEnd?: () => void;
-    /** Keep the context between successful evaluations. A failed call discards it. */
+    /** Keep the context between evaluations. A script that only threw keeps it; one that was stopped, timed out or ran out of memory discards it. */
     persistent?: boolean;
 }
 
@@ -760,6 +760,21 @@ export class SandboxRun {
         this.finish({ error: this.reason ?? reason });
     }
 
+    /**
+     * A persistent context survives a script that threw: nothing was cut off, the script was not stopped or timed out, and the heap is not full. What it
+     * left behind is its own bindings, which the next call can assign or declare again. Anything else discards the context.
+     */
+    private recoverable(error: Error): boolean {
+        return (
+            !!this.installed &&
+            !this.reason &&
+            !this.interrupted &&
+            !this.timedOut &&
+            !this.heapFull() &&
+            !error.message.includes(this.outOfMemory())
+        );
+    }
+
     /** Ends the run once: stops what is in flight, frees every handle, then settles the promise of `run`. */
     private finish(outcome: { value: JsonValue } | { error: Error }): void {
         if (this.done) {
@@ -785,11 +800,17 @@ export class SandboxRun {
 
         this.calls.clear();
 
-        if (this.options.persistent && 'value' in outcome && !this.poisoned) {
+        if (this.options.persistent && !this.poisoned && ('value' in outcome || this.recoverable(outcome.error))) {
             this.root?.dispose();
             this.root = undefined;
             this.hostFunctions.clear();
-            this.resolve(outcome.value);
+
+            if ('value' in outcome) {
+                this.resolve(outcome.value);
+            } else {
+                this.reject(outcome.error);
+            }
+
             return;
         }
 
