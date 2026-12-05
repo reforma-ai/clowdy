@@ -67,31 +67,42 @@ export async function taskDetailWithLocations(store: Store, detail: TaskDetail):
                 .map(entry => ({ entry, common }));
         })
     );
-    const resolved = await Promise.all(
-        lists.flat().map(async ({ entry, common }) => {
-            const [path, info, belongs] = await Promise.all([
-                placeOf(entry.path),
-                stat(entry.path).catch(() => undefined),
-                belongsToRepository(entry.path, common),
-            ]);
-            const listed = resolve(entry.path);
-            const same = process.platform === 'win32' ? path?.toLowerCase() === listed.toLowerCase() : path === listed;
-            return path && same && info?.isDirectory() && belongs ? { path, entry } : undefined;
-        })
-    );
-    const states: TaskLocationState[] = await Promise.all(
+    // A worktree verifies a location only when git lists it at the location's real path (`same` below), so only those are checked on the disk: a repository with
+    // a hundred worktrees costs a few reads for the task's locations, not seven for every worktree, each time the task is shown.
+    const comparable = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
+    const located = await Promise.all(
         locations.map(async location => {
             const [path, parent] = await Promise.all([placeOf(location.path), placeOf(dirname(location.path))]);
-            const namedPath = parent && join(parent, basename(location.path));
-            const namedEntry = namedPath && lists.flat().find(item => resolve(item.entry.path) === namedPath);
-            if (namedEntry && path !== namedPath) return { id: location.id, path: location.path };
-            const match = path && resolved.find(item => item?.path === path);
-            if (!match) return { id: location.id, path: location.path };
-            if (match.entry.branch) return { id: location.id, path: location.path, branch: match.entry.branch };
-            return match.entry.head
-                ? { id: location.id, path: location.path, branch: match.entry.head.slice(0, 7), detached: true }
-                : { id: location.id, path: location.path };
+
+            return { location, path, namedPath: parent && join(parent, basename(location.path)) };
         })
     );
+    const wanted = new Set(located.flatMap(({ path }) => (path ? [comparable(path)] : [])));
+    const resolved = await Promise.all(
+        lists
+            .flat()
+            .filter(({ entry }) => wanted.has(comparable(resolve(entry.path))))
+            .map(async ({ entry, common }) => {
+                const [path, info, belongs] = await Promise.all([
+                    placeOf(entry.path),
+                    stat(entry.path).catch(() => undefined),
+                    belongsToRepository(entry.path, common),
+                ]);
+                const listed = resolve(entry.path);
+                const same =
+                    process.platform === 'win32' ? path?.toLowerCase() === listed.toLowerCase() : path === listed;
+                return path && same && info?.isDirectory() && belongs ? { path, entry } : undefined;
+            })
+    );
+    const states: TaskLocationState[] = located.map(({ location, path, namedPath }) => {
+        const namedEntry = namedPath && lists.flat().find(item => resolve(item.entry.path) === namedPath);
+        if (namedEntry && path !== namedPath) return { id: location.id, path: location.path };
+        const match = path && resolved.find(item => item?.path === path);
+        if (!match) return { id: location.id, path: location.path };
+        if (match.entry.branch) return { id: location.id, path: location.path, branch: match.entry.branch };
+        return match.entry.head
+            ? { id: location.id, path: location.path, branch: match.entry.head.slice(0, 7), detached: true }
+            : { id: location.id, path: location.path };
+    });
     return { ...detail, locationStates: states };
 }
