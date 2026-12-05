@@ -22,7 +22,7 @@ export function browserTools(broker: BrowserBroker, run: Run, runs?: RunService,
     return [
         defineTool(
             'browser',
-            'Control the embedded browser with JavaScript. Use the tab global: await tab.goto(url), await tab.getAXState(), and await tab.click(ref). Use a short title in the user’s language.',
+            'Control the embedded browser with JavaScript. Start with await tab.goto("https://example.com/") or await tab.attachSelected() for the selected local file page. The first script run includes a guide. Use a short title in the user’s language.',
             z.object({
                 title: z.string().trim().min(1).max(120),
                 code: z
@@ -47,7 +47,7 @@ export function browserTools(broker: BrowserBroker, run: Run, runs?: RunService,
                     const message = error instanceof Error ? error.message : '';
                     const reason = signal.aborted
                         ? 'cancelled'
-                        : message === 'Site access was denied'
+                        : message.startsWith('Site access was denied')
                           ? 'denied'
                           : message === 'Browser call timed out'
                             ? 'timed_out'

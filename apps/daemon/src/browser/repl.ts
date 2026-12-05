@@ -7,7 +7,25 @@ import { createEngine, SANDBOX_LIMITS, SandboxRun } from '../sandbox/engine';
 import type { BrowserAction, BrowserContext, BrowserImage } from '@clowdy/protocol';
 import type { BrowserBroker, BrowserOwner } from './broker';
 
-const MANUAL = `Browser JavaScript: use await tab.goto(url) for http/https pages or await tab.attachSelected() to attach the page the user selected, including a local page. Then await tab.getAXState({mode, full}) to read numbered refs; later reads return diffs unless full is true. Refs become stale after navigation; read again before acting. Use tab.find({role,name,text,max}), click(target, options), hover(target), drag(from,to,options), typeText(ref,text), pressKey(ref,key), setValue(ref,value), selectOption(ref,option), scroll(refOrPoint,direction,pages), back(), forward(), reload(), screenshot(options), wait(ms), logs(options), dialog.accept(text), dialog.dismiss(), and requestUserTakeover(reason,message). A target is a ref number or {x,y}; scroll also accepts [x,y]. Use log(message) to return information. Scripts do not retain variables between calls. Ask the user before entering passwords, paying, or taking irreversible actions. For authentication or CAPTCHA, use requestUserTakeover and end the turn.`;
+const MANUAL = `Browser JavaScript:
+Each call runs in a fresh sandbox: variables do not persist. The controlled tab and its page state carry across calls in the run. Chain awaited actions within one call; return a value or use log(value) to see it. Action methods return text, including notices. A successful navigation or input normally gets an automatic accessibility diff if no later observation was made.
+
+Start with await tab.goto('https://example.com/'). Alternatively, before controlling a tab, await tab.attachSelected() attaches the selected local file page in this space; it does not allow arbitrary file navigation. Site access may require the user's approval.
+
+Read, act, then read again to verify. await tab.getAXState({mode: 'interactive', full: true}) reads numbered accessibility refs. Both options are optional: mode is 'viewport' (default), 'full' or 'interactive'; subsequent reads are diffs unless full is true. Use current refs and read again after page changes or a stale-ref error. Batch predictable actions, but observe between steps when the next action depends on the page. For example:
+  await tab.goto('https://example.com/'); return await tab.getAXState();
+  await tab.click(2); return await tab.getAXState(); // use a ref from your own fresh read
+
+Methods (all async; optional arguments marked ?):
+  tab.find({role?, name?, text?, max?}) // returns matching lines
+  tab.click(target, {count?, button?, modifiers?}?), tab.hover(target), tab.drag(from, to, {steps?}?)
+  tab.typeText(refOrNull, text), tab.pressKey(refOrNull, key), tab.setValue(ref, value), tab.selectOption(ref, option)
+  tab.scroll(target, direction, pages?), tab.back(), tab.forward(), tab.reload()
+  tab.screenshot({clip?: {x,y,width,height}, fullPage?: boolean}?), tab.wait(ms), tab.logs({levels?, limit?}?)
+  tab.dialog.accept(text?), tab.dialog.dismiss(), tab.requestUserTakeover(reason, message?)
+Targets are ref numbers, {x,y}, or [x,y]; coordinates are viewport CSS pixels. Null for typeText or pressKey targets the focused element. Click buttons: left, middle, right; modifiers: alt, control, meta, shift. Scroll direction: up, down, left, right. Takeover reasons: authentication, captcha, user_requested, other. Wait accepts 0–10000 ms. Scripts are limited to 32 KiB, 200 actions and 45 seconds per call; text output is capped at 24000 characters. At most one requested screenshot per call is returned as an image; use it when visual detail helps. Do not combine screenshot clip and fullPage.
+
+If an action fails, inspect the error and read the page again when available; reopening may be required. Respect a pause or denial. Ask the user before entering passwords, paying, or taking irreversible actions. For authentication or CAPTCHA, request user takeover and end the turn.`;
 
 const RUNTIME = `(host) => {
 'use strict';${BRIDGE_SOURCE}
@@ -394,7 +412,7 @@ export class BrowserRepl {
             const text = output([manual, value, logs.trimEnd(), diff], true);
             return { text, ...(image && { image }), ...(uiImage && { uiImage }) };
         } catch (error) {
-            if (refused) throw new Error(refusal);
+            if (refused) throw new Error(output([refusal, manual]));
             if (handedOff) return { text: output([manual, handoffText, logs.trimEnd()]) };
             let diff = '';
             if (
@@ -409,11 +427,12 @@ export class BrowserRepl {
                 try {
                     diff = await action({ type: 'observe' }, controller.signal);
                 } catch {
-                    if (refused) throw new Error(refusal);
+                    if (refused) throw new Error(output([refusal, manual]));
                     /* Keep the script failure when a fresh observation is unavailable. */
                 }
             }
-            if (signal.aborted) throw error;
+            if (signal.aborted)
+                throw new Error(output([error instanceof Error ? error.message : String(error), manual]));
             const message = timedOut
                 ? 'Browser call timed out'
                 : (leaseStop ?? (error instanceof Error ? error.message : String(error)));

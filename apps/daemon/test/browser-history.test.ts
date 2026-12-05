@@ -69,11 +69,16 @@ test('a browser script that needs no page settles its one call row', async () =>
     const { h, runId } = await setupActive();
     const run = h.run(runId);
     const tool = browserTools(new BrowserBroker(), run, h.daemon.services.runs, h.store)[0]!;
+    expect(tool.description).toContain('tab.goto(');
+    expect(tool.description).toContain('tab.attachSelected()');
     const result = await tool.execute({ title: 'Check', code: 'return "finished"' }, new AbortController().signal);
+    const next = await tool.execute({ title: 'Check again', code: 'return "again"' }, new AbortController().signal);
     const rows = (await (await h.fetch(ROUTES.runItems(runId))).json()) as StreamItem[];
     const browser = rows.filter(row => row.body.kind === 'tool' && row.body.name === 'browser');
-    expect(browser).toHaveLength(1);
+    expect(browser).toHaveLength(2);
     expect(result).toContain('finished');
+    expect(result).toContain('Browser JavaScript:');
+    expect(next).toBe('again');
     expect(browser[0]!.body).toMatchObject({ state: 'done', input: { title: 'Check' } });
     expect(browser[0]!.body).not.toHaveProperty('output');
 });

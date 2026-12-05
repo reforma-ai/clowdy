@@ -9,16 +9,33 @@ import type { BrowserConnection } from '../src/browser/broker';
 
 const owner = { runId: 'run-1', chatId: 'chat-1' };
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
-function setup(silentActions = false) {
+function setup(silentActions = false, approved = true, selectedFile = false) {
     const broker = new BrowserBroker();
     const messages: BrowserRequest[] = [];
     const connection: BrowserConnection = {
         send(message) {
             messages.push(message);
             if (message.type !== 'action') return;
+            if (message.action.type === 'context') {
+                queueMicrotask(() =>
+                    broker.reply(connection, message.leaseId, message.actionId, {
+                        generation: '00000000-0000-4000-8000-000000000001',
+                        top: selectedFile
+                            ? { kind: 'local-file', generation: '00000000-0000-4000-8000-000000000002' }
+                            : {
+                                  kind: 'site',
+                                  origin: 'https://example.test',
+                                  generation: '00000000-0000-4000-8000-000000000002',
+                              },
+                        frames: [],
+                        complete: false,
+                    })
+                );
+                return;
+            }
             queueMicrotask(() =>
                 broker.reply(connection, message.leaseId, message.actionId, {
-                    url: 'https://example.test/',
+                    url: selectedFile ? 'file:///example.html' : 'https://example.test/',
                     title: 'Example',
                     generation: 1,
                     ...(message.action.type === 'observe'
@@ -35,12 +52,14 @@ function setup(silentActions = false) {
     };
     broker.connect(connection);
     broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
-    return { broker, connection, messages, repl: new BrowserRepl(broker, owner) };
+    return { broker, connection, messages, repl: new BrowserRepl(broker, owner, async () => approved) };
 }
 const signal = () => new AbortController().signal;
+const browserActions = (messages: BrowserRequest[]) =>
+    messages.flatMap(m => (m.type === 'action' && m.action.type !== 'context' ? [m.action] : []));
 
 test('a script opens, acts and receives a diff; the manual is sent once', async () => {
-    const { repl, messages } = setup();
+    const { repl, messages } = setup(false, true);
     const first = await repl.execute(
         'await tab.goto("https://example.test/"); await tab.click(2); log("clicked");',
         signal()
@@ -51,7 +70,9 @@ test('a script opens, acts and receives a diff; the manual is sent once', async 
         secondManual: second.text.includes('Browser JavaScript:'),
         diff: first.text.includes('+ 2 button "Done"'),
         images: [first.image, second.image],
-        actions: messages.filter(m => m.type === 'action').map(m => m.action.type),
+        actions: messages
+            .filter(m => m.type === 'action' && m.action.type !== 'context')
+            .map(m => m.type === 'action' && m.action.type),
     }).toEqual({
         manual: true,
         secondManual: false,
@@ -70,7 +91,7 @@ test('navigation and actions return useful outcomes when the desktop supplies on
 });
 
 test('the user selected page can be attached without granting file navigation', async () => {
-    const { repl, messages } = setup();
+    const { repl, messages } = setup(false, true, true);
     await repl.execute('await tab.attachSelected();', signal());
     await expect(repl.execute('await tab.goto("file:///etc/passwd")', signal())).rejects.toThrow();
     const actions = messages.filter(m => m.type === 'action').map(m => m.action);
@@ -100,12 +121,7 @@ test('find after a click does not replace a fresh observation', async () => {
         'await tab.goto("https://example.test/"); await tab.click(2); await tab.find({role:"button"});',
         signal()
     );
-    expect(messages.filter(m => m.type === 'action').map(m => m.action.type)).toEqual([
-        'open',
-        'click',
-        'find',
-        'observe',
-    ]);
+    expect(browserActions(messages).map(action => action.type)).toEqual(['open', 'click', 'find', 'observe']);
 });
 
 test('options cannot turn another method into a screenshot', async () => {
@@ -114,9 +130,10 @@ test('options cannot turn another method into a screenshot', async () => {
         'await tab.goto("https://example.test/"); await tab.find({type:"screenshot"});',
         signal()
     );
-    expect({ image: result.image, actions: messages.filter(m => m.type === 'action').map(m => m.action.type) }).toEqual(
-        { image: undefined, actions: ['open', 'find', 'observe'] }
-    );
+    expect({ image: result.image, actions: browserActions(messages).map(action => action.type) }).toEqual({
+        image: undefined,
+        actions: ['open', 'find', 'observe'],
+    });
 });
 
 test('the manual accompanies an initial failure only once', async () => {
@@ -124,6 +141,43 @@ test('the manual accompanies an initial failure only once', async () => {
     await expect(repl.execute('throw new Error("oops")', signal())).rejects.toThrow('Browser JavaScript:');
     const result = await repl.execute('return "ready"', signal());
     expect(result.text).toBe('ready');
+});
+
+test('a first denied site includes the guide and the denial, without repeating the guide', async () => {
+    const { repl } = setup(false, false);
+    const error = await repl.execute('await tab.goto("https://example.test/")', signal()).then(
+        () => '',
+        reason => String(reason)
+    );
+    const next = await repl.execute('return "ready"', signal());
+    expect(error).toContain('Site access was denied');
+    expect(error).toContain('Browser JavaScript:');
+    expect(next.text).toBe('ready');
+});
+
+test('the guide examples execute in separate calls with a shared page', async () => {
+    const { repl, messages } = setup(false, true);
+    const first = await repl.execute(
+        'await tab.goto("https://example.test/"); return await tab.getAXState();',
+        signal()
+    );
+    const next = await repl.execute('await tab.click(2); return await tab.getAXState();', signal());
+    expect(first.text).toContain('+ 2 button "Done"');
+    expect(next.text).toBe('+ 2 button "Done"');
+    expect(
+        messages
+            .filter(m => m.type === 'action' && m.action.type !== 'context')
+            .map(m => m.type === 'action' && m.action.type)
+    ).toEqual(['open', 'observe', 'click', 'observe']);
+});
+
+test('a large first result preserves the guide and useful output within the limit', async () => {
+    const { repl } = setup();
+    const result = await repl.execute('return "result:" + "x".repeat(30000)', signal());
+    expect(result.text.length).toBeLessThanOrEqual(24000);
+    expect(result.text).toContain('Browser JavaScript:');
+    expect(result.text).toContain('result:');
+    expect(result.text).toContain('Output truncated');
 });
 
 test('handoff ends the script before it can perform another action', async () => {
@@ -134,7 +188,7 @@ test('handoff ends the script before it can perform another action', async () =>
     );
     expect({
         text: result.text.includes('handoff'),
-        actions: messages.filter(m => m.type === 'action').map(m => m.action.type),
+        actions: browserActions(messages).map(action => action.type),
     }).toEqual({ text: true, actions: ['open', 'handoff'] });
 });
 
@@ -159,11 +213,10 @@ test('the action limit stops a script that catches errors', async () => {
 test('output is bounded without splitting a character', async () => {
     const { repl } = setup();
     const result = await repl.execute('return "😀".repeat(20000)', signal());
-    expect({
-        length: result.text.length,
-        notice: result.text.includes('Output truncated'),
-        valid: !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(result.text),
-    }).toEqual({ length: 24000, notice: true, valid: true });
+    expect(result.text.length).toBeGreaterThanOrEqual(23999);
+    expect(result.text.length).toBeLessThanOrEqual(24000);
+    expect(result.text).toContain('Output truncated');
+    expect(result.text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
 });
 
 test('Stop interrupts a pending action even when the script catches it', async () => {
@@ -178,8 +231,27 @@ test('Stop interrupts a pending action even when the script catches it', async (
     const connection: BrowserConnection = {
         send(message) {
             if (message.type !== 'action') return;
+            if (message.action.type === 'context') {
+                queueMicrotask(() =>
+                    broker.reply(connection, message.leaseId, message.actionId, {
+                        generation: '00000000-0000-4000-8000-000000000001',
+                        top: {
+                            kind: 'site',
+                            origin: 'https://example.test',
+                            generation: '00000000-0000-4000-8000-000000000002',
+                        },
+                        frames: [],
+                        complete: false,
+                    })
+                );
+                return;
+            }
             if (message.action.type === 'click') attemptedClick = true;
-            if (message.action.type === 'open' || (message.action.type === 'observe' && initialObserve)) {
+            if (
+                message.action.type === 'open' ||
+                message.action.type === 'screenshot' ||
+                (message.action.type === 'observe' && initialObserve)
+            ) {
                 if (message.action.type === 'observe') initialObserve = false;
                 queueMicrotask(() =>
                     broker.reply(connection, message.leaseId, message.actionId, {
@@ -197,7 +269,7 @@ test('Stop interrupts a pending action even when the script catches it', async (
     };
     broker.connect(connection);
     broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
-    const repl = new BrowserRepl(broker, owner);
+    const repl = new BrowserRepl(broker, owner, async () => true);
     await repl.execute('await tab.goto("https://example.test/")', signal());
     const running = repl.execute('try { await tab.getAXState(); } catch (e) {} await tab.click(1)', signal());
     await received;
@@ -220,7 +292,7 @@ test('concurrent script actions run in order', async () => {
         'await tab.goto("https://example.test/"); await Promise.all([tab.click(1), tab.click(2)]);',
         signal()
     );
-    expect(messages.filter(m => m.type === 'action').map(m => m.action)).toEqual([
+    expect(browserActions(messages)).toEqual([
         { type: 'open', url: 'https://example.test/' },
         { type: 'click', target: { ref: 1 } },
         { type: 'click', target: { ref: 2 } },
@@ -262,7 +334,7 @@ test('cancellation rejects a pending browser action and ignores its late result'
     };
     broker.connect(connection);
     broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
-    const repl = new BrowserRepl(broker, owner);
+    const repl = new BrowserRepl(broker, owner, async () => true);
     const controller = new AbortController();
     const running = repl.execute('await tab.goto("https://example.test/")', controller.signal);
     await received;
@@ -319,7 +391,7 @@ test('the desktop open refusal reaches the script unchanged', async () => {
     };
     broker.connect(connection);
     broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
-    const repl = new BrowserRepl(broker, owner);
+    const repl = new BrowserRepl(broker, owner, async () => true);
     await expect(repl.execute('await tab.goto("https://example.test/")', signal())).rejects.toThrow(
         'Browser control is unavailable for remote environments'
     );
