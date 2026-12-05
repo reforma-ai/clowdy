@@ -1,7 +1,8 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { ChevronDown } from '@clowdy/icons/8';
-import { Check, Close, Page, Terminal, Tool } from '@clowdy/icons/14';
+import { Check, Close, Globe, Page, Terminal, Tool } from '@clowdy/icons/14';
 import { Fragment, useState } from 'react';
 
 import styles from './ApprovalCard.module.css';
@@ -42,6 +43,7 @@ const OUTCOMES: Record<ApprovalDecision, string> = {
 const SUBJECT_ICONS: Record<ApprovalSubject['kind'], ComponentType<SVGProps<SVGSVGElement>>> = {
     command: Terminal,
     file_change: Page,
+    site: Globe,
     tool_use: Tool,
 };
 
@@ -52,6 +54,8 @@ function headingOf(subject: ApprovalSubject): string {
             return 'Run this command';
         case 'file_change':
             return subject.paths.length === 1 ? 'Change this file' : 'Change these files';
+        case 'site':
+            return 'Use this site';
         case 'tool_use':
             return `Use ${subject.tool}`;
     }
@@ -118,6 +122,12 @@ function Subject({ subject, title }: { subject: ApprovalSubject; title: string }
                     ))}
                 </ul>
             );
+        case 'site':
+            return (
+                <Text variant="sm" color="secondary" className={styles.detail}>
+                    {subject.origin}
+                </Text>
+            );
         case 'tool_use': {
             // What the agent calls the request says more than the tool's name when it differs from it.
             const detail = subject.detail ?? (title !== subject.tool ? title : undefined);
@@ -141,7 +151,11 @@ function Outcome({ approval }: { approval: ApprovalBody }) {
         return (
             <div className={styles.outcome} data-tone={allowed ? 'allowed' : 'denied'}>
                 {allowed ? <Check aria-hidden /> : <Close aria-hidden />}
-                <Text color={allowed ? undefined : 'secondary'}>{OUTCOMES[decision]}</Text>
+                <Text color={allowed ? undefined : 'secondary'}>
+                    {approval.subject.kind === 'site' && decision === 'allow_always'
+                        ? 'Allowed for this chat'
+                        : OUTCOMES[decision]}
+                </Text>
             </div>
         );
     }
@@ -172,6 +186,8 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
         try {
             // A refusal is shown by the caller, and the card stays open for another try.
             await onDecide(decision);
+        } catch {
+            toast.error({ message: 'Could not submit the decision' });
         } finally {
             setPending(null);
         }
@@ -206,7 +222,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
                                 isDisabled={pending !== null && pending !== decision}
                                 onPress={() => void decide(decision)}
                             >
-                                {label}
+                                {subject.kind === 'site' && decision === 'allow_always' ? 'Allow for this chat' : label}
                             </Button>
                         )
                     )}

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@clowdy/protocol';
 
+import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness } from '../../test/helpers';
+import { getProject } from '../db/projects';
+import { streamItems } from '../domain/items';
 import { BrowserBroker } from './broker';
 
 import type { BrowserActionRequest, BrowserHello, BrowserRequest } from '@clowdy/protocol';
@@ -98,6 +101,152 @@ describe('the version handshake', () => {
 });
 
 describe('browser leases', () => {
+    it('delivers the supplied call title on opening and probing without retaining an old title', async () => {
+        const { broker, client } = connected();
+        const opening = broker.open(owner, 'https://example.test/', signal(), { callTitle: '  Review the page  ' });
+        const openRequest = client.messages.at(-1) as BrowserActionRequest;
+        expect(openRequest.callTitle).toBe('Review the page');
+        broker.reply(client.connection, openRequest.leaseId, openRequest.actionId, page());
+        const { leaseId } = await opening;
+        const probing = broker.probe(owner, leaseId, signal(), 'Check the site');
+        const probeRequest = client.messages.at(-1) as BrowserActionRequest;
+        expect(probeRequest.callTitle).toBe('Check the site');
+        const generation = '123e4567-e89b-42d3-a456-426614174000';
+        broker.reply(client.connection, leaseId, probeRequest.actionId, {
+            generation,
+            top: { kind: 'site', origin: 'https://example.test', generation },
+            frames: [],
+            complete: false,
+        });
+        await probing;
+        const untitled = broker.probe(owner, leaseId, signal());
+        const untitledRequest = client.messages.at(-1) as BrowserActionRequest;
+        expect(untitledRequest.callTitle).toBeUndefined();
+        broker.reply(client.connection, leaseId, untitledRequest.actionId, {
+            generation,
+            top: { kind: 'site', origin: 'https://example.test', generation },
+            frames: [],
+            complete: false,
+        });
+        await untitled;
+    });
+
+    it('does not dispatch an invalid call title', async () => {
+        const { broker, client } = connected();
+        await expect(
+            broker.open(owner, 'https://example.test/', signal(), { callTitle: ' '.repeat(3) })
+        ).rejects.toThrow('Invalid browser call title');
+        expect(client.messages.some(message => message.type === 'action')).toBe(false);
+    });
+
+    it('clears a title only for the lease owner without dispatching an action', async () => {
+        const { broker, client } = connected();
+        const { leaseId } = await opened(broker, client);
+        expect(broker.clearCallTitle({ ...owner, chatId: 'other' }, leaseId)).toBe(false);
+        expect(broker.clearCallTitle(owner, leaseId)).toBe(true);
+        expect(client.messages.at(-1)).toEqual({ type: 'activity', leaseId });
+        broker.closeRun(owner.runId);
+        expect(broker.clearCallTitle(owner, leaseId)).toBe(false);
+    });
+    it.each([
+        ['before the first continuation', (cancel: () => void) => cancel()],
+        ['between action and open continuations', (cancel: () => void) => queueMicrotask(cancel)],
+    ])('ends an opening canceled %s after its reply', async (_label, cancel) => {
+        const { broker, client } = connected();
+        const controller = new AbortController();
+        const opening = broker.open(owner, 'https://example.test/', controller.signal);
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, request.leaseId, request.actionId, page());
+        cancel(() => controller.abort());
+        await expect(opening).rejects.toThrow();
+        expect(broker.valid(owner, request.leaseId)).toBe(false);
+        expect(broker.publishApproved(owner, request.leaseId, request.actionId)).toBe(false);
+    });
+    it('returns only a validated metadata context without publishing or replacing the staged opening', async () => {
+        const { broker, client } = connected();
+        const opening = await opened(broker, client);
+        const pending = broker.probe(owner, opening.leaseId, signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        const generation = '123e4567-e89b-42d3-a456-426614174000';
+        const context = {
+            generation,
+            top: { kind: 'site' as const, origin: 'https://example.test', generation },
+            frames: [],
+            complete: false,
+        };
+        broker.reply(desktop().connection, opening.leaseId, request.actionId, context);
+        broker.reply(client.connection, opening.leaseId, request.actionId, context);
+        expect(await pending).toEqual(context);
+        expect(broker.publishApproved(owner, opening.leaseId, opening.actionId)).toBe(true);
+        expect(broker.publishApproved(owner, opening.leaseId, request.actionId)).toBe(false);
+    });
+
+    it('ends a probe canceled immediately after its reply', async () => {
+        const { broker, client } = connected();
+        const opening = await opened(broker, client);
+        const controller = new AbortController();
+        const pending = broker.probe(owner, opening.leaseId, controller.signal);
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        const generation = '123e4567-e89b-42d3-a456-426614174000';
+        broker.reply(client.connection, opening.leaseId, request.actionId, {
+            generation,
+            top: { kind: 'site', origin: 'https://example.test', generation },
+            frames: [],
+            complete: false,
+        });
+        controller.abort();
+        await expect(pending).rejects.toThrow();
+        expect(broker.valid(owner, opening.leaseId)).toBe(false);
+        expect(broker.publishApproved(owner, opening.leaseId, opening.actionId)).toBe(false);
+    });
+
+    it('rejects context that claims completeness or carries page data', async () => {
+        const { broker, client } = connected();
+        const opening = await opened(broker, client);
+        const generation = '123e4567-e89b-42d3-a456-426614174000';
+        const first = broker.probe(owner, opening.leaseId, signal());
+        const firstRequest = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, opening.leaseId, firstRequest.actionId, {
+            generation,
+            top: { kind: 'site', origin: 'https://example.test', generation },
+            frames: [],
+            complete: true,
+        });
+        await expect(first).rejects.toThrow('Invalid browser context');
+        const second = broker.probe(owner, opening.leaseId, signal());
+        const secondRequest = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, opening.leaseId, secondRequest.actionId, {
+            generation,
+            top: { kind: 'site', origin: 'https://example.test', generation },
+            frames: [],
+            complete: false,
+            title: 'private',
+        });
+        await expect(second).rejects.toThrow('Invalid browser context');
+        expect(broker.publishApproved(owner, opening.leaseId, opening.actionId)).toBe(true);
+    });
+    it('dispatches page actions and consumes staged results at most once', async () => {
+        const { broker, client } = connected();
+        const opening = await opened(broker, client);
+        const pending = broker.action(owner, opening.leaseId, { type: 'observe' }, signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, request.leaseId, request.actionId, { ...page(), text: 'Page content' });
+        expect((await pending).result.text).toBe('Page content');
+        expect(broker.publishApproved(owner, request.leaseId, request.actionId)).toBe(true);
+        expect(broker.publishApproved(owner, request.leaseId, request.actionId)).toBe(false);
+    });
+    it('completes a handoff when its state arrives immediately after the reply', async () => {
+        const { broker, client } = connected();
+        const opening = await opened(broker, client);
+        const pending = broker.action(owner, opening.leaseId, { type: 'handoff', reason: 'authentication' }, signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, request.leaseId, request.actionId, { ...page(), text: 'Handed off' });
+        broker.state(client.connection, request.leaseId, 'handed_off');
+        const response = await pending;
+        expect(response.result.text).toBe('Handed off');
+        expect(broker.publishApproved(owner, opening.leaseId, response.actionId)).toBe(true);
+        expect(broker.publishApproved(owner, opening.leaseId, response.actionId)).toBe(false);
+    });
     it('binds the tab to its originating run and chat', async () => {
         const { broker, client } = connected();
         const { leaseId } = await opened(broker, client);
@@ -337,3 +486,243 @@ describe('a desktop reply', () => {
         await expect(pending).rejects.toThrow('Invalid browser result');
     });
 });
+
+it('consumes staged openings without publishing their contents to history', async () => {
+    const hold = latch();
+    const engine = new ScriptEngine(async function* ({ options, number }) {
+        yield { type: 'session', sessionId: `s-${number}` };
+        await hold.wait(options.signal);
+        yield { type: 'done', result: 'finished' };
+    });
+    const h = await startHarness({}, { engines: scriptEngines(engine) });
+    try {
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const run = h.daemon.services.runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: chat.id,
+            summary: 'Test',
+        });
+        const own = { runId: run.id, chatId: chat.id };
+        const broker = new BrowserBroker(30_000, h.store);
+        const client = desktop();
+        broker.connect(client.connection);
+        broker.hello(client.connection, hello());
+        const opening = broker.open(own, 'https://example.test/private', signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        const before = h.store.headCursor();
+        broker.reply(client.connection, request.leaseId, request.actionId, { ...page(), text: 'private page' });
+        const result = await opening;
+        expect(broker.publishApproved(own, result.leaseId, result.actionId)).toBe(true);
+        expect(broker.publishApproved(own, result.leaseId, result.actionId)).toBe(false);
+        expect(h.store.headCursor()).toBe(before);
+        expect(h.store.db.query('SELECT count(*) AS n FROM tool_images').get()).toEqual({ n: 0 });
+        expect(JSON.stringify(streamItems(h.store, run.id, 0))).not.toContain('private page');
+    } finally {
+        await h.stop();
+        cleanTempDirs();
+    }
+});
+
+it('keeps broker results and captures out of history', async () => {
+    const hold = latch();
+    const engine = new ScriptEngine(async function* ({ options, number }) {
+        yield { type: 'session', sessionId: `s-${number}` };
+        await hold.wait(options.signal);
+        yield { type: 'done', result: 'finished' };
+    });
+    const h = await startHarness({}, { engines: scriptEngines(engine) });
+    try {
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const run = h.daemon.services.runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: chat.id,
+            summary: 'Test',
+        });
+        const own = { runId: run.id, chatId: chat.id };
+        const broker = new BrowserBroker(30_000, h.store);
+        const client = desktop();
+        broker.connect(client.connection);
+        broker.hello(client.connection, hello());
+        const opening = broker.open(own, 'https://example.test/private?secret=1', signal());
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, request.leaseId, request.actionId, {
+            ...page('https://example.test/private?secret=1#token'),
+            title: 'private title',
+            text: 'private text',
+            notices: ['private notice'],
+            uiImage: { mimeType: 'image/png', data: 'AAAA' },
+        });
+        const opened = await opening;
+        expect(opened.result.text).toBe('private text');
+        expect(broker.publishApproved(own, opened.leaseId, opened.actionId)).toBe(true);
+        const history = JSON.stringify(streamItems(h.store, run.id, 0));
+        expect(history).not.toContain('private');
+        expect(history).not.toContain('secret');
+        expect(history).not.toContain('token');
+        expect(h.store.db.query('SELECT count(*) AS n FROM tool_images').get()).toEqual({ n: 0 });
+    } finally {
+        await h.stop();
+        cleanTempDirs();
+    }
+});
+
+it('discards denied, canceled, superseded and disconnected results', async () => {
+    const { broker, client } = connected();
+    const first = await opened(broker, client);
+    broker.discardResult(owner, first.leaseId, first.actionId);
+    expect(broker.publishApproved(owner, first.leaseId, first.actionId)).toBe(false);
+    const controller = new AbortController();
+    const pending = broker.action(owner, first.leaseId, { type: 'observe' }, controller.signal);
+    const request = client.messages.at(-1) as BrowserActionRequest;
+    broker.reply(client.connection, first.leaseId, request.actionId, page());
+    await pending;
+    controller.abort();
+    expect(broker.publishApproved(owner, first.leaseId, request.actionId)).toBe(false);
+    const reopened = await opened(broker, client);
+    const another = broker.action(owner, reopened.leaseId, { type: 'observe' }, signal());
+    const second = client.messages.at(-1) as BrowserActionRequest;
+    broker.reply(client.connection, reopened.leaseId, second.actionId, page());
+    await another;
+    const last = broker.action(owner, reopened.leaseId, { type: 'observe' }, signal());
+    const third = client.messages.at(-1) as BrowserActionRequest;
+    expect(broker.publishApproved(owner, reopened.leaseId, second.actionId)).toBe(false);
+    broker.reply(client.connection, reopened.leaseId, third.actionId, page());
+    await last;
+    broker.disconnect(client.connection);
+    expect(broker.publishApproved(owner, reopened.leaseId, third.actionId)).toBe(false);
+});
+
+it('returns immutable path-free metadata from an explicit context probe', async () => {
+    const { broker, client } = connected();
+    const send = client.connection.send;
+    const generation = '123e4567-e89b-42d3-a456-426614174000';
+    client.connection.send = message => {
+        send(message);
+        if (message.type === 'action' && message.action.type === 'context')
+            queueMicrotask(() =>
+                broker.reply(client.connection, message.leaseId, message.actionId, {
+                    generation,
+                    top: { kind: 'site', origin: 'https://example.test', generation },
+                    frames: [{ kind: 'opaque', generation }],
+                    complete: false,
+                })
+            );
+    };
+    const response = await opened(broker, client);
+    const context = await broker.probe(owner, response.leaseId, signal());
+    expect(context).toEqual({
+        generation,
+        top: { kind: 'site', origin: 'https://example.test', generation },
+        frames: [{ kind: 'opaque', generation }],
+        complete: false,
+    });
+    expect(Object.isFrozen(context)).toBe(true);
+    expect(Object.isFrozen(context.top)).toBe(true);
+    expect(Object.isFrozen(context.frames)).toBe(true);
+    expect(Object.isFrozen(context.frames[0])).toBe(true);
+});
+
+it('rejects malformed explicit metadata without consuming a staged opening', async () => {
+    const { broker, client } = connected();
+    const opening = await opened(broker, client);
+    const pending = broker.probe(owner, opening.leaseId, signal());
+    const probe = client.messages.at(-1) as BrowserActionRequest;
+    broker.reply(client.connection, probe.leaseId, probe.actionId, { generation: '/private/path' });
+    await expect(pending).rejects.toThrow('Invalid browser context');
+    expect(broker.publishApproved(owner, opening.leaseId, opening.actionId)).toBe(true);
+});
+
+it('allows only the owner to consume a staged result once', async () => {
+    const { broker, client } = connected();
+    const opening = await opened(broker, client);
+    expect(broker.publishApproved({ ...owner, chatId: 'other' }, opening.leaseId, opening.actionId)).toBe(false);
+    expect(broker.publishApproved(owner, opening.leaseId, opening.actionId)).toBe(true);
+    expect(broker.publishApproved(owner, opening.leaseId, opening.actionId)).toBe(false);
+});
+
+it('serializes concurrent openings', async () => {
+    const { broker, client } = connected();
+    const opening = broker.open(owner, 'https://example.test/', signal());
+    const request = client.messages.at(-1) as BrowserActionRequest;
+    await expect(broker.open(owner, 'https://other.test/', signal())).rejects.toThrow('busy');
+    await expect(broker.probe(owner, request.leaseId, signal())).rejects.toThrow('busy');
+    broker.reply(client.connection, request.leaseId, request.actionId, page());
+    expect((await opening).leaseId).toBe(request.leaseId);
+});
+
+it('keeps the opening bound to the original owner when the caller mutates its object', async () => {
+    const { broker, client } = connected();
+    const mutableOwner = { ...owner };
+    const opening = broker.open(mutableOwner, 'https://example.test/', signal());
+    const request = client.messages.at(-1) as BrowserActionRequest;
+    mutableOwner.chatId = 'foreign';
+    broker.reply(client.connection, request.leaseId, request.actionId, page());
+    await Bun.sleep(0);
+    const probe = client.messages.at(-1) as BrowserActionRequest;
+    const generation = '123e4567-e89b-42d3-a456-426614174000';
+    expect(probe.chatId).toBe(owner.chatId);
+    broker.reply(client.connection, probe.leaseId, probe.actionId, {
+        generation,
+        top: { kind: 'site', origin: 'https://example.test', generation },
+        frames: [],
+        complete: false,
+    });
+    const result = await opening;
+    expect(broker.valid(owner, result.leaseId)).toBe(true);
+    expect(broker.valid(mutableOwner, result.leaseId)).toBe(false);
+});
+
+it.each([BROWSER_ERROR.paused, BROWSER_ERROR.tabHidden])(
+    'isolates an explicit probe error %s from another owner',
+    async error => {
+        const { broker, client } = connected();
+        const other = { runId: 'run-2', chatId: 'chat-2' };
+        const opening = broker.open(owner, 'https://example.test/', signal(), { callTitle: 'First' });
+        const first = client.messages.at(-1) as BrowserActionRequest;
+        const otherOpening = broker.open(other, 'https://example.test/', signal(), { callTitle: 'Second' });
+        const handledOther = otherOpening.catch(() => undefined);
+        const second = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, first.leaseId, first.actionId, page());
+        await opening;
+        const probing = broker.probe(owner, first.leaseId, signal());
+        const probe = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, probe.leaseId, probe.actionId, undefined, error);
+        await expect(probing).rejects.toThrow(error);
+        expect(broker.valid(owner, first.leaseId)).toBe(true);
+        expect(broker.valid(other, second.leaseId)).toBe(true);
+        broker.closeRun(other.runId);
+        await handledOther;
+    }
+);
+
+it.each([BROWSER_ERROR.paused, BROWSER_ERROR.tabHidden])(
+    'clears a retained opening title after a direct %s error while holding the operation slot',
+    async error => {
+        const { broker, client } = connected();
+        const send = client.connection.send;
+        let concurrent: Promise<string> | undefined;
+        client.connection.send = message => {
+            send(message);
+            if (message.type === 'activity')
+                concurrent = broker.open(owner, 'https://example.test/', signal(), { callTitle: 'Next' }).then(
+                    () => 'opened',
+                    reason => reason.message
+                );
+        };
+        const opening = broker.open(owner, 'https://example.test/', signal(), { callTitle: 'First' });
+        const request = client.messages.at(-1) as BrowserActionRequest;
+        broker.reply(client.connection, request.leaseId, request.actionId, undefined, error);
+        await expect(opening).rejects.toThrow(error);
+        expect(concurrent).toBeDefined();
+        expect(await concurrent).toBe('Browser tab is busy');
+        expect(client.messages.filter(message => message.type === 'activity')).toEqual([
+            { type: 'activity', leaseId: request.leaseId },
+        ]);
+        expect(broker.valid(owner, request.leaseId)).toBe(true);
+        broker.closeRun(owner.runId);
+    }
+);

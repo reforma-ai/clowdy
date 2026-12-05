@@ -99,6 +99,8 @@ const unconfigured: Transport = {
     getDatabaseInfo: noDaemon,
     compactDatabase: noDaemon,
     getPowerSettings: noDaemon,
+    getBrowserSettings: noDaemon,
+    setBrowserSiteAccess: noDaemon,
     getPullRequestAttribution: noDaemon,
     previewArchiveRetention: noDaemon,
     setArchiveRetention: noDaemon,

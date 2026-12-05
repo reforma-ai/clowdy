@@ -6,7 +6,7 @@ import { app, BaseWindow, WebContentsView } from 'electron';
 import { configureSnapshotDirectory } from './cookie-database';
 
 import type { Session } from 'electron';
-import type { BrowserSiteStorageResult } from '../../shared/browser';
+import type { BrowserSiteStorageResult } from '../../../shared/browser';
 import type { FirefoxOriginStorage } from './firefox-storage';
 
 interface ScanResult {
@@ -17,7 +17,7 @@ interface ScanResult {
 
 /** Parsing source databases in a worker keeps large profiles off the app's main thread. */
 async function scanFirefoxStorage(profile: string, snapshotRoot: string, signal: AbortSignal): Promise<ScanResult> {
-    const workerPath = path.join(app.getAppPath(), 'dist/main/browser-import/firefoxStorageWorker.cjs');
+    const workerPath = path.join(app.getAppPath(), 'dist/main/browser/browser-import/firefoxStorageWorker.cjs');
     const source = await readFile(workerPath, 'utf8');
     const worker = new Worker(source, { eval: true, workerData: { profile, snapshotRoot } });
     try {

@@ -9,15 +9,11 @@ import {
     isBrowsableFile,
     isWebPage,
     localFileUrl,
-} from '../shared/browser';
-import {
-    browserUrl,
-    browserUserAgent,
-    browserUserUrl,
-    type ExternalOpener,
-    openTabExternally,
-    parseBrowserCommand,
-} from './browser';
+} from '../../shared/browser';
+import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from './browserAddressPolicy';
+import { parseBrowserCommand } from './browserCommands';
+
+import type { ExternalOpener } from './browserAddressPolicy';
 
 describe('browser command boundary', () => {
     it('accepts web addresses and refuses privileged URLs and embedded credentials', () => {
@@ -99,6 +95,14 @@ describe('browser command boundary', () => {
 
     it('refuses unrecognized commands', () => {
         expect(() => parseBrowserCommand({ type: 'execute', script: 'alert(1)' }, 1000, 800)).toThrow();
+        expect(parseBrowserCommand({ type: 'agentRetry', id: 'tab' }, 1000, 800)).toEqual({
+            type: 'agentRetry',
+            id: 'tab',
+        });
+        expect(parseBrowserCommand({ type: 'agentClose', id: 'tab' }, 1000, 800)).toEqual({
+            type: 'agentClose',
+            id: 'tab',
+        });
     });
 
     it('opens only credential-free web pages in an external browser', () => {

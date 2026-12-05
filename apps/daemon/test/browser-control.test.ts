@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR, terminalTokenProtocol } from '@clowdy/protocol';
 
-import { BrowserControl } from '../../desktop/src/main/browserControl';
+import { BrowserControl } from '../../desktop/src/main/browser/browserControl';
 import { BrowserRepl } from '../src/browser/repl';
 import { cleanTempDirs, GateEngine, gateEngines, startHarness, waitFor } from './helpers';
 
@@ -62,7 +62,7 @@ const toolRows = async (h: Harness, runId: string) =>
         item.body.kind === 'tool' ? [item.body] : []
     );
 
-test('authenticated desktop actions return and persist the capture for the originating run', async () => {
+test('authenticated desktop actions return a capture without creating a direct broker history row', async () => {
     const engine = new GateEngine();
     const h = await startHarness({}, { engines: gateEngines(engine) });
     try {
@@ -87,12 +87,14 @@ test('authenticated desktop actions return and persist the capture for the origi
             url: opened.result.url,
             space: desktop.requests[0].spaceId,
             lease: typeof opened.leaseId,
-            rows: rows.map(row => ({ name: row.name, image: row.images?.[0]?.mimeType })),
+            image: opened.result.uiImage?.mimeType,
+            rows: rows.map(row => row.name),
         }).toEqual({
             url: 'https://example.test/',
             space: project.id,
             lease: 'string',
-            rows: [{ name: 'browser_open', image: 'image/png' }],
+            image: 'image/png',
+            rows: [],
         });
         desktop.socket.close();
     } finally {
@@ -128,7 +130,7 @@ test('another run cannot act on a lease, and a failed action leaves no row', asy
         await waitFor(() => desktop.requests.length === 2, 'click request');
         desktop.answer(desktop.requests[1], { error: BROWSER_ERROR.staleRef(9) });
         await expect(failing).rejects.toThrow(BROWSER_ERROR.staleRef(9));
-        expect((await toolRows(h, first.runId)).map(row => row.name)).toEqual(['browser_open']);
+        expect((await toolRows(h, first.runId)).map(row => row.name)).toEqual([]);
         desktop.socket.close();
     } finally {
         await h.stop();
@@ -269,21 +271,46 @@ test('a browser script drives the authenticated desktop socket and receives its 
         const repl = new BrowserRepl(h.daemon.services.browser, owner);
         const result = repl.execute(
             'await tab.attachSelected(); await tab.click(7); log("clicked");',
-            new AbortController().signal
+            AbortSignal.timeout(10000)
         );
         await waitFor(() => desktop.requests.length === 1, 'attach request');
         expect(desktop.requests[0].action).toMatchObject({ type: 'open', attachSelected: true });
         desktop.answer(desktop.requests[0], {
             result: { url: 'file:///user-selected.html', title: 'Local', generation: 1 },
         });
-        await waitFor(() => desktop.requests.length === 2, 'click request');
-        expect(desktop.requests[1].action).toEqual({ type: 'click', target: { ref: 7 } });
-        desktop.answer(desktop.requests[1], {
+        const context = {
+            generation: '00000000-0000-4000-8000-000000000001',
+            top: { kind: 'local-file', generation: '00000000-0000-4000-8000-000000000002' },
+            frames: [],
+            complete: false,
+        };
+        await waitFor(() => desktop.requests.length === 2, 'context before click');
+        expect(desktop.requests[1].action.type).toBe('context');
+        desktop.answer(desktop.requests[1], { result: context });
+        await waitFor(() => desktop.requests.length === 3, 'click request');
+        expect(desktop.requests[2].action).toEqual({ type: 'click', target: { ref: 7 } });
+        desktop.answer(desktop.requests[2], {
             result: { url: 'file:///user-selected.html', title: 'Local', generation: 1 },
         });
-        await waitFor(() => desktop.requests.length === 3, 'observation request');
-        desktop.answer(desktop.requests[2], {
+        await waitFor(() => desktop.requests.length === 4, 'context before observation');
+        expect(desktop.requests[3].action.type).toBe('context');
+        desktop.answer(desktop.requests[3], { result: context });
+        await waitFor(() => desktop.requests.length === 5, 'observation request');
+        desktop.answer(desktop.requests[4], {
             result: { url: 'file:///user-selected.html', title: 'Local', generation: 1, text: '+ 8 button "Saved"' },
+        });
+        await waitFor(() => desktop.requests.length === 6, 'context before capture');
+        expect(desktop.requests[5].action.type).toBe('context');
+        desktop.answer(desktop.requests[5], { result: context });
+        await waitFor(() => desktop.requests.length === 7, 'capture request');
+        expect(desktop.requests[6].action.type).toBe('screenshot');
+        desktop.answer(desktop.requests[6], {
+            result: {
+                url: 'file:///user-selected.html',
+                title: 'Local',
+                generation: 1,
+                image: { mimeType: 'image/png', data: png },
+            },
         });
         expect((await result).text).toContain('+ 8 button "Saved"');
         desktop.socket.close();

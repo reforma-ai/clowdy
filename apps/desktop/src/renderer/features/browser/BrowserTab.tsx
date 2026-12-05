@@ -31,6 +31,8 @@ export default function BrowserTab() {
     const warnedAboutRestore = useRef(false);
     const initialTabPending = useRef(true);
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
+    const displayAddress = value.replace(/^https?:\/\//i, '');
+    const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) =>
         void bridge?.command(command).catch(() => toast.error({ message: 'Couldn’t update the browser' }));
 
@@ -167,88 +169,129 @@ export default function BrowserTab() {
                 >
                     {selected?.loading ? <Close /> : <Refresh />}
                 </Button>
-                <Input
-                    type="text"
-                    variant="transparent"
-                    size="sm"
-                    className={styles.address}
-                    aria-label="Address or search"
-                    inputRef={addressInput}
-                    placeholder="Search or enter address"
-                    value={editing ? value : value.replace(/^https?:\/\//i, '')}
-                    onChange={setValue}
-                    onMouseDown={event => {
-                        if (event.button === 0 && document.activeElement !== addressInput.current) {
-                            event.preventDefault();
-                            addressInput.current?.focus();
-                        }
-                    }}
-                    onFocus={() => {
-                        selectAddressOnFocus.current = true;
-                        setEditing(true);
-                    }}
-                    onBlur={() => setEditing(false)}
-                    onSubmit={() => {
-                        const url = browserAddress(value);
-                        if (url) {
-                            send({ type: 'navigate', url });
-                            addressInput.current?.blur();
-                        } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
-                    }}
-                >
-                    <Button
-                        slot="suffix"
-                        data-input-affix={INPUT_CONTROL_AFFIX}
-                        variant="filling"
-                        color="secondary"
-                        size="xs"
-                        iconOnly
-                        aria-label="Open in external browser"
-                        tooltip="Open in external browser"
-                        isDisabled={!selected || !canOpenExternally(selected.url)}
-                        onPress={() => {
-                            if (selected)
-                                void bridge
-                                    .command({ type: 'openExternal', id: selected.id })
-                                    .catch(() =>
-                                        toast.error({ message: 'Couldn’t open the page in the external browser' })
-                                    );
+                <div className={styles.addressContainer}>
+                    <Input
+                        type="text"
+                        variant="transparent"
+                        size="sm"
+                        className={`${styles.address} ${!editing && addressParts ? styles.addressPreview : ''}`}
+                        aria-label="Address or search"
+                        inputRef={addressInput}
+                        placeholder="Search or enter address"
+                        value={editing ? value : displayAddress}
+                        onChange={setValue}
+                        onMouseDown={event => {
+                            if (event.button === 0 && document.activeElement !== addressInput.current) {
+                                event.preventDefault();
+                                addressInput.current?.focus();
+                            }
+                        }}
+                        onFocus={() => {
+                            selectAddressOnFocus.current = true;
+                            setEditing(true);
+                        }}
+                        onBlur={() => setEditing(false)}
+                        onSubmit={() => {
+                            const url = browserAddress(value);
+                            if (url) {
+                                send({ type: 'navigate', url });
+                                addressInput.current?.blur();
+                            } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
                         }}
                     >
-                        <ArrowUpRight aria-hidden />
-                    </Button>
-                </Input>
+                        <Button
+                            slot="suffix"
+                            data-input-affix={INPUT_CONTROL_AFFIX}
+                            variant="filling"
+                            color="secondary"
+                            size="xs"
+                            iconOnly
+                            aria-label="Open in external browser"
+                            tooltip="Open in external browser"
+                            isDisabled={!selected || !canOpenExternally(selected.url)}
+                            onPress={() => {
+                                if (selected)
+                                    void bridge
+                                        .command({ type: 'openExternal', id: selected.id })
+                                        .catch(() =>
+                                            toast.error({ message: 'Couldn’t open the page in the external browser' })
+                                        );
+                            }}
+                        >
+                            <ArrowUpRight aria-hidden />
+                        </Button>
+                    </Input>
+                    {!editing && addressParts && (
+                        <div className={styles.addressText} aria-hidden="true">
+                            <span>{addressParts[1]}</span>
+                            <span className={styles.addressRemainder}>{addressParts[2]}</span>
+                        </div>
+                    )}
+                </div>
             </div>
             {selected?.control && (
                 <div className={styles.toolbar}>
-                    <span>
+                    <span role="status" aria-live="polite">
                         {selected.control.phase === 'active'
                             ? 'Agent is working'
                             : selected.control.phase === 'paused'
                               ? 'Paused'
-                              : 'Handed off to you'}
+                              : selected.control.phase === 'isolated'
+                                ? selected.control.isolation === 'dialog'
+                                    ? 'A page dialog is keeping this tab isolated'
+                                    : selected.control.isolation === 'cleanup'
+                                      ? 'Browser control could not finish safely'
+                                      : 'This tab is isolated while browser control is ending'
+                                : 'Handed off to you'}
+                        {selected.control.phase === 'active' && selected.control.callTitle
+                            ? `: ${selected.control.callTitle}`
+                            : ''}
                     </span>
-                    <Button
-                        size="xs"
-                        variant="filling"
-                        color="secondary"
-                        onPress={() =>
-                            send({
-                                type:
-                                    selected.control?.phase === 'active'
-                                        ? 'agentPause'
-                                        : selected.control?.phase === 'paused'
-                                          ? 'agentResume'
-                                          : 'agentDone',
-                            })
-                        }
-                    >
-                        {selected.control.phase === 'active'
-                            ? 'Stop'
-                            : selected.control.phase === 'paused'
-                              ? 'Resume'
-                              : 'Done'}
-                    </Button>
+                    {selected.control.phase === 'isolated' ? (
+                        <>
+                            {selected.control.isolation === 'dialog' && (
+                                <Button
+                                    size="xs"
+                                    variant="filling"
+                                    color="secondary"
+                                    isDisabled={!selected.control.retryAvailable}
+                                    onPress={() => send({ type: 'agentRetry', id: selected.id })}
+                                >
+                                    Retry dismissal
+                                </Button>
+                            )}
+                            <Button
+                                size="xs"
+                                variant="filling"
+                                color="secondary"
+                                onPress={() => send({ type: 'agentClose', id: selected.id })}
+                            >
+                                Close tab
+                            </Button>
+                        </>
+                    ) : (
+                        <Button
+                            size="xs"
+                            variant="filling"
+                            color="secondary"
+                            onPress={() =>
+                                send({
+                                    type:
+                                        selected.control?.phase === 'active'
+                                            ? 'agentPause'
+                                            : selected.control?.phase === 'paused'
+                                              ? 'agentResume'
+                                              : 'agentDone',
+                                })
+                            }
+                        >
+                            {selected.control.phase === 'active'
+                                ? 'Stop'
+                                : selected.control.phase === 'paused'
+                                  ? 'Resume'
+                                  : 'Done'}
+                        </Button>
+                    )}
                 </div>
             )}
             <div className={styles.page} ref={host}>

@@ -9,7 +9,7 @@ import { readFirefoxCookieData } from './firefox-cookies';
 import { readSafariCookies } from './safari-cookies';
 
 import type { Session } from 'electron';
-import type { BrowserImportProfile, BrowserImportResult, BrowserSiteStorageResult } from '../../shared/browser';
+import type { BrowserImportProfile, BrowserImportResult, BrowserSiteStorageResult } from '../../../shared/browser';
 import type { SecretCommandRunner } from './chromium-keys';
 
 type Source = {

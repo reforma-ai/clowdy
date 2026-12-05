@@ -2,7 +2,7 @@ import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { COMPACT_TOOL } from './compaction';
 import { isImageView } from './imageViews';
 import { isSubagentTool } from './subagents';
-import { isImageGenerationTool, WORKSPACE_TOOL } from './toolView';
+import { isBrowserCall, isImageGenerationTool, WORKSPACE_TOOL } from './toolView';
 
 import type { StreamItem } from '@clowdy/protocol';
 
@@ -54,6 +54,7 @@ const needsAttention = (item: StreamItem) =>
     item.body.kind === 'question' ||
     (item.body.kind === 'tool' &&
         !isImageView(item.body) &&
+        !isBrowserCall(item.body.name) &&
         (Boolean(browserNavigationUrl(item.body)) ||
             isVisualAction(item.body) ||
             isImageGenerationTool(item.body.name) ||
@@ -196,7 +197,7 @@ const isRunItem = (item: StreamItem, childCalls: ReadonlySet<string>) =>
         !browserNavigationUrl(item.body) &&
         !isImageGenerationTool(item.body.name) &&
         (item.body.images === undefined || isVisualAction(item.body)) &&
-        !item.body.imageError &&
+        (!item.body.imageError || isBrowserCall(item.body.name)) &&
         item.body.name !== COMPACT_TOOL &&
         item.body.name !== WORKSPACE_TOOL &&
         !isSubagentTool(item.body.name) &&
@@ -245,6 +246,11 @@ export function groupToolRuns(
 
         flushViews();
         if (block.kind === 'item' && !block.answer && isRunItem(block.item, childCalls)) {
+            if (block.item.body.kind === 'tool') {
+                const previous = run.findLast(entry => entry.item.body.kind === 'tool')?.item.body;
+                if (previous?.kind === 'tool' && isBrowserCall(previous.name) !== isBrowserCall(block.item.body.name))
+                    flush();
+            }
             run.push(block);
 
             continue;

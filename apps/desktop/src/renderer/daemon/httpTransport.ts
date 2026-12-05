@@ -24,6 +24,8 @@ import type {
     ArchiveRetentionPreview,
     ArchiveRetentionSettings,
     Attachment,
+    BrowserSettings,
+    BrowserSiteAccess,
     ChatId,
     ChatWorkspaceRemoval,
     ClowdyEvent,
@@ -192,6 +194,18 @@ export function monitorBody(
 }
 
 /** The daemon's HTTP + SSE API, as described by `@clowdy/protocol`. */
+function browserSettings(value: unknown): BrowserSettings {
+    if (typeof value !== 'object' || value === null || !('siteAccess' in value) || !('revision' in value))
+        throw new Error('Browser settings could not be read');
+    if (
+        (value.siteAccess !== 'ask' && value.siteAccess !== 'allow') ||
+        typeof value.revision !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.revision)
+    )
+        throw new Error('Browser settings could not be read');
+    return { siteAccess: value.siteAccess, revision: value.revision };
+}
+
 export class HttpTransport implements Transport {
     #base: string;
     #token: string;
@@ -816,6 +830,13 @@ export class HttpTransport implements Transport {
 
     getPowerSettings(): Promise<PowerSettings> {
         return this.#get(ROUTES.power);
+    }
+
+    async getBrowserSettings(): Promise<BrowserSettings> {
+        return browserSettings(await this.#get(ROUTES.browserSettings));
+    }
+    async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
+        return browserSettings(await this.#write(ROUTES.browserSettings, { siteAccess, revision }));
     }
 
     setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {

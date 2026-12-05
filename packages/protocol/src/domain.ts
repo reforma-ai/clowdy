@@ -932,6 +932,7 @@ export type StreamItemBody =
 export type ApprovalSubject =
     | { kind: 'command'; command: string; cwd?: string }
     | { kind: 'file_change'; paths: string[] }
+    | { kind: 'site'; origin: string }
     | { kind: 'tool_use'; tool: string; detail?: string };
 
 /** The three answers: once (`allow_once`), for the rest of the run (`allow_always`: Clowdy remembers the request and answers the agent with its one-time allow, so no lasting rule of the agent's is written), no (`reject`, for the agent's `reject_once` and `reject_always`). */

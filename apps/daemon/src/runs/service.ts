@@ -1,6 +1,7 @@
 import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, projectEngine, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { toAttachment } from '../attachments/service';
+import { readBrowserSiteAccess } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
     findApproval,
@@ -144,6 +145,8 @@ export class RunService {
     private approvals = new Map<string, { key: string; resolve: (decision: ApprovalDecision | undefined) => void }>();
     /** The requests the person allowed for the rest of the run (`allow_always`), by run: the same request is answered at once, with no card. Kept in memory, so a restart forgets them. */
     private grants = new Map<string, Set<string>>();
+    private siteGrants = new Map<string, Set<string>>();
+    private siteQueues = new Map<string, Promise<void>>();
     private ladders = new Set<ReturnType<typeof setTimeout>>();
 
     constructor(
@@ -299,6 +302,66 @@ export class RunService {
         const chat = chatId ? getChat(this.store.db, chatId) : undefined;
 
         return chat?.parentChatId ? 'autopilot' : (chat?.mode ?? 'autopilot');
+    }
+
+    async approveSite(run: Run, origin: string, signal: AbortSignal): Promise<boolean> {
+        if (!run.chatId || signal.aborted) return false;
+        const chatId = run.chatId;
+        const key = `${chatId}\n${origin}`;
+        const previous = this.siteQueues.get(key) ?? Promise.resolve();
+        let release!: () => void;
+        const current = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const tail = previous.then(() => current);
+        this.siteQueues.set(key, tail);
+        try {
+            await previous;
+            if (signal.aborted) return false;
+            if (readBrowserSiteAccess(this.store.db) === 'allow' || this.modeOf(run) === 'autopilot') return true;
+            if (this.siteGrants.get(chatId)?.has(origin)) return true;
+            const url = new URL(origin);
+            const host = url.hostname.toLowerCase();
+            if (
+                host === 'localhost' ||
+                host.endsWith('.localhost') ||
+                host === '[::1]' ||
+                /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host) ||
+                /^127(?:\.\d{1,3}){3}$/.test(host)
+            )
+                return true;
+            const rows = this.store.db
+                .query<{ text: string }, [string]>(
+                    "SELECT json_extract(s.body, '$.text') AS text FROM stream_items s JOIN runs r ON r.id = s.run_id WHERE r.chat_id = ? AND json_extract(s.body, '$.kind') = 'user' AND json_extract(s.body, '$.from') IS NULL"
+                )
+                .all(chatId);
+            for (const row of rows) {
+                for (const match of (row.text ?? '').matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+                    try {
+                        if (new URL(match[0]!).origin === origin) return true;
+                    } catch {
+                        /* Not a URL. */
+                    }
+                }
+            }
+            const decision = await this.askApproval(
+                run.id,
+                {
+                    key: `site:${origin}`,
+                    title: 'Use this site',
+                    subject: { kind: 'site', origin },
+                    decisions: ['allow_once', 'allow_always', 'reject'],
+                },
+                signal
+            );
+            if (signal.aborted || !decision || decision === 'reject') return false;
+            if (decision === 'allow_always')
+                this.siteGrants.set(chatId, (this.siteGrants.get(chatId) ?? new Set()).add(origin));
+            return true;
+        } finally {
+            release();
+            if (this.siteQueues.get(key) === tail) this.siteQueues.delete(key);
+        }
     }
 
     /* ------------------------------ Status machine ----------------------------- */
@@ -774,7 +837,7 @@ export class RunService {
 
             updateItem(this.store, runId, item.seq, { ...item.body, state: 'decided', decision });
             this.store.afterCommit(() => {
-                if (decision === 'allow_always') {
+                if (decision === 'allow_always' && item.body.kind === 'approval' && item.body.subject.kind !== 'site') {
                     this.grants.set(runId, (this.grants.get(runId) ?? new Set()).add(waiting.key));
                 }
 

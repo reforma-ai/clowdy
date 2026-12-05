@@ -19,67 +19,45 @@ import {
     safeStorage,
     session,
     shell,
-    autoUpdater as squirrel,
 } from 'electron';
-import { autoUpdater } from 'electron-updater';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
+import { startUpdates } from './appUpdates';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
 import { type BootWindow, showBootWindow } from './bootWindow';
-import {
-    BrowserViews,
-    browserUrl,
-    browserUserAgent,
-    browserUserUrl,
-    installBrowserPermissions,
-    openTabExternally,
-    parseBrowserCommand,
-} from './browser';
-import { isChromiumImportSession, readChromiumStorage } from './browser-import/chromium-storage';
-import { configureSnapshotDirectory } from './browser-import/cookie-database';
-import { importFirefoxStorage, writeSiteStorage } from './browser-import/firefox-storage-writer';
-import { BrowserImportService } from './browser-import/service';
-import { BrowserSessionGate } from './browser-import/session-gate';
-import { BrowserAgent } from './browserAgent';
-import { BrowserControl } from './browserControl';
-import { popupAction } from './browserPopup';
-import { attachBrowserRendererLifecycle } from './browserRendererLifecycle';
-import { BrowserSessionStore } from './browserSessionStore';
-import { bundleRuntime, installBun, installedRipgrep, installedRtk, pruneBunCopies, updatesDir } from './bundle';
+import { BrowserViews } from './browser/browser';
+import { isChromiumImportSession, readChromiumStorage } from './browser/browser-import/chromium-storage';
+import { configureSnapshotDirectory } from './browser/browser-import/cookie-database';
+import { importFirefoxStorage, writeSiteStorage } from './browser/browser-import/firefox-storage-writer';
+import { BrowserImportService } from './browser/browser-import/service';
+import { BrowserSessionGate } from './browser/browser-import/session-gate';
+import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from './browser/browserAddressPolicy';
+import { BrowserAgent } from './browser/browserAgent';
+import { parseBrowserCommand } from './browser/browserCommands';
+import { BrowserControl } from './browser/browserControl';
+import { installBrowserPermissions } from './browser/browserPermissions';
+import { popupAction } from './browser/browserPopup';
+import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
+import { BrowserSessionStore } from './browser/browserSessionStore';
+import { pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
 import { attachContextMenu } from './contextMenu';
-import {
-    attachDaemon,
-    currentContext,
-    type DaemonContext,
-    type DaemonRuntime,
-    daemonAddress,
-    ensureDaemon,
-    environmentRuntime,
-    findRunning,
-} from './daemon';
+import { attachDaemon, currentContext, daemonAddress, findRunning } from './daemon';
 import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
-import {
-    type DaemonKeeper,
-    daemonBundle,
-    fromOlderBundle,
-    type KeeperOptions,
-    keepDaemonFresh,
-    newestSourceTime,
-    sourcesChangedSince,
-} from './daemonKeeper';
+import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
+import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
 import { registerIpc } from './ipc';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
-import { createOta, type Ota, type RunningBundle } from './ota';
+import { createOta, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
-import { type ReleaseConfig, releaseConfig } from './releaseConfig';
+import { releaseConfig } from './releaseConfig';
 import { createRemoteService } from './remote';
 import { askAtLaunch } from './remote/dialog';
 import { settleAtLaunch } from './remote/launch';
@@ -95,10 +73,8 @@ import {
     windowOptions,
     windowsBuild,
 } from './security';
-import { createUpdater } from './updater';
 import { zoomBounds } from './zoomBounds';
 
-const OTA_CHECK_INTERVAL_MS = 60 * 60_000;
 /** How long the app waits at launch for the remote environment it was left on, before it asks what to do. */
 const REMOTE_LAUNCH_TIMEOUT_MS = 20_000;
 
@@ -619,7 +595,8 @@ function start(): void {
                     throw new Error('Browser is unavailable');
                 return browserAgent.execute(request, browser, browserActiveChats.get(window.id) === request.chatId);
             },
-            () => browserAgent.endAll()
+            () => browserAgent.endAll(),
+            (id, title) => browserAgent.setCallTitle(id, title)
         );
         let controlRefresh = false;
         const refreshControl = async () => {
@@ -712,6 +689,7 @@ function start(): void {
         keeper = startKeeper(context, bundle, {
             // The local daemon is replaced as ever, but a window on a remote daemon is not pointed at it.
             windowsOnRemote: () => remote.source() !== 'local',
+            onWaitingChange: waiting => changeUpdateStatus({ daemonWaiting: waiting }),
             onReplaced: () =>
                 void daemonUp(true).catch((error: unknown) => console.warn('After the daemon was replaced:', error)),
             onFailed: () => void daemonDown(),
@@ -757,234 +735,19 @@ function start(): void {
         }
 
         // Once the window shows, so the first question (move to Applications) is a sheet on it.
-        void firstWindow.promise.then(() => startUpdates(release, ota, bundle));
-    });
-}
-
-/**
- * A message box as a sheet over a visible window. Over a hidden window Electron shows it app-modal, which blocks the main
- * process's event loop on macOS, as does the unparented fallback when no window is open (macOS keeps the app without one).
- */
-async function showSheet(options: MessageBoxOptions): Promise<number> {
-    const window =
-        BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find(candidate => candidate.isVisible());
-    const { response } = window
-        ? await dialog.showMessageBox(askOverlayOwner(window), options)
-        : await dialog.showMessageBox(options);
-
-    return response;
-}
-
-/**
- * Updates: shell releases from the GitHub releases a release build names (`releaseConfig.ts`), and OTA bundles from its
- * `ota` release (or a development run's test feed), both checked at launch and hourly, and from "Check for Updates…".
- * A development run and a local build have neither, unless a development run names a test feed.
- */
-function startUpdates(release: ReleaseConfig, ota: Ota, bundle: RunningBundle): void {
-    const updates = release.repo
-        ? createUpdater({
-              updater: autoUpdater,
-              squirrel,
-              platform: process.platform,
-              // Squirrel.Mac installs only an update signed by the same Developer ID, so an ad-hoc build points to the download.
-              selfUpdates: process.platform !== 'darwin' || release.signed,
-              app,
-              ask: async ({ message, detail, accept, decline }) =>
-                  (await showSheet({
-                      type: 'info',
-                      message,
-                      detail,
-                      buttons: [accept, decline],
-                      defaultId: 0,
-                      cancelId: 1,
-                  })) === 0,
-              openReleasePage: () => void shell.openExternal(`https://github.com/${release.repo}/releases/latest`),
-          })
-        : undefined;
-
-    if (!updates && !ota.enabled) return;
-
-    const tell = (message: string, detail: string) => showSheet({ type: 'info', message, detail });
-    const checkBundles = () =>
-        ota
-            .check()
-            .catch((error: unknown) =>
-                console.warn('OTA update check failed:', error instanceof Error ? error.message : error)
-            );
-
-    /** A newer shell wins; otherwise a newly installed or waiting bundle gets a restart offer, as this was asked for. */
-    // electron-updater's messages go on with a stack and the response headers; it logs them whole.
-    const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0]!.trim();
-
-    async function checkForUpdates(): Promise<void> {
-        // A shell that cannot update (outside Applications, say) still takes bundles.
-        let shellProblem: string | undefined;
-
-        try {
-            if (
-                await updates?.checkNow(
-                    version =>
-                        void tell(
-                            `Downloading Clowdy ${version}…`,
-                            'Clowdy asks you to restart once the download is done'
-                        )
-                )
+        void firstWindow.promise.then(() =>
+            startUpdates(
+                release,
+                ota,
+                bundle,
+                version => changeUpdateStatus({ ready: version }),
+                check => {
+                    menuOptions = { updateCheck: createUpdateMenuState(check, refreshAppMenu) };
+                    refreshAppMenu();
+                }
             )
-                return;
-        } catch (error) {
-            shellProblem = reason(error);
-        }
-
-        try {
-            await ota.check();
-        } catch (error) {
-            await tell("Couldn't update Clowdy", shellProblem ?? reason(error));
-
-            return;
-        }
-
-        const pending = ota.pending();
-
-        if (pending !== null) {
-            changeUpdateStatus({ ready: pending });
-
-            const restart = await showSheet({
-                type: 'question',
-                message: 'Clowdy is ready to update',
-                detail: 'Restart to use the new version',
-                buttons: ['Restart', 'Later'],
-                defaultId: 0,
-                cancelId: 1,
-            });
-
-            if (restart === 0) ota.restart();
-        } else if (shellProblem) await tell("Couldn't update Clowdy", shellProblem);
-        else
-            await tell(
-                'Clowdy is up to date',
-                `Version ${app.getVersion()}${bundle.version ? ` (bundle ${bundle.version})` : ''}`
-            );
-    }
-
-    menuOptions = { updateCheck: createUpdateMenuState(checkForUpdates, refreshAppMenu) };
-    refreshAppMenu();
-    void updates?.start();
-    void checkBundles();
-    setInterval(() => void checkBundles(), OTA_CHECK_INTERVAL_MS);
-}
-
-/**
- * What runs the daemon of the chosen bundle. A packaged app copies the Bun it ships, and the ripgrep beside it, out of its
- * install folder, and runs an installed OTA bundle's daemon from its folder.
- * A development run takes the Bun and the checkout `./clowdy dev` names, or that Bun and a bundle from the test feed; it
- * has no ripgrep of its own, so the daemon uses the one on the PATH.
- */
-async function daemonRuntime(bundle: RunningBundle, updates: string): Promise<DaemonRuntime | undefined> {
-    if (!app.isPackaged) {
-        const checkout = environmentRuntime(process.env);
-
-        return checkout && bundle.dir ? bundleRuntime(checkout.bun, bundle.dir) : checkout;
-    }
-
-    const resources = process.resourcesPath;
-    const bun = await installBun({ resources, updates });
-    const rg = await installedRipgrep(bun);
-    const rtk = await installedRtk(bun);
-
-    if (bundle.dir) return bundleRuntime(bun, bundle.dir, rg, rtk);
-
-    throw new Error('No bundle is installed');
-}
-
-/**
- * Finds the daemon or starts one before the window opens, so the page loads with its address. Resolves with the
- * reason when there is none (the window opens anyway), and whether the daemon is one this app started. Quitting never
- * stops the daemon: it outlives the app, and only the keeper replaces a stale one (see `startKeeper`).
- */
-async function connectDaemon(
-    context: DaemonContext,
-    keeper: DaemonKeeper | undefined
-): Promise<{ error?: unknown; ours: boolean }> {
-    try {
-        // A stale daemon (another bundle's, or one older than its sources) is replaced now, while no window depends on it.
-        const outcome = await keeper?.checkNow();
-
-        // The new daemon did not start: starting it again would fail again, after another wait.
-        if (outcome?.kind === 'failed' && !(await findRunning(context))) return { error: outcome.error, ours: false };
-
-        // A busy one this app cannot talk to stays until the keeper swaps it; the window shows that it cannot reach a daemon
-        // and reloads on the swap.
-        if ((outcome?.kind === 'busy' || outcome?.kind === 'git-busy') && outcome.protocol !== PROTOCOL_VERSION)
-            return { ours: false };
-
-        const { pid, port } = await ensureDaemon(context);
-
-        console.info(`Using the daemon with pid ${pid} on port ${port}.`);
-
-        // With none running, `ensureDaemon` started this one.
-        return { ours: outcome?.kind === 'restarted' || outcome?.kind === 'none' };
-    } catch (error) {
-        console.error('No daemon:', error);
-
-        return { error, ours: false };
-    }
-}
-
-/**
- * Keeps the daemon the one this app wants, replacing a stale one once it has no runs in progress. The windows are told
- * where the new one is, and their event feed resumes from its cursor.
- *
- * - An app that runs a bundle (a packaged app, or a development run on the test feed) wants that bundle's daemon: one
- *   from an older bundle (left by the previous version) is replaced, and when it is busy it waits for its runs quietly,
- *   with Settings > About saying so and offering to interrupt them (`replaceDaemon`).
- * - A development run on its checkout (`CLOWDY_DAEMON_WATCH` names the daemon's source folders, `scripts/dev.ts` sets
- *   it) replaces the daemon when its sources change, or when it runs a bundle.
- */
-function startKeeper(
-    context: DaemonContext,
-    bundle: RunningBundle,
-    {
-        onReplaced,
-        onFailed,
-        windowsOnRemote,
-    }: { onReplaced: () => void; onFailed: () => void; windowsOnRemote: () => boolean }
-): DaemonKeeper | undefined {
-    const common: Pick<KeeperOptions, 'context' | 'log' | 'onRestarted' | 'onFailed'> = {
-        context,
-        onFailed,
-        log: message => console.info(message),
-        onRestarted: info => {
-            const address = daemonAddress(info);
-
-            changeUpdateStatus({ daemonWaiting: false });
-
-            if (!windowsOnRemote()) {
-                BrowserWindow.getAllWindows().forEach(window =>
-                    window.webContents.send(IPC_CHANNELS.daemonChanged, address)
-                );
-            }
-
-            onReplaced();
-        },
-    };
-
-    // A bundle: a packaged app's, or one a development run took from the test feed.
-    if (bundle.version > 0) {
-        return keepDaemonFresh({
-            ...common,
-            isStale: fromOlderBundle(bundle.version),
-            onBusy: () => changeUpdateStatus({ daemonWaiting: true }),
-        });
-    }
-
-    // A packaged app whose own bundle is unreadable cannot tell which daemon it wants.
-    if (app.isPackaged) return undefined;
-
-    const dirs = (process.env.CLOWDY_DAEMON_WATCH ?? '').split(path.delimiter).filter(Boolean);
-
-    if (dirs.length === 0) return undefined;
-
-    return keepDaemonFresh({ ...common, dirs, isStale: sourcesChangedSince(() => newestSourceTime(dirs)) });
+        );
+    });
 }
 
 /** A development run: every rebuild of the renderer ends with the marker, and the windows load the new files. */

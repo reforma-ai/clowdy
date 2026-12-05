@@ -43,7 +43,7 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
             { cli: {} }
         ),
         ...coordinationTools(deps.store, run),
-        ...(deps.browser?.connected && run.chatId ? browserTools(deps.browser, run) : []),
+        ...(deps.browser?.connected && run.chatId ? browserTools(deps.browser, run, deps.runs, deps.store) : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(run.chatId
             ? [

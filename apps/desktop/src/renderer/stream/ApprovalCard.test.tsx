@@ -9,6 +9,9 @@ import type { ApprovalDecision, StreamItemBody } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const errors = vi.hoisted(() => vi.fn());
+vi.mock('@clowdy/components/Toast', () => ({ toast: { error: errors } }));
+
 type Approval = Extract<StreamItemBody, { kind: 'approval' }>;
 
 let container: HTMLDivElement;
@@ -18,6 +21,7 @@ beforeEach(() => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    errors.mockClear();
 });
 
 afterEach(() => {
@@ -43,6 +47,33 @@ const code = () => container.querySelector('pre')?.textContent;
 
 describe('ApprovalCard', () => {
     describe('what is asked', () => {
+        it('shows the exact site and sends the chat-scoped decision', async () => {
+            const onDecide = vi.fn();
+            const subject = { kind: 'site' as const, origin: 'https://example.com:8443' };
+
+            await draw({ subject }, onDecide);
+            expect(container.textContent).toContain(subject.origin);
+            await act(async () => button('Allow for this chat')!.click());
+            expect(onDecide.mock.calls).toEqual([['allow_always']]);
+
+            await draw({ subject, state: 'decided', decision: 'allow_always' });
+            expect(container.textContent).toContain('Allowed for this chat');
+        });
+
+        it.each([
+            ['Allow once', 'allow_once', 'Allowed once'],
+            ['Deny', 'reject', 'Denied'],
+        ] as const)('sends and displays the site decision %s', async (label, decision, outcome) => {
+            const subject = { kind: 'site' as const, origin: 'https://example.com:8443' };
+            const onDecide = vi.fn();
+            await draw({ subject }, onDecide);
+            await act(async () => button(label)!.click());
+            expect(onDecide).toHaveBeenCalledExactlyOnceWith(decision);
+            await draw({ subject, state: 'decided', decision });
+            expect(container.textContent).toContain(outcome);
+            expect(buttons()).toHaveLength(0);
+        });
+
         it('shows a command as a shell does, with the folder it runs in', async () => {
             await draw({ subject: { kind: 'command', command: 'bun run test', cwd: '/work/car-rental' } }, vi.fn());
 
@@ -127,6 +158,16 @@ describe('ApprovalCard', () => {
     });
 
     describe('while it waits', () => {
+        it('reports a rejected site decision and permits another attempt', async () => {
+            const subject = { kind: 'site' as const, origin: 'https://example.com' };
+            const onDecide = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
+            await draw({ subject }, onDecide);
+            await act(async () => button('Allow once')!.click());
+            expect(errors).toHaveBeenCalledWith({ message: 'Could not submit the decision' });
+            expect(button('Allow once')!.disabled).toBe(false);
+            await act(async () => button('Deny')!.click());
+            expect(onDecide.mock.calls).toEqual([['allow_once'], ['reject']]);
+        });
         it('has a button for each answer the agent allows, Deny first and Allow once last', async () => {
             await draw({}, vi.fn());
 

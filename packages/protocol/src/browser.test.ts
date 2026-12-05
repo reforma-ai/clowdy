@@ -6,6 +6,7 @@ import {
     BROWSER_ERROR,
     BROWSER_LEASE_STATES,
     browserActionSchema,
+    browserContextSchema,
     browserDesktopMessageSchema,
     browserRequestSchema,
     browserResultSchema,
@@ -31,11 +32,40 @@ const valid = {
 } as const;
 
 const png = { mimeType: 'image/png', data: 'AAAA' };
+const token = '123e4567-e89b-42d3-a456-426614174000';
+
+describe('document context', () => {
+    it('carries separate site, selected local-file and opaque document identities', () => {
+        const context = {
+            generation: token,
+            top: { kind: 'local-file', generation: token },
+            complete: false,
+            frames: [
+                { kind: 'site', origin: 'https://example.test', generation: token },
+                { kind: 'opaque', generation: token },
+            ],
+        };
+        expect(browserContextSchema.parse(context)).toEqual(context);
+    });
+    it.each([
+        { kind: 'site', origin: 'https://example.test/path', generation: token },
+        { kind: 'site', origin: 'file://', generation: token },
+        { kind: 'site', origin: 'https://user:pass@example.test', generation: token },
+        { kind: 'local-file', generation: token, path: '/private' },
+        { kind: 'opaque', generation: '' },
+        { kind: 'local-file', generation: '/Users/me/private.html' },
+    ])('rejects a document identity that leaks or misrepresents its origin', top => {
+        expect(browserContextSchema.safeParse({ generation: token, top, frames: [], complete: false }).success).toBe(
+            false
+        );
+    });
+});
 
 describe('browser actions', () => {
-    it('are the sixteen the plan names, in one list', () => {
+    it('lists the supported actions in order', () => {
         expect(BROWSER_ACTION_TYPES).toEqual([
             'open',
+            'context',
             'navigate',
             'observe',
             'find',
@@ -95,12 +125,31 @@ describe('browser requests and results', () => {
         expect(browserRequestSchema.safeParse(request).success).toBe(true);
     });
 
+    it('accepts and trims a call title', () => {
+        expect(browserRequestSchema.parse({ ...request, callTitle: '  Review page  ' })).toMatchObject({
+            callTitle: 'Review page',
+        });
+    });
+
+    it('accepts a title-clear message without an action or page content', () => {
+        expect(browserRequestSchema.parse({ type: 'activity', leaseId: 'l' })).toEqual({
+            type: 'activity',
+            leaseId: 'l',
+        });
+        expect(
+            browserRequestSchema.safeParse({ type: 'activity', leaseId: 'l', url: 'https://example.test/private' })
+                .success
+        ).toBe(false);
+    });
+
     it('accept a result with the page, its generation and a capture for the chat apart from the model', () => {
         expect(browserResultSchema.safeParse(result).success).toBe(true);
     });
 
     it.each([
         ['a request without the run', browserRequestSchema, { ...request, runId: undefined }],
+        ['a blank call title', browserRequestSchema, { ...request, callTitle: '  ' }],
+        ['a call title over the limit', browserRequestSchema, { ...request, callTitle: 'a'.repeat(121) }],
         ['a result without the generation', browserResultSchema, { ...result, generation: undefined }],
         [
             'a capture over the size limit',

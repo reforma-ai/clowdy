@@ -22,6 +22,12 @@ const { BrowserViews, installBrowserPermissions } = require(process.env.CLOWDY_V
 const assert = (value, message) => {
     if (!value) throw new Error(message);
 };
+const waitForDebuggerRelease = async contents => {
+    const deadline = Date.now() + 3000;
+    while (contents.debugger.isAttached() && Date.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 20));
+    assert(!contents.debugger.isAttached(), 'cursor cleanup did not release the debugger');
+};
 const request = (leaseId, action) => ({
     type: 'action',
     actionId: 'a',
@@ -110,6 +116,7 @@ app.whenReady().then(async () => {
     assert(after.filter(event => event[0] === 'mouseup').length === before, 'late mouseup after stop');
     agent.end('l');
     assert(!tab.contents.isDestroyed() && views.state().tabs.some(item => item.id === tabId), 'end closed the page');
+    await waitForDebuggerRelease(tab.contents);
     await agent.execute(request('l2', { type: 'open', url: address }), views);
     assert(views.state().selectedId === tabId, 'next run did not reattach');
     views.execute({ type: 'bounds', bounds: null });
@@ -233,6 +240,7 @@ app.whenReady().then(async () => {
     await agent.execute(sameSpace, views, true);
     assert(views.state().selectedId !== fileTab, 'the chat could not resume its own tab');
     agent.endAll();
+    await waitForDebuggerRelease(views.agentTab('p', views.state().selectedId).contents);
     // A fresh lease exercises actions through the same public interface as the agent.
     let stageLease = 'stage-five';
     const stage = action => agent.execute({ ...request(stageLease, action), chatId: 'third' }, views);
@@ -370,6 +378,7 @@ app.whenReady().then(async () => {
     await stage({ type: 'handoff', reason: 'other' });
     views.onAgentCommand(views.state().selectedId, 'done');
     agent.end(stageLease);
+    await waitForDebuggerRelease(page);
     stageLease = 'stage-five-reattached';
     await stage({ type: 'open', url: address });
     const frameResult = await stage({ type: 'click', target: { ref: frameRef } }).then(() => '', error => error.message);
@@ -457,6 +466,7 @@ app.whenReady().then(async () => {
     await stage({ type: 'handoff', reason: 'other' });
     views.onAgentCommand(views.state().selectedId, 'done');
     agent.end(stageLease);
+    await waitForDebuggerRelease(page);
     stageLease = 'handoff-navigation';
     const returned = await stage({ type: 'open', url: address });
     assert(returned.url === address, 'completed handoff ignored the requested address');

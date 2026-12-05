@@ -6,7 +6,8 @@ vi.mock('electron', () => ({
 
 import { dialog } from 'electron';
 
-import { installBrowserPermissions, registerControlledPage } from './browser';
+import { registerControlledPage } from './browserControlledPages';
+import { installBrowserPermissions } from './browserPermissions';
 
 import type { BaseWindow, MessageBoxOptions, Session, WebContents } from 'electron';
 

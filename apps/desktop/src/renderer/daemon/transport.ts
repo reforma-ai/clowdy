@@ -6,6 +6,8 @@ import type {
     ArchiveRetentionPreview,
     ArchiveRetentionSettings,
     Attachment,
+    BrowserSettings,
+    BrowserSiteAccess,
     ChatId,
     ChatWorkspaceRemoval,
     ClowdyEvent,
@@ -417,6 +419,8 @@ export interface Transport {
     /** What the daemon says about itself: the bundle version it runs, its protocol and since when it has been running. The request carries no token and no protocol header, so a daemon of another major answers too. */
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
+    getBrowserSettings: () => Promise<BrowserSettings>;
+    setBrowserSiteAccess: (siteAccess: BrowserSiteAccess, revision: string) => Promise<BrowserSettings>;
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;

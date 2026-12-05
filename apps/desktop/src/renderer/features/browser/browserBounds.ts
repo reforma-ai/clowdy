@@ -30,6 +30,12 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         frame = 0;
         if (stopped) return;
         const rect = host.getBoundingClientRect();
+        const ancestors: Element[] = [];
+        for (let node: Element | null = host; node; node = node.parentElement) ancestors.push(node);
+        const isAnimating = (node: Element) =>
+            node.getAnimations?.().some(animation => animation.playState === 'running' || animation.pending);
+        // Native views cannot inherit the panel's opening opacity or clipping.
+        const panelAnimating = ancestors.some(node => node.hasAttribute('data-side-panel') && isAnimating(node));
         const overlays = [...document.querySelectorAll<HTMLElement>(OVERLAYS)];
         const covering = overlays.filter(overlay => {
             const box = overlay.getBoundingClientRect();
@@ -60,7 +66,7 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         // A toast that leaves too little of the page hides it, as a menu does.
         const room = bottom < pageBottom ? MIN_PAGE_HEIGHT : 1;
         const bounds =
-            !covered && document.visibilityState === 'visible' && right > x && bottom - y >= room
+            !covered && !panelAnimating && document.visibilityState === 'visible' && right > x && bottom - y >= room
                 ? { x, y, width: right - x, height: bottom - y }
                 : null;
         const next = JSON.stringify(bounds);
@@ -70,14 +76,7 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         }
 
         // Resizing observers do not fire while a CSS transform moves a panel or overlay.
-        const animated: Element[] = [...overlays];
-        for (let node: Element | null = host; node; node = node.parentElement) animated.push(node);
-        if (
-            animated.some(node =>
-                node.getAnimations?.().some(animation => animation.playState === 'running' || animation.pending)
-            )
-        )
-            schedule();
+        if (ancestors.some(isAnimating) || overlays.some(isAnimating)) schedule();
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(host);

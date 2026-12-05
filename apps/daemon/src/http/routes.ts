@@ -1,6 +1,7 @@
 import { cpus } from 'node:os';
 import {
     archiveRetentionSchema,
+    BROWSER_SITE_ACCESS,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     MAX_ATTACHMENT_BYTES,
@@ -14,7 +15,13 @@ import { z } from 'zod';
 
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { executeCommandAsync, waitsForAgent } from '../commands';
-import { readPullRequestAttribution, readThreadLimits, writePullRequestAttribution } from '../db/appSettings';
+import {
+    readBrowserSettings,
+    readPullRequestAttribution,
+    readThreadLimits,
+    writeBrowserSiteAccess,
+    writePullRequestAttribution,
+} from '../db/appSettings';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
@@ -323,6 +330,22 @@ export function createRoutes(context: RouteContext): Route[] {
                 context.keepOpen(request);
 
                 return json(compactDatabase(store, services.runs.activeCount()));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/browser-settings$/,
+            handle: () => Response.json(readBrowserSettings(store.db), { headers: { 'cache-control': 'no-store' } }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/browser-settings$/,
+            handle: async request => {
+                const { siteAccess, revision } = await readJson(
+                    request,
+                    z.object({ siteAccess: z.enum(BROWSER_SITE_ACCESS), revision: z.uuid() })
+                );
+                return json(writeBrowserSiteAccess(store.db, siteAccess, revision));
             },
         },
         {

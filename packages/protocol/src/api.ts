@@ -162,6 +162,7 @@ export const ROUTES = {
     power: '/v1/power',
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',
+    browserSettings: '/v1/browser-settings',
     pullRequestAttribution: '/v1/pull-request-attribution',
     archiveRetention: '/v1/archive-retention',
     archiveRetentionPreview: (value: ArchiveRetention) => `/v1/archive-retention/preview?value=${value}`,
