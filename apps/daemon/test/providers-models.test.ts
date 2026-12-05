@@ -761,6 +761,7 @@ describe('ModelCatalog', () => {
 
         time += 9 * 60_000;
         await catalog.get('claude');
+        await catalog.get('claude', true);
 
         expect(calls).toBe(2);
 

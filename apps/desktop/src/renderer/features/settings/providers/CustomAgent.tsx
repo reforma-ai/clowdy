@@ -28,7 +28,7 @@ export function CustomAgent({ agent }: { agent?: AgentInfo }) {
         );
         if (result.ok) {
             await root.refreshAgents();
-            await root.models.of('custom').reload(true);
+            await root.models.of('custom').checkCapabilities(true);
             const refreshed = root.agents.find(item => item.id === 'custom')?.customCommand;
             if (
                 refreshed &&

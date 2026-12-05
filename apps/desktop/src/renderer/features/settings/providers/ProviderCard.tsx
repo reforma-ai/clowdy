@@ -139,6 +139,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                     ) : (
                         <AccountLine agent={agent} />
                     )}
+                    {isOn && <Capabilities agent={agent} canRead={agent.signIn?.status !== 'signed-out'} />}
                 </div>
 
                 <div className={styles.actions}>
@@ -254,12 +255,6 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
             )}
 
             {agent.id === 'custom' && agent.custom && <CustomAgent agent={unconfigured ? undefined : agent} />}
-
-            {isOn && (
-                <SettingsLayout.Block>
-                    <Capabilities agentId={agent.id} />
-                </SettingsLayout.Block>
-            )}
 
             {isOn && settings.length > 0 && (
                 <SettingsLayout.Block>

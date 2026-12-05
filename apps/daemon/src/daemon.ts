@@ -208,6 +208,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             if (!project) throw new Error('The personal space is not available on this machine');
             return runTerminalOperation(terminals, project, command, signal, onStart);
         };
+        const models =
+            options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() });
         const providers =
             options.providers ??
             new ProvidersService({
@@ -215,6 +217,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 providers: agents.providerDeclarations(),
                 dataDir: config.dataDir,
                 operationRunner,
+                onSignedIn: id => models.forget(id),
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();
@@ -256,7 +259,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             skills,
             agents,
             providers,
-            models: options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() }),
+            models,
             terminals,
             pullRequests,
             createPullRequests: new CreatePullRequests(

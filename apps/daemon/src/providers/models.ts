@@ -58,7 +58,7 @@ export class ModelCatalog {
 
         const cached = this.cache.get(id);
 
-        if (!probe && cached && this.now() - cached.at < (this.options.freshMs ?? FRESH_MS)) {
+        if (cached && this.now() - cached.at < (this.options.freshMs ?? FRESH_MS)) {
             return await cached.models;
         }
 

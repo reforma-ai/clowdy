@@ -56,6 +56,7 @@ function rig(
     }: {
         loginTimeoutMs?: number;
         announce?: () => void;
+        onSignedIn?: (id: string) => void;
         headless?: boolean;
         /** `null`: the provider has no login the daemon can run. */
         login?: Provider['login'] | null;
@@ -221,8 +222,10 @@ describe('the sign-in of each provider on a server (run in a container with no a
 
 describe('signing in', () => {
     test('runs the login program, passes on its link and code, and reads the account when it ends well', async () => {
+        const signedIn: string[] = [];
         const { service, session, until, announced } = rig(
-            'echo "Visit https://claude.ai/login?x=1 and enter ABCD-1234"; sleep 0.3; touch "$MARKER"; exit 0'
+            'echo "Visit https://claude.ai/login?x=1 and enter ABCD-1234"; sleep 0.3; touch "$MARKER"; exit 0',
+            { onSignedIn: id => signedIn.push(id) }
         );
 
         service.decorate([info()]);
@@ -239,6 +242,7 @@ describe('signing in', () => {
 
         expect(session()?.step).toBe('done');
         expect(service.decorate([info()])[0]!.signIn?.status).toBe('signed-in');
+        expect(signedIn).toEqual(['claude']);
         expect(announced.length).toBeGreaterThan(2);
     });
 

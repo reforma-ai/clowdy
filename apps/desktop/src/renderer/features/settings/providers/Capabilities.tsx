@@ -1,47 +1,55 @@
-import { Button } from '@clowdy/components/Button';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
-import { useState } from 'react';
+import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
+import { useEffect } from 'react';
 
 import { useRootStore } from '../../../stores';
+import styles from './Capabilities.module.css';
 
-/** Models are checked on request: some agents create a session while listing them. */
-export function Capabilities({ agentId }: { agentId: string }) {
-    const list = useRootStore().models.of(agentId);
-    const [checking, setChecking] = useState(false);
-    const check = async () => {
-        setChecking(true);
-        await list.reload(true);
-        setChecking(false);
-    };
-    const result = list.models;
-    const modelDescription =
-        list.status === 'failed'
-            ? 'Could not check models'
-            : result?.state === 'ok'
-              ? `${result.models.length} ${result.models.length === 1 ? 'model' : 'models'} available`
-              : (result?.detail ?? 'Check which models the agent offers');
-    const details = [
-        modelDescription,
-        ...(result?.capabilities?.images ? ['Images'] : []),
-        ...(result?.capabilities?.loadSession ? ['Load sessions'] : []),
-    ];
+import type { AgentInfo } from '@clowdy/protocol';
 
+/** Read capabilities when the card becomes available, using the daemon's cached result. */
+export function Capabilities({ agent, canRead }: { agent: AgentInfo; canRead: boolean }) {
+    const list = useRootStore().models.of(agent.id);
+    const identity = JSON.stringify([
+        agent.path,
+        agent.version,
+        agent.customCommand,
+        agent.overrides?.env,
+        agent.signIn?.status,
+        agent.signIn?.account,
+        agent.signInSession?.step === 'done' ? agent.signInSession.startedAt : undefined,
+    ]);
+
+    useEffect(() => {
+        if (canRead) void list.checkCapabilities(agent.custom);
+    }, [list, agent.custom, canRead, identity]);
+
+    const result = canRead && list.status === 'ready' ? list.models : undefined;
+    const capabilities: string[] = [];
+    if (result?.state === 'ok') {
+        capabilities.push(`${result.models.length} ${result.models.length === 1 ? 'model' : 'models'}`);
+        if (result.models.some(model => (model.efforts?.length ?? 0) > 0))
+            capabilities.push('Reasoning options on some models');
+        if (result.models.some(model => model.supportsFast)) capabilities.push('Fast mode on some models');
+    }
+    if (result?.capabilities?.images) capabilities.push('Images');
+    if (result?.capabilities?.loadSession) capabilities.push('Load sessions');
+    if (agent.canCompact) capabilities.push('Compact context');
+    if (agent.chatTitles) capabilities.push('Chat titles');
+    if (agent.settings?.some(setting => setting.id === COMMIT_MESSAGE_SETTING_ID)) capabilities.push('Commit messages');
+
+    if (canRead && list.status === 'loading' && !result) capabilities.unshift('Checking capabilities…');
+    else if (canRead && list.status === 'failed') capabilities.unshift('Model check failed');
+    else if (result && result.state !== 'ok') capabilities.unshift('Model list unavailable');
+
+    if (!capabilities.length) return null;
     return (
-        <SettingsLayout.Row title="Capabilities" description={details.join(', ')} inset={false}>
-            <Button
-                variant="bordered"
-                size="sm"
-                isPending={checking || list.status === 'loading'}
-                onPress={() => void check()}
-            >
-                {result ? 'Check again' : 'Check'}
-            </Button>
-            {list.status === 'failed' && (
-                <Text variant="xs" color="danger" role="alert">
-                    {list.error}
+        <div className={styles.summary} aria-label="Capabilities" role="status">
+            {capabilities.map(capability => (
+                <Text key={capability} variant="xs" color="secondary">
+                    {capability}
                 </Text>
-            )}
-        </SettingsLayout.Row>
+            ))}
+        </div>
     );
 }
