@@ -856,4 +856,18 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE chats ADD COLUMN side_chat INTEGER NOT NULL DEFAULT 0');
         },
     },
+    {
+        version: 50,
+        up(db) {
+            // The runs of a chat are the runs with its `chat_id` and every run whose `root_run_id` is one of those (`runsOfChat`), and nothing indexed either column, so each delete of a
+            // chat read the whole `runs` table (three times, and once more for each run the foreign keys looked up): 28 ms a time with 15,000 runs, which is what made a delete of
+            // 100 chats take 13 s of the daemon's event loop against 0.5 s with the indexes. A run's artifacts are set to no run when it is deleted (`artifacts.run_id`), which
+            // read the whole `artifacts` table for each run in the same way.
+            db.run(`
+                CREATE INDEX runs_chat ON runs(chat_id) WHERE chat_id IS NOT NULL;
+                CREATE INDEX runs_root ON runs(root_run_id);
+                CREATE INDEX artifacts_run ON artifacts(run_id) WHERE run_id IS NOT NULL;
+            `);
+        },
+    },
 ];

@@ -2,11 +2,13 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { eventsNeedPurge, setEventsNeedPurge } from '../src/db/appSettings';
 import { insertAttachment } from '../src/db/attachments';
 import { getChat } from '../src/db/chats';
 import { upsertRun } from '../src/db/runs';
-import { DAY_MS } from '../src/domain/archiveRetention';
+import { DAY_MS, purgeOrphanEvents } from '../src/domain/archiveRetention';
 import { createChat } from '../src/domain/chats';
+import { appendItem } from '../src/domain/items';
 import { saveWorkflowCall, saveWorkflowRun } from '../src/domain/workflowRuns';
 import { reserveRemoval } from '../src/domain/workspaces';
 import { type ArchiveRetentionOptions, ArchiveRetentionService, type RetentionClock } from '../src/retention';
@@ -371,11 +373,15 @@ describe('what a sweep deletes', () => {
         await finishedRunOf(h, thread);
         h.store.db.query("UPDATE runs SET status = 'running' WHERE chat_id = ?").run(thread.id);
 
-        await retention.sweep();
+        const result = await retention.sweep();
 
         expect([root, thread, quiet].map(exists)).toEqual([true, true, false]);
+        // Left out by the choice of what to delete, not refused by the delete: nothing failed, and the number the person was told leaves it out.
+        expect(result.failed).toBe(0);
+        expect(retention.preview(30)).toBe(0);
 
         h.store.db.query("UPDATE runs SET status = 'succeeded' WHERE chat_id = ?").run(thread.id);
+        expect(retention.preview(30)).toBe(2);
         await retention.sweep();
 
         expect([root, thread].map(exists)).toEqual([false, false]);
@@ -549,7 +555,7 @@ describe('what goes with a chat, and what never does', () => {
 
         const item = h.store.db
             .query('SELECT id FROM stream_items WHERE run_id = ? LIMIT 1')
-            .get(getChat(h.store.db, chat.id)?.orchestratorRunId) as { id: string };
+            .get(getChat(h.store.db, chat.id)?.orchestratorRunId as string) as { id: string };
 
         h.store.db
             .query("INSERT INTO tool_images (item_id, image_id, mime_type, data) VALUES (?, 'img', 'image/png', x'00')")
@@ -665,7 +671,7 @@ describe('when it runs', () => {
         expect(chatCount()).toBe(0);
         // The batch that found nothing more is the last one; the next sweep is an interval away.
         expect(clock.waiting).toEqual([3_600_000]);
-        expect(lines.filter(line => line.includes('deleted'))).toHaveLength(3);
+        expect(lines.filter(line => line.includes('archived chats'))).toHaveLength(3);
     });
 
     test('a tree bigger than the cap is finished, and a chat that cannot be deleted does not hold the backlog', async () => {
@@ -741,5 +747,194 @@ describe('the preview', () => {
         await retention.sweep();
 
         expect(total - chatCount()).toBe(5);
+    });
+});
+
+describe('a tree with a very large stream', () => {
+    test('is emptied in pieces with the loop let in between, and then deleted like any other', async () => {
+        const yields: number[] = [];
+        const { h, retention, archived, exists } = await setup({
+            heavyRows: 5,
+            chunkRows: 4,
+            yieldToLoop: async busy => void yields.push(busy),
+        });
+        const chat = archived(40 * DAY_MS);
+        const small = archived(41 * DAY_MS);
+        const run = await finishedRunOf(h, chat);
+
+        for (let index = 0; index < 20; index++) appendItem(h.store, run.id, { kind: 'note', text: `line ${index}` });
+
+        const rows = () =>
+            (h.store.db.query('SELECT COUNT(*) AS n FROM stream_items WHERE run_id = ?').get(run.id) as { n: number })
+                .n;
+
+        expect(rows()).toBeGreaterThan(20);
+
+        const result = await retention.sweep();
+
+        expect(result.chats).toBe(2);
+        expect(exists(chat)).toBe(false);
+        expect(exists(small)).toBe(false);
+        expect(rows()).toBe(0);
+        // The pieces: more than one, each a pause for the loop.
+        expect(yields.length).toBeGreaterThan(4);
+    });
+
+    test('is reserved while it is emptied: bringing it back or writing to it is refused, and it is not left half empty', async () => {
+        const refusals: string[] = [];
+        let attempt: (() => void) | undefined;
+        const { h, retention, archived, exists } = await setup({
+            heavyRows: 5,
+            chunkRows: 4,
+            yieldToLoop: async () => attempt?.(),
+        });
+        const chat = archived(40 * DAY_MS);
+        const run = await finishedRunOf(h, chat);
+
+        for (let index = 0; index < 20; index++) appendItem(h.store, run.id, { kind: 'note', text: `line ${index}` });
+
+        attempt = () => {
+            for (const [type, fields] of [
+                ['chat.setArchived', { chatId: chat.id, archived: false }],
+                ['chat.send', { chatId: chat.id, text: 'Come back' }],
+            ] as const) {
+                const answer = h.send(type, fields);
+
+                refusals.push(answer.ok ? 'accepted' : answer.error.code);
+            }
+        };
+
+        await retention.sweep();
+
+        expect(refusals.length).toBeGreaterThan(0);
+        expect(new Set(refusals)).toEqual(new Set(['conflict']));
+        expect(exists(chat)).toBe(false);
+    });
+});
+
+describe('the event log', () => {
+    /** A row of the log as it is, past the hooks that read the shape of a real event: some of what is made up here has none. */
+    const emit = (h: Harness, projectId: string, data: { type: string } & Record<string, unknown>) =>
+        h.store.db
+            .query('INSERT INTO events (at, project_id, type, data) VALUES (?, ?, ?, ?)')
+            .run(Date.now(), projectId, data.type, JSON.stringify(data));
+    const eventTypes = (h: Harness) =>
+        (h.store.db.query('SELECT type FROM events ORDER BY cursor').all() as { type: string }[]).map(row => row.type);
+
+    test('a pass removes the events of what is gone, whole windows or not, and nothing else', async () => {
+        const { h, project, archived } = await setup();
+        const live = archived(0);
+        const run = await finishedRunOf(h, live);
+        const kept = {
+            chat: live.id,
+            run: run.id,
+        };
+        const gone = 'cht_gone';
+        const goneRun = 'run_gone';
+        const before = (h.store.db.query('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n;
+
+        for (const data of [
+            { type: 'stream.item', item: { runId: goneRun, seq: 1 } },
+            { type: 'stream.item', item: { runId: kept.run, seq: 99 } },
+            { type: 'stream.item', item: { seq: 1 } },
+            { type: 'run.upserted', run: { id: goneRun } },
+            { type: 'run.upserted', run: { id: kept.run } },
+            { type: 'chat.upserted', chat: { id: gone } },
+            { type: 'chat.upserted', chat: { id: kept.chat } },
+            { type: 'chat.upserted', chat: {} },
+            { type: 'chat.deleted', chatId: gone, runIds: [goneRun] },
+            { type: 'link.chatTask', link: { chatId: gone, taskId: 't' }, present: true },
+            { type: 'link.runTask', link: { runId: goneRun, taskId: 't', relation: 'created' }, present: true },
+            { type: 'stream.truncated', runId: goneRun, fromSeq: 1, removedRunIds: [] },
+            { type: 'workflow.call.upserted', runId: 'wfr_gone', call: {} },
+            { type: 'notice', level: 'info', text: 'hello' },
+        ]) {
+            emit(h, project.id, data);
+        }
+
+        let from = 0;
+        let removed = 0;
+
+        for (let guard = 0; guard < 500; guard++) {
+            const window = purgeOrphanEvents(h.store.db, from, 3);
+
+            removed += window.deleted;
+            from = window.next;
+
+            if (window.done) break;
+        }
+
+        expect(removed).toBe(7);
+
+        const after = (h.store.db.query('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n;
+
+        expect(after).toBe(before + 14 - 7);
+        expect(eventTypes(h).filter(type => type === 'chat.deleted')).toHaveLength(1);
+        expect(eventTypes(h)).toContain('notice');
+        // A second pass finds nothing.
+        expect(purgeOrphanEvents(h.store.db, 0, 100000).deleted).toBe(0);
+    });
+
+    test('a sweep that deleted chats removes their events, keeps the announcement of the delete, and leaves the others alone', async () => {
+        const { h, retention, archived } = await setup();
+        const doomed = archived(40 * DAY_MS);
+        const neighbour = archived(5 * DAY_MS);
+        const doomedRun = await finishedRunOf(h, doomed);
+        const neighbourRun = await finishedRunOf(h, neighbour);
+        const countFor = (runId: string) =>
+            (
+                h.store.db
+                    .query(
+                        "SELECT COUNT(*) AS n FROM events WHERE type = 'stream.item' AND json_extract(data, '$.item.runId') = ?"
+                    )
+                    .get(runId) as { n: number }
+            ).n;
+
+        expect(countFor(doomedRun.id)).toBeGreaterThan(0);
+
+        await retention.sweep();
+
+        expect(countFor(doomedRun.id)).toBe(0);
+        expect(countFor(neighbourRun.id)).toBeGreaterThan(0);
+        expect(
+            h.store.db
+                .query(
+                    "SELECT COUNT(*) AS n FROM events WHERE type = 'chat.deleted' AND json_extract(data, '$.chatId') = ?"
+                )
+                .get(doomed.id)
+        ).toEqual({ n: 1 });
+        expect(
+            h.store.db
+                .query(
+                    "SELECT COUNT(*) AS n FROM events WHERE type IN ('chat.upserted', 'run.upserted', 'link.chatTask') AND data LIKE ?"
+                )
+                .get(`%${doomed.id}%`)
+        ).toEqual({ n: 0 });
+        expect(eventsNeedPurge(h.store.db)).toBe(false);
+    });
+
+    test('a pass that was marked and never finished is done by the next sweep, even when it deletes nothing', async () => {
+        const { h, project, retention } = await setup();
+
+        emit(h, project.id, { type: 'run.upserted', run: { id: 'run_left_behind' } });
+        setEventsNeedPurge(h.store.db, true);
+
+        await retention.sweep();
+
+        expect(eventTypes(h)).not.toContain('run.upserted');
+        expect(eventsNeedPurge(h.store.db)).toBe(false);
+    });
+
+    test('Never touches nothing: no chat, no event, and the mark stays', async () => {
+        const { h, project, retention } = await setup();
+
+        retention.set('never');
+        emit(h, project.id, { type: 'run.upserted', run: { id: 'run_left_behind' } });
+        setEventsNeedPurge(h.store.db, true);
+
+        await retention.sweep();
+
+        expect(eventTypes(h)).toContain('run.upserted');
+        expect(eventsNeedPurge(h.store.db)).toBe(true);
     });
 });

@@ -138,3 +138,16 @@ export function writeArchiveRetention(db: Database, value: unknown): ArchiveRete
     ).run(String(parsed.data));
     return parsed.data;
 }
+
+/** Set when a sweep deleted chats: their events stay in the log until a pass over it has removed them (`purgeOrphanEvents`), which a restart may interrupt. */
+export function eventsNeedPurge(db: Database): boolean {
+    return db.query("SELECT 1 FROM app_settings WHERE key = 'archiveRetentionEventsDirty'").get() !== null;
+}
+
+export function setEventsNeedPurge(db: Database, needed: boolean): void {
+    if (needed) {
+        db.query("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('archiveRetentionEventsDirty', '1')").run();
+    } else {
+        db.query("DELETE FROM app_settings WHERE key = 'archiveRetentionEventsDirty'").run();
+    }
+}

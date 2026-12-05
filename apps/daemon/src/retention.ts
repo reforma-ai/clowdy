@@ -1,7 +1,20 @@
+import { join } from 'node:path';
+
 import { cancelWorkflowsOfTrees } from './commands/chat';
-import { readArchiveRetention, writeArchiveRetention } from './db/appSettings';
-import { countExpiredChats, cutoffOf, expiredArchivedTrees } from './domain/archiveRetention';
+import { eventsNeedPurge, readArchiveRetention, setEventsNeedPurge, writeArchiveRetention } from './db/appSettings';
+import { getChat } from './db/chats';
+import {
+    countExpiredChats,
+    cutoffOf,
+    deleteStreamRows,
+    type ExpiredTree,
+    expiredArchivedTrees,
+    purgeOrphanEvents,
+    runIdsOfChats,
+    streamRowsOf,
+} from './domain/archiveRetention';
 import { deleteChat } from './domain/chats';
+import { reserveRemoval } from './domain/workspaces';
 import { CommandError } from './errors';
 
 import type { ArchiveRetention } from '@clowdy/protocol';
@@ -14,6 +27,13 @@ export interface RetentionClock {
     setTimeout(callback: () => void, ms: number): unknown;
     clearTimeout(handle: unknown): void;
 }
+
+/** How long one window of the event log may take, which its size is adjusted to. */
+const WINDOW_TARGET_MS = 30;
+
+/** The pause between two steps: as long as the step took, so a sweep leaves the loop to everything else for about half of the time. */
+const pauseFor = (busyMs: number): Promise<void> =>
+    new Promise(resolve => (busyMs >= 2 ? setTimeout(resolve, Math.min(busyMs, 250)) : setImmediate(resolve)));
 
 /** Timers that never keep the process (or a test run) alive. */
 const systemClock: RetentionClock = {
@@ -40,8 +60,11 @@ export interface ArchiveRetentionOptions {
     changedDelayMs?: number;
     /** The most chats (threads included) one sweep deletes. The root being deleted when the cap is reached is finished, so a tree may take it over. */
     batchChats?: number;
-    /** Lets the event loop run between two deletes. */
-    yieldToLoop?: () => Promise<void>;
+    /** Lets the event loop run between two steps, told how long the step took: the default waits as long as that (at most a quarter of a second), so a sweep never takes more than about half of the loop. */
+    yieldToLoop?: (busyMs: number) => Promise<void>;
+    /** A tree with more stream rows than this is emptied in `chunkRows` pieces before it is deleted: one delete of a very large chat would hold the loop for hundreds of milliseconds. */
+    heavyRows?: number;
+    chunkRows?: number;
     /** One line for the daemon's log, never the content of a chat. */
     log?: (line: string) => void;
 }
@@ -72,7 +95,9 @@ export class ArchiveRetentionService {
     readonly #backlogDelayMs: number;
     readonly #changedDelayMs: number;
     readonly #batchChats: number;
-    readonly #yield: () => Promise<void>;
+    readonly #yield: (busyMs: number) => Promise<void>;
+    readonly #heavyRows: number;
+    readonly #chunkRows: number;
     readonly #log: (line: string) => void;
     /** The roots that failed during the current series of batches: a sweep that fails on one tree must not take every batch of the backlog. */
     readonly #failed = new Set<string>();
@@ -90,7 +115,9 @@ export class ArchiveRetentionService {
         this.#backlogDelayMs = options.backlogDelayMs ?? 20_000;
         this.#changedDelayMs = options.changedDelayMs ?? 1_000;
         this.#batchChats = options.batchChats ?? 100;
-        this.#yield = options.yieldToLoop ?? (() => new Promise<void>(resolve => setImmediate(resolve)));
+        this.#yield = options.yieldToLoop ?? pauseFor;
+        this.#heavyRows = options.heavyRows ?? 20_000;
+        this.#chunkRows = options.chunkRows ?? 3_000;
         this.#log = options.log ?? (line => console.warn(line));
     }
 
@@ -213,14 +240,14 @@ export class ArchiveRetentionService {
                 break;
             }
 
-            const fresh = this.#days();
-
-            if (fresh === 'never') {
+            if (this.#days() === 'never') {
                 break;
             }
 
+            const began = performance.now();
+
             try {
-                result.chats += this.#deleteTree(tree.rootId, cutoffOf(this.#clock.now(), fresh));
+                result.chats += await this.#delete(tree);
             } catch (error) {
                 this.#failed.add(tree.rootId);
                 result.failed += 1;
@@ -228,7 +255,7 @@ export class ArchiveRetentionService {
             }
 
             if (index < plan.length - 1) {
-                await this.#yield();
+                await this.#yield(performance.now() - began);
             }
         }
 
@@ -240,7 +267,13 @@ export class ArchiveRetentionService {
         }
 
         if (result.chats > 0) {
+            setEventsNeedPurge(this.#store.db, true);
             this.#log(`[clowdy] deleted ${result.chats} archived chats${result.more ? ', more to go' : ''}`);
+        }
+
+        // Once the backlog is gone, one pass over the event log takes what the deleted chats left in it.
+        if (!result.more && !this.#stopped && this.#days() !== 'never') {
+            await this.#purgeEvents();
         }
 
         return result;
@@ -257,12 +290,72 @@ export class ArchiveRetentionService {
         }
     }
 
+    /**
+     * Deletes a tree. One with many stream rows is emptied in pieces first, the event loop let in after each, since one delete of it would hold the loop for hundreds
+     * of milliseconds. While that goes on the tree is reserved as a removal is (`reserveRemoval`), so a person who brings the chat back or writes to it is told it is being
+     * removed, and never finds it with half of its stream gone. Returns how many chats went.
+     */
+    async #delete(tree: ExpiredTree): Promise<number> {
+        const store = this.#store;
+        const runIds = runIdsOfChats(store.db, tree.chatIds);
+
+        if (runIds.length === 0 || streamRowsOf(store.db, runIds) <= this.#heavyRows) {
+            return this.#deleteTree(tree.rootId);
+        }
+
+        const projectId = getChat(store.db, tree.rootId)?.projectId;
+
+        if (projectId === undefined) {
+            return 0;
+        }
+
+        const reserved = join(this.#services().config.dataDir, 'archive-retention', tree.rootId);
+        const release = reserveRemoval(store, projectId, reserved, new Set(tree.chatIds));
+
+        try {
+            for (;;) {
+                if (this.#stopped) {
+                    return 0;
+                }
+
+                const began = performance.now();
+                const gone = store.tx(() =>
+                    this.#eligible(tree.rootId) ? deleteStreamRows(store.db, runIds, this.#chunkRows) : -1
+                );
+
+                if (gone < 0) {
+                    return 0;
+                }
+
+                if (gone === 0) {
+                    break;
+                }
+
+                await this.#yield(performance.now() - began);
+            }
+        } finally {
+            // In the same tick as the delete below: nothing may ask for the chat between the two.
+            release();
+        }
+
+        return this.#deleteTree(tree.rootId);
+    }
+
+    /** Whether the tree is eligible at this moment, by the choice in force now. */
+    #eligible(rootId: string): ExpiredTree | undefined {
+        const days = this.#days();
+
+        return days === 'never'
+            ? undefined
+            : expiredArchivedTrees(this.#store.db, cutoffOf(this.#clock.now(), days), { only: rootId })[0];
+    }
+
     /** Deletes the tree if it is still eligible at this moment: nothing runs between the check and the delete. Returns how many chats went. */
-    #deleteTree(rootId: string, cutoff: number): number {
+    #deleteTree(rootId: string): number {
         const services = this.#services();
 
         return this.#store.tx(() => {
-            const [fresh] = expiredArchivedTrees(this.#store.db, cutoff, { only: rootId });
+            const fresh = this.#eligible(rootId);
 
             if (!fresh) {
                 return 0;
@@ -273,6 +366,45 @@ export class ArchiveRetentionService {
 
             return fresh.chatIds.length;
         });
+    }
+
+    /** Walks the event log in windows and deletes the events of chats and runs that are gone. A restart in the middle leaves the mark, and the first sweep after it goes on. */
+    async #purgeEvents(): Promise<void> {
+        const { db } = this.#store;
+
+        if (!eventsNeedPurge(db)) {
+            return;
+        }
+
+        let from = 0;
+        let rows = 1000;
+        let removed = 0;
+
+        for (;;) {
+            if (this.#stopped) {
+                return;
+            }
+
+            const began = performance.now();
+            const window = purgeOrphanEvents(db, from, rows);
+            const busy = performance.now() - began;
+
+            removed += window.deleted;
+            from = window.next;
+
+            if (window.done) {
+                break;
+            }
+
+            rows = Math.min(5000, Math.max(200, Math.round((rows * WINDOW_TARGET_MS) / Math.max(busy, 1))));
+            await this.#yield(busy);
+        }
+
+        setEventsNeedPurge(db, false);
+
+        if (removed > 0) {
+            this.#log(`[clowdy] removed ${removed} events of deleted chats`);
+        }
     }
 }
 

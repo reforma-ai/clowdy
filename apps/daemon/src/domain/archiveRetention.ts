@@ -83,3 +83,93 @@ export function expiredArchivedTrees(
 export function countExpiredChats(db: Database, cutoff: number): number {
     return expiredArchivedTrees(db, cutoff).reduce((total, tree) => total + tree.chatIds.length, 0);
 }
+
+/* ------------------------------ Heavy streams ----------------------------- */
+
+/** The runs of these chats: their orchestrators and every sub-agent below them (what `deleteChat` removes). */
+export function runIdsOfChats(db: Database, chatIds: readonly string[]): string[] {
+    const ids = JSON.stringify(chatIds);
+    const rows = db
+        .query(`
+        SELECT id FROM runs WHERE chat_id IN (SELECT value FROM json_each(?1))
+           OR root_run_id IN (SELECT id FROM runs WHERE chat_id IN (SELECT value FROM json_each(?1)))
+    `)
+        .all(ids) as { id: string }[];
+
+    return rows.map(row => row.id);
+}
+
+/** How many stream rows these runs have (the index of `run_id` and `seq` answers it). */
+export function streamRowsOf(db: Database, runIds: readonly string[]): number {
+    return (
+        db
+            .query('SELECT COUNT(*) AS n FROM stream_items WHERE run_id IN (SELECT value FROM json_each(?))')
+            .get(JSON.stringify(runIds)) as { n: number }
+    ).n;
+}
+
+/** Deletes up to `limit` stream rows of these runs, and with them their tool images (a foreign key does it). Returns how many went. */
+export function deleteStreamRows(db: Database, runIds: readonly string[], limit: number): number {
+    return db
+        .query(`
+        DELETE FROM stream_items WHERE id IN (
+            SELECT id FROM stream_items WHERE run_id IN (SELECT value FROM json_each(?1)) LIMIT ?2
+        )
+    `)
+        .run(JSON.stringify(runIds), limit).changes;
+}
+
+/* ------------------------------ The event log ----------------------------- */
+
+/**
+ * What `deleteChat` cannot take with a chat: the event log keeps every `stream.item` (each flush of a streaming message is one), `run.upserted` and `chat.upserted` of the
+ * chats and runs it has announced, and nothing in it points at them by a foreign key, so after a delete they stay, three times the size of the streams they came from.
+ * The `chat.deleted` event of each stays (a client that was away learns of the delete from it).
+ *
+ * This deletes the events of one window of the log, `rows` entries from cursor `from` on, whose chat, run or workflow run is no longer in its table, and says where the next
+ * window starts. Walking the windows to the end (`done`) covers the whole log; a window is a few milliseconds of work, which is why a caller lets the event loop in between.
+ * An event naming nothing (a path missing from its JSON) is never deleted.
+ */
+export function purgeOrphanEvents(
+    db: Database,
+    from: number,
+    rows: number
+): { next: number; deleted: number; done: boolean } {
+    const edge = db
+        .query('SELECT cursor FROM events WHERE cursor >= ? ORDER BY cursor LIMIT 1 OFFSET ?')
+        .get(from, rows) as {
+        cursor: number;
+    } | null;
+    const upper = edge?.cursor ?? Number.MAX_SAFE_INTEGER;
+    const { changes } = db
+        .query(`
+        WITH window(cursor, run_ref, chat_ref, workflow_ref) AS (
+            SELECT cursor,
+                CASE type
+                    WHEN 'stream.item' THEN json_extract(data, '$.item.runId')
+                    WHEN 'run.upserted' THEN json_extract(data, '$.run.id')
+                    WHEN 'stream.truncated' THEN json_extract(data, '$.runId')
+                    WHEN 'link.runTask' THEN json_extract(data, '$.link.runId')
+                END,
+                CASE type
+                    WHEN 'chat.upserted' THEN json_extract(data, '$.chat.id')
+                    WHEN 'link.chatTask' THEN json_extract(data, '$.link.chatId')
+                END,
+                CASE type
+                    WHEN 'workflow.run.upserted' THEN json_extract(data, '$.run.id')
+                    WHEN 'workflow.call.upserted' THEN json_extract(data, '$.runId')
+                END
+            FROM events
+            WHERE cursor >= ?1 AND cursor < ?2 AND type IN ('stream.item', 'run.upserted', 'stream.truncated', 'link.runTask', 'chat.upserted', 'link.chatTask', 'workflow.run.upserted', 'workflow.call.upserted')
+        )
+        DELETE FROM events WHERE cursor IN (
+            SELECT cursor FROM window
+            WHERE (run_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs WHERE id = run_ref))
+               OR (chat_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chats WHERE id = chat_ref))
+               OR (workflow_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM workflow_runs WHERE id = workflow_ref))
+        )
+    `)
+        .run(from, upper);
+
+    return { next: upper, deleted: changes, done: edge === null };
+}
