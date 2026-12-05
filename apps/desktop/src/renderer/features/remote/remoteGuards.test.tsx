@@ -140,13 +140,13 @@ describe('Add to space on a remote environment', () => {
         const field = document.body.querySelector<HTMLInputElement>('input[aria-label="Folder path on Build server"]')!;
 
         expect(field).not.toBeNull();
-        expect(buttonNamed(document.body, 'Choose folder on computer')).toBeUndefined();
-        expect(document.body.textContent).toContain('The folder is on Build server');
-        // The other two ways of making a project there stay.
-        expect(buttonNamed(document.body, 'Clone Git repository')).toBeDefined();
+        expect(buttonNamed(document.body, 'Add folders…')).toBeUndefined();
+        // The other way of making a project there stays.
+        expect(buttonNamed(document.body, 'Clone repository…')).toBeDefined();
 
         await type(field, '/home/deploy/app/');
         await press(buttonNamed(document.body, 'Add folder'));
+        await press(buttonNamed(document.body, 'Add to space'));
 
         expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/home/deploy/app']);
         expect(bridge.chooseDirectories).not.toHaveBeenCalled();
@@ -156,7 +156,7 @@ describe('Add to space on a remote environment', () => {
         desktop();
         await open();
 
-        expect(buttonNamed(document.body, 'Choose folder on computer')).toBeDefined();
+        expect(buttonNamed(document.body, 'Add folders…')).toBeDefined();
         expect(document.body.querySelector('input[aria-label^="Folder path"]')).toBeNull();
     });
 });
@@ -211,14 +211,14 @@ describe('Clone repository on a remote environment', () => {
         desktop();
 
         onThisComputer();
-        act(() => openCloneRepository({ transport: new FixtureTransport(), onAdd: vi.fn() }));
+        act(() => openCloneRepository({ transport: new FixtureTransport(), onClone: vi.fn() }));
         await settle();
         expect(buttonNamed(document.body, 'Choose folder…')).toBeDefined();
 
         for (const modal of [...Modal.opened]) await act(async () => modal.close(false));
 
         onRemote();
-        act(() => openCloneRepository({ transport: new FixtureTransport(), onAdd: vi.fn() }));
+        act(() => openCloneRepository({ transport: new FixtureTransport(), onClone: vi.fn() }));
         await settle();
 
         expect(buttonNamed(document.body, 'Choose folder…')).toBeUndefined();

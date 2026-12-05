@@ -159,6 +159,8 @@ const gitCloneBody = z.object({ url: z.string().max(4096), path: z.string().max(
 
 /** The place of a remote action, with an optional expected head for push. */
 const gitRemoteBody = z.object({ folderId: z.string(), workspaceId: z.string().optional() });
+/** The body of `POST .../git/init` (`GitInitRequest`): the place, which the service judges (a worktree is always a repository, so one is refused). */
+const gitInitBody = gitRemoteBody;
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
@@ -862,6 +864,16 @@ export function createRoutes(context: RouteContext): Route[] {
                 context.keepOpen(request);
 
                 return gitOperation(async () => json(await services.gitDiscard.discard(place, body.paths)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/init$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitInitBody);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+
+                return gitOperation(async () => json(await services.gitInit.init(place)));
             },
         },
         {

@@ -32,6 +32,7 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitInitResult,
     GitMessage,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
@@ -236,6 +237,12 @@ export interface Transport {
      * Rejects with the daemon's reason when Git cannot discard the file. Not retried: a discard is not asked for twice.
      */
     discardGit: (projectId: ProjectId, place: PlaceRef, paths: string[]) => Promise<GitDiscardResult>;
+    /**
+     * Makes the folder of a place a repository (`POST git/init`): `git init -b main` and an empty first commit, as a new space's folder is made, with the files that are in it left untracked. Only a plain folder
+     * can be one, so `place` has no worktree. Answers the branch and the commit. Rejects with a `TransportError` carrying the daemon's reason: 409 for a folder that already is a repository, is inside one or for a
+     * worktree, 400 for a path that is not a folder, 503 for a folder gone from the disk or for a git that failed (the repository may be there, with no commit, when it was the commit). Not retried.
+     */
+    initGit: (projectId: ProjectId, place: PlaceRef) => Promise<GitInitResult>;
     /**
      * `git fetch origin` in a place (`POST git/fetch`, without the submodules' remotes): brings in what origin has, moves no branch and prunes nothing. Answers the branch's upstream as it stands, with how far apart the two are.
      * Rejects with a `TransportError` carrying git's own line (`conflict`, 409: no network, no permission, a hook) and `hint` when the line names the signing agent, 400 for a place that is no repository or

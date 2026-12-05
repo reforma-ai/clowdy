@@ -6,6 +6,7 @@ import {
     commitBlock,
     commitLabel,
     commitTarget,
+    createRepositoryButton,
     gitHubPullRequestLink,
     githubBaseName,
     gitLabMergeRequestLink,
@@ -149,6 +150,27 @@ describe('lastFetchedWords', () => {
         expect(words(364 * 24 * 60 * MINUTE)).toBe('Last fetched 12 months ago');
         expect(words(365 * 24 * 60 * MINUTE)).toBe('Last fetched 1 year ago');
         expect(words(800 * 24 * 60 * MINUTE)).toBe('Last fetched 2 years ago');
+    });
+});
+
+describe('createRepositoryButton', () => {
+    it('offers to make a folder that is no repository one, and says so while that runs', () => {
+        expect(createRepositoryButton({ isRepository: false }, undefined, false)).toMatchObject({
+            kind: 'init',
+            label: 'Create repository',
+            action: 'init',
+        });
+        expect(createRepositoryButton({ isRepository: false }, undefined, true)).toMatchObject({
+            kind: 'running',
+            label: 'Creating repository',
+        });
+        expect(createRepositoryButton({ isRepository: false }, undefined, true)?.action).toBeUndefined();
+    });
+
+    it('has nothing for a repository, a status not read yet, or a worktree, which always is a repository', () => {
+        expect(createRepositoryButton(status(), undefined, false)).toBeUndefined();
+        expect(createRepositoryButton(undefined, undefined, false)).toBeUndefined();
+        expect(createRepositoryButton({ isRepository: false }, 'wks_1', false)).toBeUndefined();
     });
 });
 

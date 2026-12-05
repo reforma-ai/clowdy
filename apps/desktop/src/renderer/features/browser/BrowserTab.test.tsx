@@ -7,7 +7,13 @@ import BrowserTab from './BrowserTab';
 
 import type { BrowserState } from '../../../shared/browser';
 
-vi.mock('../../stores', () => ({ useRootStore: () => ({ ui: { settingsOpen: false } }) }));
+const closeSidePanel = vi.hoisted(() => vi.fn());
+
+vi.mock('../../stores', () => {
+    const projectUi = { closeSidePanel };
+
+    return { useRootStore: () => ({ ui: { settingsOpen: false } }), useProjectUi: () => projectUi };
+});
 vi.mock('./browserBounds', () => ({ watchBrowserBounds: () => () => undefined }));
 vi.mock('./browserImportOffer', () => ({ shouldOfferBrowserImport: () => false }));
 vi.mock('./BrowserWelcome', () => ({ BrowserWelcome: () => null }));
@@ -17,6 +23,7 @@ vi.mock('../sidePanel/ClosePanelButton', () => ({ ClosePanelButton: () => null }
 
 afterEach(() => {
     delete (window as { desktop?: unknown }).desktop;
+    closeSidePanel.mockClear();
 });
 
 it('shows the current call title only while the agent is active', async () => {
@@ -249,5 +256,66 @@ it('offers dismissal retry only for an isolated dialog and always permits closin
     } finally {
         await act(async () => root.unmount());
         container.remove();
+    }
+});
+
+it('shuts the side panel when the last tab is closed, and not when the browser starts with none', async () => {
+    const tab = {
+        id: 'one',
+        title: 'Example',
+        url: 'https://example.test',
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+    };
+    const open: BrowserState = { selectedId: 'one', tabs: [tab, { ...tab, id: 'two' }] };
+    let update: (state: BrowserState) => void = () => {};
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command: vi.fn().mockResolvedValue(open),
+                onState: (callback: typeof update) => {
+                    update = callback;
+                    return () => {};
+                },
+                onFocusAddress: () => () => {},
+            },
+        },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<BrowserTab />));
+        await act(async () => update({ selectedId: 'two', tabs: [{ ...tab, id: 'two' }] }));
+        expect(closeSidePanel).not.toHaveBeenCalled();
+        await act(async () => update({ selectedId: null, tabs: [] }));
+        expect(closeSidePanel).toHaveBeenCalledTimes(1);
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command: vi.fn().mockResolvedValue({ selectedId: null, tabs: [] }),
+                onState: () => () => {},
+                onFocusAddress: () => () => {},
+            },
+        },
+    });
+    const emptyContainer = document.createElement('div');
+    document.body.append(emptyContainer);
+    const emptyRoot = createRoot(emptyContainer);
+    try {
+        await act(async () => emptyRoot.render(<BrowserTab />));
+        expect(closeSidePanel).toHaveBeenCalledTimes(1);
+    } finally {
+        await act(async () => emptyRoot.unmount());
+        emptyContainer.remove();
     }
 });

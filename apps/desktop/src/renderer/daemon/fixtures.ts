@@ -8,7 +8,12 @@ import type { FixturePullRequestScript } from './fixtureData';
 import type { FixtureBranchScript } from './fixtureGitBranches';
 import type { FixtureCloneScript } from './fixtureGitClone';
 import type { FixtureRemoteScript } from './fixtureGitRemote';
-import type { FixtureCommitScript, FixtureDiscardScript, FixtureMessageScript } from './fixtureGitWrites';
+import type {
+    FixtureCommitScript,
+    FixtureDiscardScript,
+    FixtureInitScript,
+    FixtureMessageScript,
+} from './fixtureGitWrites';
 
 /*
  * The fixture daemon as the page's address asks for it. Only the dev server and the tests load this module (`createTransport` imports it on demand in
@@ -24,6 +29,7 @@ export interface FixtureOptions {
     commit?: FixtureCommitScript;
     message?: FixtureMessageScript;
     discard?: Exclude<FixtureDiscardScript, 'ok'>;
+    init?: Exclude<FixtureInitScript, 'ok'>;
     remote?: FixtureRemoteScript;
     pr?: FixturePullRequestScript;
     branches?: FixtureBranchScript[];
@@ -50,7 +56,7 @@ const oneOf = <T extends string>(value: string | null, words: readonly T[]): T |
 /**
  * The fixtures the page's address asks for with `?fixtures` (`?fixtures=static` leaves out the timed events, `&worktree` adds the chat that works in a dirty worktree, `?chat=c-9`, whose changes
  * the side panel's Changes tab shows; `&commit=signing|hook|slow` and `&message=failed|slow` say how a commit and a request for its message end there, which the screenshots of the commit
- * box use; `&discard=slow|refused|hook` says how a discard of a file's changes ends (it takes a while, git refuses the file, a post-checkout hook fails after the file is back); `&remote=slow|behind|ahead|level|never|diverged|rejected|signing|offline|renamed|no_origin|detached|unborn` says how a fetch, a pull and a push end and where the branch stands against its upstream
+ * box use; `&discard=slow|refused|hook` says how a discard of a file's changes ends (it takes a while, git refuses the file, a post-checkout hook fails after the file is back); `&init=slow|failed` says how Create repository ends in a folder that is none (it takes a while, or the first commit fails); `&remote=slow|behind|ahead|level|never|diverged|rejected|signing|offline|renamed|no_origin|detached|unborn` says how a fetch, a pull and a push end and where the branch stands against its upstream
  * and when the repository last fetched (the sync button's states), `&pr=none|open|draft|merged|closed|no_gh|not_signed_in|no_remote|unavailable` what GitHub says of the worktree's branch (`open` by default,
  * `none` is the one that offers Create PR), `&clean` leaves the worktree with nothing uncommitted (hiding the commit form), and `&base` puts the worktree on `main`, the branch the work is compared with; `&branches=remote,held,dirty,refused,slow,warned,merged,idle`, any of the
  * words joined by commas, says what the folder's branches and a switch from the Changes sidebar's branch button, or from the new chat's pill, are like: branches only origin has, branches that worktrees hold, a checkout with
@@ -62,6 +68,7 @@ export function fixtureOptions(search: string): FixtureOptions {
     const commit = oneOf(params.get('commit'), ['signing', 'hook', 'slow'] as const);
     const message = oneOf(params.get('message'), ['failed', 'slow'] as const);
     const discard = oneOf(params.get('discard'), ['slow', 'refused', 'hook'] as const);
+    const init = oneOf(params.get('init'), ['slow', 'failed'] as const);
     const remote = oneOf(params.get('remote'), FIXTURE_REMOTE_SCRIPTS);
     const clone = oneOf(params.get('clone'), FIXTURE_CLONE_SCRIPTS);
     const pr = oneOf(params.get('pr'), PULL_REQUEST_SCRIPTS);
@@ -78,6 +85,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         ...(commit && { commit }),
         ...(message && { message }),
         ...(discard && { discard }),
+        ...(init && { init }),
         ...(remote && { remote }),
         ...(pr && { pr }),
         ...(branches.length > 0 && { branches }),
@@ -87,7 +95,7 @@ export function fixtureOptions(search: string): FixtureOptions {
 
 /** The fixture daemon, with the data and the scripted answers `options` asks for. */
 export function createFixtureTransport(options: FixtureOptions): FixtureTransport {
-    const { timeline, commit, message, discard, remote, pr, branches, clean, base, clone } = options;
+    const { timeline, commit, message, discard, init, remote, pr, branches, clean, base, clone } = options;
     const data = options.worktrees
         ? withFixtureWorktrees(createFixtureData())
         : options.worktree
@@ -103,7 +111,7 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
     return new FixtureTransport({
         timeline,
         data,
-        gitWrites: { commit, message, discard, remote, ...(clean && { clean }) },
+        gitWrites: { commit, message, discard, init, remote, ...(clean && { clean }) },
         branches,
         clone,
     });

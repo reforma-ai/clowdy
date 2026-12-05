@@ -91,4 +91,33 @@ describe('Space switcher', () => {
             'page',
         ]);
     });
+
+    it('offers a plus that manages spaces in the tabs only while the personal space is the only one', async () => {
+        const manage = () => container.querySelector<HTMLButtonElement>('button[aria-label="Manage spaces"]');
+        const draw = () =>
+            act(async () =>
+                view.render(
+                    <RootStoreProvider value={store}>
+                        <Switcher />
+                    </RootStoreProvider>
+                )
+            );
+
+        await draw();
+        expect(store.projects.some(project => !project.personal)).toBe(true);
+        expect(manage()).toBeNull();
+
+        act(() => {
+            store.projects = store.projects.filter(project => project.personal);
+        });
+        await draw();
+        expect(store.ui.settingsOpen).toBe(false);
+        expect(manage()).not.toBeNull();
+        await act(async () => manage()!.click());
+        expect([store.ui.settingsOpen, store.ui.settingsPage, store.ui.settingsProjectId]).toEqual([
+            true,
+            'projects',
+            null,
+        ]);
+    });
 });

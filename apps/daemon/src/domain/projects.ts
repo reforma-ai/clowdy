@@ -20,6 +20,7 @@ import {
 import { deleteViewedOutsideFolders } from '../db/viewed';
 import { listWorkspaceUses } from '../db/workspaces';
 import { conflict, invalid, notFound, unavailable } from '../errors';
+import { initRepository } from '../git/init';
 import { folderHead } from '../git/state';
 import { newId } from '../ids';
 import { applyAgentChoice } from './agentChoice';
@@ -227,31 +228,6 @@ function newFolderProject(store: Store, config: Config, name: string | undefined
     initRepository(path);
 
     return { project: insertProject(store, { name: clean, folders: [path] }), existing: false };
-}
-
-/** `git init -b main` plus an empty first commit, so worktrees work. */
-function initRepository(folder: string): void {
-    const init = git(folder, ['init', '-b', 'main']);
-
-    if (!init.ok) {
-        throw unavailable(`git init failed: ${init.stderr}`);
-    }
-
-    const hasIdentity = ['user.name', 'user.email'].every(key => git(folder, ['config', key]).stdout !== '');
-    const identity = hasIdentity ? [] : ['-c', 'user.name=Clowdy', '-c', 'user.email=clowdy@localhost'];
-    const commit = git(folder, [
-        ...identity,
-        '-c',
-        'commit.gpgsign=false',
-        'commit',
-        '--allow-empty',
-        '-m',
-        'Initial commit',
-    ]);
-
-    if (!commit.ok) {
-        throw unavailable(`The initial commit failed: ${commit.stderr}`);
-    }
 }
 
 /**

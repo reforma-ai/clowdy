@@ -104,6 +104,7 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitInitResult,
     GitMessage,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
@@ -1084,6 +1085,21 @@ export class FixtureTransport implements Transport {
         return structuredClone(
             await this.#gitWrites.discard(place.workspaceId ?? '', this.#uncommittedFiles(projectId, place), paths)
         );
+    }
+
+    async initGit(projectId: ProjectId, place: PlaceRef): Promise<GitInitResult> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+
+        if (workspace) throw new TransportError('A worktree is already a git repository', 409);
+
+        if (head?.branch) throw new TransportError(`${folder.path} is already a git repository`, 409);
+
+        const result = await this.#gitWrites.init();
+
+        // The fixtures keep no files: the folder now has a branch, as a repository has, and what the fixtures say of a checkout is what it shows.
+        this.#data.git[folder.path] = { branch: result.branch };
+
+        return structuredClone(result);
     }
 
     async generateGitMessage(

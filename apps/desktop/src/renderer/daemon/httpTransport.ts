@@ -51,6 +51,8 @@ import type {
     GitDiscardResult,
     GitErrorDetails,
     GitFileSides,
+    GitInitRequest,
+    GitInitResult,
     GitMessage,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
@@ -513,6 +515,10 @@ export class HttpTransport implements Transport {
 
     discardGit(projectId: ProjectId, place: PlaceRef, paths: string[]): Promise<GitDiscardResult> {
         return this.#write(ROUTES.projectGitDiscard(projectId), { ...place, paths } satisfies GitDiscardRequest);
+    }
+
+    initGit(projectId: ProjectId, place: PlaceRef): Promise<GitInitResult> {
+        return this.#write(ROUTES.projectGitInit(projectId), { ...place } satisfies GitInitRequest);
     }
 
     fetchGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {

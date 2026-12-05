@@ -84,11 +84,16 @@ describe('the search button of the title band', () => {
         expect(field()!.placeholder).toBe('Search chats, files, documents and the text in them');
     });
 
-    it("is not there while Settings is over the project's screen", async () => {
+    it("stays in place but is disabled while Settings is over the project's screen", async () => {
+        await draw();
+        const before = searchButton();
+
+        expect((before as HTMLButtonElement).disabled).toBe(false);
         act(() => store.ui.openSettings());
         await draw();
 
-        expect(searchButton()).toBeNull();
+        expect(searchButton()).toBe(before);
+        expect((searchButton() as HTMLButtonElement).disabled).toBe(true);
         expect(container.querySelector('header')).not.toBeNull();
     });
 });

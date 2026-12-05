@@ -337,8 +337,12 @@ export class RootStore {
     /**
      * Adds a project of `folders` (the first is the main one; none makes a new folder named after `name`) and switches to it. The daemon
      * answers a project that already has exactly these folders instead of adding one, and the window switches to that: `existing` says so.
+     * With `select: false` the window stays where it is, for a project that is added long after the person asked for it (the end of a clone).
      */
-    async addProject(input: { name?: string; folders: string[] }): Promise<CommandResult<AddedProject>> {
+    async addProject(
+        input: { name?: string; folders: string[] },
+        { select = true }: { select?: boolean } = {}
+    ): Promise<CommandResult<AddedProject>> {
         const result = await this.command({
             type: 'project.add',
             ...(input.name && { name: input.name }),
@@ -355,7 +359,7 @@ export class RootStore {
             runInAction(() => {
                 this.projects = sortProjects(projects);
 
-                if (projects.some(candidate => candidate.id === project.id)) this.selectProject(project.id);
+                if (select && projects.some(candidate => candidate.id === project.id)) this.selectProject(project.id);
             });
         } catch {
             // The command went through; the `project.upserted` event adds the project.
