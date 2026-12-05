@@ -188,6 +188,7 @@ const appTarget = app => {
     selectText: async (index,text,options={}) => { requireApp(); if(Object.keys(options).some(k=>!['prefix','suffix','selectionType'].includes(k)))throw new Error('Invalid text selection options'); await native('select_text_exact',{element_id:element(index),text,...(options.prefix!==undefined?{prefix:options.prefix}:{}),...(options.suffix!==undefined?{suffix:options.suffix}:{}),...(options.selectionType!==undefined?{selection_type:options.selectionType}:{})}); },
     setValue: async (index,value) => { requireApp(); await native('set_value',{element_id:element(index),value}); },
     performSecondaryAction: async (index,action) => { requireApp(); await native('secondary_action',{element_id:element(index),action}); },
+    activate: async () => { const result=await native('activate_app',{app}); selectedWindow=undefined; host.log(result); return result; },
     screenshot: (options={}) => { if(selectedApp!==app) throw new Error('Read this app before capture'); if(Object.keys(options).some(key=>key!=='window')) throw new Error('Screenshot accepts only a window index'); return native('screenshot',{app,...(options.window === undefined ? {} : {window:options.window})}); }
   };
 };
@@ -199,6 +200,7 @@ const cua = {
  getState: async (options={}) => { let apps=[],browsers=[],tabs=[]; const errors=[]; try { apps=await cua.listApps({emit:false}); } catch(error){ errors.push('App inventory: '+String(error)); } try { browsers=await cua.listBrowsers({emit:false}); tabs=await cua.listTabs({emit:false}); } catch(error){ errors.push('Browser inventory: '+String(error)); } const value={apps,browsers:browsers.map(x=>({...x,tabs})),...(errors.length?{errors}:{})}; if(options.emit!==false)host.log(toText(value,'state')); return value; },
  getTab: async (reference,options={}) => { if(Object.keys(options).some(key=>key!=='browser'))throw new Error('Invalid browser options'); checkIab(options.browser); if(reference!==undefined){ const result=parse(await call({type:'cuaBindAndObserve',reference})); currentTabId=result.id; host.log(result.state); return boundTab(result.id); } return compatibleTab; },
  computer: {target:'mac'},
+ launchApp: async (app,options={}) => { if(typeof app!=='string'||!app.trim())throw new Error('Expected an installed macOS app name or bundle ID'); if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(key=>key!=='waitSeconds'))throw new Error('Invalid launch options'); const result=await native('launch_app',{app,...(options.waitSeconds!==undefined?{wait_seconds:options.waitSeconds}:{})}); host.log(result); return result; },
  listApps: async (options={}) => { if(Object.keys(options).some(key=>key!=='emit'))throw new Error('Invalid app inventory options'); const value=parse(await native('list_apps_structured')); if(options.emit!==false)host.log(toText(value,'apps')); return value; },
  getApp: async app => { if(typeof app!=='string'||!app)throw new Error('Expected a macOS app name, bundle ID or path'); const value=appTarget(app); try { await value.getAXState(); } catch(error) { host.log('Accessibility observation unavailable: '+String(error)); } return value; }
 };
@@ -322,7 +324,7 @@ function output(parts: string[], preserveLast = false): string {
 /** What a native answer means when the app has no window on this desktop: the helper sees only windows that are on screen. */
 function windowHint(text: string): string {
     return /\bwindows=0\b|select one current app window/.test(text)
-        ? `${text}\nThe app has no window on this desktop: it may be on another desktop (Space), minimized or hidden. Ask the user to bring it to the current desktop, then read it again`
+        ? `${text}\nThe app has no window on this desktop: it may be on another desktop (Space), minimized or hidden. Call app.activate() to bring it forward, which can switch the user's desktop, or ask the user to bring it here, then read it again`
         : text;
 }
 
@@ -423,7 +425,7 @@ export class BrowserRepl {
                 ? ''
                 : persistent
                   ? `Computer JavaScript on macOS:
-Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder'). Call await app.getAXState() for numbered elements, or await app.getScreenshot() for window screenshot bytes even when accessibility is unavailable. Click an index with app.click(index), or click a screenshot pixel with app.click([x,y]); use app.drag([x1,y1],[x2,y2]) and app.scroll([x,y], direction, distance) for coordinate input. Capture the current window before coordinate input; it must remain unchanged and frontmost. app.typeText(text, index?) and app.pressKey(key) require a verified focused element or index. Re-read after a stale-reference error and verify unconfirmed input.
+Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder'). Call await app.getAXState() for numbered elements, or await app.getScreenshot() for window screenshot bytes even when accessibility is unavailable. Click an index with app.click(index), or click a screenshot pixel with app.click([x,y]); use app.drag([x1,y1],[x2,y2]) and app.scroll([x,y], direction, distance) for coordinate input. Capture the current window before coordinate input; it must remain unchanged and frontmost. app.typeText(text, index?) and app.pressKey(key) require a verified focused element or index. Re-read after a stale-reference error and verify unconfirmed input. Open an installed app with await cua.launchApp(name, {waitSeconds?}) and bring a running one forward with await app.activate(); activating can switch the user's desktop, and the user's app policy can refuse either.
 
 Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Right and middle native clicks and pixel scrolling require screenshot coordinates. The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; tab markers do not transfer control.
 
@@ -758,6 +760,8 @@ ${MANUAL.replace(
                     'set_value',
                     'select_text_exact',
                     'secondary_action',
+                    'launch_app',
+                    'activate_app',
                 ] as const;
                 if (
                     typeof raw.name !== 'string' ||
@@ -774,6 +778,21 @@ ${MANUAL.replace(
                         (args.window !== undefined && (!Number.isInteger(args.window) || (args.window as number) < 0))
                     )
                         throw new Error('Invalid screenshot target');
+                }
+                if (raw.name === 'launch_app' || raw.name === 'activate_app') {
+                    const args = raw.args as Record<string, unknown>;
+                    if (
+                        Object.keys(args).some(
+                            key => key !== 'app' && !(raw.name === 'launch_app' && key === 'wait_seconds')
+                        ) ||
+                        typeof args.app !== 'string' ||
+                        !args.app.trim() ||
+                        args.app.length > 1024 ||
+                        (args.wait_seconds !== undefined &&
+                            (typeof args.wait_seconds !== 'number' ||
+                                !(args.wait_seconds >= 0 && args.wait_seconds <= 30)))
+                    )
+                        throw new Error('Invalid app request');
                 }
                 if (raw.name === 'get_app_state') {
                     const args = raw.args as Record<string, unknown>;

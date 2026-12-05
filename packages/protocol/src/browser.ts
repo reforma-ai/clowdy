@@ -14,7 +14,7 @@ import { z } from 'zod';
  */
 
 /** The version of this contract; see the notes above for when to raise it. */
-export const BROWSER_CONTRACT_VERSION = 6;
+export const BROWSER_CONTRACT_VERSION = 7;
 
 /** A lease is what a run holds over one tab: it works, the user paused it, the agent handed the page to the user, or it is over. Only a crashed page or an input that cannot be sent destroys the page. */
 export const BROWSER_LEASE_STATES = ['active', 'paused', 'handed_off', 'ended'] as const;
@@ -317,6 +317,8 @@ export const nativeComputerRequestSchema = z
             'set_value',
             'select_text_exact',
             'secondary_action',
+            'launch_app',
+            'activate_app',
             'browser_tabs',
             'browser_close_tab',
         ]),
