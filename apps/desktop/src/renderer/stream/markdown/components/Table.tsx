@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Scrollable } from '@clowdy/components/Scrollable';
+import { RowsWrap } from '@clowdy/icons/14';
 import { useState } from 'react';
 
 import type { ComponentPropsWithoutRef } from 'react';
@@ -10,11 +11,19 @@ export function StreamdownTable({ children }: ComponentPropsWithoutRef<'table'> 
 
     return (
         <div data-streamdown="table-container">
-            <div data-table-actions>
-                <Button size="xs" variant="ghost" color="secondary" aria-pressed={wrap} onPress={() => setWrap(!wrap)}>
-                    Wrap text
-                </Button>
-            </div>
+            <Button
+                data-table-wrap
+                size="xs"
+                variant="ghost"
+                color="secondary"
+                iconOnly
+                aria-label="Wrap text"
+                tooltip="Wrap text"
+                isPressed={wrap}
+                onPress={() => setWrap(!wrap)}
+            >
+                <RowsWrap />
+            </Button>
             <Scrollable vertical={false} horizontal data-streamdown="table-wrapper">
                 <table data-streamdown="table" data-wrap={wrap}>
                     {children}
