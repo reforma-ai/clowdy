@@ -62,6 +62,12 @@ export class TtlCache<V> {
         this.#pending.delete(key);
     }
 
+    /** Forgets every value and every load in flight: a load that was started before is not kept when it ends, so the next ask loads again. */
+    clear(): void {
+        this.#kept.clear();
+        this.#pending.clear();
+    }
+
     /** The entry kept for `key` while it is good; one that has run out is dropped. */
     #fresh(key: string): { value: V; until: number } | undefined {
         const kept = this.#kept.get(key);

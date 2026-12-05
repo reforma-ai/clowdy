@@ -11,9 +11,9 @@ import {
     baseOf,
     changedFiles,
     commitOf,
-    hasCheckedOutSubmodules,
     isMerged,
     isOnDisk,
+    keptCheckedOutSubmodules,
     parseWorktrees,
     placeOf,
     shortHash,
@@ -157,7 +157,7 @@ export async function inspectWorktree(
     const counts =
         present === undefined
             ? ([0, undefined] as const)
-            : await Promise.all([changedFiles(present), hasCheckedOutSubmodules(present)]);
+            : await Promise.all([changedFiles(present), keptCheckedOutSubmodules(present)]);
     const merged = base === undefined ? undefined : await isInBase(context.folder, entry, base.commit);
     const chats = owner.chats ?? [];
     const blocked = blockOf(owner, entry.locked !== undefined, chats);
