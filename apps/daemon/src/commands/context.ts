@@ -17,6 +17,7 @@ import type { GitSwitch } from '../git/switch';
 import type { PowerService } from '../power';
 import type { ModelCatalog } from '../providers/models';
 import type { ProvidersService } from '../providers/service';
+import type { ArchiveRetentionService } from '../retention';
 import type { Autopilot } from '../runs/autopilot';
 import type { RunDriver } from '../runs/driver';
 import type { ChatQueue } from '../runs/queue';
@@ -34,6 +35,8 @@ export interface Services {
     store: Store;
     runs: RunService;
     power: PowerService;
+    /** Deletes the chats that stayed archived longer than the person chose, and says how many a choice would delete. */
+    archiveRetention: ArchiveRetentionService;
     driver: RunDriver;
     /** What the person writes while a chat's orchestrator works: the queue, its turns and its steers. */
     queue: ChatQueue;

@@ -1,10 +1,12 @@
 import { cpus } from 'node:os';
 import {
+    archiveRetentionSchema,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     MAX_ATTACHMENT_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
+    parseArchiveRetention,
     parseGitScope,
     SLEEP_MODES,
 } from '@clowdy/protocol';
@@ -43,6 +45,8 @@ import { commandResponse, failure, json } from './responses';
 import { eventStream, gitCloneStream, gitSyncStream } from './sse';
 
 import type {
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
     GitErrorDetails,
     GitPullRequestArchiveRequest,
     GitRemoteAction,
@@ -303,6 +307,34 @@ export function createRoutes(context: RouteContext): Route[] {
                 } satisfies Health),
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/archive-retention$/,
+            handle: () => json({ value: services.archiveRetention.value() } satisfies ArchiveRetentionSettings),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/archive-retention$/,
+            handle: async request => {
+                const { value } = await readJson(request, z.object({ value: archiveRetentionSchema }));
+
+                return json({ value: services.archiveRetention.set(value) } satisfies ArchiveRetentionSettings);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/archive-retention\/preview$/,
+            handle: (_request, url) => {
+                const value = parseArchiveRetention(url.searchParams.get('value'));
+
+                if (value === undefined) throw invalid('The value is none of never, 3, 7, 10, 14 and 30');
+
+                return json({
+                    value,
+                    chats: services.archiveRetention.preview(value),
+                } satisfies ArchiveRetentionPreview);
+            },
+        },
         {
             method: 'GET',
             pattern: /^\/v1\/pull-request-attribution$/,

@@ -1,4 +1,12 @@
-import { branchPrefixOf, branchPrefixProblem, delegationSettingsSchema } from '@clowdy/protocol';
+import {
+    type ArchiveRetention,
+    archiveRetentionSchema,
+    branchPrefixOf,
+    branchPrefixProblem,
+    DEFAULT_ARCHIVE_RETENTION,
+    delegationSettingsSchema,
+    parseArchiveRetention,
+} from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
 
@@ -106,4 +114,27 @@ export function writeThreadLimit(db: Database, key: ThreadLimitKey, value: numbe
         'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
     ).run(`threadLimit.${key}`, String(value));
     return value;
+}
+
+/**
+ * When archived chats are deleted for good. The key is absent until the person chooses: that is `DEFAULT_ARCHIVE_RETENTION` (30 days), so an install that never
+ * opened the setting deletes. `never` is a value of its own, stored as text (`never`, `7`), which is how it differs from nothing stored.
+ */
+export function readArchiveRetention(db: Database): ArchiveRetention {
+    const raw = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'archiveRetention'")
+        .get()?.value;
+    if (raw === undefined) return DEFAULT_ARCHIVE_RETENTION;
+    const value = parseArchiveRetention(raw);
+    if (value === undefined) throw new Error('Archive retention could not be read');
+    return value;
+}
+
+export function writeArchiveRetention(db: Database, value: unknown): ArchiveRetention {
+    const parsed = archiveRetentionSchema.safeParse(value);
+    if (!parsed.success) throw invalid('Archive retention is none of never, 3, 7, 10, 14 and 30 days');
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('archiveRetention', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(String(parsed.data));
+    return parsed.data;
 }

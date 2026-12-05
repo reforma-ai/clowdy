@@ -1,0 +1,745 @@
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { insertAttachment } from '../src/db/attachments';
+import { getChat } from '../src/db/chats';
+import { upsertRun } from '../src/db/runs';
+import { DAY_MS } from '../src/domain/archiveRetention';
+import { createChat } from '../src/domain/chats';
+import { saveWorkflowCall, saveWorkflowRun } from '../src/domain/workflowRuns';
+import { reserveRemoval } from '../src/domain/workspaces';
+import { type ArchiveRetentionOptions, ArchiveRetentionService, type RetentionClock } from '../src/retention';
+import { cleanTempDirs, git, type Harness, startHarness, waitFor } from './helpers';
+
+import type { Chat, Run, WorkflowRun } from '@clowdy/protocol';
+
+afterAll(cleanTempDirs);
+
+const harnesses: Harness[] = [];
+
+afterEach(async () => {
+    await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
+});
+
+/** Time and timers that move only when the test says so. */
+class FakeClock implements RetentionClock {
+    time: number;
+    readonly #timers = new Map<number, { at: number; run: () => void }>();
+    #next = 1;
+
+    constructor(start = Date.now()) {
+        this.time = start;
+    }
+
+    now(): number {
+        return this.time;
+    }
+
+    setTimeout(run: () => void, ms: number): unknown {
+        const id = this.#next++;
+
+        this.#timers.set(id, { at: this.time + ms, run });
+
+        return id;
+    }
+
+    clearTimeout(handle: unknown): void {
+        this.#timers.delete(handle as number);
+    }
+
+    /** How long until each timer that waits, nearest first. */
+    get waiting(): number[] {
+        return [...this.#timers.values()].map(timer => timer.at - this.time).sort((a, b) => a - b);
+    }
+
+    /** Moves time on, running each timer in its turn and waiting for what it started. */
+    async advance(ms: number, settle: () => Promise<void>): Promise<void> {
+        const target = this.time + ms;
+
+        for (;;) {
+            const next = [...this.#timers]
+                .filter(([, timer]) => timer.at <= target)
+                .sort((a, b) => a[1].at - b[1].at)[0];
+
+            if (!next) break;
+
+            this.#timers.delete(next[0]);
+            this.time = Math.max(this.time, next[1].at);
+            next[1].run();
+            await settle();
+        }
+
+        this.time = target;
+    }
+}
+
+async function setup(options: ArchiveRetentionOptions = {}) {
+    const h = await startHarness({}, { archiveRetention: false });
+
+    harnesses.push(h);
+
+    const project = h.openRepo();
+    const clock = new FakeClock();
+    const lines: string[] = [];
+    const retention = new ArchiveRetentionService(h.store, () => h.daemon.services, {
+        clock,
+        yieldToLoop: async () => undefined,
+        log: line => lines.push(line),
+        ...options,
+    });
+    const settle = async () => {
+        await retention.idle();
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    const advance = (ms: number) => clock.advance(ms, settle);
+    /** A chat archived `ago` before the clock's now (the whole thing, or a thread of `parent`). */
+    const archived = (ago: number, extra: { parent?: Chat; title?: string; archivedAt?: number } = {}): Chat => {
+        const chat = createChat(h.store, {
+            projectId: project.id,
+            title: extra.title ?? 'Old chat',
+            parentChatId: extra.parent?.id,
+        });
+
+        h.store.db
+            .query('UPDATE chats SET archived_at = ? WHERE id = ?')
+            .run(extra.archivedAt ?? clock.time - ago, chat.id);
+
+        return getChat(h.store.db, chat.id) as Chat;
+    };
+    const exists = (chat: Chat) => getChat(h.store.db, chat.id) !== undefined;
+    const chatCount = () => (h.store.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n;
+
+    return { h, project, clock, lines, retention, settle, advance, archived, exists, chatCount };
+}
+
+/** Gives an archived chat a run that has finished, as a turn leaves it: the archive flag only is set again afterwards. */
+async function finishedRunOf(h: Harness, chat: Chat): Promise<Run> {
+    const archivedAt = getChat(h.store.db, chat.id)?.archivedAt as number;
+
+    h.store.db.query('UPDATE chats SET archived_at = NULL WHERE id = ?').run(chat.id);
+    h.ok('chat.send', { chatId: chat.id, text: 'Work on it' });
+
+    const run = await waitFor(() => {
+        const orchestrator = getChat(h.store.db, chat.id)?.orchestratorRunId;
+
+        return orchestrator && h.run(orchestrator).status === 'succeeded' ? h.run(orchestrator) : undefined;
+    }, 'the turn to end');
+
+    h.store.db.query('UPDATE chats SET archived_at = ? WHERE id = ?').run(archivedAt, chat.id);
+
+    return run;
+}
+
+describe('the setting', () => {
+    test('is 30 days while nothing is stored, and never is a stored choice of its own', async () => {
+        const { h, retention } = await setup();
+        const stored = () => h.store.db.query("SELECT value FROM app_settings WHERE key = 'archiveRetention'").get();
+
+        expect(stored()).toBeNull();
+        expect(retention.value()).toBe(30);
+
+        expect(retention.set('never')).toBe('never');
+        expect(stored()).toEqual({ value: 'never' });
+        expect(retention.value()).toBe('never');
+
+        expect(retention.set(7)).toBe(7);
+        expect(stored()).toEqual({ value: '7' });
+        expect(retention.value()).toBe(7);
+    });
+
+    test.each([0, 1, 5, 15, 31, 365, -7, 7.5, '7', 'Never', 'always', '', null, undefined, true, {}])(
+        'refuses %p and keeps what was stored',
+        async bad => {
+            const { retention } = await setup();
+
+            retention.set(14);
+
+            expect(() => retention.set(bad)).toThrow();
+            expect(retention.value()).toBe(14);
+        }
+    );
+
+    test.each(['never', 3, 7, 10, 14, 30] as const)('accepts %p', async choice => {
+        const { retention } = await setup();
+
+        expect(retention.set(choice)).toBe(choice);
+        expect(retention.value()).toBe(choice);
+    });
+
+    test('a stored text nobody could have written is not read as a choice, and the sweep deletes nothing', async () => {
+        const { h, retention, archived, exists, lines } = await setup();
+        const old = archived(400 * DAY_MS);
+
+        h.store.db.query("INSERT INTO app_settings (key, value) VALUES ('archiveRetention', 'soon')").run();
+
+        expect(() => retention.value()).toThrow();
+        expect(await retention.sweep()).toEqual({ chats: 0, failed: 0, more: false });
+        expect(exists(old)).toBe(true);
+        expect(lines.some(line => line.includes('could not be read'))).toBe(true);
+    });
+
+    test('the routes read, store and refuse it, and the preview deletes nothing', async () => {
+        const { h, archived, exists } = await setup();
+        const old = archived(40 * DAY_MS);
+        const post = (body: unknown) =>
+            h.fetch('/v1/archive-retention', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+
+        expect(await (await h.fetch('/v1/archive-retention')).json()).toEqual({ value: 30 });
+
+        for (const bad of [{ value: 5 }, { value: '7' }, { value: 'Never' }, {}, { value: null }]) {
+            expect((await post(bad)).status).toBe(400);
+        }
+
+        expect(await (await h.fetch('/v1/archive-retention')).json()).toEqual({ value: 30 });
+        expect(await (await post({ value: 'never' })).json()).toEqual({ value: 'never' });
+        expect(await (await h.fetch('/v1/archive-retention')).json()).toEqual({ value: 'never' });
+
+        expect(await (await h.fetch('/v1/archive-retention/preview?value=30')).json()).toEqual({ value: 30, chats: 1 });
+        expect(await (await h.fetch('/v1/archive-retention/preview?value=never')).json()).toEqual({
+            value: 'never',
+            chats: 0,
+        });
+
+        for (const bad of ['', '?value=', '?value=5', '?value=Never', '?value=7d']) {
+            expect((await h.fetch(`/v1/archive-retention/preview${bad}`)).status).toBe(400);
+        }
+
+        expect(exists(old)).toBe(true);
+    });
+});
+
+describe('what a sweep deletes', () => {
+    test('with nothing stored it uses 30 days: older goes, newer stays', async () => {
+        const { retention, archived, exists } = await setup();
+        const old = archived(31 * DAY_MS);
+        const fresh = archived(29 * DAY_MS);
+
+        await retention.sweep();
+
+        expect(exists(old)).toBe(false);
+        expect(exists(fresh)).toBe(true);
+    });
+
+    test('never deletes nothing, however old', async () => {
+        const { retention, archived, exists } = await setup();
+        const old = archived(900 * DAY_MS);
+
+        retention.set('never');
+
+        expect(await retention.sweep()).toEqual({ chats: 0, failed: 0, more: false });
+        expect(exists(old)).toBe(true);
+    });
+
+    test.each([3, 7, 10, 14, 30] as const)('%p days: one second either side of the cutoff', async days => {
+        const { retention, archived, exists, clock } = await setup();
+        const before = archived(days * DAY_MS + 1000);
+        const exactly = archived(days * DAY_MS);
+        const after = archived(days * DAY_MS - 1000);
+
+        retention.set(days);
+        await retention.sweep();
+
+        expect(exists(before)).toBe(false);
+        // Archived exactly `days` ago is not yet longer than that.
+        expect(exists(exactly)).toBe(true);
+        expect(exists(after)).toBe(true);
+
+        // A second later the one that sat on the line is over it, and the one a second short of it is not.
+        clock.time += 1;
+        await retention.sweep();
+
+        expect(exists(exactly)).toBe(false);
+        expect(exists(after)).toBe(true);
+
+        clock.time += 1000;
+        await retention.sweep();
+
+        expect(exists(after)).toBe(false);
+    });
+
+    test('a chat that was not archived is never touched, whatever its age', async () => {
+        const { h, project, retention, archived, exists } = await setup();
+        const live = createChat(h.store, { projectId: project.id, title: 'Live' });
+
+        h.store.db.query('UPDATE chats SET created_at = 1, updated_at = 1 WHERE id = ?').run(live.id);
+        archived(60 * DAY_MS);
+        retention.set(3);
+        await retention.sweep();
+
+        expect(getChat(h.store.db, live.id)).toBeDefined();
+        expect(exists(live)).toBe(true);
+    });
+
+    test('bringing a chat back, or writing to it, saves it', async () => {
+        const { h, retention, archived, exists } = await setup();
+        const restored = archived(90 * DAY_MS);
+        const written = archived(90 * DAY_MS);
+        const gone = archived(90 * DAY_MS);
+
+        h.ok('chat.setArchived', { chatId: restored.id, archived: false });
+        h.ok('chat.send', { chatId: written.id, text: 'Hello again' });
+
+        expect(getChat(h.store.db, restored.id)?.archivedAt).toBeUndefined();
+        expect(getChat(h.store.db, written.id)?.archivedAt).toBeUndefined();
+
+        await retention.sweep();
+
+        expect(exists(restored)).toBe(true);
+        expect(exists(written)).toBe(true);
+        expect(exists(gone)).toBe(false);
+    });
+
+    test('a chat brought back while the sweep waits between two deletes is not deleted', async () => {
+        let bring: (() => void) | undefined;
+        const { h, retention, archived, exists } = await setup({ yieldToLoop: async () => bring?.() });
+        const first = archived(90 * DAY_MS, { archivedAt: Date.now() - 100 * DAY_MS });
+        const second = archived(90 * DAY_MS);
+
+        bring = () => {
+            bring = undefined;
+            h.ok('chat.setArchived', { chatId: second.id, archived: false });
+        };
+
+        await retention.sweep();
+
+        expect(exists(first)).toBe(false);
+        expect(exists(second)).toBe(true);
+    });
+
+    test('an archived chat takes its threads along, deepest first, each announced', async () => {
+        const { h, retention, archived, exists } = await setup();
+        const root = archived(40 * DAY_MS, { title: 'Root' });
+        const thread = archived(40 * DAY_MS, { parent: root, title: 'Thread' });
+        const deeper = archived(40 * DAY_MS, { parent: thread, title: 'Deeper' });
+        const cursor = h.store.headCursor();
+
+        await retention.sweep();
+
+        expect([root, thread, deeper].map(exists)).toEqual([false, false, false]);
+        expect(
+            h
+                .events(cursor)
+                .map(event => event.data)
+                .filter(data => data.type === 'chat.deleted')
+                .map(data => (data as { chatId: string }).chatId)
+        ).toEqual([deeper.id, thread.id, root.id]);
+    });
+
+    test('a tree with a thread that was brought back, or archived later, stays whole', async () => {
+        const { h, retention, archived, exists } = await setup();
+        const root = archived(40 * DAY_MS);
+        const broughtBack = archived(40 * DAY_MS, { parent: root });
+        const other = archived(40 * DAY_MS);
+        const recent = archived(2 * DAY_MS, { parent: other });
+
+        h.ok('chat.setArchived', { chatId: broughtBack.id, archived: false });
+
+        await retention.sweep();
+
+        expect([root, broughtBack, other, recent].map(exists)).toEqual([true, true, true, true]);
+
+        // Once the recent thread has been archived as long as the rest, the whole tree goes.
+        h.store.db.query('UPDATE chats SET archived_at = ? WHERE id = ?').run(Date.now() - 40 * DAY_MS, recent.id);
+        await retention.sweep();
+
+        expect([other, recent].map(exists)).toEqual([false, false]);
+        expect([root, broughtBack].map(exists)).toEqual([true, true]);
+    });
+
+    test('a thread archived by itself under a chat that is not archived goes alone', async () => {
+        const { h, project, retention, archived, exists } = await setup();
+        const parent = createChat(h.store, { projectId: project.id, title: 'Parent' });
+        const thread = archived(40 * DAY_MS, { parent });
+
+        await retention.sweep();
+
+        expect(exists(thread)).toBe(false);
+        expect(getChat(h.store.db, parent.id)).toBeDefined();
+    });
+
+    test('a run at work anywhere in the tree keeps it, and a later sweep takes it once the run is over', async () => {
+        const { h, retention, archived, exists, clock } = await setup();
+        const root = archived(40 * DAY_MS);
+        const thread = archived(40 * DAY_MS, { parent: root });
+        const quiet = archived(40 * DAY_MS);
+
+        await finishedRunOf(h, thread);
+        h.store.db.query("UPDATE runs SET status = 'running' WHERE chat_id = ?").run(thread.id);
+
+        await retention.sweep();
+
+        expect([root, thread, quiet].map(exists)).toEqual([true, true, false]);
+
+        h.store.db.query("UPDATE runs SET status = 'succeeded' WHERE chat_id = ?").run(thread.id);
+        await retention.sweep();
+
+        expect([root, thread].map(exists)).toEqual([false, false]);
+    });
+
+    test('a sub-agent of a finished chat that still works keeps the chat', async () => {
+        const { h, retention, archived, exists } = await setup();
+        const root = archived(40 * DAY_MS);
+        const head = await finishedRunOf(h, root);
+
+        upsertRun(h.store.db, {
+            ...head,
+            id: 'run_sub',
+            parentRunId: head.id,
+            rootRunId: head.rootRunId,
+            chatId: undefined,
+            status: 'running',
+        });
+
+        await retention.sweep();
+        expect(exists(root)).toBe(true);
+
+        h.store.db.query("UPDATE runs SET status = 'cancelled' WHERE id = 'run_sub'").run();
+        await retention.sweep();
+        expect(exists(root)).toBe(false);
+    });
+
+    test('a refusal or a failure for one chat is logged by its id and goes on with the others', async () => {
+        const { h, project, retention, archived, exists, lines } = await setup();
+        const first = archived(50 * DAY_MS, { title: 'Private title of the first chat' });
+        const stuck = archived(45 * DAY_MS, { title: 'Private title of the stuck chat' });
+        const last = archived(40 * DAY_MS);
+        const release = reserveRemoval(h.store, project.id, '/nowhere/at/all', new Set([stuck.id]));
+
+        const result = await retention.sweep();
+
+        expect([first, stuck, last].map(exists)).toEqual([false, true, false]);
+        expect(result).toMatchObject({ chats: 2, failed: 1, more: false });
+        expect(lines.filter(line => line.includes(stuck.id))).toHaveLength(1);
+        expect(lines.join('\n')).not.toContain('Private title');
+        expect(lines.join('\n')).toContain('conflict');
+
+        // The next sweep tries it again.
+        release();
+        await retention.sweep();
+
+        expect(exists(stuck)).toBe(false);
+    });
+});
+
+describe('what goes with a chat, and what never does', () => {
+    test('attachments go (row and folder), a neighbour keeps its own, and the project folder is untouched', async () => {
+        const { h, project, retention, archived, exists } = await setup();
+        const doomed = archived(40 * DAY_MS);
+        const kept = createChat(h.store, { projectId: project.id, title: 'Kept' });
+        const root = h.daemon.services.attachments.root;
+        const make = (id: string, chat: Chat) => {
+            mkdirSync(join(root, id), { recursive: true });
+            writeFileSync(join(root, id, 'notes.txt'), 'hello');
+            insertAttachment(h.store.db, {
+                id,
+                name: 'notes.txt',
+                mediaType: 'text/plain',
+                size: 5,
+                projectId: project.id,
+                chatId: chat.id,
+                createdAt: 1,
+            });
+        };
+        const folder = h.store.db.query('SELECT path FROM project_folders WHERE project_id = ?').get(project.id) as {
+            path: string;
+        };
+        const tracked = git(folder.path, 'ls-files');
+
+        make('att_doomed', doomed);
+        make('att_kept', kept);
+        await retention.sweep();
+
+        expect(exists(doomed)).toBe(false);
+        expect(h.store.db.query("SELECT id FROM attachments WHERE id = 'att_doomed'").get()).toBeNull();
+        expect(existsSync(join(root, 'att_doomed'))).toBe(false);
+        expect(h.store.db.query("SELECT id FROM attachments WHERE id = 'att_kept'").get()).not.toBeNull();
+        expect(existsSync(join(root, 'att_kept', 'notes.txt'))).toBe(true);
+        expect(git(folder.path, 'ls-files')).toBe(tracked);
+        expect(existsSync(join(folder.path, 'README.md'))).toBe(true);
+    });
+
+    test('a worktree, its branch and its files stay when the chat that worked in it goes', async () => {
+        const { h, project, retention, exists } = await setup();
+        const { chat } = (await h.okAsync('chat.create', { projectId: project.id, workspace: { mode: 'new' } })) as {
+            chat: Chat;
+        };
+
+        h.ok('chat.send', { chatId: chat.id, text: 'Work in the worktree' });
+        await waitFor(
+            () => h.run(getChat(h.store.db, chat.id)?.orchestratorRunId as string).status === 'succeeded',
+            'the turn'
+        );
+
+        const workspace = getChat(h.store.db, chat.id)?.workspace as { path: string; branch: string };
+        const folder = h.store.db.query('SELECT path FROM project_folders WHERE project_id = ?').get(project.id) as {
+            path: string;
+        };
+
+        writeFileSync(join(workspace.path, 'work.txt'), 'unsaved work');
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        h.store.db.query('UPDATE chats SET archived_at = ? WHERE id = ?').run(Date.now() - 90 * DAY_MS, chat.id);
+
+        await retention.sweep();
+
+        expect(exists(chat)).toBe(false);
+        expect(existsSync(join(workspace.path, 'work.txt'))).toBe(true);
+        expect(git(folder.path, 'branch', '--list', workspace.branch)).toContain(workspace.branch);
+        expect(git(folder.path, 'worktree', 'list')).toContain(workspace.path);
+    });
+
+    test('everything stored for a chat is gone: runs, streams, links, workflow runs, notices, images', async () => {
+        const { h, project, retention, archived } = await setup();
+        const chat = createChat(h.store, { projectId: project.id, title: 'Busy' });
+        const thread = createChat(h.store, { projectId: project.id, title: 'Thread', parentChatId: chat.id });
+
+        h.ok('chat.send', { chatId: chat.id, text: 'Simplify the booking flow so users book in two steps' });
+        await waitFor(
+            () => h.run(getChat(h.store.db, chat.id)?.orchestratorRunId as string).status === 'succeeded',
+            'the turn',
+            8000
+        );
+
+        const run: WorkflowRun = {
+            id: 'wfr_audit',
+            projectId: project.id,
+            originChatId: chat.id,
+            name: 'review',
+            description: 'Review',
+            phases: [],
+            sourceHash: 'ab'.repeat(32),
+            state: 'succeeded',
+            limits: {
+                maxConcurrentAgents: 8,
+                maxAgentCalls: 100,
+                runTimeoutMs: 1000,
+                callTimeoutMs: 1000,
+                maxRecoveries: 3,
+            },
+            folder: '/work',
+            recoveries: 0,
+            notice: 'delivered',
+            createdAt: Date.now(),
+        };
+
+        h.store.tx(() => {
+            saveWorkflowRun(h.store, run, 'return null;');
+            saveWorkflowCall(h.store, run.id, {
+                index: 0,
+                key: 'k',
+                prompt: 'p',
+                options: { onRestart: 'rerun' },
+                state: 'succeeded',
+                attempts: 1,
+                chats: [],
+                createdAt: Date.now(),
+            });
+        });
+        h.store.db.query("INSERT INTO workflow_logs (run_id, seq, message, at) VALUES ('wfr_audit', 1, 'x', 1)").run();
+        h.store.db
+            .query("INSERT INTO thread_notices (parent_chat_id, thread_id, notice, created_at) VALUES (?, ?, 'n', 1)")
+            .run(chat.id, thread.id);
+        h.store.db
+            .query("INSERT INTO workflow_notice_receipts (origin_chat_id, workflow_run_id) VALUES (?, 'wfr_audit')")
+            .run(chat.id);
+
+        const item = h.store.db
+            .query('SELECT id FROM stream_items WHERE run_id = ? LIMIT 1')
+            .get(getChat(h.store.db, chat.id)?.orchestratorRunId) as { id: string };
+
+        h.store.db
+            .query("INSERT INTO tool_images (item_id, image_id, mime_type, data) VALUES (?, 'img', 'image/png', x'00')")
+            .run(item.id);
+
+        const before = (sql: string) => (h.store.db.query(sql).get() as { n: number }).n;
+        const runIds = (h.store.db.query('SELECT id FROM runs WHERE chat_id = ?').all(chat.id) as { id: string }[]).map(
+            row => row.id
+        );
+
+        expect(before('SELECT COUNT(*) AS n FROM stream_items')).toBeGreaterThan(0);
+        expect(before('SELECT COUNT(*) AS n FROM chat_task_links')).toBeGreaterThan(0);
+
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        h.store.db.query('UPDATE chats SET archived_at = ?').run(Date.now() - 90 * DAY_MS);
+        await retention.sweep();
+
+        const left = (table: string, column: string, ids: string[]) =>
+            (
+                h.store.db
+                    .query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?))`)
+                    .get(JSON.stringify(ids)) as { n: number }
+            ).n;
+        const chats = [chat.id, thread.id];
+
+        expect(before('SELECT COUNT(*) AS n FROM chats')).toBe(0);
+        expect(left('runs', 'id', runIds)).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM runs')).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM stream_items')).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM tool_images')).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM run_task_links')).toBe(0);
+        expect(left('chat_task_links', 'chat_id', chats)).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM workflow_runs')).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM workflow_calls')).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM workflow_logs')).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM thread_notices')).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM workflow_notice_receipts')).toBe(0);
+        expect(before('SELECT COUNT(*) AS n FROM attachments')).toBe(0);
+        // The tasks the agent made stay: they are the project's.
+        expect(before('SELECT COUNT(*) AS n FROM tasks')).toBeGreaterThan(0);
+    });
+});
+
+describe('when it runs', () => {
+    test('the first sweep comes a minute after start, then one every hour', async () => {
+        const { retention, archived, exists, advance } = await setup();
+        const first = archived(40 * DAY_MS);
+
+        retention.start();
+        await advance(59_000);
+        expect(exists(first)).toBe(true);
+
+        await advance(1000);
+        expect(exists(first)).toBe(false);
+
+        const second = archived(40 * DAY_MS);
+
+        await advance(59 * 60_000);
+        expect(exists(second)).toBe(true);
+
+        await advance(60_000);
+        expect(exists(second)).toBe(false);
+    });
+
+    test('a value picked now starts a sweep soon, and Never does not', async () => {
+        const { retention, clock, archived, exists, advance } = await setup();
+        const old = archived(20 * DAY_MS);
+
+        retention.set('never');
+        expect(clock.waiting).toEqual([]);
+
+        retention.set(14);
+        expect(clock.waiting).toEqual([1000]);
+        expect(exists(old)).toBe(true);
+
+        await advance(1000);
+        expect(exists(old)).toBe(false);
+    });
+
+    test('Never picked in the middle of a sweep ends it at the next delete', async () => {
+        let retentionRef: ArchiveRetentionService | undefined;
+        const { retention, archived, exists } = await setup({
+            yieldToLoop: async () => void retentionRef?.set('never'),
+        });
+        const chats = [archived(60 * DAY_MS), archived(50 * DAY_MS), archived(40 * DAY_MS)];
+
+        retentionRef = retention;
+        await retention.sweep();
+
+        expect(chats.map(exists)).toEqual([false, true, true]);
+    });
+
+    test('a backlog is worked off in batches seconds apart, not one batch an hour', async () => {
+        const { retention, clock, archived, chatCount, advance, lines } = await setup({
+            batchChats: 3,
+            backlogDelayMs: 20_000,
+        });
+
+        for (let index = 0; index < 8; index++) archived((40 + index) * DAY_MS);
+
+        retention.start();
+        await advance(60_000);
+        expect(chatCount()).toBe(5);
+        expect(clock.waiting).toEqual([20_000]);
+
+        await advance(19_999);
+        expect(chatCount()).toBe(5);
+
+        await advance(1);
+        expect(chatCount()).toBe(2);
+
+        await advance(20_000);
+        expect(chatCount()).toBe(0);
+        // The batch that found nothing more is the last one; the next sweep is an interval away.
+        expect(clock.waiting).toEqual([3_600_000]);
+        expect(lines.filter(line => line.includes('deleted'))).toHaveLength(3);
+    });
+
+    test('a tree bigger than the cap is finished, and a chat that cannot be deleted does not hold the backlog', async () => {
+        const { h, project, retention, archived, chatCount, exists } = await setup({ batchChats: 2 });
+        const big = archived(90 * DAY_MS);
+
+        for (let index = 0; index < 3; index++) archived(80 * DAY_MS, { parent: big });
+
+        const stuck = archived(70 * DAY_MS);
+        const rest = [archived(60 * DAY_MS), archived(50 * DAY_MS), archived(45 * DAY_MS)];
+
+        reserveRemoval(h.store, project.id, '/nowhere/at/all', new Set([stuck.id]));
+
+        const results = [];
+
+        for (let batch = 0; batch < 6; batch++) {
+            results.push(await retention.sweep());
+            if (!results.at(-1)?.more) break;
+        }
+
+        expect(exists(big)).toBe(false);
+        expect(rest.map(exists)).toEqual([false, false, false]);
+        expect(exists(stuck)).toBe(true);
+        expect(chatCount()).toBe(1);
+        expect(results.at(-1)?.more).toBe(false);
+        expect(results.length).toBeLessThan(6);
+    });
+
+    test('stop clears the timers and waits for a sweep that is running', async () => {
+        const { retention, clock, archived } = await setup();
+
+        archived(40 * DAY_MS);
+        retention.start();
+        expect(clock.waiting).toEqual([60_000]);
+
+        await retention.stop();
+        expect(clock.waiting).toEqual([]);
+
+        retention.set(7);
+        expect(clock.waiting).toEqual([]);
+    });
+});
+
+describe('the preview', () => {
+    test('counts what a sweep with the same choice then deletes, threads included, and deletes nothing itself', async () => {
+        const { h, project, retention, archived, chatCount } = await setup();
+        const root = archived(40 * DAY_MS);
+
+        archived(40 * DAY_MS, { parent: root });
+        archived(40 * DAY_MS, { parent: root });
+        archived(12 * DAY_MS);
+        archived(4 * DAY_MS);
+        archived(400 * DAY_MS);
+        createChat(h.store, { projectId: project.id, title: 'Live' });
+        archived(40 * DAY_MS, { parent: archived(2 * DAY_MS) });
+
+        const total = chatCount();
+
+        for (const [choice, expected] of [
+            ['never', 0],
+            [30, 4],
+            [14, 4],
+            [10, 5],
+            [7, 5],
+            [3, 6],
+        ] as const) {
+            expect(retention.preview(choice)).toBe(expected);
+        }
+
+        expect(chatCount()).toBe(total);
+
+        retention.set(10);
+        await retention.sweep();
+
+        expect(total - chatCount()).toBe(5);
+    });
+});
