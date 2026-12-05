@@ -628,6 +628,20 @@ export class PullRequests {
         this.#logins.delete(host);
     }
 
+    /** Where `gh` is, as the pull request reads found it, whether or not it is signed in. Nothing when it is not on this machine. */
+    findGh(): Promise<string | undefined> {
+        return this.#locateGh();
+    }
+
+    /**
+     * Forgets what was believed of `gh` and its login for the host, so the next `access` looks again: for after `gh` was installed or somebody signed in (the setup of GitHub in Settings ends
+     * either), which a minute of kept answers must not hide.
+     */
+    forgetGh(host: string): void {
+        this.#presence.delete('gh');
+        this.#logins.delete(host);
+    }
+
     /** `gh`, run with the daemon's environment and nothing more, away from any repository, until the daemon stops. */
     runGh(gh: string, args: string[], timeoutMs: number, maxChars?: number): Promise<RunResult> {
         return this.#run(gh, args, timeoutMs, maxChars);

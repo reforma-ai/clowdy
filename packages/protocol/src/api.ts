@@ -109,6 +109,13 @@ export interface RunPromptSuggestion {
  * POST /v1/projects/:id/git/discard      -> GitDiscardResult (discards the changes of the files named in `paths`, without keeping recovery copies)
  * POST /v1/projects/:id/git/init         -> GitInitResult (makes a folder that is no repository one: `git init -b main` and an empty first commit, as a new space's folder is made; body `GitInitRequest`, described in `git.ts`)
  * GET  /v1/git/github/account      -> GitHubAccountResult (the account `gh` is signed in as on github.com and its organizations, for the Publish repository dialog)
+ * GET  /v1/github                -> GitHubSetup (Settings > Source control > GitHub: whether `git` and `gh` are on the machine the daemon runs on and how to install them, who `gh` is signed in as on
+ *                                            github.com, and the install and the sign-in the daemon runs. Reads again on each ask; every change is announced with `github.changed`)
+ * POST /v1/github/install          -> { ok: true } (body `GitHubInstallRequest`: runs the machine's installer for `git` or `gh` in a terminal; answers at once, the progress is `GitHubTool.maintenance`.
+ *                                            409 while one runs, 400 where this machine has no installer or the tool is there already)
+ * POST /v1/github/sign-in          -> { ok: true } (runs `gh auth login --web --hostname github.com`; answers at once, the link and one-time code are `GitHubSetup.signInSession`.
+ *                                            409 while one runs, 400 without `gh`)
+ * POST /v1/github/sign-in/cancel   -> { ok: true } (stops the sign-in in progress). The four are described in `github.ts`
  * POST /v1/projects/:id/git/publish      -> GitPublishResult (creates the repository on GitHub, adds it as `origin` and publishes the branch; body `GitPublishRequest`, both described in `git.ts`)
  * POST /v1/projects/:id/git/fetch|pull|push|update|abort -> GitRemoteResult (the routes that reach `origin`, and abort, which does not: a fetch, a pull that merges when the branch diverged, a push or
  *                                            the first publish, an update that merges the base, and abort of a merge that stopped). A merge that stops on conflicts answers `state: 'conflicts'`.
@@ -205,6 +212,10 @@ export const ROUTES = {
     projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
     projectGitPublish: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/publish`,
     gitHubAccount: '/v1/git/github/account',
+    github: '/v1/github',
+    githubInstall: '/v1/github/install',
+    githubSignIn: '/v1/github/sign-in',
+    githubSignInCancel: '/v1/github/sign-in/cancel',
     projectGitMessage: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/message`,
     projectGitBranches: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branches`,
     projectGitSwitch: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/switch`,

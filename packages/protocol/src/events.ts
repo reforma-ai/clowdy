@@ -82,6 +82,8 @@ export type EventData =
     | { type: 'skills.changed' }
     /** The agents the daemon can run changed (one was added, removed, switched, or found again). Clients refetch `GET /v1/agents`. */
     | { type: 'agents.changed' }
+    /** What Settings > Source control > GitHub shows changed (a program installed or being installed, a sign-in that printed its code or ended). Clients refetch `GET /v1/github`. */
+    | { type: 'github.changed' }
     | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string };
 
 export type EventType = EventData['type'];

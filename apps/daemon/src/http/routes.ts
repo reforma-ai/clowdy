@@ -4,6 +4,7 @@ import {
     BROWSER_SITE_ACCESS,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
+    GITHUB_TOOL_IDS,
     MAX_ATTACHMENT_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
@@ -913,6 +914,40 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/github$/,
+            handle: async () => json(await services.github.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/install$/,
+            handle: async request => {
+                const { tool } = await readJson(request, z.object({ tool: z.enum(GITHUB_TOOL_IDS) }));
+
+                await services.github.install(tool);
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/sign-in$/,
+            handle: async () => {
+                await services.github.signIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/sign-in\/cancel$/,
+            handle: () => {
+                services.github.cancelSignIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/git\/clone-target$/,
             handle: (_request, url) =>
                 json(
@@ -1262,7 +1297,7 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/agents\/([^/]+)\/models$/,
-            handle: async (_request, _url, [id]) => {
+            handle: async (_request, url, [id]) => {
                 if (!services.agents.has(id!)) {
                     throw notFound('Agent', id!);
                 }

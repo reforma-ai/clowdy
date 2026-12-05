@@ -212,6 +212,11 @@ export class GitPublish {
         this.#stopper.abort();
     }
 
+    /** Forgets the account that was read: `gh` was installed or somebody signed in (again), so what the next read finds is what counts. */
+    forgetAccount(): void {
+        this.#accounts.delete(HOST);
+    }
+
     /** `GET /v1/git/github/account`. */
     account(): Promise<GitHubAccountResult> {
         return this.#accounts.get(HOST, async () => {
