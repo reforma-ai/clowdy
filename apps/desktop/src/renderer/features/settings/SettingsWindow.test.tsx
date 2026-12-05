@@ -132,6 +132,31 @@ describe('Settings', () => {
         }
     });
 
+    it('remembers whether Changes starts with viewed files hidden and lines wrapped', async () => {
+        await draw();
+        await press(option('Source Control'));
+
+        const hide = named<HTMLInputElement>(container, 'input', 'Hide viewed files by default')!;
+        const wrap = named<HTMLInputElement>(container, 'input', 'Wrap lines by default')!;
+
+        expect([hide.checked, wrap.checked]).toEqual([false, false]);
+
+        try {
+            await press(hide);
+            await press(wrap);
+            expect([hide.checked, wrap.checked]).toEqual([true, true]);
+
+            const stored = new SourceControlPreferences(window.localStorage);
+
+            expect([stored.hideViewed, stored.wrapLines]).toEqual([true, true]);
+        } finally {
+            act(() => {
+                sourceControlPreferences.setHideViewed(false);
+                sourceControlPreferences.setWrapLines(false);
+            });
+        }
+    });
+
     it('keeps one Clowdy attribution row for commits and pull requests in the first group, with Git text provider', async () => {
         store.ui.openSettings('source-control');
         await draw();

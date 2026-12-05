@@ -208,6 +208,26 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             onChange={collapse => sourceControlPreferences.setCollapseDiffs(collapse)}
                         />
                     </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Hide viewed files by default"
+                        description="Leave files you marked as viewed out of the list when you open Changes"
+                    >
+                        <Switch
+                            size="sm"
+                            isSelected={sourceControlPreferences.hideViewed}
+                            onChange={hide => sourceControlPreferences.setHideViewed(hide)}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Wrap lines by default"
+                        description="Wrap long lines in diffs when you open Changes"
+                    >
+                        <Switch
+                            size="sm"
+                            isSelected={sourceControlPreferences.wrapLines}
+                            onChange={wrap => sourceControlPreferences.setWrapLines(wrap)}
+                        />
+                    </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
         </SettingsLayout.Page>
