@@ -7,8 +7,10 @@ import {
     COMMIT_MESSAGE_SETTING_ID,
     commitMessageAgent,
     DEFAULT_ARCHIVE_RETENTION,
+    DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_SLEEP_MODE,
     folderNames,
+    followedPreset,
     isBusyRunStatus,
     isTerminalRunStatus,
     MAX_ATTACHMENT_BYTES,
@@ -127,6 +129,7 @@ import type {
     GitSyncResult,
     GitSyncTarget,
     GitViewedMark,
+    GlobalPermissionPresetId,
     Health,
     PowerSettings,
     Project,
@@ -1907,6 +1910,7 @@ export class FixtureTransport implements Transport {
         return this.getBriefbackStatus();
     }
 
+    #globalPermission: GlobalPermissionPresetId = DEFAULT_GLOBAL_PERMISSION;
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
     #browserSiteAccess: BrowserSiteAccess = 'ask';
     #browserRevision = crypto.randomUUID();
@@ -2102,6 +2106,21 @@ export class FixtureTransport implements Transport {
         this.#subscribers.forEach(deliver => deliver(event));
     }
 
+    /** What an agent runs on: its own choice, else the global one, else Full access where it has no such preset, as the daemon works it out. */
+    #settlePermissions(agent: AgentInfo): void {
+        const { permissions } = agent;
+
+        if (!permissions) return;
+
+        permissions.global = this.#globalPermission;
+        permissions.effective =
+            permissions.value ??
+            followedPreset(
+                permissions.presets.map(preset => preset.id),
+                this.#globalPermission
+            );
+    }
+
     /** Tells every project's clients to refetch the agents, as the daemon does. */
     #agentsChanged(): void {
         this.#data.projects.forEach(project => this.#emit(project.id, { type: 'agents.changed' }));
@@ -2257,10 +2276,12 @@ export class FixtureTransport implements Transport {
             setting.value = value;
         }
 
-        // `value` is the person's choice only: `null` takes it back, and the agent runs on its provider's default.
+        // `value` is the person's choice only: `null` takes it back, and the agent follows the global choice.
         if (agent.permissions && permission !== undefined) {
             if (permission === null) delete agent.permissions.value;
             else agent.permissions.value = permission;
+
+            this.#settlePermissions(agent);
         }
 
         // What the person changed about how the agent starts, kept as the daemon keeps it: a path they chose (`null` goes
@@ -3130,6 +3151,13 @@ export class FixtureTransport implements Transport {
                 return ok({ settings: command.settings });
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
+            case 'agents.setPermission': {
+                this.#globalPermission = command.preset;
+                data.agents.forEach(agent => this.#settlePermissions(agent));
+                this.#agentsChanged();
+
+                return ok({ preset: command.preset });
+            }
             case 'agents.setSharedSetting': {
                 for (const agent of data.agents) {
                     const setting = agent.settings?.find(candidate => candidate.id === command.id);

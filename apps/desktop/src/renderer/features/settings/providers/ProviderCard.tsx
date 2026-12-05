@@ -14,7 +14,7 @@ import { InstallActions } from './InstallActions';
 import { OperationDialog } from './OperationDialog';
 import styles from './ProviderCard.module.css';
 import { ProviderIcon } from './ProviderIcon';
-import { PermissionPresets, ProviderAdvanced, ProviderSettings } from './ProviderSettings';
+import { ProviderAdvanced, ProviderSettings } from './ProviderSettings';
 import { UsageBlock } from './UsageBlock';
 import { useAgentCommands } from './useAgentCommands';
 import { useOperation } from './useOperation';
@@ -29,7 +29,7 @@ function updateHint(agent: AgentInfo, version: string): string {
 /**
  * One provider. Its first block is one row: the mark; the name over who is signed in; and at the end the button that reads the usage
  * again (not while a sign-in runs), the sign-in button and the switch. A running sign-in is a plate under that row, with Cancel.
- * Then what is left of its plan, its permission presets, its settings, and Advanced, each in a block of its own. A provider that is off or not installed shows
+ * Then what is left of its plan, its settings, and Advanced (which holds its permissions), each in a block of its own. A provider that is off or not installed shows
  * less, because there is nothing to sign in to or to read.
  */
 export function ProviderCard({ agent }: { agent: AgentInfo }) {
@@ -255,12 +255,6 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                 </SettingsLayout.Block>
             )}
 
-            {isOn && (agent.permissions?.presets.length ?? 0) > 0 && (
-                <SettingsLayout.Block>
-                    <PermissionPresets agent={agent} commands={commands} />
-                </SettingsLayout.Block>
-            )}
-
             {isOn && settings.length > 0 && (
                 <SettingsLayout.Block>
                     <ProviderSettings name={agent.name} settings={settings} commands={commands} />
@@ -268,7 +262,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
             )}
 
             <SettingsLayout.Block>
-                <ProviderAdvanced agent={agent} commands={commands} />
+                <ProviderAdvanced agent={agent} commands={commands} isOn={isOn} />
             </SettingsLayout.Block>
         </SettingsLayout.Card>
     );

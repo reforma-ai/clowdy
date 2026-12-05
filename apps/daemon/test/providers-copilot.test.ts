@@ -6,7 +6,6 @@ import { applyChoices } from '../src/engine/acp/conversation';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
 import { copilot } from '../src/providers/copilot';
-import { clientPermissions } from '../src/providers/permissions';
 import { collect, quietDiscovery, rig, textOf } from './acp-helpers';
 import { cleanTempDirs, tempDir } from './helpers';
 
@@ -81,8 +80,6 @@ describe('GitHub Copilot CLI provider', () => {
 
     test('offers the policies the CLI has, in place of the generic pair', () => {
         expect(copilot.permissions!.presets.map(preset => preset.id)).toEqual(['ask', 'auto', 'full']);
-        // The default is what it always was: the generic pair's.
-        expect(copilot.permissions!.default).toBe(clientPermissions.default);
         expect(copilot.permissions!.apply('ask')).toEqual({ mode: 'off', answer: 'ask' });
         expect(copilot.permissions!.apply('auto')).toEqual({ mode: 'auto', strictMode: true, answer: 'ask' });
         expect(copilot.permissions!.apply('full')).toEqual({ mode: 'on', answer: 'allow' });

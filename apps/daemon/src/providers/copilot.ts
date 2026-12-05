@@ -147,7 +147,6 @@ export const copilot: Provider = {
             },
             { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
         ],
-        default: 'full',
         apply: preset => ({
             mode: preset === 'ask' ? 'off' : preset === 'auto' ? 'auto' : 'on',
             ...(preset === 'auto' && { strictMode: true }),

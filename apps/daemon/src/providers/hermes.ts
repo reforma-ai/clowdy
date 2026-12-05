@@ -261,7 +261,6 @@ export const hermes: Provider = {
             },
             { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
         ],
-        default: 'full',
         apply: preset => ({
             ...(preset === 'ask' ? { mode: 'ask' } : preset === 'accept-edits' ? { mode: 'workspace_session' } : {}),
             ...(preset !== 'full' && { strictMode: true }),
