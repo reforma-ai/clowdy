@@ -1,9 +1,7 @@
 import { useState } from 'react';
 
-import { isVisualAction } from './browserTool';
 import { ReasoningLine } from './ReasoningLine';
-import { TOOL_ICONS, ToolCard, ToolImage } from './ToolCard';
-import styles from './ToolCard.module.css';
+import { TOOL_ICONS, ToolCard } from './ToolCard';
 import { summarizeTools, toolGroupIcon } from './toolGroups';
 import { Worked } from './Worked';
 import { WorkingLine } from './WorkingLine';
@@ -26,47 +24,12 @@ export function ToolGroup({ items, live = false }: ToolGroupProps) {
     const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
     const running = live && !open ? calls.findLast(call => call.state === 'running') : undefined;
     const Icon = TOOL_ICONS[toolGroupIcon(calls)];
-    const screenshots = items.flatMap(item =>
-        item.body.kind === 'tool' && isVisualAction(item.body)
-            ? (item.body.images ?? []).map((image, index) => ({ item, image, index }))
-            : []
-    );
 
     return (
         <>
-            <Worked
-                label={summarizeTools(calls)}
-                icon={<Icon aria-hidden />}
-                open={open}
-                onOpenChange={setOpen}
-                ruled
-                trailing={
-                    screenshots.length > 0 && (
-                        <div className={styles.groupImages}>
-                            {screenshots.map(({ item, image, index }) => (
-                                <ToolImage
-                                    key={`${item.id}-${image.id}-${index}`}
-                                    image={image}
-                                    item={item}
-                                    index={index}
-                                    thumbnail
-                                    action
-                                />
-                            ))}
-                        </div>
-                    )
-                }
-            >
+            <Worked label={summarizeTools(calls)} icon={<Icon aria-hidden />} open={open} onOpenChange={setOpen} ruled>
                 {items.map(item => {
-                    if (item.body.kind === 'tool')
-                        return (
-                            <ToolCard
-                                key={item.id}
-                                call={item.body}
-                                item={item}
-                                hideImages={isVisualAction(item.body)}
-                            />
-                        );
+                    if (item.body.kind === 'tool') return <ToolCard key={item.id} call={item.body} item={item} />;
 
                     return item.body.kind === 'reasoning' ? <ReasoningLine key={item.id} body={item.body} /> : null;
                 })}

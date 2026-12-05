@@ -70,6 +70,9 @@ const desktop: DesktopBridge = {
         setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
         cursorPosition: () => ipcRenderer.sendSync(IPC_CHANNELS.askOverlayCursor),
     },
+    surfaceOverlay: {
+        setBounds: (id, bounds, options) => ipcRenderer.invoke(IPC_CHANNELS.surfaceOverlayBounds, id, bounds, options),
+    },
     browser: {
         command: command => ipcRenderer.invoke(IPC_CHANNELS.browserCommand, command),
         importSources: () => ipcRenderer.invoke(IPC_CHANNELS.browserImportSources),

@@ -823,6 +823,79 @@ test('an app with no window on this desktop gets a hint, and a scroll past its l
     expect(String(scroll)).toContain('{pixels: n}');
 });
 
+test('an agent can launch an installed app and bring a running one forward', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const calls: { name: string; args: unknown }[] = [];
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'native-computer') return;
+            calls.push({ name: message.name, args: JSON.parse(message.arguments) });
+            const text =
+                message.name === 'launch_app'
+                    ? 'launched Notes (pid 7) with 1 window'
+                    : message.name === 'activate_app'
+                      ? 'activated Fixture (pid 9)'
+                      : message.name === 'select_app_window'
+                        ? '{"window_id":41,"width":100,"height":80}'
+                        : 'Fixture windows=1';
+            queueMicrotask(() =>
+                broker.nativeReply(connection, message.actionId, JSON.stringify({ content: [{ type: 'text', text }] }))
+            );
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    const launched = await repl.execute(
+        'await cua.launchApp("Notes", {waitSeconds: 5}); await cua.launchApp("com.apple.Notes")',
+        signal(),
+        'Launch',
+        true
+    );
+    expect(launched.text).toContain('launched Notes (pid 7)');
+    const activated = await repl.execute(
+        'let app = await cua.getApp("Fixture"); await app.activate(); await app.click([1, 2])',
+        signal(),
+        'Activate',
+        true
+    );
+    expect(activated.text).toContain('activated Fixture (pid 9)');
+    expect(calls.map(call => call.name)).toEqual([
+        'launch_app',
+        'launch_app',
+        'get_app_state',
+        'activate_app',
+        'select_app_window',
+        'window_click',
+    ]);
+    expect(calls[0]).toEqual({ name: 'launch_app', args: { app: 'Notes', wait_seconds: 5 } });
+    expect(calls[1]).toEqual({ name: 'launch_app', args: { app: 'com.apple.Notes' } });
+    expect(calls[3]).toEqual({ name: 'activate_app', args: { app: 'Fixture' } });
+});
+
+test('a launch request with a bad app name or wait is refused before the desktop is asked', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const calls: string[] = [];
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type === 'native-computer') calls.push(message.name);
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    for (const code of [
+        'await cua.launchApp("")',
+        'await cua.launchApp(5)',
+        'await cua.launchApp("Notes", {waitSeconds: 31})',
+        'await cua.launchApp("Notes", {wait: 1})',
+    ])
+        await expect(repl.execute(code, signal(), 'Bad launch', true)).rejects.toThrow();
+    expect(calls).toEqual([]);
+});
+
 test('numeric native references are not reused after another observation', async () => {
     const broker = new BrowserBroker();
     brokers.push(broker);

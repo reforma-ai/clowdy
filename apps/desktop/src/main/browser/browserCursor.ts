@@ -40,6 +40,14 @@ function installCursor(key: string) {
                 'all:initial;position:fixed;inset:0 auto auto 0;margin:0;border:0;padding:0;background:transparent;overflow:visible;pointer-events:none;width:16px;height:17px;z-index:2147483647;will-change:transform';
             host.style.setProperty('pointer-events', 'none', 'important');
             const shadow = host.attachShadow({ mode: 'closed' });
+            const style = document.createElement('style');
+            style.textContent =
+                '@keyframes clowdy-rock{0%,100%{transform:rotate(-1deg)}50%{transform:rotate(1deg)}}' +
+                '.rock{transform-origin:0 0;animation:clowdy-rock 2.4s ease-in-out infinite}' +
+                ':host([data-paused]) .rock{animation-play-state:paused}' +
+                '@media (prefers-reduced-motion:reduce){.rock{animation:none}}';
+            const rock = document.createElement('div');
+            rock.className = 'rock';
             mark = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             mark.setAttribute('width', '16');
             mark.setAttribute('height', '17');
@@ -63,10 +71,12 @@ function installCursor(key: string) {
                 path.setAttribute('fill', fill);
                 mark.append(path);
             }
-            shadow.append(mark);
+            rock.append(mark);
+            shadow.append(style, rock);
         }
         if (!host.isConnected) document.documentElement.append(host);
         host.style.opacity = shown && position ? (paused ? '0.35' : '1') : '0';
+        host.toggleAttribute('data-paused', paused || !shown || !position);
         if (position) host.style.transform = `translate(${position.x}px, ${position.y}px)`;
         if (shown && position) promote();
     };

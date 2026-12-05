@@ -26,7 +26,7 @@ afterEach(() => {
     closeSidePanel.mockClear();
 });
 
-it('shows the current call title only while the agent is active', async () => {
+it('shows agent control in the address bar and restores pause controls when paused', async () => {
     const state: BrowserState = {
         selectedId: 'one',
         tabs: [
@@ -43,11 +43,12 @@ it('shows the current call title only while the agent is active', async () => {
         ],
     };
     let update: (state: BrowserState) => void = () => {};
+    const command = vi.fn().mockResolvedValue(state);
     Object.defineProperty(window, 'desktop', {
         configurable: true,
         value: {
             browser: {
-                command: vi.fn().mockResolvedValue(state),
+                command,
                 onState: (callback: typeof update) => {
                     update = callback;
                     return () => {};
@@ -62,14 +63,21 @@ it('shows the current call title only while the agent is active', async () => {
     try {
         await act(async () => root.render(<BrowserTab />));
         const status = container.querySelector('[role="status"]')!;
-        expect(status.textContent).toContain('Inspect the form');
+        const address = container.querySelector('input[aria-label="Address or search"]')!;
+        expect(status.textContent).toBe('Agent controls this tab');
+        expect(status.closest('[slot="suffix"]')?.parentElement?.contains(address)).toBe(true);
+        expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Stop')).toBe(false);
+        expect(status.closest('button')).toBeNull();
+        await act(async () => status.click());
+        expect(command).not.toHaveBeenCalledWith({ type: 'agentPause' });
         await act(async () =>
             update({
                 ...state,
                 tabs: [{ ...state.tabs[0], control: { phase: 'paused', callTitle: 'Inspect the form' } }],
             })
         );
-        expect(status.textContent).not.toContain('Inspect the form');
+        expect(container.querySelector('[role="status"]')?.textContent).toBe('Paused');
+        expect([...container.querySelectorAll('button')].map(button => button.textContent)).toContain('Resume');
     } finally {
         await act(async () => root.unmount());
         container.remove();

@@ -51,6 +51,11 @@
     min-width: 0;
 }
 
+.controlBadge[slot] {
+    flex-shrink: 1;
+    max-width: 50%;
+}
+
 .addressPreview input {
     color: transparent;
 }

@@ -163,10 +163,17 @@ describe('browser activity in chat', () => {
                 button.textContent?.includes('Used the browser')
             )!;
             expect(group.getAttribute('aria-expanded')).toBe('false');
-            expect(container.querySelectorAll('[aria-label^="View action screenshot"]')).toHaveLength(5);
+            expect(container.querySelectorAll('[aria-label^="View action screenshot"]')).toHaveLength(0);
             await act(async () => group.click());
-            for (let index = 1; index <= 5; index++)
+            for (let index = 1; index <= 5; index++) {
                 expect(container.textContent?.match(new RegExp(`Step ${index}`, 'g'))).toHaveLength(1);
+                const title = [...container.querySelectorAll('span')].find(
+                    span => span.textContent === `Step ${index}`
+                )!;
+                expect(
+                    title.closest('[data-state]')?.querySelectorAll('[aria-label^="View action screenshot"]')
+                ).toHaveLength(1);
+            }
         } finally {
             await act(async () => root.unmount());
             container.remove();
@@ -379,7 +386,7 @@ describe('browser activity in chat', () => {
         }
     });
 
-    it('keeps action screenshots on the collapsed group and fetches them only once when expanded', async () => {
+    it('keeps an action screenshot on its own call when the group is expanded', async () => {
         const first: StreamItem = {
             ...navigate,
             id: 'click',
@@ -430,10 +437,11 @@ describe('browser activity in chat', () => {
                     </RootStoreProvider>
                 )
             );
-            const thumbnail = container.querySelector<HTMLButtonElement>('[aria-label="View action screenshot 1"]');
-            expect(thumbnail?.querySelector('img')?.getAttribute('src')).toBe('blob:group-screenshot');
+            expect(container.querySelector('[aria-label="View action screenshot 1"]')).toBeNull();
             const disclosure = container.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
             await act(async () => disclosure.click());
+            const thumbnail = container.querySelector<HTMLButtonElement>('[aria-label="View action screenshot 1"]');
+            expect(thumbnail?.querySelector('img')?.getAttribute('src')).toBe('blob:group-screenshot');
             expect(fetch).toHaveBeenCalledTimes(1);
         } finally {
             await act(async () => root.unmount());

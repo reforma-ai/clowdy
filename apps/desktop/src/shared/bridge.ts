@@ -11,6 +11,7 @@ export const IPC_CHANNELS = {
     systemAccessOpen: 'desktop:system-access-open',
     askOverlayBounds: 'desktop:ask-overlay-bounds',
     askOverlayCursor: 'desktop:ask-overlay-cursor',
+    surfaceOverlayBounds: 'desktop:surface-overlay-bounds',
     browserCommand: 'desktop:browser-command',
     browserState: 'desktop:browser-state',
     browserFocusAddress: 'desktop:browser-focus-address',
@@ -263,6 +264,13 @@ export interface DesktopBridge {
     askOverlay?: {
         setBounds: (bounds: import('./browser').BrowserBounds | null) => Promise<void>;
         cursorPosition?: () => { x: number; y: number; zoom: number } | null;
+    };
+    surfaceOverlay?: {
+        setBounds: (
+            id: string,
+            bounds: import('./browser').BrowserBounds | null,
+            options?: { ignoreMouseEvents?: boolean }
+        ) => Promise<void>;
     };
     browser?: {
         command: (command: BrowserCommand) => Promise<BrowserState>;

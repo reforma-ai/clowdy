@@ -197,15 +197,6 @@
     --thumb: 48px;
 }
 
-.groupImages {
-    --thumb: 48px;
-    display: flex;
-    flex: none;
-    gap: var(--spacing-sm);
-    max-width: min(50%, 16rem);
-    overflow-x: auto;
-}
-
 .hoverImage {
     display: block;
     width: min(28rem, 75vw);
