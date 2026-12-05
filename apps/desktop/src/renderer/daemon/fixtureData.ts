@@ -1631,7 +1631,7 @@ export const FIXTURE_APPROVALS_CHAT_ID = 'c-8';
 export const FIXTURE_APPROVALS_RUN_ID = 'r-orch-8';
 
 /**
- * Adds to `data` a chat whose agent waits for the person's permission, and gives it back: one request already answered ("for the session"), then three that
+ * Adds to `data` a chat whose agent waits for the person's permission, and gives it back: one request already answered ("for the session"), which the stream leaves out, then three that
  * are open, a command long enough to be cut, a change to files and a tool, so every body of the approval card has a place on the screen. Not in
  * `createFixtureData`, for the reason `withFixtureFork` gives: a chat more in the car project moves the counts and the order other screens' tests read.
  */

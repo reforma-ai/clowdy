@@ -27,11 +27,11 @@ const BUTTONS: readonly {
     decision: ApprovalDecision;
     label: string;
     variant: 'ghost' | 'bordered' | 'filled';
-    color: 'secondary' | 'primary';
+    color: 'secondary' | 'danger' | 'contrast';
 }[] = [
-    { decision: 'reject', label: 'Deny', variant: 'ghost', color: 'secondary' },
+    { decision: 'reject', label: 'Deny', variant: 'ghost', color: 'danger' },
     { decision: 'allow_always', label: 'Allow for session', variant: 'bordered', color: 'secondary' },
-    { decision: 'allow_once', label: 'Allow once', variant: 'filled', color: 'primary' },
+    { decision: 'allow_once', label: 'Allow once', variant: 'filled', color: 'contrast' },
 ];
 
 const OUTCOMES: Record<ApprovalDecision, string> = {
@@ -141,7 +141,7 @@ function Subject({ subject, title }: { subject: ApprovalSubject; title: string }
     }
 }
 
-/** The line under a request that is not open: what became of it. */
+/** What became of a request that is not open, at the right end of its heading. */
 function Outcome({ approval }: { approval: ApprovalBody }) {
     const { state, decision } = approval;
 
@@ -199,11 +199,10 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
             <div className={styles.heading}>
                 <Icon className={styles.headingIcon} aria-hidden />
                 <Text weight="medium">{headingOf(subject)}</Text>
+                {!isOpen && <Outcome approval={approval} />}
             </div>
 
             <Subject subject={subject} title={title} />
-
-            {!isOpen && <Outcome approval={approval} />}
 
             {isOpen && !onDecide && <Text color="secondary">Waiting for an answer</Text>}
 

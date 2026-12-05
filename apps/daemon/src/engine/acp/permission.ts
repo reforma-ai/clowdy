@@ -94,12 +94,32 @@ function toolOf(call: PermissionParams['toolCall']): string {
     return text(call.name) ?? claude ?? text(call.title) ?? 'tool';
 }
 
-/** A short text of an input, for a card to show under the tool's name; nothing when there is none or it is long. */
-function detailOf(input: unknown): string | undefined {
-    const shown =
-        typeof input === 'string' ? input.trim() : input === undefined || input === null ? '' : JSON.stringify(input);
+/** A value of an input on one line: text as it is, anything else as JSON. */
+const shownValue = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
 
-    return shown && shown !== '{}' && shown.length <= DETAIL_CHARS ? shown : undefined;
+/**
+ * A short text of an input, for a card to show under the tool's name, in words and not as JSON: text as it is, a record with one text field as that
+ * text (`{"Path":"/a.md"}` is `/a.md`), any other record as a line a field (`key: value`). Nothing when there is none or it is long.
+ */
+function detailOf(input: unknown): string | undefined {
+    let shown = '';
+
+    if (typeof input === 'string') {
+        shown = input.trim();
+    } else if (isRecord(input)) {
+        const fields = Object.entries(input).filter(
+            ([, value]) => value !== undefined && value !== null && value !== ''
+        );
+
+        shown =
+            fields.length === 1 && typeof fields[0][1] === 'string'
+                ? fields[0][1].trim()
+                : fields.map(([key, value]) => `${key}: ${shownValue(value)}`).join('\n');
+    } else if (input !== undefined && input !== null) {
+        shown = JSON.stringify(input);
+    }
+
+    return shown && shown.length <= DETAIL_CHARS ? shown : undefined;
 }
 
 /** What the agent asks to do, put as one of three kinds so a card needs no knowledge of the agent: a command, a change to files, or any other tool. */

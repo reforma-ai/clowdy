@@ -115,7 +115,7 @@ describe('classify', () => {
             })
         ).toMatchObject({
             title: 'Fetch https://example.com',
-            subject: { kind: 'tool_use', tool: 'WebFetch', detail: '{"url":"https://example.com"}' },
+            subject: { kind: 'tool_use', tool: 'WebFetch', detail: 'https://example.com' },
             key: 'tool:WebFetch:Fetch https://example.com',
         });
         expect(
@@ -128,6 +128,31 @@ describe('classify', () => {
             kind: 'tool_use',
             tool: 'Do it',
         });
+    });
+
+    test('an input is put in words and not as JSON: a text field as itself, several fields a line each', () => {
+        const detailOf = (rawInput: unknown) =>
+            classify({ toolCall: { title: 'Read', kind: 'read', name: 'read_file', rawInput }, options: OPTIONS })
+                .subject;
+
+        expect(detailOf({ Path: '/work/self-hosting.md' })).toEqual({
+            kind: 'tool_use',
+            tool: 'read_file',
+            detail: '/work/self-hosting.md',
+        });
+        expect(detailOf({ Path: '/work/a.md', Limit: 20, Raw: false })).toEqual({
+            kind: 'tool_use',
+            tool: 'read_file',
+            detail: 'Path: /work/a.md\nLimit: 20\nRaw: false',
+        });
+        // A single field that is not text keeps its name: its value alone says nothing.
+        expect(detailOf({ recursive: true })).toEqual({
+            kind: 'tool_use',
+            tool: 'read_file',
+            detail: 'recursive: true',
+        });
+        expect(detailOf('/work/a.md')).toEqual({ kind: 'tool_use', tool: 'read_file', detail: '/work/a.md' });
+        expect(detailOf({ Path: '', Skip: null })).toEqual({ kind: 'tool_use', tool: 'read_file' });
     });
 
     test('a long input is not carried as detail', () => {
