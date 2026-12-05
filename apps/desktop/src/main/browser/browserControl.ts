@@ -43,7 +43,11 @@ export class BrowserControl {
             cancel(actionId: string): void;
             close(): void;
         },
-        private readonly tabs?: (request: { chatId: string; spaceId: string }) => Promise<string>,
+        private readonly tabs?: (request: {
+            chatId: string;
+            spaceId: string;
+            mark?: { tabId: string; marker: 'deliverable' | 'handoff' };
+        }) => Promise<string>,
         private readonly closeTab?: (
             request: { chatId: string; spaceId: string; tabId: string },
             signal: AbortSignal
@@ -141,15 +145,31 @@ export class BrowserControl {
                             .finally(() => this.#closing.delete(action.actionId));
                     }
                 } else if (action.name === 'browser_tabs' && !remote && this.tabs) {
-                    let spaceId: unknown;
+                    let data: { spaceId?: unknown; tabId?: unknown; marker?: unknown } = {};
                     try {
-                        spaceId = JSON.parse(action.arguments).spaceId;
+                        data = JSON.parse(action.arguments);
                     } catch {
                         /* rejected below */
                     }
-                    if (typeof spaceId !== 'string' || !spaceId) answerNative({ error: BROWSER_ERROR.invalidAction });
+                    if (
+                        !data ||
+                        typeof data.spaceId !== 'string' ||
+                        !data.spaceId ||
+                        ((data.tabId !== undefined || data.marker !== undefined) &&
+                            (typeof data.tabId !== 'string' ||
+                                !data.tabId ||
+                                (data.marker !== 'deliverable' && data.marker !== 'handoff')))
+                    )
+                        answerNative({ error: BROWSER_ERROR.invalidAction });
                     else
-                        void this.tabs({ chatId: action.chatId, spaceId }).then(
+                        void this.tabs({
+                            chatId: action.chatId,
+                            spaceId: data.spaceId,
+                            ...(typeof data.tabId === 'string' &&
+                            (data.marker === 'deliverable' || data.marker === 'handoff')
+                                ? { mark: { tabId: data.tabId, marker: data.marker } }
+                                : {}),
+                        }).then(
                             result => answerNative({ result }),
                             () => answerNative({ error: BROWSER_ERROR.tabHidden })
                         );

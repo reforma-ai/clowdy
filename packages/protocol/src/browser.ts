@@ -14,7 +14,7 @@ import { z } from 'zod';
  */
 
 /** The version of this contract; see the notes above for when to raise it. */
-export const BROWSER_CONTRACT_VERSION = 5;
+export const BROWSER_CONTRACT_VERSION = 6;
 
 /** A lease is what a run holds over one tab: it works, the user paused it, the agent handed the page to the user, or it is over. Only a crashed page or an input that cannot be sent destroys the page. */
 export const BROWSER_LEASE_STATES = ['active', 'paused', 'handed_off', 'ended'] as const;
@@ -141,6 +141,15 @@ export const browserActionSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('type'), ref: ref.nullable(), text: z.string().max(MAX_BROWSER_TYPED_CHARS) }).strict(),
     z
         .object({
+            type: z.literal('paste'),
+            ref: ref.nullable(),
+            text: z.string().max(MAX_BROWSER_TYPED_CHARS),
+            format: z.enum(['text', 'md', 'html']),
+        })
+        .strict(),
+    z.object({ type: z.literal('markTab'), marker: z.enum(['deliverable', 'handoff']) }).strict(),
+    z
+        .object({
             type: z.literal('key'),
             ref: ref.nullable(),
             key: z
@@ -233,6 +242,7 @@ export const browserTabInventorySchema = z
                 url: url.optional(),
                 title: z.string().max(2048).optional(),
                 ownedBlank: z.literal(true).optional(),
+                marker: z.enum(['deliverable', 'handoff']).optional(),
             })
             .strict()
     )
@@ -295,6 +305,7 @@ export const nativeComputerRequestSchema = z
             'click',
             'type_text',
             'press_key',
+            'paste',
             'scroll',
             'screenshot',
             'list_app_windows',

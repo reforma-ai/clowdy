@@ -600,7 +600,7 @@ function start(): void {
             () => browserAgent.endAll(),
             (id, title) => browserAgent.setCallTitle(id, title),
             nativeComputer,
-            async ({ chatId, spaceId }) => {
+            async ({ chatId, spaceId, mark }) => {
                 const window = BrowserWindow.getAllWindows().find(
                     candidate =>
                         !candidate.isDestroyed() &&
@@ -610,14 +610,18 @@ function start(): void {
                 const browser = window && browsers.get(window.id);
                 if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
                     throw new Error(BROWSER_ERROR.tabHidden);
+                if (mark) {
+                    browserAgent.markBlankTab(chatId, spaceId, mark.tabId, browser, mark.marker);
+                    return '';
+                }
                 return JSON.stringify(
-                    browser
-                        .agentTabs(spaceId)
-                        .map(tab =>
-                            browserAgent.ownsBlankTab(chatId, spaceId, tab.id, browser)
-                                ? { ...tab, ownedBlank: true }
-                                : tab
-                        )
+                    browser.agentTabs(spaceId).map(tab => ({
+                        ...tab,
+                        ...(browserAgent.ownsBlankTab(chatId, spaceId, tab.id, browser) && { ownedBlank: true }),
+                        ...(browserAgent.tabMarker(chatId, spaceId, tab.id, browser) && {
+                            marker: browserAgent.tabMarker(chatId, spaceId, tab.id, browser),
+                        }),
+                    }))
                 );
             },
             async ({ chatId, spaceId, tabId }, signal) => {

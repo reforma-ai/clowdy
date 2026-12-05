@@ -109,6 +109,19 @@ export class BrowserBroker {
         return this.native(owner, 'browser_tabs', JSON.stringify({ spaceId }), signal);
     }
 
+    async markBlankTab(
+        owner: BrowserOwner,
+        tabId: string,
+        marker: 'deliverable' | 'handoff',
+        signal: AbortSignal
+    ): Promise<void> {
+        const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (!spaceId) throw new Error('Browser run is no longer active');
+        if (!this.#connection || this.#hellos.get(this.#connection)?.version !== BROWSER_CONTRACT_VERSION)
+            throw new Error(BROWSER_ERROR.updateRequired);
+        await this.native(owner, 'browser_tabs', JSON.stringify({ spaceId, tabId, marker }), signal);
+    }
+
     async closeTab(owner: BrowserOwner, tabId: string, signal: AbortSignal): Promise<void> {
         const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
         if (!spaceId) throw new Error('Browser run is no longer active');

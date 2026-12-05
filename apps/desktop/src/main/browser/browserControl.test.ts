@@ -124,6 +124,26 @@ it('refuses native computer actions from a remote daemon', () => {
     control.close();
 });
 
+it('routes a blank-tab marker with its chat and space identity', async () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const tabs = vi.fn(async () => '');
+    const control = new BrowserControl(undefined, undefined, undefined, undefined, undefined, tabs);
+    control.setDaemon(address, false);
+    const socket = Socket.latest;
+    socket.receive({
+        type: 'native-computer',
+        actionId: 'a',
+        runId: 'r',
+        chatId: 'c',
+        name: 'browser_tabs',
+        arguments: JSON.stringify({ spaceId: 'p', tabId: 't', marker: 'handoff' }),
+    });
+    expect(tabs).toHaveBeenCalledWith({ chatId: 'c', spaceId: 'p', mark: { tabId: 't', marker: 'handoff' } });
+    await Promise.resolve();
+    expect(sent(socket)).toContainEqual({ type: 'native-computer-result', actionId: 'a', result: '' });
+    control.close();
+});
+
 it('forwards tab close with chat identity and aborts it on cancellation', async () => {
     vi.stubGlobal('WebSocket', Socket);
     const closeTab = vi.fn(
