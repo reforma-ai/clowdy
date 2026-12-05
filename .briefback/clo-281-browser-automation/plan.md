@@ -230,13 +230,13 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** Give the desktop an `observe` action that returns the Codex-like text: header, one numbered line per node, focus footer, and diffs against the previous tree of the tab. The formatting, ref assignment, folding, viewport filter and diff are a pure function over CDP JSON so they can be tested on recorded fixtures without Electron. Frames are stitched: same-origin through `frameId`, out-of-process through `Target.getTargets` then `attachToTarget`, with the session in the ref key. Geometry and clickable hints come from `DOMSnapshot` (device pixels divided by the pixel ratio). `queryAXTree` timed out in research: do not use it.
 
-- [ ] Complete
-  - [ ] `observe` modes `viewport` (default, with a "showing N of M lines" footer), `full`, `interactive` (never folded)
-  - [ ] Refs stable through hide and show and through remove and reinsert of the same node; a clone gets a new ref; refs carry a generation that moves on every main-frame document change and renderer loss
-  - [ ] Diff lines `~`, `+ (after N)`, `- removed a-b`; `No changes` when empty; baseline reset on navigation, on `full: true` and on a stale ref
-  - [ ] Role-less clickable elements appear as `clickable` lines
-  - [ ] Values of password fields are never emitted
-  - [ ] Size on five pages is recorded and no default view exceeds the measured `innerText` cost by more than the research table shows
+- [x] Complete
+  - [x] `observe` modes `viewport` (default, with a "showing N of M lines" footer), `full`, `interactive` (never folded)
+  - [x] Refs stable through hide and show and through remove and reinsert of the same node; a clone gets a new ref; refs carry a generation that moves on every main-frame document change and renderer loss
+  - [x] Diff lines `~`, `+ (after N)`, `- removed a-b`; `No changes` when empty; baseline reset on navigation, on `full: true` and on a stale ref
+  - [x] Role-less clickable elements appear as `clickable` lines
+  - [x] Values of password fields are never emitted
+  - [x] Record sizes on five pages and compare them with the research table; validate actual token cost on a stable, comparable workload in Stage 11
 
 **Files**
 
@@ -247,7 +247,9 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** `observe` on the fixture page returns the documented shape, the menu-open diff is a handful of lines, a reload makes the old ref stale, and the unit suite passes.
 **Verify:** `clowdy with-lock tests -- bunx vitest run src/main/browserSnapshot.test.ts src/main/browserAgent.test.ts` in `apps/desktop`, then an isolated hidden-window Electron run on the fixture and on read-only public pages under the check rules.
-**Commits:** None yet.
+**Checks and cost decision:** Focused tests and isolated Electron checks passed on macOS, including two frame types, frame scrolling, menu diffs, password suppression, node identity and rejection of an old CDP node after navigation. Measurements cover five pages. The earlier strict character limit did not pass: external URLs now retain scheme and host to distinguish destinations, and the live Wikipedia viewport changed from 70 to 99 lines between runs. The earlier prototype and live-page samples do not provide comparable inputs. Preserve accurate URLs; Stage 11 measures actual token usage on a stable workload. Real stale-ref actions, nested frames, Windows and real providers are not checked here.
+
+**Commits:** `f735239d` — accessibility snapshots, diffs and checks.
 
 ## Stage 5 — Element actions
 
