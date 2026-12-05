@@ -6,6 +6,7 @@ import { cursor } from './cursor';
 import { grok } from './grok';
 import { hermes } from './hermes';
 import { kimi } from './kimi';
+import { omp } from './omp';
 import { opencode } from './opencode';
 import { pi } from './pi';
 
@@ -30,4 +31,5 @@ export const PROVIDERS: readonly Provider[] = [
     grok,
     hermes,
     pi,
+    omp,
 ];

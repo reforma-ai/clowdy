@@ -1302,7 +1302,7 @@ export function createRoutes(context: RouteContext): Route[] {
                     throw notFound('Agent', id!);
                 }
 
-                return json(await services.models.get(id!));
+                return json(await services.models.get(id!, url.searchParams.get('probe') === '1'));
             },
         },
         {

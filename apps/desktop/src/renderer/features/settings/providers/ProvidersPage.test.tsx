@@ -147,8 +147,69 @@ describe('the cards', () => {
 
         expect(
             [...container.querySelectorAll('section[aria-label]')].map(section => section.getAttribute('aria-label'))
-        ).toEqual(['Gemini', 'Local']);
+        ).toEqual(['Gemini', 'Local', 'Custom']);
         expect(switchOf(card('Local'), 'Use Local in Clowdy').checked).toBe(true);
+    });
+
+    it('keeps custom arguments when updating the command', async () => {
+        const data = createFixtureData();
+        data.agents.push({
+            id: 'custom',
+            name: 'Custom',
+            custom: true,
+            enabled: true,
+            status: 'ready',
+            launch: 'old acp',
+            customCommand: { command: 'old', args: ['acp', '--flag'] },
+        });
+        await start(new FixtureTransport({ data }));
+        const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
+        const field = card('Custom').querySelector<HTMLInputElement>('input[type="text"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'new');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await press(button(card('Custom'), 'Update command'));
+        expect(command).toHaveBeenCalledWith({
+            type: 'agent.update',
+            id: 'custom',
+            command: 'new',
+            args: ['acp', '--flag'],
+        });
+    });
+
+    it('adds one custom agent with its command and separate arguments', async () => {
+        const getAgentModels = vi.fn(async () => ({ state: 'unavailable' as const, models: [] }));
+        await start(overrideTransport(transport, { getAgentModels }));
+        const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
+        const custom = card('Custom');
+        const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
+        const args = custom.querySelector<HTMLTextAreaElement>('textarea')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'my-agent');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(args, 'acp\n--flag');
+            args.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await press(button(custom, 'Add agent'));
+        expect(command).toHaveBeenCalledWith({
+            type: 'agent.add',
+            id: 'custom',
+            name: 'Custom',
+            command: 'my-agent',
+            args: ['acp', '--flag'],
+        });
+        expect(getAgentModels).toHaveBeenCalledWith('custom', true);
+    });
+
+    it('checks and shows the available models when asked', async () => {
+        const getAgentModels = vi.fn(async () => ({ state: 'ok' as const, models: [{ id: 'one', name: 'One' }] }));
+        await start(overrideTransport(transport, { getAgentModels }));
+        expect(getAgentModels).not.toHaveBeenCalled();
+        await press(button(card('Claude Code'), 'Check'));
+        await draw();
+        expect(getAgentModels).toHaveBeenCalledWith('claude', true);
+        expect(card('Claude Code').textContent).toContain('1 model available');
     });
 
     it('draws a bar for every window of the usage, with the percent used and the time to reset', async () => {
@@ -1216,10 +1277,10 @@ describe('before and without the agents', () => {
         expect(card('Codex').textContent).not.toContain('codex login ended without signing in.');
     });
 
-    it('says so when the daemon lists no agents', async () => {
+    it('offers a custom agent when the daemon lists no agents', async () => {
         await start(overrideTransport(transport, { getAgents: async () => [] }));
 
-        expect(container.textContent).toContain('The daemon lists no agents');
+        expect(button(card('Custom'), 'Add agent')).toBeDefined();
     });
 });
 

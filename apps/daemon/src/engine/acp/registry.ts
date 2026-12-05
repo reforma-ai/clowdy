@@ -296,6 +296,10 @@ export class AgentRegistry {
         return await this.resolveAs(id, true);
     }
 
+    isCustom(id: string): boolean {
+        return this.stored.agents.some(agent => agent.id === id);
+    }
+
     /**
      * What a read of the agent's account, its models or its sign-in needs: its program and the environment a run of it gets (so a probe sees the
      * `CLAUDE_CONFIG_DIR` or `CODEX_HOME` a run would), except the folder a run keeps apart from the person's (`AgentSpec.isolation`): nothing
@@ -304,7 +308,7 @@ export class AgentRegistry {
     async probeTarget(
         id: string,
         daemonEnv: Record<string, string | undefined> = process.env
-    ): Promise<{ program: string; env: Record<string, string> } | undefined> {
+    ): Promise<{ program: string; args?: string[]; env: Record<string, string> } | undefined> {
         const resolution = await this.resolveAs(id, false);
 
         if (!resolution.ok) {
@@ -315,6 +319,7 @@ export class AgentRegistry {
 
         return {
             program: agent.program,
+            args: [...agent.args],
             env: buildAgentEnv({ daemonEnv, path: await this.pathFor(id), set: agent.env }),
         };
     }
@@ -731,6 +736,7 @@ export class AgentRegistry {
             id: entry.id,
             name: entry.name,
             custom: entry.custom,
+            ...(entry.custom && { customCommand: { command: entry.agent.command, args: [...entry.agent.args] } }),
             enabled,
             status: !enabled ? 'disabled' : resolution.ok ? 'ready' : missingRunner ? 'needs-runtime' : 'missing',
             ...(!resolution.ok && enabled && { detail: resolution.message }),

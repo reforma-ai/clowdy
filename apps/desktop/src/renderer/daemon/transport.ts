@@ -480,7 +480,7 @@ export interface Transport {
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */
-    getAgentModels: (agentId: string) => Promise<AgentModels>;
+    getAgentModels: (agentId: string, probe?: boolean) => Promise<AgentModels>;
     /** The shells the daemon runs, those of one project when it is named: running ones and recently exited ones, oldest first. */
     listTerminals: (projectId?: ProjectId) => Promise<TerminalInfo[]>;
     /** Starts a shell in a folder of a project, at the given size. Rejects with a `TransportError` that carries the daemon's reason when it refuses. */

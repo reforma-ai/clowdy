@@ -162,7 +162,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/skills/briefback               -> BriefbackStatus
  * POST /v1/skills/briefback               -> BriefbackStatus (body: { fingerprint })
  * GET  /v1/skills/briefback/update?fingerprint= -> BriefbackUpdateStatus
- * GET  /v1/agents/:id/models              -> AgentModels (the models the agent offers, read from its own program on first ask and kept for ten minutes; never starts a chat)
+ * GET  /v1/agents/:id/models              -> AgentModels (cached for ten minutes; custom agents are probed only with `?probe=1`, which opens an ACP session without a prompt)
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
  *                                            refreshes stale accounts and usage in the background, announcing them with `agents.changed`)

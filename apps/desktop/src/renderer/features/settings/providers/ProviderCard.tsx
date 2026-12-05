@@ -8,6 +8,8 @@ import { AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
 import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
+import { Capabilities } from './Capabilities';
+import { CustomAgent } from './CustomAgent';
 import { InstallActions } from './InstallActions';
 import { OperationDialog } from './OperationDialog';
 import styles from './ProviderCard.module.css';
@@ -242,6 +244,14 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
             {usage && usage.windows.length > 0 && (
                 <SettingsLayout.Block>
                     <UsageBlock usage={usage} />
+                </SettingsLayout.Block>
+            )}
+
+            {agent.id === 'custom' && agent.custom && <CustomAgent agent={agent} />}
+
+            {isOn && (
+                <SettingsLayout.Block>
+                    <Capabilities agentId={agent.id} />
                 </SettingsLayout.Block>
             )}
 

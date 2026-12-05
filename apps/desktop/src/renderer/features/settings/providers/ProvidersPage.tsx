@@ -1,11 +1,12 @@
 import { Button } from '@clowdy/components/Button';
-import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import { useEffect, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
+import { CustomAgent } from './CustomAgent';
 import { ProviderCard } from './ProviderCard';
 import styles from './ProvidersPage.module.css';
 import { providerAgents } from './providerView';
@@ -83,38 +84,44 @@ export function ProvidersPage() {
                     onRetry={() => void refresh()}
                 />
             )}
-            {providers.length === 0 ? (
-                <PanelEmptyState fill={false} label="The daemon lists no agents" />
-            ) : (
-                <SettingsLayout.Section
-                    title="Provider CLIs"
-                    description={
-                        updatable.length > 0
-                            ? `${updatable.length} ${updatable.length === 1 ? 'update is' : 'updates are'} available`
-                            : 'The command line tools behind the providers'
-                    }
-                    action={
-                        updatable.length > 0 && (
-                            <Button
-                                variant="filled"
-                                color="contrast"
-                                size="sm"
-                                className={styles.updateAll}
-                                isPending={updatingAll}
-                                onPress={() => void updateAll()}
-                            >
-                                Update all
-                            </Button>
-                        )
-                    }
-                >
-                    <div className={styles.cards}>
-                        {providers.map(agent => (
+            <SettingsLayout.Section
+                title="Provider CLIs"
+                description={
+                    updatable.length > 0
+                        ? `${updatable.length} ${updatable.length === 1 ? 'update is' : 'updates are'} available`
+                        : 'The command line tools behind the providers'
+                }
+                action={
+                    updatable.length > 0 && (
+                        <Button
+                            variant="filled"
+                            color="contrast"
+                            size="sm"
+                            className={styles.updateAll}
+                            isPending={updatingAll}
+                            onPress={() => void updateAll()}
+                        >
+                            Update all
+                        </Button>
+                    )
+                }
+            >
+                <div className={styles.cards}>
+                    {providers
+                        .filter(agent => agent.id !== 'custom' || !agent.custom)
+                        .map(agent => (
                             <ProviderCard key={agent.id} agent={agent} />
                         ))}
-                    </div>
-                </SettingsLayout.Section>
-            )}
+                    {providers.some(agent => agent.id === 'custom' && agent.custom) ? (
+                        <ProviderCard agent={providers.find(agent => agent.id === 'custom' && agent.custom)!} />
+                    ) : (
+                        <SettingsLayout.Card as="section" divided aria-label="Custom">
+                            <SettingsLayout.Block>Custom</SettingsLayout.Block>
+                            <CustomAgent />
+                        </SettingsLayout.Card>
+                    )}
+                </div>
+            </SettingsLayout.Section>
         </SettingsLayout.Page>
     );
 }

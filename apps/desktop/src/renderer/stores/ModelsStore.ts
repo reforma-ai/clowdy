@@ -47,16 +47,18 @@ export class AgentModelList {
      * Reads the list again. The newest request wins, so a slow answer never replaces a newer one, and the promise ends only when the
      * newest request has (as `RootStore.refreshAgents` does): a caller that waits for the list must not be released by an answer that was already replaced.
      */
-    async reload(): Promise<void> {
+    async reload(probe = false): Promise<void> {
         this.status = 'loading';
-        this.#newest = this.#read(++this.#request);
+        this.#newest = this.#read(++this.#request, probe);
 
         await this.#settled();
     }
 
-    async #read(request: number): Promise<void> {
+    async #read(request: number, probe: boolean): Promise<void> {
         try {
-            const models = await this.transport.getAgentModels(this.agentId);
+            const models = await (probe
+                ? this.transport.getAgentModels(this.agentId, true)
+                : this.transport.getAgentModels(this.agentId));
 
             if (request !== this.#request) return;
 

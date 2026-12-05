@@ -920,8 +920,8 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.agents);
     }
 
-    getAgentModels(agentId: string): Promise<AgentModels> {
-        return this.#get(ROUTES.agentModels(agentId));
+    getAgentModels(agentId: string, probe = false): Promise<AgentModels> {
+        return this.#get(`${ROUTES.agentModels(agentId)}${probe ? '?probe=1' : ''}`);
     }
 
     listTerminals(projectId?: ProjectId): Promise<TerminalInfo[]> {

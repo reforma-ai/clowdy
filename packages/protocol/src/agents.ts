@@ -16,6 +16,8 @@ export interface AgentInfo {
     name: string;
     /** Added by the user rather than built in. */
     custom: boolean;
+    /** Command and arguments of an agent added by the user. */
+    customCommand?: { command: string; args: string[] };
     enabled: boolean;
     status: AgentStatus;
     /** For a person: why the agent is not ready and what to install, or a note on how it starts. */
@@ -318,6 +320,8 @@ export interface AgentModels {
     /** `unavailable`: Clowdy has no way to list this agent's models (or it is not installed). `error`: the agent was asked and did not answer. */
     state: 'ok' | 'unavailable' | 'error';
     models: AgentModel[];
+    /** Capabilities advertised by an ACP agent during this read. Missing means they were not checked. */
+    capabilities?: { images?: boolean; loadSession?: boolean };
     /** Epoch milliseconds the list was read. */
     fetchedAt?: number;
     detail?: string;

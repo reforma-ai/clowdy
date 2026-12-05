@@ -7,6 +7,8 @@ import type { GenerateTarget, Recipe } from './recipe';
 export interface ProbeContext {
     /** The agent's program as found on this machine. */
     program: string;
+    /** Arguments resolved with the program, when probing a custom ACP agent. */
+    args?: string[];
     /** The environment a run of the agent starts with, so a probe sees the account a run would use. */
     env: Record<string, string>;
     /** A neutral working folder: a probe must not load the settings of a project. */

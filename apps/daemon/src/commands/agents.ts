@@ -44,6 +44,7 @@ export const agentsHandlers: Pick<
     'agent.add': (services, { id, name, command, args, env }) =>
         change(services, id, () => {
             services.agents.add({ id, name, command, args: args ?? [], ...(env && { env }) });
+            services.models.forget(id);
 
             return { id };
         }),
@@ -55,7 +56,14 @@ export const agentsHandlers: Pick<
                 services.providers.forget(id);
             }
 
-            if (enabled !== undefined || path !== undefined || env !== undefined || settings !== undefined) {
+            if (
+                enabled !== undefined ||
+                path !== undefined ||
+                env !== undefined ||
+                settings !== undefined ||
+                command !== undefined ||
+                args !== undefined
+            ) {
                 services.models.forget(id);
             }
 
@@ -64,6 +72,7 @@ export const agentsHandlers: Pick<
     'agent.remove': (services, { id }) =>
         change(services, id, () => {
             services.agents.remove(id);
+            services.models.forget(id);
 
             return { id };
         }),
