@@ -134,7 +134,8 @@ export function deleteStreamRows(db: Database, runIds: readonly string[], limit:
  *
  * This deletes the events of one window of the log, `rows` entries from cursor `from` on, whose chat, run or workflow run is no longer in its table, and says where the next
  * window starts. Walking the windows to the end (`done`) covers the whole log; a window is a few milliseconds of work, which is why a caller lets the event loop in between.
- * An event naming nothing (a path missing from its JSON) is never deleted.
+ * An event naming nothing (a path missing from its JSON) is never deleted, and neither is the newest event of the log: `Store.headCursor` is the newest cursor a row holds, a
+ * client that resumes from a cursor ahead of it is told to fetch a new snapshot, and the log is the one place that says how far it has got.
  */
 export function purgeOrphanEvents(
     db: Database,
@@ -168,7 +169,7 @@ export function purgeOrphanEvents(
             FROM events
             WHERE cursor >= ?1 AND cursor < ?2 AND type IN ('stream.item', 'run.upserted', 'stream.truncated', 'link.runTask', 'chat.upserted', 'link.chatTask', 'workflow.run.upserted', 'workflow.call.upserted')
         )
-        DELETE FROM events WHERE cursor IN (
+        DELETE FROM events WHERE cursor < (SELECT MAX(cursor) FROM events) AND cursor IN (
             SELECT cursor FROM window
             WHERE (run_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs WHERE id = run_ref))
                OR (chat_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chats WHERE id = chat_ref))

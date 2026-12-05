@@ -917,6 +917,7 @@ describe('the event log', () => {
         const { h, project, retention } = await setup();
 
         emit(h, project.id, { type: 'run.upserted', run: { id: 'run_left_behind' } });
+        emit(h, project.id, { type: 'notice', level: 'info', text: 'after' });
         setEventsNeedPurge(h.store.db, true);
 
         await retention.sweep();
@@ -1014,5 +1015,31 @@ describe('a tree that changes while a very large one waits its turn', () => {
         expect(exists(thread)).toBe(true);
         expect(getChat(h.store.db, thread.id)?.archivedAt).toBeUndefined();
         expect(rows()).toBe(before);
+    });
+});
+
+describe('the head of the event log', () => {
+    test('a pass never deletes the newest event, so the head cursor does not go back', async () => {
+        const { h, project, retention } = await setup();
+        const emit = (data: { type: string } & Record<string, unknown>) =>
+            h.store.db
+                .query('INSERT INTO events (at, project_id, type, data) VALUES (?, ?, ?, ?)')
+                .run(Date.now(), project.id, data.type, JSON.stringify(data));
+
+        emit({ type: 'run.upserted', run: { id: 'run_gone_early' } });
+        emit({ type: 'run.upserted', run: { id: 'run_gone_last' } });
+        setEventsNeedPurge(h.store.db, true);
+
+        const head = h.store.headCursor();
+
+        await retention.sweep();
+
+        expect(h.store.headCursor()).toBe(head);
+        expect(
+            h.store.db
+                .query("SELECT COUNT(*) AS n FROM events WHERE type = 'run.upserted' AND data LIKE '%run_gone%'")
+                .get()
+        ).toEqual({ n: 1 });
+        expect(eventsNeedPurge(h.store.db)).toBe(false);
     });
 });
