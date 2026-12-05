@@ -16,3 +16,7 @@ The open source software that Clowdy is built with, and the licenses it comes un
 is listed in THIRD-PARTY-LICENSES.md.
 
 The names and logos of Clowdy and of Reforma are not licensed: see TRADEMARKS.md.
+
+The macOS computer-use helper includes code from Munim Computer Use,
+Copyright 2026 Munim, Inc., under Apache-2.0. It follows arc-cua ideas under
+MIT; the licenses are in apps/desktop/native/computer-use/.

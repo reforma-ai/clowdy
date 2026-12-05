@@ -691,6 +691,94 @@ it('preserves the handed-off tab after frame inventory cleanup', async () => {
     agent.end('next');
 });
 
+it('resumes a previous chat page without navigating it again', async () => {
+    let attached = false;
+    let url = 'about:blank';
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async () => ({}),
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: vi.fn(async (address: string) => {
+            url = address;
+        }),
+        getURL: () => url,
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: vi.fn(() => ({ id: 'tab', contents })),
+        agentVisible: () => true,
+        agentChanged: () => undefined,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    agent.end('l');
+    await vi.waitFor(() => expect(attached).toBe(false));
+    await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.com/', resume: true }), leaseId: 'next' },
+        view
+    );
+    expect(contents.loadURL).toHaveBeenCalledTimes(1);
+    expect(view.agentTab).toHaveBeenLastCalledWith('p', 'tab', undefined, true, true);
+    agent.end('next');
+});
+
+it.each(['unchanged', 'frame replaced', 'document reloaded', 'different file'])(
+    'revalidates a selected file across leases: %s',
+    async change => {
+        let attached = false;
+        let url = 'file:///fixture/selected.html';
+        const debug = Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async (method: string) =>
+                method === 'Page.getFrameTree'
+                    ? { frameTree: { frame: { id: 'root', url, loaderId: 'fixture' } } }
+                    : {},
+        });
+        const frame = { processId: 1, frameToken: 'selected', detached: false };
+        const contents = Object.assign(new EventEmitter(), {
+            debugger: debug,
+            mainFrame: frame,
+            isDestroyed: () => false,
+            getURL: () => url,
+            getTitle: () => 'Fixture',
+        });
+        const view = {
+            agentTab: () => ({ id: 'tab', contents }),
+            agentVisible: () => true,
+            agentChanged: () => {},
+        } as unknown as BrowserViews;
+        const agent = new BrowserAgent(() => {});
+        await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+        agent.end('l');
+        await vi.waitFor(() => expect(attached).toBe(false));
+        if (change === 'frame replaced') frame.frameToken = 'other';
+        if (change === 'document reloaded') contents.emit('did-start-navigation', {}, url, false, true);
+        if (change === 'different file') url = 'file:///fixture/other.html';
+        await agent.execute(
+            { ...request({ type: 'open', url: 'https://example.test', resume: true }), leaseId: 'next' },
+            view
+        );
+        const context = await agent.execute({ ...request({ type: 'context' }), leaseId: 'next' }, view);
+        expect(context.top.kind).toBe(change === 'unchanged' ? 'local-file' : 'opaque');
+        agent.end('next');
+    }
+);
+
 it('keeps a handed-off tab isolated when debugger detach fails', async () => {
     let attached = false;
     const debug = Object.assign(new EventEmitter(), {

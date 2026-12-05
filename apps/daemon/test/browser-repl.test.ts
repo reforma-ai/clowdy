@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION } from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
@@ -8,10 +8,18 @@ import type { BrowserRequest } from '@clowdy/protocol';
 import type { BrowserConnection } from '../src/browser/broker';
 
 const owner = { runId: 'run-1', chatId: 'chat-1' };
+const brokers: BrowserBroker[] = [];
+afterEach(async () => {
+    for (const broker of brokers.splice(0)) broker.stop();
+    await Promise.resolve();
+});
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
 function setup(silentActions = false, approved = true, selectedFile = false) {
     const broker = new BrowserBroker();
+    brokers.push(broker);
     const messages: BrowserRequest[] = [];
+    let contextLocal = selectedFile;
+    let generation = 1;
     const connection: BrowserConnection = {
         send(message) {
             messages.push(message);
@@ -20,7 +28,7 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
                 queueMicrotask(() =>
                     broker.reply(connection, message.leaseId, message.actionId, {
                         generation: '00000000-0000-4000-8000-000000000001',
-                        top: selectedFile
+                        top: contextLocal
                             ? { kind: 'local-file', generation: '00000000-0000-4000-8000-000000000002' }
                             : {
                                   kind: 'site',
@@ -37,7 +45,7 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
                 broker.reply(connection, message.leaseId, message.actionId, {
                     url: selectedFile ? 'file:///example.html' : 'https://example.test/',
                     title: 'Example',
-                    generation: 1,
+                    generation,
                     ...(message.action.type === 'observe'
                         ? { text: '+ 2 button "Done"' }
                         : silentActions
@@ -52,11 +60,227 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
     };
     broker.connect(connection);
     broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
-    return { broker, connection, messages, repl: new BrowserRepl(broker, owner, async () => approved) };
+    return {
+        broker,
+        connection,
+        messages,
+        repl: new BrowserRepl(broker, owner, async () => approved),
+        setContextLocal: (value: boolean) => {
+            contextLocal = value;
+        },
+        setGeneration: (value: number) => {
+            generation = value;
+        },
+    };
 }
 const signal = () => new AbortController().signal;
 const browserActions = (messages: BrowserRequest[]) =>
     messages.flatMap(m => (m.type === 'action' && m.action.type !== 'context' ? [m.action] : []));
+
+test('computer bindings survive another run in the same chat and stay isolated from another chat', async () => {
+    const { broker, repl } = setup();
+    const later = new BrowserRepl(broker, { runId: 'run-2', chatId: 'chat-1' });
+    const other = new BrowserRepl(broker, { runId: 'run-3', chatId: 'chat-2' });
+    await repl.execute('let answer = await Promise.resolve(41)', signal(), 'First', true);
+    expect((await later.execute('answer + 1', signal(), 'Second', true)).text).toContain('42');
+    await expect(other.execute('answer', signal(), 'Other', true)).rejects.toThrow();
+});
+
+test('a retained tab uses the current run to open a page', async () => {
+    const { broker, repl, messages } = setup();
+    const later = new BrowserRepl(broker, { runId: 'run-2', chatId: 'chat-1' }, async () => true);
+    await repl.execute('let page = await cua.getTab()', signal(), 'First', true);
+    await later.execute('await page.goto("https://example.test/")', signal(), 'Second', true);
+    const request = messages.find(message => message.type === 'action' && message.action.type === 'open');
+    expect(request).toMatchObject({ type: 'action', runId: 'run-2', chatId: 'chat-1' });
+});
+
+test('a retained tab resumes its previous page and can observe with the browser alpha approval', async () => {
+    const { broker, repl, messages } = setup();
+    const later = new BrowserRepl(broker, { runId: 'run-2', chatId: 'chat-1' }, async () => true);
+    await repl.execute(
+        'let saved = await cua.getTab(); await saved.goto("https://example.test/")',
+        signal(),
+        'First',
+        true
+    );
+    broker.closeRun('run-1');
+    expect((await later.execute('await saved.getAXState()', signal(), 'Second', true)).text).toContain('button');
+    const opens = messages.filter(message => message.type === 'action' && message.action.type === 'open');
+    expect(opens).toHaveLength(2);
+    expect(opens[1]).toMatchObject({ runId: 'run-2', action: { type: 'open', resume: true } });
+});
+
+test('computer navigation still respects site approval denial', async () => {
+    const { repl, messages } = setup(false, false);
+    await expect(repl.execute('await tab.goto("https://example.test/")', signal(), 'Open', true)).rejects.toThrow(
+        'Site access was denied'
+    );
+    expect(browserActions(messages)).toHaveLength(0);
+});
+
+test('resuming a saved page still checks site approval before observation', async () => {
+    const { broker, repl, messages } = setup();
+    await repl.execute(
+        'let saved = await cua.getTab(); await saved.goto("https://example.test/")',
+        signal(),
+        'Open',
+        true
+    );
+    broker.closeRun('run-1');
+    const later = new BrowserRepl(broker, { runId: 'run-2', chatId: 'chat-1' }, async () => false);
+    await expect(later.execute('await saved.getAXState()', signal(), 'Resume', true)).rejects.toThrow(
+        'Site access was denied'
+    );
+    expect(
+        messages.some(
+            message => message.type === 'action' && message.runId === 'run-2' && message.action.type === 'observe'
+        )
+    ).toBe(false);
+});
+
+test('a resumed local file is revalidated against its selected identity', async () => {
+    const { broker, repl, messages } = setup(false, true, true);
+    await repl.execute('let saved = await cua.getTab(); await saved.attachSelected()', signal(), 'Attach', true);
+    broker.closeRun('run-1');
+    const later = new BrowserRepl(broker, { runId: 'run-2', chatId: 'chat-1' }, async () => true);
+    expect((await later.execute('await saved.getAXState()', signal(), 'Resume', true)).text).toContain('button');
+    expect(
+        messages.some(
+            message => message.type === 'action' && message.runId === 'run-2' && message.action.type === 'context'
+        )
+    ).toBe(true);
+});
+
+test.each(['different generation', 'unverified desktop identity'])(
+    'a resumed selected file refuses %s',
+    async change => {
+        const { broker, repl, messages, setContextLocal, setGeneration } = setup(false, true, true);
+        await repl.execute('let saved = await cua.getTab(); await saved.attachSelected()', signal(), 'Attach', true);
+        broker.closeRun('run-1');
+        if (change === 'different generation') setGeneration(2);
+        else setContextLocal(false);
+        const later = new BrowserRepl(broker, { runId: 'run-2', chatId: 'chat-1' }, async () => true);
+        await expect(later.execute('await saved.getAXState()', signal(), 'Resume', true)).rejects.toThrow();
+        expect(
+            messages.some(
+                message => message.type === 'action' && message.runId === 'run-2' && message.action.type === 'observe'
+            )
+        ).toBe(false);
+    }
+);
+
+test('idle expiry releases bindings without ending a page or interrupting an active call', async () => {
+    const { broker, messages } = setup();
+    const repl = new BrowserRepl(broker, owner, async () => true, 40);
+    await repl.execute('let saved = 42; await tab.goto("https://example.test/")', signal(), 'Open', true);
+    await repl.execute('await tab.wait(80); saved', signal(), 'Wait', true);
+    expect((await repl.execute('saved', signal(), 'Still active', true)).text).toContain('42');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    expect((await repl.execute('typeof saved', signal(), 'Expired', true)).text).toContain('undefined');
+    expect(messages.some(message => message.type === 'end')).toBe(false);
+});
+
+test('the session cap refuses new chats without evicting an existing session', async () => {
+    const { broker } = setup();
+    const first = new BrowserRepl(broker, { runId: 'run-1', chatId: 'one' }, async () => true, 10000, 1);
+    const second = new BrowserRepl(broker, { runId: 'run-2', chatId: 'two' }, async () => true, 10000, 1);
+    await first.execute('let old = 42', signal(), 'First', true);
+    await expect(second.execute('let newer = 7', signal(), 'Second', true)).rejects.toThrow(
+        'Too many computer sessions'
+    );
+    expect((await first.execute('old', signal(), 'Still retained', true)).text).toContain('42');
+    const running = first.execute('await tab.wait(80)', signal(), 'Running', true);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await expect(second.execute('1', signal(), 'Concurrent', true)).rejects.toThrow('Too many computer sessions');
+    await running;
+});
+
+test('stopping the broker interrupts a computer wait without a browser lease', async () => {
+    const { broker, repl } = setup();
+    const pending = repl.execute('await tab.wait(10000)', signal(), 'Wait', true);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    broker.stop();
+    await expect(pending).rejects.toThrow('Computer daemon stopped');
+});
+
+test('a failed computer call discards its context and the next call can start again', async () => {
+    const { repl } = setup();
+    await repl.execute('let saved = 9', signal(), 'First', true);
+    await expect(repl.execute('throw new Error("failed")', signal(), 'Fail', true)).rejects.toThrow();
+    await expect(repl.execute('saved', signal(), 'After failure', true)).rejects.toThrow();
+    expect((await repl.execute('21 * 2', signal(), 'New session', true)).text).toContain('42');
+});
+
+test('native app discovery and actions use the current chat desktop connection', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const calls: { name: string; args: unknown }[] = [];
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'native-computer') return;
+            calls.push({ name: message.name, args: JSON.parse(message.arguments) });
+            queueMicrotask(() =>
+                broker.nativeReply(
+                    connection,
+                    message.actionId,
+                    JSON.stringify({
+                        content: [{ type: 'text', text: message.name === 'get_app_state' ? '[e3] Button' : 'done' }],
+                        isError: false,
+                    })
+                )
+            );
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    const repl = new BrowserRepl(broker, owner);
+    const output = await repl.execute(
+        'let app = await cua.getApp("Fixture"); await app.getState(); await app.click("e3")',
+        signal(),
+        'Act',
+        true
+    );
+    expect({ output: output.text.includes('done'), calls }).toEqual({
+        output: true,
+        calls: [
+            { name: 'get_app_state', args: { app: 'Fixture' } },
+            { name: 'click', args: { element_id: 'e3' } },
+        ],
+    });
+});
+
+test('native app access refuses a non-index window before contacting the desktop', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const messages: string[] = [];
+    broker.connect({ send: message => messages.push(message.type), close() {} });
+    const repl = new BrowserRepl(broker, owner);
+    await expect(
+        repl.execute(
+            'let app = await cua.getApp("Finder"); await app.getState({window:"agent"})',
+            signal(),
+            'Read',
+            true
+        )
+    ).rejects.toThrow();
+    expect(messages).toEqual([]);
+});
+
+test('cancelling a native call sends cancellation and permits a new session', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const messages: string[] = [];
+    broker.connect({ send: message => messages.push(message.type), close() {} });
+    const repl = new BrowserRepl(broker, owner);
+    const controller = new AbortController();
+    const call = repl.execute('await cua.listApps()', controller.signal, 'Read', true);
+    while (!messages.includes('native-computer')) await new Promise(resolve => setTimeout(resolve, 1));
+    controller.abort();
+    await expect(call).rejects.toThrow();
+    expect(messages).toContain('native-computer-cancel');
+    expect((await repl.execute('6 * 7', signal(), 'Retry', true)).text).toContain('42');
+});
 
 test('a script opens, acts and receives a diff; the manual is sent once', async () => {
     const { repl, messages } = setup(false, true);

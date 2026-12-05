@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { readPullRequestAttribution } from '../db/appSettings';
-import { browserTools } from './browser-tools';
+import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
 import { askUserTool } from './run-tools';
@@ -43,6 +43,7 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
             { cli: {} }
         ),
         ...coordinationTools(deps.store, run),
+        ...(run.chatId ? [computerCleanupTool()] : []),
         ...(deps.browser?.connected && run.chatId ? browserTools(deps.browser, run, deps.runs, deps.store) : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(run.chatId

@@ -104,6 +104,46 @@ it('refuses remote browser actions without opening a page', () => {
     control.close();
 });
 
+it('refuses native computer actions from a remote daemon', () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const native = { execute: vi.fn(), cancel: vi.fn(), close: vi.fn() };
+    const control = new BrowserControl(undefined, undefined, undefined, undefined, native);
+    control.setDaemon(address, true);
+    Socket.latest.receive({
+        type: 'native-computer',
+        actionId: 'a',
+        runId: 'r',
+        chatId: 'c',
+        name: 'list_apps',
+        arguments: '{}',
+    });
+    expect(sent(Socket.latest)).toEqual([
+        { type: 'native-computer-result', actionId: 'a', error: BROWSER_ERROR.remoteUnavailable },
+    ]);
+    expect(native.execute).not.toHaveBeenCalled();
+    control.close();
+});
+
+it('forwards local native actions and their cancellation to the desktop helper', async () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const native = { execute: vi.fn(async () => '{"content":[]}'), cancel: vi.fn(), close: vi.fn() };
+    const control = new BrowserControl(undefined, undefined, undefined, undefined, native);
+    control.setDaemon(address, false);
+    Socket.latest.receive({
+        type: 'native-computer',
+        actionId: 'a',
+        runId: 'r',
+        chatId: 'c',
+        name: 'list_apps',
+        arguments: '{}',
+    });
+    await Promise.resolve();
+    expect(sent(Socket.latest)).toEqual([{ type: 'native-computer-result', actionId: 'a', result: '{"content":[]}' }]);
+    Socket.latest.receive({ type: 'native-computer-cancel', actionId: 'a' });
+    expect(native.cancel).toHaveBeenCalledWith('a');
+    control.close();
+});
+
 it('delivers a lease end without answering as an action', () => {
     vi.stubGlobal('WebSocket', Socket);
     const ended: string[] = [];

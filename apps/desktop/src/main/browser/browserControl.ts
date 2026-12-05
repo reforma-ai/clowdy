@@ -36,7 +36,12 @@ export class BrowserControl {
             valid: () => boolean
         ) => Promise<BrowserResult | BrowserContext>,
         private readonly disconnect: () => void = () => undefined,
-        private readonly activity: (leaseId: string, callTitle?: string) => void = () => undefined
+        private readonly activity: (leaseId: string, callTitle?: string) => void = () => undefined,
+        private readonly native?: {
+            execute(request: { chatId: string; actionId: string; name: string; arguments: string }): Promise<string>;
+            cancel(actionId: string): void;
+            close(): void;
+        }
     ) {}
 
     state(leaseId: string, state: 'active' | 'paused' | 'handed_off' | 'ended'): void {
@@ -80,6 +85,31 @@ export class BrowserControl {
                 if (type === 'action' && echoable(leaseId) && echoable(actionId))
                     answer({ leaseId, actionId, error: BROWSER_ERROR.invalidAction });
                 else socket.close();
+                return;
+            }
+            if (request.data.type === 'native-computer-cancel') {
+                this.native?.cancel(request.data.actionId);
+                return;
+            }
+            if (request.data.type === 'native-computer') {
+                const action = request.data;
+                const answerNative = (data: { result?: string; error?: string }) => {
+                    if (socket === this.#socket && socket.readyState === WebSocket.OPEN)
+                        socket.send(
+                            JSON.stringify({ type: 'native-computer-result', actionId: action.actionId, ...data })
+                        );
+                };
+                if (remote || !this.native) {
+                    answerNative({ error: remote ? BROWSER_ERROR.remoteUnavailable : BROWSER_ERROR.unsupported });
+                } else {
+                    void this.native.execute(action).then(
+                        result => answerNative({ result }),
+                        error =>
+                            answerNative({
+                                error: error instanceof Error ? error.message.slice(0, 2048) : 'Computer action failed',
+                            })
+                    );
+                }
                 return;
             }
             if (request.data.type === 'end') {
@@ -132,6 +162,7 @@ export class BrowserControl {
         this.#socket = undefined;
         this.#identity = '';
         this.#ended.clear();
+        this.native?.close();
         if (socket) this.disconnect();
         socket?.close();
     }

@@ -19,45 +19,65 @@ export function browserTools(broker: BrowserBroker, run: Run, runs?: RunService,
         { runId: run.id, chatId: run.chatId },
         runs ? (origin, signal) => runs.approveSite(run, origin, signal) : undefined
     );
+    const schema = z.object({
+        title: z.string().trim().min(1).max(120),
+        code: z.string().refine(value => Buffer.byteLength(value, 'utf8') <= 32 * 1024, 'Script exceeds 32 KiB'),
+    });
+    const execute =
+        (cli: boolean) =>
+        async ({ code, title }: z.infer<typeof schema>, signal: AbortSignal) => {
+            const started = store && beginBrowserCall(store, run.id, title, cli ? code : undefined);
+            try {
+                const result = await repl.execute(code, signal, title, cli);
+                if (signal.aborted) throw new Error('Browser call was cancelled');
+                const outgoing = result.image ? withResultImage(new String(result.text), result.image) : result.text;
+                if (store && started)
+                    finishBrowserCall(store, started, {
+                        state: 'done',
+                        ...(cli && { output: result.text }),
+                        ...((result.uiImage ?? result.image) && { screenshot: result.uiImage ?? result.image }),
+                    });
+                return outgoing;
+            } catch (error) {
+                const message = error instanceof Error ? error.message : '';
+                const reason = signal.aborted
+                    ? 'cancelled'
+                    : message.startsWith('Site access was denied')
+                      ? 'denied'
+                      : message === 'Browser call timed out'
+                        ? 'timed_out'
+                        : message === BROWSER_ERROR.paused
+                          ? 'paused'
+                          : 'failed';
+                if (store && started) finishBrowserCall(store, started, { state: 'error', reason });
+                throw error;
+            }
+        };
     return [
         defineTool(
             'browser',
             'Control the embedded browser with JavaScript. Start with await tab.goto("https://example.com/") or await tab.attachSelected() for the selected local file page. The first script run includes a guide. Use a short title in the user’s language.',
-            z.object({
-                title: z.string().trim().min(1).max(120),
-                code: z
-                    .string()
-                    .refine(value => Buffer.byteLength(value, 'utf8') <= 32 * 1024, 'Script exceeds 32 KiB'),
-            }),
-            async ({ code, title }, signal) => {
-                const started = store && beginBrowserCall(store, run.id, title);
-                try {
-                    const result = await repl.execute(code, signal, title);
-                    if (signal.aborted) throw new Error('Browser call was cancelled');
-                    const outgoing = result.image
-                        ? withResultImage(new String(result.text), result.image)
-                        : result.text;
-                    if (store && started)
-                        finishBrowserCall(store, started, {
-                            state: 'done',
-                            ...((result.uiImage ?? result.image) && { screenshot: result.uiImage ?? result.image }),
-                        });
-                    return outgoing;
-                } catch (error) {
-                    const message = error instanceof Error ? error.message : '';
-                    const reason = signal.aborted
-                        ? 'cancelled'
-                        : message.startsWith('Site access was denied')
-                          ? 'denied'
-                          : message === 'Browser call timed out'
-                            ? 'timed_out'
-                            : message === BROWSER_ERROR.paused
-                              ? 'paused'
-                              : 'failed';
-                    if (store && started) finishBrowserCall(store, started, { state: 'error', reason });
-                    throw error;
-                }
-            }
+            schema,
+            execute(false)
+        ),
+        defineTool(
+            'computer_js',
+            'Control macOS apps and the embedded browser with JavaScript. Bindings persist in this chat until 30 minutes idle or a failed call. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getState(), app.click(elementId), app.typeText(elementId, text), app.pressKey(elementId, key, modifiers), app.scroll(direction, amount, elementId), or app.screenshot({window: 0}). Read the app before acting; element IDs and window indices come from that state. Event-based input requires the target window to be frontmost, and unconfirmed input should be checked before retrying. Use await cua.getTab() for the embedded browser; its usual site approvals apply. Use a short title in the user’s language.',
+            schema,
+            execute(true),
+            { cli: {} }
         ),
     ];
+}
+
+export function computerCleanupTool(): ToolDefinition {
+    return defineTool(
+        'computer_cleanup',
+        'Remove a computer screenshot file in the agent environment after reading it',
+        z.object({ path: z.string().min(1) }),
+        () => {
+            throw new Error('Run this command from the agent shell');
+        },
+        { cli: {} }
+    );
 }

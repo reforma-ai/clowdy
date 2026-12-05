@@ -45,6 +45,7 @@ import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecyc
 import { BrowserSessionStore } from './browser/browserSessionStore';
 import { pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
+import { NativeComputer } from './computer/nativeComputer';
 import { attachContextMenu } from './contextMenu';
 import { attachDaemon, currentContext, daemonAddress, findRunning } from './daemon';
 import { showDaemonError } from './daemonDialog';
@@ -553,6 +554,7 @@ function start(): void {
         });
         const context = currentContext(runtime);
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
+        const nativeComputer = new NativeComputer();
         const browserControl = new BrowserControl(
             id => browserAgent.end(id),
             async (request, valid) => {
@@ -596,7 +598,8 @@ function start(): void {
                 return browserAgent.execute(request, browser, browserActiveChats.get(window.id) === request.chatId);
             },
             () => browserAgent.endAll(),
-            (id, title) => browserAgent.setCallTitle(id, title)
+            (id, title) => browserAgent.setCallTitle(id, title),
+            nativeComputer
         );
         let controlRefresh = false;
         const refreshControl = async () => {

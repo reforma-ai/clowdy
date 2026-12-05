@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION } from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
+import { runCli } from '../src/cli/clowdy';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { runMcpBridge } from '../src/engine/acp/mcp-stdio';
 import { deferredAnswer, withResultFiles, withResultImage } from '../src/engine/tool-result';
-import { browserTools } from '../src/runs/browser-tools';
+import { browserTools, computerCleanupTool } from '../src/runs/browser-tools';
 import { tool, until } from './acp-helpers';
 
 import type { Run } from '@clowdy/protocol';
@@ -105,6 +106,22 @@ describe('the MCP server an agent starts', () => {
         const broker = new BrowserBroker();
         const connection: BrowserConnection = {
             send(message) {
+                if (message.type === 'native-computer') {
+                    queueMicrotask(() =>
+                        broker.nativeReply(
+                            connection,
+                            message.actionId,
+                            JSON.stringify({
+                                isError: false,
+                                content:
+                                    message.name === 'screenshot'
+                                        ? [{ type: 'image', mimeType: 'image/png', data }]
+                                        : [{ type: 'text', text: 'Fixture' }],
+                            })
+                        )
+                    );
+                    return;
+                }
                 if (message.type !== 'action') return;
                 queueMicrotask(() =>
                     broker.reply(
@@ -144,7 +161,7 @@ describe('the MCP server an agent starts', () => {
             actions: [...BROWSER_ACTION_TYPES],
         });
         const runs = { approveSite: async () => true } as unknown as Parameters<typeof browserTools>[2];
-        const tools = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run, runs);
+        const tools = [...browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run, runs), computerCleanupTool()];
         const access = bridge.register(tools, new AbortController().signal);
         access.setImageCapability(true);
         const mcp = pipe(access);
@@ -172,9 +189,68 @@ describe('the MCP server an agent starts', () => {
                 { type: 'text', text: 'hello' },
                 { type: 'image', mimeType: 'image/png', data },
             ]);
+            access.setImageCapability(false);
+            const { url, auth } = access.cli!;
+            const response = await fetch(`${url}/call`, {
+                method: 'POST',
+                headers: { authorization: `Bearer ${auth}` },
+                body: JSON.stringify({
+                    name: 'computer_js',
+                    arguments: {
+                        title: 'Capture',
+                        code: 'var fixture = await cua.getApp("Fixture"); await fixture.getState(); await fixture.screenshot(); "hello";',
+                    },
+                }),
+            });
+            expect(await response.json()).toEqual({
+                isError: false,
+                text: 'hello',
+                content: [
+                    { type: 'text', text: 'hello' },
+                    { type: 'image', mimeType: 'image/png', data },
+                ],
+            });
+            let output = '';
+            const exit = await runCli(
+                [
+                    'computer',
+                    'js',
+                    '--title',
+                    'Capture',
+                    '--code',
+                    'var fixture = await cua.getApp("Fixture"); await fixture.getState(); await fixture.screenshot(); "hello";',
+                    '--json',
+                ],
+                {
+                    env: { CLOWDY_CLI_URL: url, CLOWDY_CLI_AUTH: auth },
+                    fetch,
+                    readText: () => '',
+                    stdout: text => {
+                        output = text;
+                    },
+                    stderr: () => {},
+                }
+            );
+            const cli = JSON.parse(output) as { imagePath: string };
+            try {
+                expect(exit).toBe(0);
+                expect((await readFile(cli.imagePath)).toString('base64')).toBe(data);
+                const cleanup = await runCli(['computer', 'cleanup', '--path', cli.imagePath], {
+                    env: { CLOWDY_CLI_URL: url, CLOWDY_CLI_AUTH: auth },
+                    fetch,
+                    readText: () => '',
+                    stdout: () => {},
+                    stderr: () => {},
+                });
+                expect(cleanup).toBe(0);
+                await expect(readFile(cli.imagePath)).rejects.toThrow();
+            } finally {
+                await rm(dirname(cli.imagePath), { recursive: true, force: true });
+            }
         } finally {
             await mcp.finish();
             access.dispose();
+            broker.stop();
         }
     });
 

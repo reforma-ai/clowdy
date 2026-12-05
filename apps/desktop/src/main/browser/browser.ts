@@ -76,7 +76,8 @@ export class BrowserViews {
         space: string,
         existing?: string,
         attachSelected = false,
-        activate = true
+        activate = true,
+        mustExist = false
     ): { id: string; contents: WebContents } {
         if (this.#closingAll) throw new Error('Browser is closing');
         let tab = attachSelected
@@ -90,6 +91,7 @@ export class BrowserViews {
               ? this.#tabs.find(item => item.id === existing && item.space === space)
               : undefined;
         if (attachSelected && !tab) throw new Error('No local page is selected');
+        if (mustExist && !tab) throw new Error('The previous browser page is unavailable');
         if (!tab) tab = this.#create(undefined, this.#space !== space || activate, space);
         else if (activate && this.#space === space) this.#selected = tab.id;
         if (this.#space === space && this.#selected === tab.id) this.#activateSelected();

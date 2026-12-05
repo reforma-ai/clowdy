@@ -1,0 +1,5 @@
+# Native computer helper
+
+This directory adapts the macOS sources of [Munim Computer Use](https://github.com/munimtechnologies/munim-computer-use) at commit `8b2866c66c5de83e8b4d6e6bf14ca2f08eae52f5`, copyright 2026 Munim, Inc., under Apache-2.0. Munim credits [arc-cua](https://github.com/shhivv/arc-cua) for several ideas; its MIT license is in `ARC-CUA-LICENSE`. The Munim license is in `LICENSE`.
+
+Clowdy runs the helper behind its desktop connection with browser integration and window parking disabled. Local changes draw a temporary Clowdy cursor, exclude Clowdy and development Electron targets, require current element IDs and validated window identity for input, refuse OCR-only action targets, and bind screenshots to an observed accessibility window. Event-based input requires the target window to be frontmost and reports unconfirmed delivery when it cannot verify the outcome. The helper uses private macOS APIs; signing, permissions and platform compatibility must be checked for each release.
