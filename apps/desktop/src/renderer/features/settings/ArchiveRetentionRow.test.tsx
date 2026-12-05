@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TransportError } from '../../daemon/transport';
-import { ArchiveSettings } from './ArchiveSettings';
+import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 import { named } from './accessibleName';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
@@ -61,7 +61,7 @@ async function open(value: ArchiveRetention = 30, chats = 0) {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    await act(async () => root.render(<ArchiveSettings />));
+    await act(async () => root.render(<ArchiveRetentionRow />));
     await settle();
 }
 
@@ -76,11 +76,10 @@ afterEach(() => {
     container.remove();
 });
 
-describe('Settings > Chat > Archive', () => {
+describe('Settings > About > Maintenance > Delete archived chats', () => {
     it('shows the choice the daemon reports, 30 days while nothing was chosen', async () => {
         await open(30);
 
-        expect(container.textContent).toContain('Archive');
         expect(container.textContent).toContain(TITLE);
         expect(container.textContent).toContain(
             'Archived chats and their files are deleted for good, but worktrees and branches stay'
@@ -120,7 +119,7 @@ describe('Settings > Chat > Archive', () => {
         container = document.createElement('div');
         document.body.append(container);
         root = createRoot(container);
-        await act(async () => root.render(<ArchiveSettings />));
+        await act(async () => root.render(<ArchiveRetentionRow />));
         await settle();
 
         expect(container.textContent).toContain("Couldn't load this setting");
@@ -134,7 +133,7 @@ describe('Settings > Chat > Archive', () => {
         container = document.createElement('div');
         document.body.append(container);
         root = createRoot(container);
-        await act(async () => root.render(<ArchiveSettings />));
+        await act(async () => root.render(<ArchiveRetentionRow />));
 
         expect(select().disabled).toBe(true);
     });
