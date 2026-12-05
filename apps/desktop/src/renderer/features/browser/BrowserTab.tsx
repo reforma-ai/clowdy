@@ -31,6 +31,8 @@ export default function BrowserTab() {
     const warnedAboutRestore = useRef(false);
     const initialTabPending = useRef(true);
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
+    const displayAddress = value.replace(/^https?:\/\//i, '');
+    const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) =>
         void bridge?.command(command).catch(() => toast.error({ message: 'Couldn’t update the browser' }));
 
@@ -167,57 +169,65 @@ export default function BrowserTab() {
                 >
                     {selected?.loading ? <Close /> : <Refresh />}
                 </Button>
-                <Input
-                    type="text"
-                    variant="transparent"
-                    size="sm"
-                    className={styles.address}
-                    aria-label="Address or search"
-                    inputRef={addressInput}
-                    placeholder="Search or enter address"
-                    value={editing ? value : value.replace(/^https?:\/\//i, '')}
-                    onChange={setValue}
-                    onMouseDown={event => {
-                        if (event.button === 0 && document.activeElement !== addressInput.current) {
-                            event.preventDefault();
-                            addressInput.current?.focus();
-                        }
-                    }}
-                    onFocus={() => {
-                        selectAddressOnFocus.current = true;
-                        setEditing(true);
-                    }}
-                    onBlur={() => setEditing(false)}
-                    onSubmit={() => {
-                        const url = browserAddress(value);
-                        if (url) {
-                            send({ type: 'navigate', url });
-                            addressInput.current?.blur();
-                        } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
-                    }}
-                >
-                    <Button
-                        slot="suffix"
-                        data-input-affix={INPUT_CONTROL_AFFIX}
-                        variant="filling"
-                        color="secondary"
-                        size="xs"
-                        iconOnly
-                        aria-label="Open in external browser"
-                        tooltip="Open in external browser"
-                        isDisabled={!selected || !canOpenExternally(selected.url)}
-                        onPress={() => {
-                            if (selected)
-                                void bridge
-                                    .command({ type: 'openExternal', id: selected.id })
-                                    .catch(() =>
-                                        toast.error({ message: 'Couldn’t open the page in the external browser' })
-                                    );
+                <div className={styles.addressContainer}>
+                    <Input
+                        type="text"
+                        variant="transparent"
+                        size="sm"
+                        className={`${styles.address} ${!editing && addressParts ? styles.addressPreview : ''}`}
+                        aria-label="Address or search"
+                        inputRef={addressInput}
+                        placeholder="Search or enter address"
+                        value={editing ? value : displayAddress}
+                        onChange={setValue}
+                        onMouseDown={event => {
+                            if (event.button === 0 && document.activeElement !== addressInput.current) {
+                                event.preventDefault();
+                                addressInput.current?.focus();
+                            }
+                        }}
+                        onFocus={() => {
+                            selectAddressOnFocus.current = true;
+                            setEditing(true);
+                        }}
+                        onBlur={() => setEditing(false)}
+                        onSubmit={() => {
+                            const url = browserAddress(value);
+                            if (url) {
+                                send({ type: 'navigate', url });
+                                addressInput.current?.blur();
+                            } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
                         }}
                     >
-                        <ArrowUpRight aria-hidden />
-                    </Button>
-                </Input>
+                        <Button
+                            slot="suffix"
+                            data-input-affix={INPUT_CONTROL_AFFIX}
+                            variant="filling"
+                            color="secondary"
+                            size="xs"
+                            iconOnly
+                            aria-label="Open in external browser"
+                            tooltip="Open in external browser"
+                            isDisabled={!selected || !canOpenExternally(selected.url)}
+                            onPress={() => {
+                                if (selected)
+                                    void bridge
+                                        .command({ type: 'openExternal', id: selected.id })
+                                        .catch(() =>
+                                            toast.error({ message: 'Couldn’t open the page in the external browser' })
+                                        );
+                            }}
+                        >
+                            <ArrowUpRight aria-hidden />
+                        </Button>
+                    </Input>
+                    {!editing && addressParts && (
+                        <div className={styles.addressText} aria-hidden="true">
+                            <span>{addressParts[1]}</span>
+                            <span className={styles.addressRemainder}>{addressParts[2]}</span>
+                        </div>
+                    )}
+                </div>
             </div>
             {selected?.control && (
                 <div className={styles.toolbar}>
