@@ -938,3 +938,44 @@ describe('the event log', () => {
         expect(eventsNeedPurge(h.store.db)).toBe(true);
     });
 });
+
+describe('a time that cannot be trusted deletes nothing', () => {
+    test.each([-1, 0, 1, 1_700_000_000, 999_999_999_999])(
+        'a chat archived at %p is kept, and not counted',
+        async at => {
+            const { h, retention, archived, exists } = await setup();
+            const odd = archived(0, { archivedAt: at });
+
+            expect(retention.preview(3)).toBe(0);
+            expect(await retention.sweep()).toEqual({ chats: 0, failed: 0, more: false });
+            expect(exists(odd)).toBe(true);
+            expect(getChat(h.store.db, odd.id)?.archivedAt).toBe(at);
+        }
+    );
+
+    test('text where a time should be keeps the chat', async () => {
+        const { h, retention, archived, exists } = await setup();
+        const odd = archived(40 * DAY_MS);
+
+        h.store.db.query("UPDATE chats SET archived_at = 'last week' WHERE id = ?").run(odd.id);
+
+        expect(retention.preview(3)).toBe(0);
+        expect(await retention.sweep()).toEqual({ chats: 0, failed: 0, more: false });
+        expect(exists(odd)).toBe(true);
+    });
+
+    test('a thread with such a time keeps its whole tree, and a time in the future keeps it too', async () => {
+        const { h, retention, archived, exists } = await setup();
+        const root = archived(40 * DAY_MS);
+        const thread = archived(40 * DAY_MS, { parent: root });
+        const other = archived(40 * DAY_MS);
+        const later = archived(40 * DAY_MS, { parent: other });
+
+        h.store.db.query('UPDATE chats SET archived_at = 0 WHERE id = ?').run(thread.id);
+        h.store.db.query('UPDATE chats SET archived_at = ? WHERE id = ?').run(Date.now() + 400 * DAY_MS, later.id);
+
+        expect(retention.preview(3)).toBe(0);
+        expect(await retention.sweep()).toEqual({ chats: 0, failed: 0, more: false });
+        expect([root, thread, other, later].map(exists)).toEqual([true, true, true, true]);
+    });
+});

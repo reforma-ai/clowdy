@@ -4,6 +4,12 @@ import type { Database } from 'bun:sqlite';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The earliest `archived_at` the sweep believes (1 September 2001, in milliseconds). Clowdy had no archive then: a time before it is a corrupt row, a count of seconds, a zero or
+ * a negative number, which would read as "archived fifty years ago" and delete the chat. A chat with such a time is kept, as is a tree that holds one.
+ */
+export const MIN_ARCHIVED_AT = 1_000_000_000_000;
+
 /** An archived chat with every thread below it: what one delete takes, `rootId` first. */
 export interface ExpiredTree {
     rootId: string;
@@ -12,7 +18,7 @@ export interface ExpiredTree {
 
 const ACTIVE = ACTIVE_RUN_STATUSES.map(status => `'${status}'`).join(', ');
 
-/** Archived before this time is "longer than `days` ago": a chat archived exactly at the cutoff is not yet. */
+/** Archived before this time is "longer than `days` ago": a chat archived exactly at the cutoff is not yet. A time that is not a time (`MIN_ARCHIVED_AT`) is never before it. */
 export const cutoffOf = (now: number, days: number): number => now - days * DAY_MS;
 
 /**
@@ -35,7 +41,7 @@ export function expiredArchivedTrees(
         WITH RECURSIVE
         roots(id, archived_at) AS (
             SELECT c.id, c.archived_at FROM chats c
-            WHERE c.archived_at IS NOT NULL AND c.archived_at < ?1 AND (?2 IS NULL OR c.id = ?2)
+            WHERE c.archived_at >= ?3 AND c.archived_at < ?1 AND (?2 IS NULL OR c.id = ?2)
               AND NOT EXISTS (SELECT 1 FROM chats p WHERE p.id = c.parent_chat_id AND p.archived_at IS NOT NULL)
         ),
         tree(root, id) AS (
@@ -55,10 +61,10 @@ export function expiredArchivedTrees(
         JOIN chats m ON m.id = tree.id
         LEFT JOIN busy ON busy.id = tree.id
         GROUP BY tree.root
-        HAVING SUM(m.archived_at IS NULL OR m.archived_at >= ?1) = 0 AND COUNT(busy.id) = 0
+        HAVING SUM(CASE WHEN m.archived_at >= ?3 AND m.archived_at < ?1 THEN 0 ELSE 1 END) = 0 AND COUNT(busy.id) = 0
         ORDER BY roots.archived_at, tree.root
     `)
-        .all(cutoff, only ?? null) as { root: string; members: string }[];
+        .all(cutoff, only ?? null, MIN_ARCHIVED_AT) as { root: string; members: string }[];
 
     const trees: ExpiredTree[] = [];
 
