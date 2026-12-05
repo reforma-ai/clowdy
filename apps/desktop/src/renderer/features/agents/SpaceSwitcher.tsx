@@ -21,6 +21,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
         ...root.projects.filter(project => project.personal),
         ...root.projects.filter(project => !project.personal),
     ];
+    // The tabs hold one space and nothing says there can be more: a plus after it opens the place where a space is added.
+    const offersAdding = !vertical && !projects.some(project => !project.personal);
 
     useLayoutEffect(() => {
         const viewport = list.current;
@@ -127,6 +129,19 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         </Button>
                     );
                 })}
+                {offersAdding && (
+                    <Button
+                        variant="filling"
+                        size="sm"
+                        iconOnly
+                        aria-label="Manage spaces"
+                        tooltip="Manage spaces"
+                        tooltipPlacement="bottom"
+                        onPress={() => root.ui.openProjectSettings()}
+                    >
+                        <Plus aria-hidden />
+                    </Button>
+                )}
                 {vertical && (
                     <RailItem
                         label="Spaces"
