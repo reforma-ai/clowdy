@@ -1,8 +1,9 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Close, Plus, Refresh } from '@clowdy/icons/14';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Plus, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
@@ -184,7 +185,7 @@ export default function BrowserTab() {
                         type="text"
                         variant="transparent"
                         size="sm"
-                        className={`${styles.address} ${!editing && addressParts ? styles.addressPreview : ''}`}
+                        className={`${styles.address} ${!editing && addressParts && selected?.control?.phase !== 'active' ? styles.addressPreview : ''}`}
                         aria-label="Address or search"
                         inputRef={addressInput}
                         placeholder="Search or enter address"
@@ -209,6 +210,21 @@ export default function BrowserTab() {
                             } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
                         }}
                     >
+                        {selected?.control?.phase === 'active' && (
+                            <Chip
+                                slot="suffix"
+                                aria-label="Pause agent control"
+                                tone="neutral"
+                                icon={<CursorClick />}
+                                className={styles.controlBadge}
+                                title="Pause agent control"
+                                onPress={() => send({ type: 'agentPause' })}
+                            >
+                                <span role="status" aria-live="polite">
+                                    Agent controls this tab
+                                </span>
+                            </Chip>
+                        )}
                         <Button
                             slot="suffix"
                             data-input-affix={INPUT_CONTROL_AFFIX}
@@ -231,7 +247,7 @@ export default function BrowserTab() {
                             <ArrowUpRight aria-hidden />
                         </Button>
                     </Input>
-                    {!editing && addressParts && (
+                    {!editing && addressParts && selected?.control?.phase !== 'active' && (
                         <div className={styles.addressText} aria-hidden="true">
                             <span>{addressParts[1]}</span>
                             <span className={styles.addressRemainder}>{addressParts[2]}</span>
@@ -239,23 +255,18 @@ export default function BrowserTab() {
                     )}
                 </div>
             </div>
-            {selected?.control && (
+            {selected?.control && selected.control.phase !== 'active' && (
                 <div className={styles.toolbar}>
                     <span role="status" aria-live="polite">
-                        {selected.control.phase === 'active'
-                            ? 'Agent is working'
-                            : selected.control.phase === 'paused'
-                              ? 'Paused'
-                              : selected.control.phase === 'isolated'
-                                ? selected.control.isolation === 'dialog'
-                                    ? 'A page dialog is keeping this tab isolated'
-                                    : selected.control.isolation === 'cleanup'
-                                      ? 'Browser control could not finish safely'
-                                      : 'This tab is isolated while browser control is ending'
-                                : 'Handed off to you'}
-                        {selected.control.phase === 'active' && selected.control.callTitle
-                            ? `: ${selected.control.callTitle}`
-                            : ''}
+                        {selected.control.phase === 'paused'
+                            ? 'Paused'
+                            : selected.control.phase === 'isolated'
+                              ? selected.control.isolation === 'dialog'
+                                  ? 'A page dialog is keeping this tab isolated'
+                                  : selected.control.isolation === 'cleanup'
+                                    ? 'Browser control could not finish safely'
+                                    : 'This tab is isolated while browser control is ending'
+                              : 'Handed off to you'}
                     </span>
                     {selected.control.phase === 'isolated' ? (
                         <>
@@ -286,20 +297,11 @@ export default function BrowserTab() {
                             color="secondary"
                             onPress={() =>
                                 send({
-                                    type:
-                                        selected.control?.phase === 'active'
-                                            ? 'agentPause'
-                                            : selected.control?.phase === 'paused'
-                                              ? 'agentResume'
-                                              : 'agentDone',
+                                    type: selected.control?.phase === 'paused' ? 'agentResume' : 'agentDone',
                                 })
                             }
                         >
-                            {selected.control.phase === 'active'
-                                ? 'Stop'
-                                : selected.control.phase === 'paused'
-                                  ? 'Resume'
-                                  : 'Done'}
+                            {selected.control.phase === 'paused' ? 'Resume' : 'Done'}
                         </Button>
                     )}
                 </div>

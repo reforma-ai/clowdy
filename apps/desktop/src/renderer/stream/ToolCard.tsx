@@ -34,6 +34,7 @@ import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
 import { use, useCallback, useEffect, useState } from 'react';
 
+import { NativeSurface } from '../shared/NativeSurface';
 import { useRootStore } from '../stores';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
@@ -376,7 +377,11 @@ export function ToolImageThumbnail({
                 );
                 return action ? (
                     <Tooltip
-                        content={<img className={styles.hoverImage} src={src} alt="" />}
+                        content={
+                            <NativeSurface clickThrough>
+                                <img className={styles.hoverImage} src={src} alt="" />
+                            </NativeSurface>
+                        }
                         placement="top"
                         delay={250}
                     >

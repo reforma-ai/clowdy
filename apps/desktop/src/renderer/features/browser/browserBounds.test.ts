@@ -134,6 +134,40 @@ describe('browser view bounds', () => {
         stop();
     });
 
+    it('restores the page while a screenshot preview has a native surface and hides it if that surface fails', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const tooltip = document.createElement('div');
+        tooltip.setAttribute('role', 'tooltip');
+        tooltip.getBoundingClientRect = () => rect(420, 120, 250, 200);
+        const surface = document.createElement('div');
+        tooltip.append(surface);
+        document.body.append(tooltip);
+        await Promise.resolve();
+        flushFrame();
+        surface.setAttribute('data-native-surface', 'ready');
+        await Promise.resolve();
+        flushFrame();
+        surface.removeAttribute('data-native-surface');
+        await Promise.resolve();
+        flushFrame();
+        tooltip.remove();
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 400, y: 100, width: 300, height: 400 },
+            null,
+            { x: 400, y: 100, width: 300, height: 400 },
+            null,
+            { x: 400, y: 100, width: 300, height: 400 },
+        ]);
+        stop();
+    });
+
     it('keeps the page on show above a toast that lies over its lower part, and gives the room back when the toast goes', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(100, 100, 600, 600);

@@ -38,6 +38,11 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         const panelAnimating = ancestors.some(node => node.hasAttribute('data-side-panel') && isAnimating(node));
         const overlays = [...document.querySelectorAll<HTMLElement>(OVERLAYS)];
         const covering = overlays.filter(overlay => {
+            if (
+                (overlay.matches('[data-toast]') && overlay.closest('[data-native-surface]')) ||
+                (overlay.matches('[role="tooltip"]') && overlay.querySelector('[data-native-surface]'))
+            )
+                return false;
             const box = overlay.getBoundingClientRect();
             return (
                 box.width > 0 &&
@@ -105,6 +110,7 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
             'data-modal-overlay',
             'data-modal-clickout-layer',
             'data-toast',
+            'data-native-surface',
         ],
     });
     window.addEventListener('resize', schedule);
