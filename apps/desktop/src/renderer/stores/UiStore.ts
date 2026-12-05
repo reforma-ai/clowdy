@@ -24,6 +24,7 @@ export const SETTINGS_PAGES = [
     'appearance',
     'chat',
     'notifications',
+    'system-access',
     'files',
     'browser',
     'source-control',

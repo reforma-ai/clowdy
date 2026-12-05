@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BrowserWindow, dialog, Notification, screen } from 'electron';
+import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 import { describe, expect, test, vi } from 'vitest';
 
 import { IPC_CHANNELS, TEST_NOTIFICATION_ID } from '../shared/bridge';
@@ -23,6 +23,8 @@ vi.mock('electron', async () => {
         dialog: {},
         Notification: FakeNotification,
         screen: { getCursorScreenPoint: vi.fn() },
+        shell: { openExternal: vi.fn().mockResolvedValue(undefined) },
+        systemPreferences: { getMediaAccessStatus: vi.fn(), isTrustedAccessibilityClient: vi.fn() },
     };
 });
 
@@ -271,6 +273,43 @@ describe('the folder dialog', () => {
 
     test('refuses a page of another origin', async () => {
         await expect(chooser()(callFrom({ url: 'https://example.com/' }))).rejects.toThrow('Untrusted sender');
+    });
+});
+
+describe('system access', () => {
+    test('does not infer denial from an ungranted macOS screen check', () => {
+        const platform = process.platform;
+        Object.defineProperty(process, 'platform', { value: 'darwin' });
+        try {
+            vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('denied');
+            vi.mocked(systemPreferences.isTrustedAccessibilityClient).mockReturnValue(false);
+            const status = register().handlers.get(IPC_CHANNELS.systemAccessStatus)!;
+            expect(status(callFrom({ url: `${TRUSTED}/` }))).toEqual({ accessibility: 'unknown', screen: 'unknown' });
+            expect(systemPreferences.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
+            expect(() => status(callFrom({ url: 'https://example.com/' }))).toThrow('Untrusted sender');
+        } finally {
+            Object.defineProperty(process, 'platform', { value: platform });
+        }
+    });
+
+    test('only opens known settings panes for trusted callers', async () => {
+        const platform = process.platform;
+        Object.defineProperty(process, 'platform', { value: 'darwin' });
+        try {
+            const open = register().handlers.get(IPC_CHANNELS.systemAccessOpen)!;
+            await open(callFrom({ url: `${TRUSTED}/` }), 'disk');
+            expect(shell.openExternal).toHaveBeenCalledWith(
+                'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'
+            );
+            await expect(
+                open(callFrom({ url: `${TRUSTED}/` }), 'https://example.com') as Promise<unknown>
+            ).rejects.toThrow('Invalid system access');
+            await expect(open(callFrom({ url: 'https://example.com/' }), 'disk') as Promise<unknown>).rejects.toThrow(
+                'Untrusted sender'
+            );
+        } finally {
+            Object.defineProperty(process, 'platform', { value: platform });
+        }
     });
 });
 
