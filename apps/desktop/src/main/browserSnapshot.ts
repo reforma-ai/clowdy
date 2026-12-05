@@ -292,10 +292,12 @@ export class BrowserSnapshot {
                                     /* Invalid link destination */
                                 }
                             }
-                            pieces.push(`[${ref} ${name}]`);
+                            const piece = `[${ref} ${name}]${value ? `(${value})` : ''}`;
+                            pieces.push(piece);
                             const linkGeometry = geometry.get(item.backendDOMNodeId);
-                            if (mode !== 'viewport' || !linkGeometry || inView(linkGeometry.bounds))
-                                visiblePieces.push(`[${ref} ${name}]`);
+                            if (mode !== 'viewport' || (linkGeometry && inView(linkGeometry.bounds)))
+                                visiblePieces.push(piece);
+                            else if (!linkGeometry) visiblePieces.push(`[${ref} ${name}]`);
                             links.push({
                                 ref,
                                 text: `${ref} link ${quote(name)}${value ? ` Value: ${linkValue(value)}` : ''}`,

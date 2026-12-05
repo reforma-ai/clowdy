@@ -238,6 +238,70 @@ it.each([
     expect(observed).not.toContain('test-password');
 });
 
+it('withholds folded destinations without visible geometry and includes visible destination changes in diffs', async () => {
+    const snapshot = new BrowserSnapshot();
+    let destination = 'https://visible.test/one';
+    const send = async (method: string) => {
+        if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 500, clientHeight: 100 } };
+        if (method === 'Runtime.evaluate') return { result: { value: { dpr: 1 } } };
+        if (method === 'DOMSnapshot.captureSnapshot')
+            return {
+                strings: [],
+                documents: [
+                    {
+                        nodes: { backendNodeId: [1, 3, 4] },
+                        layout: {
+                            nodeIndex: [0, 1, 2],
+                            bounds: [
+                                [0, 0, 100, 200],
+                                [0, 150, 40, 20],
+                                [0, 10, 40, 20],
+                            ],
+                        },
+                    },
+                ],
+            };
+        return {
+            nodes: [
+                { nodeId: '1', backendDOMNodeId: 1, role: { value: 'paragraph' }, childIds: ['2', '3', '4'] },
+                {
+                    nodeId: '2',
+                    backendDOMNodeId: 2,
+                    role: { value: 'link' },
+                    name: { value: 'Unknown' },
+                    properties: [{ name: 'url', value: { value: 'https://unknown.test/' } }],
+                },
+                {
+                    nodeId: '3',
+                    backendDOMNodeId: 3,
+                    role: { value: 'link' },
+                    name: { value: 'Clipped' },
+                    properties: [{ name: 'url', value: { value: 'https://clipped.test/' } }],
+                },
+                {
+                    nodeId: '4',
+                    backendDOMNodeId: 4,
+                    role: { value: 'link' },
+                    name: { value: 'Visible' },
+                    properties: [{ name: 'url', value: { value: destination } }],
+                },
+            ],
+        };
+    };
+    const first = await snapshot.observe(send, '', 'https://example.com/');
+    expect(first).toContain('[1 Unknown]');
+    expect(first).not.toContain('https://unknown.test/');
+    expect(first).not.toContain('https://clipped.test/');
+    expect(first).toContain('[3 Visible](https://visible.test/one)');
+    destination = 'https://visible.test/two';
+    const diff = await snapshot.observe(send, '', 'https://example.com/');
+    expect(diff).toContain('[3 Visible](https://visible.test/two)');
+    expect(diff).not.toContain('https://unknown.test/');
+    const full = await snapshot.observe(send, '', 'https://example.com/', 'full', true);
+    expect(full).toContain('[1 Unknown](https://unknown.test/)');
+    expect(full).toContain('[2 Clipped](https://clipped.test/)');
+});
+
 it('omits collapsed options without layout from the viewport', async () => {
     const snapshot = new BrowserSnapshot();
     const send = async (method: string) => {
@@ -292,8 +356,38 @@ it('folds links within superscript and code and keeps their destinations searcha
         };
     };
     const result = await snapshot.observe(send, '', 'https://example.com', 'full');
-    expect(result).toContain('[1 Citation]example()');
+    expect(result).toContain('[1 Citation](https://www.other.test/ref)example()');
     expect(snapshot.find({ role: 'link', name: 'Citation' })).toContain('Value: https://www.other.test/ref');
+});
+
+it.each([
+    ['same origin', 'https://example.com/local?q=1', '/local?q=1'],
+    ['HTTP', 'http://www.other.test/path', 'http://www.other.test/path'],
+    ['HTTPS', 'https://other.test/path', 'https://other.test/path'],
+    ['credentials', 'https://user:password@www.other.test/path', 'https://www.other.test/path [credentials redacted]'],
+])('keeps the %s destination on folded links', async (_label, destination, expected) => {
+    const snapshot = new BrowserSnapshot();
+    const send = async (method: string) => {
+        if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 1000, clientHeight: 800 } };
+        if (method === 'Runtime.evaluate') return { result: { value: { dpr: 1 } } };
+        if (method === 'DOMSnapshot.captureSnapshot') return { strings: [], documents: [] };
+        return {
+            nodes: [
+                { nodeId: '1', backendDOMNodeId: 1, role: { value: 'paragraph' }, childIds: ['2'] },
+                {
+                    nodeId: '2',
+                    backendDOMNodeId: 2,
+                    role: { value: 'link' },
+                    name: { value: 'Read' },
+                    properties: [{ name: 'url', value: { value: destination } }],
+                },
+            ],
+        };
+    };
+    const text = await snapshot.observe(send, '', 'https://example.com/', 'full');
+    expect(text).toContain(`[1 Read](${expected})`);
+    expect(snapshot.find({ role: 'link', name: 'Read' })).toContain('1 link');
+    expect(text).not.toContain('user:password');
 });
 
 it('clips child frame controls to the frame viewport', async () => {
