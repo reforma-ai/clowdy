@@ -19,6 +19,12 @@ import type { StreamOwner } from '../db/runs';
 import type { Store } from '../store';
 
 /**
+ * What the log keeps one event of per item (`Store.emit`): an item's event carries the whole item, so the newest says all that the ones before it said, and a streaming message that is
+ * written out a hundred times leaves one event in the log. The stream of items stays in `stream_items`, which is what a client reads when it opens a run.
+ */
+const itemKey = (itemId: string) => `item:${itemId}`;
+
+/**
  * Whether the items of `run` say what the app may offer on them (`canFork`, `canEdit`): only a chat's own orchestrator has messages of the person's to
  * edit and answers to fork (a sub-agent's stream is read-only), and only when its agent can fork at rewind points (`Store.forkable`).
  */
@@ -98,7 +104,7 @@ export function appendItem(store: Store, runId: string, body: StreamItemBody): S
                 ? (getItem(store.db, runId, item.seq, true) as StreamItem)
                 : item;
 
-        store.emit(run.projectId, { type: 'stream.item', item: published });
+        store.emit(run.projectId, { type: 'stream.item', item: published }, itemKey(item.id));
 
         return published;
     });
@@ -130,7 +136,7 @@ export function rewriteItem(store: Store, projectId: string, item: StreamItem, b
 
         const next = { ...item, body };
 
-        store.emit(projectId, { type: 'stream.item', item: next });
+        store.emit(projectId, { type: 'stream.item', item: next }, itemKey(item.id));
 
         return next;
     });
@@ -155,7 +161,9 @@ export function markRewindPoint(store: Store, runId: string, seq: number, ref: s
 
         // The point is not part of what a client reads; it changes what the item says only where the agent can fork.
         if (offersRewind(store, run)) {
-            store.emit(run.projectId, { type: 'stream.item', item: getItem(store.db, runId, seq, true) as StreamItem });
+            const item = getItem(store.db, runId, seq, true) as StreamItem;
+
+            store.emit(run.projectId, { type: 'stream.item', item }, itemKey(item.id));
         }
     });
 }

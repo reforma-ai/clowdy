@@ -60,7 +60,11 @@ export type EventData =
     | { type: 'workflow.run.upserted'; run: WorkflowRun }
     /** A call of a workflow run was made or changed (its state, attempts, worker chats or result). */
     | { type: 'workflow.call.upserted'; runId: WorkflowRunId; call: WorkflowCall }
-    /** A stream item was appended or updated in place (streaming text, a tool changing state, an answered question). */
+    /**
+     * A stream item was appended or updated in place (streaming text, a tool changing state, an answered question). It carries the whole item, and the log keeps only the newest
+     * event of an item, so a client that was away, or reads slower than the daemon writes, may get the last write of an item without the ones before it: apply it by `item.id`, and
+     * never wait for a write that is not the last.
+     */
     | { type: 'stream.item'; item: StreamItem }
     /**
      * The stream of `runId` lost every item from `fromSeq` on (an edit of a message rewrote the chat from there), and the sub-agent runs `removedRunIds` that

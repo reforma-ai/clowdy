@@ -260,7 +260,7 @@ describe("the agent's reasoning in the stream", () => {
 
         // The first piece and the end: the pieces after the cut changed nothing.
         const writes = h
-            .events()
+            .published()
             .filter(
                 event =>
                     event.data.type === 'stream.item' &&
