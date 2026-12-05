@@ -297,7 +297,14 @@ export class ArchiveRetentionService {
      */
     async #delete(tree: ExpiredTree): Promise<number> {
         const store = this.#store;
-        const runIds = runIdsOfChats(store.db, tree.chatIds);
+        // The tree as it is now: the plan was made before the sweep let the loop in for other trees, and a thread may have been moved out of this one or brought back since.
+        const current = this.#eligible(tree.rootId);
+
+        if (!current) {
+            return 0;
+        }
+
+        const runIds = runIdsOfChats(store.db, current.chatIds);
 
         if (runIds.length === 0 || streamRowsOf(store.db, runIds) <= this.#heavyRows) {
             return this.#deleteTree(tree.rootId);
@@ -310,7 +317,7 @@ export class ArchiveRetentionService {
         }
 
         const reserved = join(this.#services().config.dataDir, 'archive-retention', tree.rootId);
-        const release = reserveRemoval(store, projectId, reserved, new Set(tree.chatIds));
+        const release = reserveRemoval(store, projectId, reserved, new Set(current.chatIds));
 
         try {
             for (;;) {
@@ -319,9 +326,14 @@ export class ArchiveRetentionService {
                 }
 
                 const began = performance.now();
-                const gone = store.tx(() =>
-                    this.#eligible(tree.rootId) ? deleteStreamRows(store.db, runIds, this.#chunkRows) : -1
-                );
+                // The runs are those of the tree at this very moment, read in the transaction that deletes their rows: only what the tree holds now is emptied.
+                const gone = store.tx(() => {
+                    const fresh = this.#eligible(tree.rootId);
+
+                    return fresh
+                        ? deleteStreamRows(store.db, runIdsOfChats(store.db, fresh.chatIds), this.#chunkRows)
+                        : -1;
+                });
 
                 if (gone < 0) {
                     return 0;

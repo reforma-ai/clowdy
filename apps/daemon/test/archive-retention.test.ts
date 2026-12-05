@@ -979,3 +979,40 @@ describe('a time that cannot be trusted deletes nothing', () => {
         expect([root, thread, other, later].map(exists)).toEqual([true, true, true, true]);
     });
 });
+
+describe('a tree that changes while a very large one waits its turn', () => {
+    test('a thread moved out and brought back is not emptied with the tree it left', async () => {
+        let change: (() => void) | undefined;
+        const { h, retention, archived, exists } = await setup({
+            heavyRows: 5,
+            chunkRows: 4,
+            yieldToLoop: async () => change?.(),
+        });
+        // The first tree is smaller and older, so the sweep deletes it first and lets the loop in before the tree of `root`.
+        const first = archived(90 * DAY_MS, { archivedAt: Date.now() - 100 * DAY_MS });
+        const root = archived(40 * DAY_MS);
+        const thread = archived(40 * DAY_MS, { parent: root });
+        const run = await finishedRunOf(h, thread);
+
+        for (let index = 0; index < 20; index++) appendItem(h.store, run.id, { kind: 'note', text: `line ${index}` });
+
+        const rows = () =>
+            (h.store.db.query('SELECT COUNT(*) AS n FROM stream_items WHERE run_id = ?').get(run.id) as { n: number })
+                .n;
+        const before = rows();
+
+        change = () => {
+            change = undefined;
+            h.ok('chat.promote', { chatId: thread.id });
+            h.ok('chat.setArchived', { chatId: thread.id, archived: false });
+        };
+
+        await retention.sweep();
+
+        expect(exists(first)).toBe(false);
+        expect(exists(root)).toBe(false);
+        expect(exists(thread)).toBe(true);
+        expect(getChat(h.store.db, thread.id)?.archivedAt).toBeUndefined();
+        expect(rows()).toBe(before);
+    });
+});
