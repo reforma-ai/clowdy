@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Close, Plus, Refresh } from '@clow
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
-import { useRootStore } from '../../stores';
+import { useProjectUi, useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import styles from './BrowserTab.module.css';
 import { BrowserWelcome } from './BrowserWelcome';
@@ -19,6 +19,7 @@ const empty: BrowserState = { tabs: [], selectedId: null };
 
 export default function BrowserTab() {
     const { ui } = useRootStore();
+    const projectUi = useProjectUi();
     const bridge = window.desktop?.browser;
     const [state, setState] = useState<BrowserState>(empty);
     const [initialized, setInitialized] = useState(false);
@@ -30,6 +31,8 @@ export default function BrowserTab() {
     const selectAddressOnFocus = useRef(false);
     const warnedAboutRestore = useRef(false);
     const initialTabPending = useRef(true);
+    const seenTabCount = useRef(0);
+    const tabCount = state.tabs.length;
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
@@ -75,6 +78,13 @@ export default function BrowserTab() {
             void bridge.command({ type: 'bounds', bounds: null });
         };
     }, [bridge]);
+    // Closing the last tab shuts the panel, as closing the last file does in Files. Opening the panel again starts with a new tab. A browser that had no tabs when it came on show is left alone.
+    useEffect(() => {
+        const previous = seenTabCount.current;
+
+        seenTabCount.current = tabCount;
+        if (previous > 0 && tabCount === 0) projectUi.closeSidePanel();
+    }, [tabCount, projectUi]);
     useEffect(() => {
         if (!bridge || !initialized || welcomeOpen || ui.settingsOpen || !initialTabPending.current) return;
         initialTabPending.current = false;
