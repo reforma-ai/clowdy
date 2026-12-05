@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 
 vi.mock('./browser', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
 
+import recorded from '../../scripts/fixtures/browser-observation/recorded.json';
 import { BrowserAgent } from './browserAgent';
 
 import type { BrowserActionRequest } from '@clowdy/protocol';
@@ -209,3 +210,50 @@ it.each(['mousePressed', 'mouseReleased'] as const)(
         }
     }
 );
+
+it('reads and finds controls through the browser action interface', async () => {
+    let index = 0;
+    let attached = false;
+    const contents = {
+        debugger: {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async (method: string) => {
+                const entry = recorded.initialRecording[index++];
+                expect(entry.method).toBe(method);
+                if (!('result' in entry)) throw new Error('Out of process');
+                return entry.result;
+            },
+        },
+        on: () => undefined,
+        once: () => undefined,
+        off: () => undefined,
+        isDestroyed: () => false,
+        loadURL: async () => undefined,
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Fixture',
+    };
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => undefined,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    const observed = await agent.execute(request({ type: 'observe' }), view);
+    const found = await agent.execute(request({ type: 'find', role: 'button', name: 'Menu' }), view);
+    expect(observed.text).toContain('button (collapsed) "Menu"');
+    expect(found.text).toContain('button (collapsed) "Menu"');
+    agent.end('l');
+    index = 0;
+    await agent.execute(request({ type: 'open', url: 'https://example.test', attachSelected: true }), view);
+    const reattached = await agent.execute(request({ type: 'observe' }), view);
+    expect(reattached.text).toContain('No changes');
+    expect(reattached.generation).toBe(observed.generation);
+    agent.end('l');
+});

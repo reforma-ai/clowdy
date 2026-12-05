@@ -1,6 +1,7 @@
 import { BROWSER_ERROR } from '@clowdy/protocol';
 
 import { browserUrl } from './browser';
+import { BrowserSnapshot } from './browserSnapshot';
 
 import type { BrowserActionRequest, BrowserResult } from '@clowdy/protocol';
 import type { WebContents } from 'electron';
@@ -104,12 +105,13 @@ interface Lease {
     cleanup: () => void;
     cancelNavigation?: () => void;
     userAt: number;
-    generation: number;
+    snapshot: BrowserSnapshot;
 }
 
 /** Local control remains attached only for the lifetime of a lease. */
 export class BrowserAgent {
     readonly #leases = new Map<string, Lease>();
+    readonly #snapshots = new WeakMap<WebContents, BrowserSnapshot>();
     readonly #tabs = new Map<
         string,
         { view: BrowserViews; tab: string; space: string; cleanup: () => void; handoff?: 'pending' | 'done' }
@@ -166,6 +168,7 @@ export class BrowserAgent {
     #detach(lease: Lease): void {
         if (lease.detached) return;
         lease.detached = true;
+        lease.snapshot.detached();
         try {
             if (!lease.contents.isDestroyed() && lease.contents.debugger.isAttached()) lease.contents.debugger.detach();
         } catch {
@@ -252,6 +255,16 @@ export class BrowserAgent {
                 throw new Error('This browser tab belongs to another chat');
             if (tab.contents.debugger.isAttached()) throw new Error('Browser debugger is unavailable');
             tab.contents.debugger.attach('1.3');
+            let snapshot = this.#snapshots.get(tab.contents);
+            if (!snapshot) {
+                snapshot = new BrowserSnapshot();
+                this.#snapshots.set(tab.contents, snapshot);
+                const currentSnapshot = snapshot;
+                tab.contents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+                    if (isMainFrame && !isInPlace) currentSnapshot.navigation();
+                });
+                tab.contents.on('render-process-gone', () => currentSnapshot.navigation());
+            }
             lease = {
                 id: request.leaseId,
                 chat: request.chatId,
@@ -268,19 +281,16 @@ export class BrowserAgent {
                 detached: false,
                 cleanup: () => undefined,
                 userAt: 0,
-                generation: 0,
+                snapshot,
             };
             const current = lease;
-            const navigated = () => current.generation++;
             const gone = () => {
                 this.state(current.id, 'ended');
                 this.end(current.id);
             };
-            tab.contents.on('did-navigate', navigated);
             tab.contents.once('destroyed', gone);
             tab.contents.once('render-process-gone', gone);
             current.cleanup = () => {
-                tab.contents.off('did-navigate', navigated);
                 tab.contents.off('destroyed', gone);
                 tab.contents.off('render-process-gone', gone);
             };
@@ -346,6 +356,33 @@ export class BrowserAgent {
                     }
                     break;
                 }
+                case 'observe': {
+                    const text = await lease.snapshot.observe(
+                        (method, params, session) => contents.debugger.sendCommand(method, params, session),
+                        contents.getTitle(),
+                        contents.getURL(),
+                        action.mode,
+                        action.full
+                    );
+                    this.#check(lease, epoch);
+                    return {
+                        url: contents.getURL(),
+                        title: contents.getTitle(),
+                        generation: lease.snapshot.generation,
+                        text,
+                        ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
+                    };
+                }
+                case 'find': {
+                    const text = lease.snapshot.find(action);
+                    return {
+                        url: contents.getURL(),
+                        title: contents.getTitle(),
+                        generation: lease.snapshot.generation,
+                        text,
+                        ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
+                    };
+                }
                 case 'click': {
                     if (!('x' in action.target)) throw new Error(BROWSER_ERROR.unsupported);
                     const { x, y } = action.target;
@@ -398,7 +435,7 @@ export class BrowserAgent {
                     return {
                         url: contents.getURL(),
                         title: contents.getTitle(),
-                        generation: lease.generation,
+                        generation: lease.snapshot.generation,
                         image: { mimeType: 'image/png', data: capture.toPNG().toString('base64') },
                         ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
                     };
@@ -414,7 +451,7 @@ export class BrowserAgent {
                     return {
                         url: contents.getURL(),
                         title: contents.getTitle(),
-                        generation: lease.generation,
+                        generation: lease.snapshot.generation,
                         text: 'Handed off to the user',
                         ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
                     };
@@ -425,7 +462,7 @@ export class BrowserAgent {
             return {
                 url: contents.getURL(),
                 title: contents.getTitle(),
-                generation: lease.generation,
+                generation: lease.snapshot.generation,
                 ...(completedHandoff && { text: 'The user completed the handoff' }),
                 ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
             };
