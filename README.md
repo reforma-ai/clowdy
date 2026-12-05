@@ -46,6 +46,8 @@ Install and sign in to a supported coding agent, then open Clowdy. Add a Space w
 | Worktree Management | Organize parallel development with connected chats, worktrees and repositories. | Available |
 | Spaces | Group repositories, projects and working contexts into separate Spaces. | Available |
 | Developer Tools | Browse and edit files, use a terminal and search across your work. | Available |
+| Ask | Open side chats alongside your work, or ask about a specific message or selection. | Available |
+| Built-in Browser | Open sites alongside your chat and let an agent navigate and interact with them. | Alpha |
 | Agent Orchestration | Delegate work to accessible child threads and let agents collaborate on complex tasks. | Available |
 | Agent Workflows | Coordinate repeatable multi-agent work with scripts run by an agent through the Clowdy CLI. | Available |
 | Task Management | Track work with integrated tasks, dependencies, checklists and a Kanban board. | Available |
@@ -64,6 +66,14 @@ Building software with agents should feel as good as the software you want to bu
 ### Your agents. Your choice.
 
 Bring the agents you already use and choose the right one for each task. Work with them in the same workspace, then hand context to another agent in a new chat when you want a different perspective. Your existing installations and subscriptions come with you.
+
+### Ask without losing your place
+
+Open Ask beside your current chat to start a separate conversation, or select part of a message and ask about it. Keep multiple side chats open and dock the panel or let it float while you work.
+
+### Browse alongside your agent
+
+Open a site in Clowdy's built-in browser and work with an agent on the same page. The local browser alpha lets agents inspect pages and interact with them, shows their actions in chat and lets you take over when needed. Availability may differ in the latest release.
 
 ### Give every agent room to work
 
