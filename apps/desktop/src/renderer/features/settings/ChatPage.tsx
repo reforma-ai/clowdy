@@ -21,7 +21,6 @@ import { swipeToReply } from '../chats/swipeReplyPreference';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { modeOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
-import { PermissionsRow } from './providers/PermissionsRow';
 import { providerAgents } from './providers/providerView';
 import { ReadFailed } from './ReadFailed';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
@@ -102,29 +101,6 @@ export function ChatPage() {
                             onChange={enabled => swipeToReply.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-
-            <SettingsLayout.Section title="Permissions">
-                <SettingsLayout.Card>
-                    {agents.length > 0 ? (
-                        <PermissionsRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
-                    ) : status === 'failed' ? (
-                        <SettingsLayout.Row
-                            title="Agent permissions"
-                            footer={
-                                <ReadFailed
-                                    message={`The agents could not be loaded. ${error}`}
-                                    onRetry={() => void refresh()}
-                                />
-                            }
-                        />
-                    ) : (
-                        <SettingsLayout.Row
-                            title="Agent permissions"
-                            description={status === 'loading' ? 'Looking for agents…' : 'The daemon lists no agents'}
-                        />
-                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 

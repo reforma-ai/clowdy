@@ -374,7 +374,7 @@ describe.each(PROTOCOLS)('the permission mode through a session over %s', protoc
     });
 });
 
-describe.each(PROTOCOLS)('an agent the person has chosen no preset for, through a session over %s', protocol => {
+describe.each(PROTOCOLS)('an agent the person has not chosen a preset for, through a session over %s', protocol => {
     let bridge: ToolBridge | undefined;
 
     afterEach(() => {
@@ -441,23 +441,9 @@ describe.each(PROTOCOLS)('an agent the person has chosen no preset for, through 
 
     const REQUEST = 'choice\nperm execute {"title":"Run ls","rawInput":{"command":"ls"}}';
 
-    test('Claude Code starts on Full access: its mode is bypass, every request is allowed, and nobody is asked', async () => {
+    test('Claude Code starts in Approve for me and has its requests put to the person', async () => {
         const { run } = agentOn({ permissions: claude.permissions });
         const { text, asked } = await run(REQUEST);
-
-        expect(read(text)).toEqual({
-            choice: { model: 'fast', effort: 'high', sets: 1, mode: 'bypassPermissions' },
-            answer: 'permission: once',
-        });
-        expect(asked).toEqual([]);
-    });
-
-    test('Claude Code follows the global choice: Approve for me sets its mode and has its requests put to the person', async () => {
-        const auto = agentOn({ permissions: claude.permissions });
-
-        auto.registry.setGlobalPermission('auto');
-
-        const { text, asked } = await auto.run(REQUEST);
 
         expect(read(text)).toEqual({
             choice: { model: 'fast', effort: 'high', sets: 1, mode: 'auto' },
@@ -474,10 +460,9 @@ describe.each(PROTOCOLS)('an agent the person has chosen no preset for, through 
         expect(asked).toEqual([]);
     });
 
-    test("the person's choice for the agent wins over the global one", async () => {
+    test("the person's choice wins over the default", async () => {
         const full = agentOn({ permissions: claude.permissions });
 
-        full.registry.setGlobalPermission('auto');
         full.registry.update('stub', { permission: 'full' });
 
         const { text, asked } = await full.run(REQUEST);

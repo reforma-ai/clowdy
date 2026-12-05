@@ -158,7 +158,7 @@ describe('agent commands', () => {
 
         add();
 
-        expect(await presets('claude')).toMatchObject({ global: 'full', effective: 'full' });
+        expect(await presets('claude')).toMatchObject({ default: 'auto' });
         expect((await presets('claude'))?.value).toBeUndefined();
         expect((await presets('mine'))?.presets.map(preset => preset.id)).toEqual(['ask', 'full']);
 
@@ -179,26 +179,6 @@ describe('agent commands', () => {
 
         expect(refused.ok ? 'ok' : refused.error.code).toBe('invalid');
         expect(h.send('agent.update', { id: 'claude', permission: 'sandbox' as 'auto' }).ok).toBe(false);
-    });
-
-    test('one choice for every agent is set, listed on each of them, and kept by an agent that has a choice of its own', async () => {
-        const { h, list, add } = await setup();
-        const presets = async (id: string) => (await list()).find(agent => agent.id === id)?.permissions;
-
-        add();
-        h.ok('agent.update', { id: 'mine', permission: 'ask' });
-        h.ok('agents.setPermission', { preset: 'auto' });
-
-        expect(await presets('claude')).toMatchObject({ global: 'auto', effective: 'auto' });
-        // `mine` has no Approve for me and a choice of its own: the choice stands.
-        expect(await presets('mine')).toMatchObject({ global: 'auto', effective: 'ask', value: 'ask' });
-        expect(await presets('opencode')).toMatchObject({ global: 'auto', effective: 'full' });
-
-        h.ok('agents.setPermission', { preset: 'full' });
-
-        expect(await presets('claude')).toMatchObject({ global: 'full', effective: 'full' });
-        // The middle step is an agent's own, not one choice for all of them.
-        expect(h.send('agents.setPermission', { preset: 'accept-edits' as 'auto' }).ok).toBe(false);
     });
 
     test('refusals are command errors: a bad id, a clash, an unknown agent, a built-in one removed', async () => {

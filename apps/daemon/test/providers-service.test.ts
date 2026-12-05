@@ -59,8 +59,7 @@ describe('ProvidersService', () => {
         const { service } = rig([ok(8)]);
         const permissions = {
             presets: [{ id: 'ask' as const, name: 'Ask for approval', description: 'x' }],
-            global: 'full' as const,
-            effective: 'ask' as const,
+            default: 'ask' as const,
         };
         const plain = { ...testSpec('plain') };
 

@@ -65,6 +65,7 @@ export const omp: Provider = {
             { id: 'ask', description: 'Shows requests from OMP, including shell commands, deletion and moves' },
             { id: 'full', description: 'Allows the requests OMP sends to Clowdy' },
         ],
+        default: 'ask',
         apply: preset => ({ answer: preset === 'full' ? 'allow' : 'ask' }),
     },
 };

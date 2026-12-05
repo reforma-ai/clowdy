@@ -89,6 +89,7 @@ export const pi: Provider = {
                     'Pi does not ask before it runs a command or changes a file, so there is nothing to approve',
             },
         ],
+        default: 'full',
         apply: () => ({ answer: 'ask' }),
     },
 };

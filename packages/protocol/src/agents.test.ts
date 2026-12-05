@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import {
-    COMMIT_MESSAGE_SETTING_ID,
-    chatTitleAgent,
-    commitMessageAgent,
-    followedPreset,
-    writesCommitMessages,
-} from './index';
+import { COMMIT_MESSAGE_SETTING_ID, chatTitleAgent, commitMessageAgent, writesCommitMessages } from './index';
 
 import type { AgentInfo } from './index';
 
@@ -65,16 +59,5 @@ describe('writesCommitMessages', () => {
         expect(writesCommitMessages(codex({ enabled: false }))).toBe(false);
         expect(writesCommitMessages(codex({ status: 'missing' }))).toBe(false);
         expect(writesCommitMessages(codex({ status: 'needs-runtime' }))).toBe(false);
-    });
-});
-
-describe('followedPreset', () => {
-    test('takes the global choice where the agent has it, and Full access where it has not', () => {
-        expect(followedPreset(['ask', 'accept-edits', 'auto', 'full'], 'auto')).toBe('auto');
-        expect(followedPreset(['ask', 'full'], 'ask')).toBe('ask');
-        expect(followedPreset(['ask', 'full'], 'auto')).toBe('full');
-        expect(followedPreset(['full'], 'ask')).toBe('full');
-        // An agent with no Full access runs on the first preset it offers.
-        expect(followedPreset(['accept-edits', 'auto'], 'full')).toBe('accept-edits');
     });
 });

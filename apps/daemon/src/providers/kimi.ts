@@ -54,6 +54,7 @@ export const kimi: Provider = {
             { id: 'auto', description: 'Runs routine edits and commands itself, asks before risky actions' },
             { id: 'full', description: 'Never asks, and Clowdy allows everything it still asks about' },
         ],
+        default: 'ask',
         apply: preset =>
             preset === 'ask'
                 ? { mode: 'default', strictMode: true, answer: 'ask' }

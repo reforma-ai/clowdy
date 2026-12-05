@@ -55,6 +55,7 @@ describe('Antigravity provider', () => {
         const permissions = antigravity.permissions!;
 
         expect(permissions.presets.map(preset => preset.id)).toEqual(['ask', 'accept-edits', 'auto', 'full']);
+        expect(permissions.default).toBe('ask');
         expect(permissions.apply('ask')).toEqual({ mode: 'default', strictMode: true, answer: 'ask' });
         expect(permissions.apply('accept-edits')).toEqual({ mode: 'accept-edits', strictMode: true, answer: 'ask' });
         expect(permissions.apply('auto')).toEqual({ mode: 'auto', strictMode: true, answer: 'ask' });

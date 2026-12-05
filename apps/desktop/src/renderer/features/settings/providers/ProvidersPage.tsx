@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
-import { CustomAgent } from './CustomAgent';
 import { ProviderCard } from './ProviderCard';
 import styles from './ProvidersPage.module.css';
 import { providerAgents } from './providerView';
@@ -22,6 +21,7 @@ export function ProvidersPage() {
     const { agents, status, error, refresh } = useAgents();
     const root = useRootStore();
     const providers = providerAgents(agents);
+    const custom = providers.find(agent => agent.id === 'custom' && agent.custom);
     const updatable = providers.filter(
         agent =>
             agent.enabled &&
@@ -112,14 +112,19 @@ export function ProvidersPage() {
                         .map(agent => (
                             <ProviderCard key={agent.id} agent={agent} />
                         ))}
-                    {providers.some(agent => agent.id === 'custom' && agent.custom) ? (
-                        <ProviderCard agent={providers.find(agent => agent.id === 'custom' && agent.custom)!} />
-                    ) : (
-                        <SettingsLayout.Card as="section" divided aria-label="Custom">
-                            <SettingsLayout.Block>Custom</SettingsLayout.Block>
-                            <CustomAgent />
-                        </SettingsLayout.Card>
-                    )}
+                    <ProviderCard
+                        agent={
+                            custom ?? {
+                                id: 'custom',
+                                name: 'Custom',
+                                custom: true,
+                                enabled: false,
+                                status: 'missing',
+                                launch: '',
+                            }
+                        }
+                        unconfigured={!custom}
+                    />
                 </div>
             </SettingsLayout.Section>
         </SettingsLayout.Page>

@@ -41,18 +41,15 @@ const start = async (reg: AgentRegistry) => {
 };
 
 describe('the permission presets of OpenCode', () => {
-    test('offers Ask for approval and Full access', async () => {
+    test('offers Ask for approval and Full access, and asks by default', async () => {
         const info = (await registry().list()).find(agent => agent.id === 'opencode');
 
         expect(info?.permissions?.presets.map(preset => preset.id)).toEqual(['ask', 'full']);
+        expect(info?.permissions?.default).toBe('ask');
     });
 
     test('ask starts OpenCode with rules that make a shell command, an edit and a fetch raise a request, and puts them to the person', async () => {
-        const reg = registry();
-
-        reg.setGlobalPermission('ask');
-
-        const agent = await start(reg);
+        const agent = await start(registry());
 
         expect(agent.permission).toEqual({ preset: 'ask', answer: 'ask' });
         expect(agent.env.OPENCODE_CONFIG_CONTENT).toBe(OPENCODE_ASK_CONFIG);
@@ -89,7 +86,6 @@ describe('the permission presets of OpenCode', () => {
     test('a content the person saved for the agent in Advanced wins over the preset', async () => {
         const reg = registry();
 
-        reg.setGlobalPermission('ask');
         reg.update('opencode', { env: { OPENCODE_CONFIG_CONTENT: '{}' } });
 
         expect((await start(reg)).env.OPENCODE_CONFIG_CONTENT).toBe('{}');
@@ -125,11 +121,7 @@ describe('the system prompt of OpenCode', () => {
     const FILE = '/data/system-prompts/abc.md';
 
     test('is named in `instructions` of the content that ask starts it with, after the rules, and nothing else of the content changes', async () => {
-        const reg = registry();
-
-        reg.setGlobalPermission('ask');
-
-        const agent = await start(reg);
+        const agent = await start(registry());
         const added = agent.systemPromptEnv?.(FILE, agent.env);
 
         expect(JSON.parse(added!.OPENCODE_CONFIG_CONTENT!)).toEqual({

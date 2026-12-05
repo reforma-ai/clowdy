@@ -39,7 +39,6 @@ export const agentsHandlers: Pick<
     | 'agent.submitSignInCode'
     | 'agents.setCommitMessageProvider'
     | 'agents.setChatTitleProvider'
-    | 'agents.setPermission'
     | 'agents.setSharedSetting'
 > = {
     'agent.add': (services, { id, name, command, args, env }) =>
@@ -93,12 +92,6 @@ export const agentsHandlers: Pick<
             services.agents.setChatTitleProvider(provider);
 
             return { provider };
-        }),
-    'agents.setPermission': (services, { preset }) =>
-        change(services, undefined, () => {
-            services.agents.setGlobalPermission(preset);
-
-            return { preset };
         }),
     'agent.maintain': (services, { id, action, mode }) => {
         try {

@@ -186,6 +186,7 @@ export const opencode: Provider = {
             },
             { id: 'full', description: 'OpenCode runs commands and changes files without asking you' },
         ],
+        default: 'ask',
         apply: preset =>
             preset === 'full'
                 ? { answer: 'allow' }

@@ -53,6 +53,8 @@ export interface PermissionPlan {
 export interface PermissionSupport {
     /** In menu order; each with this agent's own words for what the preset does. */
     presets: readonly { id: PermissionPresetId; description: string }[];
+    /** The preset the agent runs on when the person has not chosen. */
+    default: PermissionPresetId;
     apply(preset: PermissionPresetId): PermissionPlan;
 }
 

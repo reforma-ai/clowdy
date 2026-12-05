@@ -100,9 +100,8 @@ describe('Pi models', () => {
 });
 
 describe('OMP models', () => {
-    test('uses OMP approval requests when the global choice is to ask', async () => {
+    test('uses OMP approval requests by default', async () => {
         const registry = new AgentRegistry({ discovery: quietDiscovery() });
-        registry.setGlobalPermission('ask');
         registry.update('omp', { path: process.execPath });
         const result = await registry.resolve('omp');
         expect(result.ok && result.agent.permission).toMatchObject({ preset: 'ask', answer: 'ask' });

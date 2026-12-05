@@ -161,22 +161,25 @@ export const claude: Provider = {
     models: claudeModels,
     // The modes of `claude-agent-acp@0.107.0` (`session-mode.js`). `plan` is a way of working, not a permission, and stays out. `auto` is offered unless the
     // account or the model cannot use it; a start on one it does not offer is logged and left to the agent.
-    permissions: modePermissions([
-        { id: 'ask', mode: 'default', description: 'Asks before every edit and command', effect: CLOWDY_COMMAND },
-        {
-            id: 'accept-edits',
-            mode: 'acceptEdits',
-            description: 'Applies file edits, asks before commands and anything else',
-            effect: CLOWDY_COMMAND,
-        },
-        {
-            id: 'auto',
-            mode: 'auto',
-            description: 'Approves what its own check finds safe, asks about the rest',
-            effect: CLOWDY_COMMAND,
-        },
-        { id: 'full', mode: 'bypassPermissions', description: 'Never asks, edits any file and runs any command' },
-    ]),
+    permissions: modePermissions(
+        [
+            { id: 'ask', mode: 'default', description: 'Asks before every edit and command', effect: CLOWDY_COMMAND },
+            {
+                id: 'accept-edits',
+                mode: 'acceptEdits',
+                description: 'Applies file edits, asks before commands and anything else',
+                effect: CLOWDY_COMMAND,
+            },
+            {
+                id: 'auto',
+                mode: 'auto',
+                description: 'Approves what its own check finds safe, asks about the rest',
+                effect: CLOWDY_COMMAND,
+            },
+            { id: 'full', mode: 'bypassPermissions', description: 'Never asks, edits any file and runs any command' },
+        ],
+        'auto'
+    ),
 };
 
 function foldToolRules(effects: readonly SettingEffect[], meta: Record<string, unknown> | undefined) {

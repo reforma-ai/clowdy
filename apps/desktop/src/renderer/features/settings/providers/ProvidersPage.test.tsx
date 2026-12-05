@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+
+import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -83,13 +85,6 @@ const switchOf = (within: ParentNode, label: string) => named<HTMLInputElement>(
 const permissionSelect = (within: ParentNode) => within.querySelector<HTMLSelectElement>('select')!;
 const choosePermission = (within: ParentNode, value: string) =>
     act(async () => {
-/** The key of the line that hands the choice back to Settings > Chat. */
-const FOLLOW = '$follow';
-/** Opens the Advanced part of a card, where the permissions are, and waits for them. */
-const openPermissions = async (name: string) => {
-    await act(async () => button(card(name), 'Advanced')!.click());
-    await vi.waitFor(() => expect(permissionSelect(card(name))).not.toBeNull());
-};
         const select = permissionSelect(within);
         select.value = value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -173,10 +168,10 @@ describe('the cards', () => {
         const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
         const field = card('Custom').querySelector<HTMLInputElement>('input[type="text"]')!;
         await act(async () => {
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'new');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'new acp --flag');
             field.dispatchEvent(new Event('input', { bubbles: true }));
         });
-        await press(button(card('Custom'), 'Update command'));
+        await press(button(card('Custom'), 'Save'));
         expect(command).toHaveBeenCalledWith({
             type: 'agent.update',
             id: 'custom',
@@ -185,20 +180,20 @@ describe('the cards', () => {
         });
     });
 
-    it('adds one custom agent with its command and separate arguments', async () => {
+    it('adds a custom agent from one command line', async () => {
         const getAgentModels = vi.fn(async () => ({ state: 'unavailable' as const, models: [] }));
         await start(overrideTransport(transport, { getAgentModels }));
         const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
         const custom = card('Custom');
         const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
-        const args = custom.querySelector<HTMLTextAreaElement>('textarea')!;
         await act(async () => {
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'my-agent');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+                field,
+                'my-agent acp --flag'
+            );
             field.dispatchEvent(new Event('input', { bubbles: true }));
-            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(args, 'acp\n--flag');
-            args.dispatchEvent(new Event('input', { bubbles: true }));
         });
-        await press(button(custom, 'Add agent'));
+        await press(button(custom, 'Save'));
         expect(command).toHaveBeenCalledWith({
             type: 'agent.add',
             id: 'custom',
@@ -207,6 +202,55 @@ describe('the cards', () => {
             args: ['acp', '--flag'],
         });
         expect(getAgentModels).toHaveBeenCalledWith('custom', true);
+    });
+
+    it('keeps the custom card and its input when the agent is added', async () => {
+        await start();
+        const previousCard = card('Custom');
+        const previousInput = previousCard.querySelector<HTMLInputElement>('input[type="text"]')!;
+        runInAction(() => {
+            store.agents = [
+                ...store.agents,
+                {
+                    id: 'custom',
+                    name: 'Custom',
+                    custom: true,
+                    enabled: true,
+                    status: 'ready',
+                    launch: 'hermes acp',
+                    customCommand: { command: 'hermes', args: ['acp'] },
+                },
+            ];
+        });
+        await draw();
+        expect(card('Custom')).toBe(previousCard);
+        expect(card('Custom').querySelector('input[type="text"]')).toBe(previousInput);
+        expect(previousInput.value).toBe('hermes acp');
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(previousInput, 'draft acp');
+            previousInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        runInAction(() => {
+            store.agents = store.agents.map(agent =>
+                agent.id === 'custom' ? { ...agent, customCommand: { command: 'external', args: ['acp'] } } : agent
+            );
+        });
+        await draw();
+        expect(previousInput.value).toBe('draft acp');
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+                previousInput,
+                'external acp'
+            );
+            previousInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        runInAction(() => {
+            store.agents = store.agents.map(agent =>
+                agent.id === 'custom' ? { ...agent, customCommand: { command: 'next', args: ['acp'] } } : agent
+            );
+        });
+        await draw();
+        expect(previousInput.value).toBe('next acp');
     });
 
     it('checks and shows the available models when asked', async () => {
@@ -606,9 +650,7 @@ describe('the switch of a provider', () => {
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'claude')?.enabled).toBe(true));
         await draw();
         expect(switchOf(card('Claude Code'), 'Memory')).not.toBeNull();
-        // The permissions are in Advanced, and not on the card itself.
-        expect(permissionSelect(card('Claude Code'))).toBeNull();
-        await openPermissions('Claude Code');
+        expect(permissionSelect(card('Claude Code'))).not.toBeNull();
     });
 
     it('turns it off through the daemon, and then its usage is gone and the card says it is off', async () => {
@@ -635,8 +677,6 @@ describe('the switch of a provider', () => {
         } as const;
 
         await start(overrideTransport(transport, { command: async () => refused }));
-            // A provider that is off or missing has no permissions to choose.
-            expect(permissionSelect(claude)).toBeNull();
         await press(switchOf(card('Claude Code'), 'Memory'));
         await vi.waitFor(() =>
             expect(toasts.error).toHaveBeenCalledWith({ message: 'Memory cannot be changed while a run uses it.' })
@@ -673,16 +713,16 @@ describe('the switch of a provider', () => {
 });
 
 describe('the permission presets', () => {
-    it('are in Advanced, follow the global choice until one is picked, and list the presets the provider has', async () => {
+    it('shows provider defaults and available choices', async () => {
         await start();
-        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
+        expect(permissionSelect(card('Claude Code')).value).toBe('auto');
         expect([...permissionSelect(card('Codex')).options].map(option => option.value).filter(Boolean)).toEqual([
             'ask',
             'accept-edits',
             'auto',
             'full',
         ]);
-        expect(permissionSelect(card('Cursor')).value).toBe(FOLLOW);
+        expect(permissionSelect(card('Cursor')).value).toBe('full');
         expect([...permissionSelect(card('Cursor')).options].map(option => option.value).filter(Boolean)).toEqual([
             'ask',
             'full',
@@ -699,7 +739,7 @@ describe('the permission presets', () => {
         await draw();
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', permission: 'accept-edits' });
         expect(permissionSelect(card('Codex')).value).toBe('accept-edits');
-        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
+        expect(permissionSelect(card('Claude Code')).value).toBe('auto');
         await act(async () => reactRoot.render(null));
         await store.refreshAgents();
         await draw();
@@ -732,15 +772,9 @@ describe('the permission presets', () => {
         );
         await choosePermission(card('Claude Code'), 'full');
         await draw();
-            FOLLOW,
         expect(card('Claude Code').querySelector('[aria-busy="true"]')).not.toBeNull();
-        expect(permissionSelect(card('Claude Code'))).toBeNull();
-        await openPermissions('Claude Code');
-        await openPermissions('Codex');
-        await openPermissions('Cursor');
-        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
+        expect(permissionSelect(card('Claude Code')).value).toBe('auto');
         await choosePermission(card('Claude Code'), 'ask');
-            FOLLOW,
         expect(sent).toHaveBeenCalledTimes(1);
         release();
         await vi.waitFor(() =>
@@ -748,8 +782,6 @@ describe('the permission presets', () => {
         );
         await draw();
         expect(permissionSelect(card('Claude Code')).value).toBe('full');
-        await openPermissions('Codex');
-        await openPermissions('Claude Code');
     });
 
     it('retains the previous value and reports a refusal', async () => {
@@ -758,41 +790,19 @@ describe('the permission presets', () => {
         await choosePermission(card('Claude Code'), 'full');
         await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
         await draw();
-        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
+        expect(permissionSelect(card('Claude Code')).value).toBe('auto');
     });
 
     it('omits the control when the provider has no presets', async () => {
-        await openPermissions('Codex');
         await start(
             withAgent('cursor', agent => {
                 delete agent.permissions;
-    it('hands the choice back to the global one', async () => {
-        await start();
-        await openPermissions('Codex');
-        await choosePermission(card('Codex'), 'accept-edits');
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.permissions?.value).toBe('accept-edits')
-        );
-        await draw();
-
-        const command = vi.spyOn(store, 'command');
-
-        await choosePermission(card('Codex'), FOLLOW);
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.permissions?.value).toBeUndefined()
-        );
-        await draw();
-        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', permission: null });
-        expect(permissionSelect(card('Codex')).value).toBe(FOLLOW);
-    });
-
             })
         );
         expect(card('Cursor').querySelector('select')).toBeNull();
         expect(permissionSelect(card('Claude Code'))).not.toBeNull();
     });
 });
-        await openPermissions('Claude Code');
 
 describe('signing in', () => {
     const signedOut = () =>
@@ -811,7 +821,6 @@ describe('signing in', () => {
 
     it('offers Sign in when nobody is, and Sign in again when somebody is', async () => {
         await start(signedOut());
-        await openPermissions('Claude Code');
 
         expect(card('Codex').textContent).toContain('Not signed in');
         expect(button(card('Codex'), 'Sign in')).toBeDefined();
@@ -829,7 +838,6 @@ describe('signing in', () => {
             expect(store.agents.find(agent => agent.id === 'codex')?.signInSession?.step).toBe('waiting')
         );
         await draw();
-        await openPermissions('Claude Code');
 
         const codex = card('Codex');
         const open = button(codex, 'Open sign-in page') as HTMLAnchorElement;
@@ -842,9 +850,6 @@ describe('signing in', () => {
         expect(button(codex, 'Sign in')).toBeUndefined();
         expect(button(codex, 'Refresh usage')).toBeUndefined();
 
-        await openPermissions('Claude Code');
-        await act(async () => button(card('Cursor'), 'Advanced')!.click());
-        await vi.waitFor(() => expect(card('Cursor').querySelector('textarea')).not.toBeNull());
         await act(async () => {
             await vi.advanceTimersByTimeAsync(5000);
         });
@@ -1326,7 +1331,7 @@ describe('before and without the agents', () => {
     it('offers a custom agent when the daemon lists no agents', async () => {
         await start(overrideTransport(transport, { getAgents: async () => [] }));
 
-        expect(button(card('Custom'), 'Add agent')).toBeDefined();
+        expect(button(card('Custom'), 'Save')).toBeDefined();
     });
 });
 

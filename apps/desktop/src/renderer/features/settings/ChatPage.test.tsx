@@ -63,16 +63,6 @@ const choose = async (group: string, label: string) => {
     );
 };
 
-/** The choice of a stacked menu: its label and its description are one option, so it is found by the label it starts with. */
-const choosePreset = async (group: string, label: string) => {
-    await press(select(group));
-    await press(
-        [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
-            item.textContent?.startsWith(label)
-        )!
-    );
-};
-
 function reset() {
     busyEnter.setMode('steer');
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
@@ -250,42 +240,6 @@ describe('ChatPage', () => {
         expect(unavailable.getAttribute('aria-disabled')).toBe('true');
         await press(unavailable);
         expect(newChatDefaults.engine).toBeUndefined();
-    });
-
-    it('offers one permission choice for every agent, on Full access to begin with, and says which agents cannot follow it', async () => {
-        await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
-        await act(async () => undefined);
-
-        expect(select('Agent permissions').textContent).toBe('Full access');
-        // Full access is what every agent has, so there is nothing to say under the row.
-        expect(container.textContent).not.toContain('Not available in');
-
-        const command = vi.spyOn(store, 'command');
-
-        await choosePreset('Agent permissions', 'Approve for me');
-
-        expect(command).toHaveBeenCalledWith({ type: 'agents.setPermission', preset: 'auto' });
-        await vi.waitFor(() => expect(store.agents.every(agent => agent.permissions?.global === 'auto')).toBe(true));
-        expect(select('Agent permissions').textContent).toBe('Approve for me');
-        // Cursor has the client's pair, which has no Approve for me.
-        expect(container.textContent).toContain('Not available in Cursor, which runs on Full access');
-
-        await choosePreset('Agent permissions', 'Ask for approval');
-        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Ask for approval'));
-        expect(container.textContent).not.toContain('Not available in');
-    });
-
-    it('leaves out an agent that has a preset of its own, and tells the person where to set one', async () => {
-        await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
-        await act(async () => {
-            await store.command({ type: 'agent.update', id: 'cursor', permission: 'ask' });
-            await store.refreshAgents();
-        });
-        await choosePreset('Agent permissions', 'Approve for me');
-        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Approve for me'));
-
-        expect(container.textContent).not.toContain('Not available in');
-        expect(container.textContent).toContain('Set it for one agent under Advanced on its card');
     });
 
     it('places sleep after all other sections', () => {
