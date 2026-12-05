@@ -65,6 +65,25 @@ afterEach(() => {
 });
 
 describe('browser view bounds', () => {
+    it('keeps the native page hidden until the opening panel animation finishes', () => {
+        const panel = document.createElement('div');
+        panel.setAttribute('data-side-panel', '');
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        panel.append(host);
+        document.body.append(panel);
+        let running = true;
+        panel.getAnimations = () => (running ? [{ playState: 'running', pending: false } as Animation] : []);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        expect(states).toEqual([null]);
+        running = false;
+        flushFrame();
+        expect(states).toEqual([null, { x: 400, y: 100, width: 300, height: 400 }]);
+        stop();
+    });
+
     it('hides the native page while the browser import offer covers it and restores it on dismissal', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(400, 100, 300, 400);

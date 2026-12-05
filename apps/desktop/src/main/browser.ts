@@ -331,13 +331,13 @@ export class BrowserViews {
         for (const tab of this.#tabs) {
             const visible =
                 tab.id === this.#selected && tab.space === this.#space && this.#bounds !== null && tab.error === null;
-            tab.container.setVisible(visible);
             if (visible && this.#bounds) {
                 const { width, height } = this.#bounds;
                 tab.container.setBounds(this.#bounds);
                 tab.mask.setBounds({ x: 0, y: -BROWSER_RADIUS, width, height: height + BROWSER_RADIUS });
                 tab.view.setBounds({ x: 0, y: BROWSER_RADIUS, width, height });
             }
+            tab.container.setVisible(visible);
         }
     }
 
