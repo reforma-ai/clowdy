@@ -1,6 +1,6 @@
 import { homedir, tmpdir } from 'node:os';
 
-import { modelsOf, openedSession } from './acp-options';
+import { failedRead, modelsOf, openedSession } from './acp-options';
 import { PROVIDERS } from './builtin';
 
 import type { AgentModels } from '@clowdy/protocol';
@@ -70,7 +70,12 @@ export class ModelCatalog {
         const route =
             provider?.models?.bind(provider) ??
             (async (context: ProbeContext): Promise<AgentModels> => {
-                const session = await openedSession(context, context.args ?? []);
+                let session: Awaited<ReturnType<typeof openedSession>>;
+                try {
+                    session = await openedSession(context, context.args ?? []);
+                } catch (error) {
+                    return { state: 'error', models: [], detail: failedRead(error, this.options.registry.nameOf(id)) };
+                }
                 const models =
                     modelsOf(session.options)?.map(
                         ({ efforts: _efforts, defaultEffort: _defaultEffort, ...model }) => model

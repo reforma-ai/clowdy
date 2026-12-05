@@ -40,7 +40,8 @@ export function Capabilities({ agent, canRead }: { agent: AgentInfo; canRead: bo
 
     if (canRead && list.status === 'loading' && !result) capabilities.unshift('Checking capabilities…');
     else if (canRead && list.status === 'failed') capabilities.unshift('Model check failed');
-    else if (result && result.state !== 'ok') capabilities.unshift('Model list unavailable');
+    else if (result && result.state !== 'ok')
+        capabilities.unshift(agent.custom && result.detail ? result.detail : 'Model list unavailable');
 
     if (!capabilities.length) return null;
     return (
