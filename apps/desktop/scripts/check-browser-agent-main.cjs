@@ -6,7 +6,9 @@ process.on('unhandledRejection', error => {
     console.error(error);
     process.exit(1);
 });
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, dialog, nativeImage, screen, session } = require('electron');
+dialog.showMessageBoxSync = () => { throw new Error('Fixture refused a native message box'); };
+dialog.showSaveDialogSync = () => { throw new Error('Fixture refused a native save dialog'); };
 const http = require('node:http');
 const { statSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
@@ -16,7 +18,7 @@ for (const name of ['CLOWDY_AGENT_BUNDLE', 'CLOWDY_VIEWS_BUNDLE', 'CLOWDY_REACT_
     if (!file || !path.isAbsolute(file) || !statSync(file).isFile()) throw new Error(`Invalid fixture path: ${name}`);
 }
 const { BrowserAgent } = require(process.env.CLOWDY_AGENT_BUNDLE);
-const { BrowserViews } = require(process.env.CLOWDY_VIEWS_BUNDLE);
+const { BrowserViews, installBrowserPermissions } = require(process.env.CLOWDY_VIEWS_BUNDLE);
 const assert = (value, message) => {
     if (!value) throw new Error(message);
 };
@@ -31,6 +33,7 @@ const request = (leaseId, action) => ({
 });
 app.whenReady().then(async () => {
     app.setActivationPolicy('accessory');
+    const initialPointer = screen.getCursorScreenPoint();
     const server = http.createServer((_request, response) => {
         response.writeHead(200, { 'content-type': 'text/html' });
         response.end(
@@ -49,7 +52,9 @@ app.whenReady().then(async () => {
     await window.loadURL('data:text/html,<html><body></body></html>');
     window.showInactive();
     await new Promise(resolve => setTimeout(resolve, 100));
-    const views = new BrowserViews(window, session.fromPartition('check-agent'), () => {});
+    const browserSession = session.fromPartition('check-agent');
+    installBrowserPermissions(browserSession, () => window);
+    const views = new BrowserViews(window, browserSession, () => {});
     views.execute({ type: 'space', space: 'p' });
     views.execute({ type: 'bounds', bounds: { x: 0, y: 0, width: 600, height: 368 } });
     const agent = new BrowserAgent(() => {});
@@ -303,6 +308,24 @@ app.whenReady().then(async () => {
     assert(JSON.stringify(frameState) === JSON.stringify({ shadow: 'Shadow clicked', same: 'Same clicked' }), `frame and shadow click result: ${JSON.stringify(frameState)}`);
     await stage({ type: 'hover', target: { ref: ref('Hover menu') } });
     assert(await page.executeJavaScript(`getComputedStyle(document.querySelector('#menuitem')).display !== 'none'`), 'hover menu did not open');
+    await page.executeJavaScript(`new Promise(resolve => {
+        const target = document.querySelector('#menu > button');
+        target.scrollIntoView({block:'center'});
+        const r = target.getBoundingClientRect();
+        const frame = document.createElement('iframe');
+        frame.id = 'frame-cover';
+        window.frameCoverClicks = 0;
+        window.addEventListener('message', event => { if (event.data === 'frame-cover-click') window.frameCoverClicks++; });
+        frame.style.cssText = 'position:fixed;z-index:99999;border:0;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px';
+        frame.srcdoc = '<button style="width:100%;height:100%" onclick="parent.postMessage(&quot;frame-cover-click&quot;,&quot;*&quot;)">Frame cover</button>';
+        frame.onload = resolve;
+        document.body.append(frame);
+    })`);
+    const frameCoverResult = await clickRef('Hover menu').then(() => '', error => error.message);
+    assert(frameCoverResult === `Ref ${ref('Hover menu')} is covered by button. Close or scroll it away first.`, `frame cover was not reported: ${frameCoverResult}`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert(await page.executeJavaScript('window.frameCoverClicks') === 0, 'blocked click reached the frame cover');
+    await page.executeJavaScript(`document.querySelector('#frame-cover').remove()`);
     await errorIs({ type: 'click', target: { ref: ref('Disabled action') } }, `Ref ${ref('Disabled action')} is disabled.`);
     await errorIs({ type: 'click', target: { ref: ref('Inherited disabled action') } }, `Ref ${ref('Inherited disabled action')} is disabled.`);
     await errorIs({ type: 'click', target: { ref: 999999 } }, 'Ref 999999 does not exist. Read the page again.');
@@ -420,14 +443,95 @@ app.whenReady().then(async () => {
         'Native drag and drop is not available for this element.'
     );
     assert(await page.executeJavaScript('window.nativeDrop') === '', 'cancelled native drag delivered a drop');
+    await page.executeJavaScript("document.body.style.minHeight = '2200px'; void 0");
+    const fullPage = await stage({ type: 'screenshot', fullPage: true });
+    const imageSize = nativeImage.createFromBuffer(Buffer.from(fullPage.image.data, 'base64')).getSize();
+    assert(fullPage.image.mimeType === 'image/jpeg' && imageSize.height >= 2200, 'full-page capture was clipped');
+    console.log('PASS bounded full-page capture');
     const old = ref('Terms');
     const previousGeneration = observed.generation;
     const navigated = await stage({ type: 'navigate', url: otherUrl });
     assert(navigated.url === otherUrl && navigated.generation > previousGeneration, 'navigation result did not advance');
     await errorIs({ type: 'click', target: { ref: old } }, `Ref ${old} is stale: the page changed. Read the page again.`);
     assert(await page.executeJavaScript('document.title') === 'Other origin', 'stale action affected the new page');
+    await stage({ type: 'handoff', reason: 'other' });
+    views.onAgentCommand(views.state().selectedId, 'done');
+    agent.end(stageLease);
+    stageLease = 'handoff-navigation';
+    const returned = await stage({ type: 'open', url: address });
+    assert(returned.url === address, 'completed handoff ignored the requested address');
+    console.log('PASS navigation after completed handoff');
+    agent.end(stageLease);
+    const events = action => agent.execute({ ...request('events', action), chatId: 'events' }, views);
+    await events({ type: 'open', url: address });
+    const eventPage = views.agentTab('p', views.state().selectedId).contents;
+    eventPage.setBackgroundThrottling(false);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await eventPage.debugger.sendCommand('Page.enable');
+    let dialogWatchdog;
+    eventPage.debugger.on('message', (_event, method, params) => {
+        if (method === 'Page.javascriptDialogOpening' && params.type !== 'beforeunload') {
+            dialogWatchdog = setTimeout(() => {
+                void eventPage.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: false }).finally(() => {
+                    console.error('Fixture timed out waiting for a dialog answer');
+                    process.exit(1);
+                });
+            }, 1500);
+        } else if (method === 'Page.javascriptDialogClosed') clearTimeout(dialogWatchdog);
+    });
+    await eventPage.executeJavaScript(`
+        document.body.innerHTML = '<button id="dialog" style="width:200px;height:80px">Dialog</button>';
+        window.preflight = 0;
+        document.querySelector('#dialog').onclick = () => { window.preflight++; };
+        window.scrollTo(0, 0);
+        void 0;
+    `);
+    const dialogPoint = await eventPage.executeJavaScript(`(() => { const r = document.querySelector('#dialog').getBoundingClientRect(); return {x: r.x+r.width/2, y: r.y+r.height/2}; })()`);
+    await events({ type: 'click', target: dialogPoint });
+    assert(await eventPage.executeJavaScript('window.preflight') === 1, `dialog fixture button did not receive input at ${JSON.stringify(dialogPoint)}`);
+    await eventPage.executeJavaScript(`document.querySelector('#dialog').onclick = () => { window.confirmResult = confirm('Continue?'); window.confirmSecond = confirm('Again?'); window.open('https://example.test/'); }; void 0`);
+    const dialogResult = await events({ type: 'click', target: dialogPoint });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const dialogNotices = await events({ type: 'logs' });
+    assert([...dialogResult.notices ?? [], ...dialogNotices.notices ?? []].some(item => item.includes('confirm') && item.includes('Continue?')), `confirm notice missing: ${JSON.stringify([dialogResult, dialogNotices])}`);
+    await events({ type: 'dialog', action: 'dismiss' });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const second = await events({ type: 'logs' });
+    assert(second.notices?.some(item => item.includes('Again?')), 'second confirm notice missing');
+    await events({ type: 'dialog', action: 'accept' });
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const popupResult = await events({ type: 'logs' });
+    assert(popupResult.notices?.some(item => item.includes('Popup denied')), 'popup notice missing');
+    assert(await eventPage.executeJavaScript('window.confirmResult === false && window.confirmSecond === true'), 'confirm answers were not applied');
+    await eventPage.executeJavaScript(`console.error('fixture error'); setTimeout(() => { throw new Error('fixture exception'); }, 0); fetch('http://127.0.0.1:1/fail').catch(() => {}); void 0`);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const waitingErrors = await events({ type: 'logs', levels: ['info'] });
+    assert(waitingErrors.notices?.some(item => item.includes('errors are waiting')), 'error notice missing');
+    const errors = await events({ type: 'logs' });
+    assert(errors.text.includes('fixture error') && errors.text.includes('fixture exception') && errors.text.includes('[network]'), 'logs missed page errors');
+    await eventPage.executeJavaScript(`document.querySelector('#dialog').onclick = () => prompt('Not supported'); void 0`);
+    await events({ type: 'click', target: dialogPoint });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const prompt = await events({ type: 'logs' });
+    assert(prompt.notices?.some(item => item.includes('Prompt dialogs are not supported')) || prompt.text.includes('prompt() is not supported'), 'unsupported prompt was not reported');
+    await eventPage.executeJavaScript(`const a = document.createElement('a'); a.href='data:text/plain,fixture'; a.download='fixture.txt'; a.click(); void 0`);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const download = await events({ type: 'logs' });
+    assert(download.notices?.some(item => item.includes('Download cancelled')), 'download notice missing');
+    await eventPage.executeJavaScript(`window.onbeforeunload = e => { e.preventDefault(); e.returnValue = ''; }; void 0`);
+    await events({ type: 'click', target: { x: 250, y: 150 } });
+    await eventPage.loadURL(otherUrl).catch(() => {});
+    assert(eventPage.getURL() === address, 'unrequested navigation bypassed beforeunload');
+    await eventPage.executeJavaScript('void 0');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const unload = await events({ type: 'navigate', url: otherUrl });
+    assert(unload.url === otherUrl && unload.notices?.some(item => item.includes('prevent navigation')), 'beforeunload did not permit controlled navigation');
+    console.log('PASS dialog, popup, logs, download and unload');
     console.log('PASS Stage 5 element actions');
     agent.endAll();
+    assert(!window.isFocused(), 'fixture window became focused');
+    assert(JSON.stringify(screen.getCursorScreenPoint()) === JSON.stringify(initialPointer), 'fixture moved the pointer');
+    console.log('PASS inactive window and unchanged pointer');
     window.destroy();
     server.close();
     otherServer.close();

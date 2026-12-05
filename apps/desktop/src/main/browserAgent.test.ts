@@ -1,7 +1,12 @@
+import { EventEmitter } from 'node:events';
 import { BROWSER_ERROR } from '@clowdy/protocol';
 import { expect, it, vi } from 'vitest';
 
 vi.mock('./browser', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
+vi.mock('electron', () => ({
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    screen: { getAllDisplays: () => [{ scaleFactor: 2 }] },
+}));
 
 import recorded from '../../scripts/fixtures/browser-observation/recorded.json';
 import { BrowserAgent } from './browserAgent';
@@ -27,6 +32,118 @@ const dragSourceResponse = (method: string, nativeDrag = false) => {
     if (method === 'Runtime.callFunctionOn') return { result: { value: nativeDrag } };
     return {};
 };
+
+it('does not navigate when dialog interception cannot be enabled', async () => {
+    let attached = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (method === 'Page.enable') throw new Error('Page domain unavailable');
+            return {};
+        },
+    });
+    const loadURL = vi.fn(async () => {});
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL,
+        getURL: () => 'about:blank',
+        getTitle: () => '',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await expect(agent.execute(request({ type: 'open', url: 'https://example.test' }), view)).rejects.toThrow(
+        'Page domain unavailable'
+    );
+    expect(loadURL).not.toHaveBeenCalled();
+    expect(attached).toBe(false);
+});
+
+it('reports a malformed dialog event and permits dismissal only', async () => {
+    let attached = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (method === 'Page.handleJavaScriptDialog') debug.emit('message', {}, 'Page.javascriptDialogClosed', {});
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    debug.emit('message', {}, 'Page.javascriptDialogOpening', undefined);
+    await expect(agent.execute(request({ type: 'dialog', action: 'accept' }), view)).rejects.toThrow(
+        'only be dismissed'
+    );
+    const result = await agent.execute(request({ type: 'dialog', action: 'dismiss' }), view);
+    expect(result.notices).toContain('Prompt or unknown dialogs are not supported');
+    agent.end('l');
+});
+
+it('retains log entries that exceed the result text limit', async () => {
+    let attached = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async () => ({}),
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    for (let i = 0; i < 150; i++)
+        debug.emit('message', {}, 'Runtime.consoleAPICalled', {
+            type: 'error',
+            args: [{ value: `entry-${i} ${'x'.repeat(990)}` }],
+        });
+    const first = await agent.execute(request({ type: 'logs', limit: 500 }), view);
+    const second = await agent.execute(request({ type: 'logs', limit: 500 }), view);
+    expect(first.text).toContain('entry-0 ');
+    expect(second.text).toContain('entry-149 ');
+    agent.end('l');
+});
 
 it('pauses an in-flight click and releases before detaching at end', async () => {
     let finish!: () => void;
@@ -556,7 +673,7 @@ it('keeps the lease when navigation destroys a child debugger session during an 
     agent.end('l');
 });
 
-it('detaches a stalled element action after Stop so a later run can reattach', async () => {
+it('keeps a stalled element action guarded until it settles after Stop', async () => {
     vi.useFakeTimers();
     try {
         let index = 0;
@@ -615,11 +732,12 @@ it('detaches a stalled element action after Stop so a later run can reattach', a
         await started;
         view.onAgentCommand?.('tab', 'pause');
         await vi.advanceTimersByTimeAsync(2_001);
-        expect({ attached, states }).toEqual({ attached: false, states: ['paused', 'ended'] });
+        expect({ attached, states }).toEqual({ attached: true, states: ['paused', 'ended'] });
         const next = { ...request({ type: 'open', url: 'https://example.test' }), leaseId: 'next' };
-        await agent.execute(next, view);
+        await expect(agent.execute(next, view)).rejects.toThrow('Browser debugger is unavailable');
         resolveNode({ object: { objectId: 'old-target' } });
         await rejected;
+        await agent.execute(next, view);
         expect(attached).toBe(true);
         agent.end('next');
     } finally {
@@ -709,7 +827,7 @@ it.each(['open', 'hover'] as const)(
             await vi.advanceTimersByTimeAsync(2_001);
             expect({ states: fixture.states, old: fixture.tabs[0].contents }).toMatchObject({
                 states: ['paused', 'ended'],
-                old: { attached: false, closed: false },
+                old: { attached: true, closed: false },
             });
             const next = { ...request({ type: 'open', url: 'https://example.test' }), leaseId: 'next' };
             await fixture.agent.execute(next, fixture.view);
@@ -743,7 +861,7 @@ it('keeps control when user input interrupts a responsive coordinate action', as
     }
 });
 
-it('keeps a handoff available after the run ends and reattaches to the completed page', async () => {
+it('navigates to the requested address after the user completes a handoff', async () => {
     let attached = false;
     let url = '';
     const contents = {
@@ -781,10 +899,56 @@ it('keeps a handoff available after the run ends and reattaches to the completed
     view.onAgentCommand?.('tab', 'done');
     expect(view.agentState?.('tab')).toBeUndefined();
     expect(await agent.execute(next, view)).toMatchObject({
-        url: 'https://example.test',
+        url: 'https://other.test',
         text: 'The user completed the handoff',
     });
     agent.end('next');
+});
+
+it('captures a bounded full-page image and rejects oversized pages', async () => {
+    let attached = false;
+    let height = 2000;
+    let data = '/9j/2Q==';
+    const contents = {
+        debugger: {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async (method: string) =>
+                method === 'Page.getLayoutMetrics' ? { cssContentSize: { width: 800, height } } : { data },
+        },
+        on: () => undefined,
+        once: () => undefined,
+        off: () => undefined,
+        isDestroyed: () => false,
+        loadURL: async () => undefined,
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    };
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => undefined,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    expect((await agent.execute(request({ type: 'screenshot', fullPage: true }), view)).image).toEqual({
+        mimeType: 'image/jpeg',
+        data: '/9j/2Q==',
+    });
+    data = 'anBlZw==';
+    await expect(agent.execute(request({ type: 'screenshot', fullPage: true }), view)).rejects.toThrow(
+        'The page capture is too large or invalid'
+    );
+    height = 30_000;
+    await expect(agent.execute(request({ type: 'screenshot', fullPage: true }), view)).rejects.toThrow(
+        'The page is too large to capture'
+    );
+    agent.end('l');
 });
 
 it.each(['mousePressed', 'mouseReleased'] as const)(

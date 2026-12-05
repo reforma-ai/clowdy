@@ -14,6 +14,22 @@ import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../shared/browser';
 import type { SavedBrowserSession } from './browserSessionStore';
 
+interface ControlledPageCallbacks {
+    popup: (url: string) => void;
+    download: (filename: string) => void;
+    beforeUnload: () => boolean;
+}
+
+const controlledPages = new WeakMap<WebContents, ControlledPageCallbacks>();
+
+/** Route native page events to the current agent lease, if one exists. */
+export function registerControlledPage(contents: WebContents, callbacks: ControlledPageCallbacks): () => void {
+    controlledPages.set(contents, callbacks);
+    return () => {
+        if (controlledPages.get(contents) === callbacks) controlledPages.delete(contents);
+    };
+}
+
 /** Every tab of every space, as the saved session keeps them (`BrowserViews.snapshot`). */
 export interface BrowserSnapshot {
     tabs: Array<{ url: string; title: string; space: string | null }>;
@@ -137,6 +153,10 @@ export class BrowserViews {
     onAgentInput?: (contents: WebContents) => void;
     onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done') => void;
     agentState?: (id: string) => BrowserTabState['control'];
+
+    registerControlledPage(contents: WebContents, callbacks: ControlledPageCallbacks): () => void {
+        return registerControlledPage(contents, callbacks);
+    }
 
     agentTab(
         space: string,
@@ -524,6 +544,15 @@ export class BrowserViews {
             }
         });
         contents.on('will-prevent-unload', event => {
+            const controlled = controlledPages.get(contents);
+            if (controlled) {
+                try {
+                    if (controlled.beforeUnload()) event.preventDefault();
+                } catch {
+                    // A failed notification leaves navigation blocked without a native dialog.
+                }
+                return;
+            }
             const window = this.windowFor(contents.id);
             if (!window || window.isDestroyed()) return;
             const response = dialog.showMessageBoxSync(window, {
@@ -588,6 +617,15 @@ export class BrowserViews {
         });
 
         contents.setWindowOpenHandler(({ url, disposition }) => {
+            const controlled = controlledPages.get(contents);
+            if (controlled) {
+                try {
+                    controlled.popup(url);
+                } catch {
+                    // Deny the popup even if its notification cannot be delivered.
+                }
+                return { action: 'deny' };
+            }
             if (this.#tabs.find(tab => tab.view.webContents === contents)?.remoteRestricted) return { action: 'deny' };
             if (this.#remoteBlocked(contents, url)) return { action: 'deny' };
             if (this.#closingAll) return { action: 'deny' };
@@ -980,6 +1018,16 @@ export function installBrowserPermissions(
     });
     installBrowserDevices(session, windowFor);
     session.on('will-download', (event, item, contents) => {
+        const controlled = controlledPages.get(contents);
+        if (controlled) {
+            event.preventDefault();
+            try {
+                controlled.download(item.getFilename());
+            } catch {
+                // The download remains cancelled if its notification fails.
+            }
+            return;
+        }
         const window = windowFor(contents.id);
         if (!window || window.isDestroyed()) {
             event.preventDefault();

@@ -1,4 +1,5 @@
-import { BROWSER_ERROR } from '@clowdy/protocol';
+import { BROWSER_ERROR, MAX_BROWSER_IMAGE_CHARS } from '@clowdy/protocol';
+import { nativeImage, screen } from 'electron';
 
 import { browserUrl } from './browser';
 import { BrowserSnapshot } from './browserSnapshot';
@@ -89,13 +90,17 @@ function keyEvent(input: string): {
     throw new Error('Unsupported browser key');
 }
 
-async function inputAcknowledgement<T>(promise: Promise<T>): Promise<T> {
+async function inputAcknowledgement<T>(promise: Promise<T>, blocked?: () => boolean): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
         return await Promise.race([
             promise,
             new Promise<never>((_, reject) => {
-                timer = setTimeout(() => reject(new Error('Browser input timed out')), INPUT_ACK_TIMEOUT_MS);
+                const timeout = () => {
+                    if (blocked?.()) timer = setTimeout(timeout, INPUT_ACK_TIMEOUT_MS);
+                    else reject(new Error('Browser input timed out'));
+                };
+                timer = setTimeout(timeout, INPUT_ACK_TIMEOUT_MS);
             }),
         ]);
     } finally {
@@ -111,6 +116,7 @@ interface Lease {
     view: BrowserViews;
     phase: Phase;
     epoch: number;
+    controlEpoch: number;
     running: boolean;
     ended: boolean;
     input: boolean;
@@ -124,11 +130,20 @@ interface Lease {
     dragging: boolean;
     snapshot: BrowserSnapshot;
     objects?: { group: string; sessions: Set<string | undefined> };
+    dialog?: { type: string; message: string };
+    notices: string[];
+    logs: Array<{ level: string; text: string }>;
+    pending?: Promise<unknown>;
+    navigating: boolean;
+    dismissing: boolean;
+    answering: boolean;
 }
 
 /** Local control remains attached only for the lifetime of a lease. */
 export class BrowserAgent {
     readonly #leases = new Map<string, Lease>();
+    readonly #quarantined = new Set<Lease>();
+    readonly #dialogWaiters = new Map<string, () => void>();
     readonly #snapshots = new WeakMap<WebContents, BrowserSnapshot>();
     readonly #tabs = new Map<
         string,
@@ -167,6 +182,7 @@ export class BrowserAgent {
             }
             if (!lease) return;
             lease.epoch++;
+            lease.controlEpoch++;
             for (const interrupt of lease.interrupts) interrupt('control');
             lease.phase = command === 'pause' ? 'paused' : 'active';
             this.state(lease.id, lease.phase);
@@ -179,12 +195,36 @@ export class BrowserAgent {
         if (!lease) return;
         lease.ended = true;
         lease.epoch++;
+        lease.controlEpoch++;
+        lease.navigating = false;
         for (const interrupt of lease.interrupts) interrupt('end');
         this.#leases.delete(id);
+        if (lease.running || lease.dialog || lease.answering) {
+            this.#quarantined.add(lease);
+            const saved = this.#tabs.get(lease.chat);
+            if (saved?.view === lease.view && saved.tab === lease.tab) {
+                saved.cleanup();
+                this.#tabs.delete(lease.chat);
+            }
+        }
         lease.cancelNavigation?.();
-        lease.cleanup();
         lease.view.agentChanged();
-        if (!lease.pairPending) this.#detach(lease);
+        if (lease.dialog && !lease.answering && lease.contents.debugger.isAttached()) {
+            this.#beginDismiss(lease);
+        } else if (!lease.dialog && !lease.answering && !lease.pairPending && !lease.running) this.#detach(lease);
+    }
+    #beginDismiss(lease: Lease): void {
+        if (lease.dismissing || lease.answering) return;
+        lease.dismissing = true;
+        void this.#dismissOnEnd(lease)
+            .catch(() => {
+                // Keep the guarded page isolated until it closes or the dialog settles.
+                console.warn('A browser dialog could not be dismissed; the tab remains isolated');
+            })
+            .finally(() => {
+                lease.dismissing = false;
+                if (!lease.pairPending && !lease.running && !lease.dialog) this.#detach(lease);
+            });
     }
     endAll(): void {
         for (const id of this.#leases.keys()) this.end(id);
@@ -192,12 +232,23 @@ export class BrowserAgent {
     #detach(lease: Lease): void {
         if (lease.detached) return;
         lease.detached = true;
+        this.#quarantined.delete(lease);
+        lease.cleanup();
         lease.snapshot.detached();
         try {
             if (!lease.contents.isDestroyed() && lease.contents.debugger.isAttached()) lease.contents.debugger.detach();
         } catch {
             /* already detached */
         }
+    }
+    async #dismissOnEnd(lease: Lease): Promise<void> {
+        for (let i = 0; i < 10 && lease.dialog; i++) {
+            await inputAcknowledgement(
+                lease.contents.debugger.sendCommand('Page.handleJavaScriptDialog', { accept: false })
+            );
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        if (lease.dialog) throw new Error('Browser dialogs did not close');
     }
     #send(lease: Lease, method: string, params: object): Promise<unknown> {
         lease.input = true;
@@ -229,7 +280,7 @@ export class BrowserAgent {
         );
         try {
             try {
-                await inputAcknowledgement(released);
+                await inputAcknowledgement(released, () => !!lease.dialog && !lease.ended);
             } catch (error) {
                 if (!lease.contents.isDestroyed()) lease.contents.close();
                 this.state(lease.id, 'ended');
@@ -238,7 +289,7 @@ export class BrowserAgent {
             }
             let outcome: Awaited<typeof pressOutcome>;
             try {
-                outcome = await inputAcknowledgement(pressOutcome);
+                outcome = await inputAcknowledgement(pressOutcome, () => !!lease.dialog && !lease.ended);
             } catch (error) {
                 this.state(lease.id, 'ended');
                 this.end(lease.id);
@@ -247,7 +298,6 @@ export class BrowserAgent {
             if (outcome) throw outcome.error;
         } finally {
             lease.pairPending = false;
-            if (lease.ended) this.#detach(lease);
         }
     }
     #check(lease: Lease, epoch: number): void {
@@ -337,14 +387,23 @@ export class BrowserAgent {
                 backendNodeId: hit.backendNodeId,
                 objectGroup: lease.objects!.group,
             });
-            const contains = await send('Runtime.callFunctionOn', {
-                objectId,
-                functionDeclaration: `function(hit) { for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return true; return false; }`,
-                arguments: [{ objectId: hitObject.object.objectId }],
-                returnByValue: true,
-            });
+            let contains: boolean;
+            try {
+                const comparison = await send('Runtime.callFunctionOn', {
+                    objectId,
+                    functionDeclaration: `function(hit) { for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return true; return false; }`,
+                    arguments: [{ objectId: hitObject.object.objectId }],
+                    returnByValue: true,
+                });
+                contains = comparison.result?.value === true;
+            } catch (error) {
+                guard();
+                if (!(error instanceof Error) || !error.message.includes('same JavaScript world')) throw error;
+                // A hit in a different frame cannot be a DOM descendant of this target.
+                contains = false;
+            }
             guard();
-            if (!contains.result.value) {
+            if (!contains) {
                 const description = await send('DOM.describeNode', { backendNodeId: hit.backendNodeId });
                 guard();
                 const blocker =
@@ -428,12 +487,151 @@ export class BrowserAgent {
     }
     async execute(request: BrowserActionRequest, view: BrowserViews, activate = true): Promise<BrowserResult> {
         let lease = this.#leases.get(request.leaseId);
+        if (lease && request.action.type === 'dialog') {
+            this.#check(lease, lease.epoch);
+            if (!lease.dialog) throw new Error('No browser dialog is open');
+            if (lease.answering) throw new Error('Browser dialog is busy');
+            if (lease.dialog.type === 'unsupported' && request.action.action === 'accept')
+                throw new Error('Unsupported browser dialogs can only be dismissed');
+            if (request.action.text !== undefined) throw new Error('Prompt dialogs are not supported');
+            const epoch = lease.controlEpoch;
+            const answerLease = lease;
+            lease.answering = true;
+            let answer: Promise<unknown>;
+            try {
+                answer = lease.contents.debugger.sendCommand('Page.handleJavaScriptDialog', {
+                    accept: request.action.action === 'accept',
+                });
+            } catch (error) {
+                lease.answering = false;
+                throw error;
+            }
+            void answer
+                .finally(() => {
+                    answerLease.answering = false;
+                    if (answerLease.ended && answerLease.dialog) this.#beginDismiss(answerLease);
+                    else if (
+                        answerLease.ended &&
+                        !answerLease.running &&
+                        !answerLease.pairPending &&
+                        !answerLease.dismissing
+                    )
+                        this.#detach(answerLease);
+                })
+                .catch(() => {});
+            await inputAcknowledgement(answer);
+            if (lease.ended || lease.phase !== 'active' || lease.controlEpoch !== epoch)
+                throw new Error(BROWSER_ERROR.paused);
+            if (!lease.view.agentVisible(lease.tab, lease.space)) throw new Error(BROWSER_ERROR.tabHidden);
+            return this.#result(lease);
+        }
+        if (lease?.dialog) {
+            this.#check(lease, lease.epoch);
+            if (request.action.type === 'logs') return this.#result(lease, this.#readLogs(lease, request.action));
+            throw new Error('A browser dialog is open. Answer it before continuing.');
+        }
+        if (this.#dialogWaiters.has(request.leaseId)) throw new Error('Browser tab is busy');
+        let notify!: () => void;
+        const opened = new Promise<'dialog'>(resolve => {
+            notify = () => resolve('dialog');
+        });
+        this.#dialogWaiters.set(request.leaseId, notify);
+        let current = lease;
+        let stopTimer: ReturnType<typeof setTimeout> | undefined;
+        let stopped!: (cause: InterruptCause) => void;
+        const stop = new Promise<'ended'>(resolve => {
+            stopped = cause => {
+                if (cause === 'end' && !stopTimer)
+                    stopTimer = setTimeout(() => resolve('ended'), INPUT_ACK_TIMEOUT_MS + 250);
+            };
+        });
+        current?.interrupts.add(stopped);
+        try {
+            if (lease?.pending) {
+                const pending = await Promise.race([
+                    inputAcknowledgement(lease.pending.catch(() => undefined)).then(() => 'settled' as const),
+                    opened,
+                    stop,
+                ]);
+                if (pending === 'ended') throw new Error(BROWSER_ERROR.paused);
+                if (pending === 'dialog' || lease.dialog)
+                    return this.#result(lease, {
+                        url: lease.contents.getURL(),
+                        title: lease.contents.getTitle(),
+                        generation: lease.snapshot.generation,
+                        text: 'Action was not run. Answer the browser dialog and retry.',
+                    });
+            }
+            const work = this.#execute(request, view, activate);
+            if (!current) {
+                current = this.#leases.get(request.leaseId);
+                current?.interrupts.add(stopped);
+            }
+            const outcome = await Promise.race([work, opened, stop]);
+            if (outcome === 'ended') throw new Error(BROWSER_ERROR.paused);
+            lease = this.#leases.get(request.leaseId);
+            if (outcome === 'dialog') {
+                if (!lease) throw new Error('Browser lease is unavailable');
+                lease.pending = work;
+                void work
+                    .finally(() => {
+                        if (lease?.pending === work) lease.pending = undefined;
+                    })
+                    .catch(() => {});
+                return this.#result(lease);
+            }
+            return lease ? this.#result(lease, outcome) : outcome;
+        } finally {
+            if (stopTimer) clearTimeout(stopTimer);
+            current?.interrupts.delete(stopped);
+            if (this.#dialogWaiters.get(request.leaseId) === notify) this.#dialogWaiters.delete(request.leaseId);
+        }
+    }
+    #result(lease: Lease, result?: BrowserResult): BrowserResult {
+        const notices = lease.notices.splice(0, 20);
+        if (lease.dialog && notices.length < 20 && !notices.some(item => item.startsWith('Dialog:')))
+            notices.push(`Dialog: ${lease.dialog.type}: ${lease.dialog.message}`.slice(0, 500));
+        if (lease.logs.some(item => ['error', 'exception', 'network'].includes(item.level)) && notices.length < 20)
+            notices.push('Page errors are waiting in logs');
+        return {
+            url: lease.contents.getURL(),
+            title: lease.contents.getTitle(),
+            generation: lease.snapshot.generation,
+            ...result,
+            ...(notices.length && { notices }),
+        };
+    }
+    #readLogs(lease: Lease, action: Extract<BrowserActionRequest['action'], { type: 'logs' }>): BrowserResult {
+        const matches = lease.logs.filter(item => !action.levels || action.levels.includes(item.level as any));
+        const selected = matches.slice(-(action.limit ?? 100));
+        const lines: string[] = [];
+        const read = new Set<(typeof selected)[number]>();
+        let size = 0;
+        for (const item of selected) {
+            const line = `[${item.level}] ${item.text}`;
+            if (size + line.length + (lines.length ? 1 : 0) > 100_000) break;
+            size += line.length + (lines.length ? 1 : 0);
+            lines.push(line);
+            read.add(item);
+        }
+        lease.logs = lease.logs.filter(item => !read.has(item));
+        return {
+            url: lease.contents.getURL(),
+            title: lease.contents.getTitle(),
+            generation: lease.snapshot.generation,
+            text: lines.join('\n'),
+        };
+    }
+    async #execute(request: BrowserActionRequest, view: BrowserViews, activate = true): Promise<BrowserResult> {
+        let lease = this.#leases.get(request.leaseId);
         let completedHandoff = false;
         if (lease && request.action.type === 'open' && request.action.attachSelected)
             throw new Error('A browser tab is already controlled');
         if (lease && request.action.type === 'open' && activate) view.selectAgentTab(lease.tab, lease.space);
         if (!lease) {
             if (request.action.type !== 'open') throw new Error('Browser lease is unavailable');
+            if (this.#leases.size + this.#quarantined.size >= 16)
+                throw new Error('Too many browser tabs are controlled or waiting to finish');
             const previous = this.#tabs.get(request.chatId);
             if (previous?.handoff === 'pending') throw new Error(BROWSER_ERROR.paused);
             completedHandoff = previous?.handoff === 'done';
@@ -470,6 +668,7 @@ export class BrowserAgent {
                 view,
                 phase: 'active',
                 epoch: 0,
+                controlEpoch: 0,
                 running: false,
                 ended: false,
                 input: false,
@@ -481,9 +680,96 @@ export class BrowserAgent {
                 interrupts: new Set(),
                 dragging: false,
                 snapshot,
+                notices: [],
+                logs: [],
+                navigating: false,
+                dismissing: false,
+                answering: false,
             };
             const current = lease;
+            const notice = (message: string) => {
+                current.notices.push(message.slice(0, 500));
+                if (current.notices.length > 20) current.notices.shift();
+            };
+            notice('Prompt dialogs are not supported');
+            const log = (level: string, message: unknown) => {
+                current.logs.push({ level, text: String(message).slice(0, 1000) });
+                if (current.logs.length > 500) current.logs.shift();
+            };
+            const requests = new Map<string, string>();
+            const unregister =
+                view.registerControlledPage?.(tab.contents, {
+                    popup: url => notice(`Popup denied: ${url}`),
+                    download: name => notice(`Download cancelled: ${name}`),
+                    beforeUnload: () => {
+                        notice('Page attempted to prevent navigation');
+                        return !current.ended && current.navigating;
+                    },
+                }) ?? (() => {});
+            const message = (_event: unknown, method: string, params: any) => {
+                if (method === 'Page.javascriptDialogOpening') {
+                    if (params?.type === 'beforeunload') return;
+                    const supported = params?.type === 'alert' || params?.type === 'confirm';
+                    current.dialog = {
+                        type: supported ? params.type : 'unsupported',
+                        message: typeof params?.message === 'string' ? params.message.slice(0, 450) : '',
+                    };
+                    notice(`Dialog: ${current.dialog.type}: ${current.dialog.message}`);
+                    if (!supported) notice('Prompt or unknown dialogs are not supported');
+                    current.epoch++;
+                    this.#dialogWaiters.get(current.id)?.();
+                    if (current.ended) this.#beginDismiss(current);
+                } else if (method === 'Page.javascriptDialogClosed') {
+                    current.dialog = undefined;
+                    if (
+                        current.ended &&
+                        !current.running &&
+                        !current.dismissing &&
+                        !current.answering &&
+                        !current.pairPending
+                    )
+                        this.#detach(current);
+                } else if (method === 'Runtime.consoleAPICalled') {
+                    const level = ['debug', 'info', 'log', 'warning', 'error'].includes(params?.type)
+                        ? params.type
+                        : params?.type === 'warn'
+                          ? 'warning'
+                          : 'log';
+                    log(
+                        level,
+                        Array.isArray(params?.args)
+                            ? params.args.map((arg: any) => arg?.value ?? arg?.description ?? '').join(' ')
+                            : ''
+                    );
+                } else if (method === 'Runtime.exceptionThrown') {
+                    const detail =
+                        params?.exceptionDetails?.exception?.description ??
+                        params?.exceptionDetails?.text ??
+                        'Page exception';
+                    log('exception', detail);
+                    if (typeof detail === 'string' && /prompt.*not supported/i.test(detail))
+                        notice('Prompt dialogs are not supported');
+                } else if (method === 'Network.requestWillBeSent' && typeof params?.requestId === 'string') {
+                    if (requests.size >= 1000) requests.delete(requests.keys().next().value!);
+                    requests.set(
+                        params.requestId,
+                        typeof params.request?.url === 'string' ? params.request.url.slice(0, 1000) : ''
+                    );
+                } else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
+                    const url = requests.get(params?.requestId) ?? '';
+                    requests.delete(params?.requestId);
+                    if (method === 'Network.loadingFailed' && !params?.canceled)
+                        log('network', `${url} ${params?.errorText ?? 'Request failed'}`);
+                }
+            };
+            if (typeof tab.contents.debugger.on === 'function') {
+                tab.contents.debugger.on('message', message);
+            }
             const gone = () => {
+                if (current.ended) {
+                    this.#detach(current);
+                    return;
+                }
                 this.state(current.id, 'ended');
                 this.end(current.id);
             };
@@ -498,6 +784,8 @@ export class BrowserAgent {
             };
             tab.contents.on('before-mouse-event', mouseMove);
             current.cleanup = () => {
+                unregister();
+                if (!tab.contents.isDestroyed()) tab.contents.debugger.off?.('message', message);
                 tab.contents.off('destroyed', gone);
                 tab.contents.off('render-process-gone', gone);
                 tab.contents.off('before-mouse-event', mouseMove);
@@ -516,11 +804,28 @@ export class BrowserAgent {
             });
             this.bind(view);
             view.agentChanged();
+            if (typeof tab.contents.debugger.on === 'function') {
+                try {
+                    if (!tab.contents.getURL()) await inputAcknowledgement(tab.contents.loadURL('about:blank'));
+                    if (current.ended) throw new Error(BROWSER_ERROR.paused);
+                    await inputAcknowledgement(
+                        Promise.all(
+                            ['Page.enable', 'Runtime.enable', 'Network.enable'].map(method =>
+                                tab.contents.debugger.sendCommand(method)
+                            )
+                        )
+                    );
+                } catch (error) {
+                    this.end(current.id);
+                    throw error;
+                }
+            }
         }
         const epoch = lease.epoch;
         this.#check(lease, epoch);
         if (lease.running) throw new Error('Browser tab is busy');
         lease.running = true;
+        lease.navigating = request.action.type === 'open' || request.action.type === 'navigate';
         lease.objects = { group: `clowdy:${request.leaseId}:${request.actionId}`, sessions: new Set() };
         let interruptedTimer: ReturnType<typeof setTimeout> | undefined;
         const boundInterruptedAction = (cause: InterruptCause) => {
@@ -554,7 +859,11 @@ export class BrowserAgent {
             switch (action.type) {
                 case 'open':
                 case 'navigate': {
-                    if (action.type === 'open' && (completedHandoff || action.attachSelected)) break;
+                    if (
+                        action.type === 'open' &&
+                        (action.attachSelected || (completedHandoff && action.url === contents.getURL()))
+                    )
+                        break;
                     if (action.type === 'open' || action.url) {
                         const address = browserUrl(action.url ?? '');
                         if (!address) throw new Error('Invalid browser address');
@@ -617,6 +926,9 @@ export class BrowserAgent {
                         text,
                         ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
                     };
+                }
+                case 'logs': {
+                    return this.#readLogs(lease, action);
                 }
                 case 'click': {
                     const serial = lease.userSerial;
@@ -850,7 +1162,6 @@ export class BrowserAgent {
                                         throw error;
                                     } finally {
                                         lease.pairPending = false;
-                                        if (lease.ended) this.#detach(lease);
                                     }
                                 }
                             }
@@ -976,7 +1287,65 @@ export class BrowserAgent {
                     break;
                 }
                 case 'screenshot': {
-                    if (action.fullPage) throw new Error(BROWSER_ERROR.unsupported);
+                    if (action.fullPage) {
+                        if (action.clip) throw new Error('A full-page screenshot cannot also have a clip');
+                        const metrics = await contents.debugger.sendCommand('Page.getLayoutMetrics');
+                        this.#check(lease, epoch);
+                        const size = metrics.cssContentSize;
+                        if (
+                            !size ||
+                            !Number.isFinite(size.width) ||
+                            !Number.isFinite(size.height) ||
+                            size.width < 1 ||
+                            size.height < 1 ||
+                            size.width > 16_384 ||
+                            size.height > 16_384 ||
+                            size.width * size.height > 16_000_000
+                        )
+                            throw new Error('The page is too large to capture');
+                        const scales = screen.getAllDisplays().map(display => display.scaleFactor);
+                        if (!scales.length || scales.some(scale => !Number.isFinite(scale) || scale <= 0))
+                            throw new Error('The display scale is unavailable');
+                        const scale = 1 / Math.max(1, ...scales);
+                        const captured = await contents.debugger.sendCommand('Page.captureScreenshot', {
+                            format: 'jpeg',
+                            quality: 80,
+                            captureBeyondViewport: true,
+                            clip: {
+                                x: 0,
+                                y: 0,
+                                width: Math.ceil(size.width),
+                                height: Math.ceil(size.height),
+                                scale,
+                            },
+                        });
+                        this.#check(lease, epoch);
+                        if (
+                            typeof captured.data !== 'string' ||
+                            !captured.data ||
+                            captured.data.length > MAX_BROWSER_IMAGE_CHARS ||
+                            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(captured.data)
+                        )
+                            throw new Error('The page capture is too large or invalid');
+                        const bytes = Buffer.from(captured.data, 'base64');
+                        if (
+                            bytes.toString('base64') !== captured.data ||
+                            bytes.length < 4 ||
+                            bytes[0] !== 0xff ||
+                            bytes[1] !== 0xd8 ||
+                            bytes[bytes.length - 2] !== 0xff ||
+                            bytes[bytes.length - 1] !== 0xd9 ||
+                            nativeImage.createFromBuffer(bytes).isEmpty()
+                        )
+                            throw new Error('The page capture is too large or invalid');
+                        return {
+                            url: contents.getURL(),
+                            title: contents.getTitle(),
+                            generation: lease.snapshot.generation,
+                            image: { mimeType: 'image/jpeg', data: captured.data },
+                            ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
+                        };
+                    }
                     const capture = await contents.capturePage(action.clip);
                     this.#check(lease, epoch);
                     return {
@@ -1056,7 +1425,8 @@ export class BrowserAgent {
                 lease.interrupts.delete(boundInterruptedAction);
                 lease.objects = undefined;
                 lease.running = false;
-                if (lease.ended) this.#detach(lease);
+                lease.navigating = false;
+                if (lease.ended && !lease.dialog && !lease.dismissing && !lease.answering) this.#detach(lease);
             }
         }
     }

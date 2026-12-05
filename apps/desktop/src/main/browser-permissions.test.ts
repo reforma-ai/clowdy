@@ -6,7 +6,7 @@ vi.mock('electron', () => ({
 
 import { dialog } from 'electron';
 
-import { installBrowserPermissions } from './browser';
+import { installBrowserPermissions, registerControlledPage } from './browser';
 
 import type { BaseWindow, MessageBoxOptions, Session, WebContents } from 'electron';
 
@@ -28,6 +28,8 @@ function setup() {
         Parameters<Session['setPermissionRequestHandler']>[0]
     >;
     return {
+        methods,
+        contents,
         check: (
             permission: Parameters<typeof check>[1],
             details: Parameters<typeof check>[3] = { isMainFrame: true }
@@ -42,6 +44,47 @@ beforeEach(() =>
 );
 
 describe('browser permissions', () => {
+    it('cancels controlled downloads and restores the ordinary save behavior after release', () => {
+        const browser = setup();
+        const notices: string[] = [];
+        const cleanup = registerControlledPage(browser.contents, {
+            popup: () => undefined,
+            beforeUnload: () => false,
+            download: filename => notices.push(filename),
+        });
+        const listener = browser.methods.on.mock.calls.find(([name]) => name === 'will-download')![1];
+        const preventDefault = vi.fn();
+        const setSavePath = vi.fn();
+        const item = { getFilename: () => 'report.csv', setSavePath };
+        vi.mocked(dialog.showSaveDialogSync).mockReset().mockReturnValue('/tmp/report.csv');
+        listener({ preventDefault }, item, browser.contents);
+        expect({ notices, cancelled: preventDefault.mock.calls.length, saves: setSavePath.mock.calls }).toEqual({
+            notices: ['report.csv'],
+            cancelled: 1,
+            saves: [],
+        });
+        cleanup();
+        listener({ preventDefault }, item, browser.contents);
+        expect(setSavePath).toHaveBeenCalledWith('/tmp/report.csv');
+    });
+
+    it('keeps a newer page registration when an earlier lease cleans up', () => {
+        const browser = setup();
+        const notices: string[] = [];
+        const callbacks = (name: string) => ({
+            popup: () => undefined,
+            beforeUnload: () => false,
+            download: () => notices.push(name),
+        });
+        const oldCleanup = registerControlledPage(browser.contents, callbacks('old'));
+        const cleanup = registerControlledPage(browser.contents, callbacks('new'));
+        oldCleanup();
+        const listener = browser.methods.on.mock.calls.find(([name]) => name === 'will-download')![1];
+        const preventDefault = vi.fn();
+        listener({ preventDefault }, { getFilename: () => 'file' }, browser.contents);
+        expect({ notices, cancelled: preventDefault.mock.calls.length }).toEqual({ notices: ['new'], cancelled: 1 });
+        cleanup();
+    });
     it('does not grant the camera when only microphone access was approved', async () => {
         const browser = setup();
         expect(
