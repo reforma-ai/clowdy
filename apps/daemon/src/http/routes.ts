@@ -34,7 +34,7 @@ import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
-import { folderHead, projectFolderGit, workingTreeRoot } from '../git/state';
+import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
@@ -245,6 +245,8 @@ export function createRoutes(context: RouteContext): Route[] {
         } finally {
             gitOperations--;
             gitFinishedAt = Date.now();
+            // A sync answers with a stream at once and changes the tree after the request is over: what the lists of worktrees kept is forgotten when the write ends too.
+            forgetTreeReads();
         }
     };
     /** The worktree a request of the documents or the file names asks for (`workspaceId`), in place of its folder's own checkout; none when it names no workspace. */
@@ -710,7 +712,14 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/worktrees$/,
-            handle: async (_request, _url, [id]) => json(await projectWorktrees(store, requireProject(store, id))),
+            handle: async (_request, url, [id]) => {
+                const project = requireProject(store, id);
+
+                // A read a removal acts on (the confirmation, the check before it) asks for the trees as they are now, not as the lists kept them a few seconds ago.
+                if (url.searchParams.get('fresh') === '1') forgetTreeReads();
+
+                return json(await projectWorktrees(store, project));
+            },
         },
         {
             method: 'GET',

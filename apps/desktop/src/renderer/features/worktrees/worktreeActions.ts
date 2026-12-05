@@ -20,8 +20,9 @@ export interface WorktreeTarget {
     previewLabel?: string;
 }
 
+/** The worktree as git has it now (`fresh`: not what the daemon kept for the lists), for a removal to act on. */
 export async function readWorktree({ root, projectId, folderId, path, workspaceId }: WorktreeTarget) {
-    const folders = await root.transport.getProjectWorktrees(projectId);
+    const folders = await root.transport.getProjectWorktrees(projectId, { fresh: true });
     const rows = folders.find(group => group.folderId === folderId)?.worktrees ?? [];
     const worktree = workspaceId
         ? rows.find(row => row.workspaceId === workspaceId)

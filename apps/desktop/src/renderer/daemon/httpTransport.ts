@@ -636,8 +636,8 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitMerge(projectId), { ...place, ...request });
     }
 
-    getProjectWorktrees(projectId: ProjectId): Promise<FolderWorktrees[]> {
-        return this.#get(ROUTES.projectWorktrees(projectId));
+    getProjectWorktrees(projectId: ProjectId, options: { fresh?: boolean } = {}): Promise<FolderWorktrees[]> {
+        return this.#get(`${ROUTES.projectWorktrees(projectId)}${options.fresh ? '?fresh=1' : ''}`);
     }
 
     getGitPullRequest(projectId: ProjectId, place: PlaceRef): Promise<GitPullRequestInfo> {

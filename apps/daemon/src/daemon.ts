@@ -21,6 +21,7 @@ import { pruneDiscardCopies } from './git/discardCopies';
 import { CommitMessages } from './git/message';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
+import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
 import { startServer } from './http/server';
@@ -332,11 +333,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             startedAt,
         };
         removeInfo = writeDaemonInfo(config.dataDir, info);
+        // The runs seen at rest since the daemon started: a run that comes to rest has changed its tree as an agent does, outside any request (`treeReadsAfterRest`).
+        const atRest = new Set<string>();
         unsubscribePower = store.subscribe(events => {
             for (const event of events) {
                 if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status))
                     browser.closeRun(event.data.run.id);
             }
+            treeReadsAfterRest(events, atRest);
             if (events.some(event => ['run.upserted', 'chat.deleted', 'project.deleted'].includes(event.data.type)))
                 power.refresh();
         });
