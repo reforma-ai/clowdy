@@ -1,0 +1,97 @@
+import { Button } from '@clowdy/components/Button';
+import { Menu, MenuItem } from '@clowdy/components/List';
+import { Spinner } from '@clowdy/components/Spinner';
+import { SplitButton } from '@clowdy/components/SplitButton';
+
+export interface InstallActionsProps {
+    /** The daemon has an installer for it here: Install runs it, with no question (the press is the consent). */
+    canInstall: boolean;
+    /** The provider also offers an interactive install into the person's own environment (a menu item of Install). */
+    canInstallGlobally?: boolean;
+    /** What the installer runs, for the tooltip. */
+    installCommand?: string;
+    /** The tool's own installation instructions: a menu item of Install, and the whole action where there is no installer. */
+    installGuide?: string;
+    /** An install runs: the button is gone, and the card says so. */
+    isRunning?: boolean;
+    /** The command is on its way. */
+    isPending: boolean;
+    /** The program is being looked for again. */
+    isChecking: boolean;
+    /** The install is off for a reason the card says (a program it needs is missing). */
+    isDisabled?: boolean;
+    /** What the tooltip says when the daemon gives no command: Clowdy's own copy is made. */
+    fallbackTooltip?: string;
+    onInstall: () => void;
+    onInstallGlobally?: () => void;
+    onCheckAgain: () => void;
+}
+
+/**
+ * The install of a missing program, as a provider's card has it: a filled Install with a menu (Install globally where there is one, Open installation guide, Check again), or,
+ * where nothing can be installed from here, the guide and Check again as two buttons.
+ */
+export function InstallActions({
+    canInstall,
+    canInstallGlobally,
+    installCommand,
+    installGuide,
+    isRunning,
+    isPending,
+    isChecking,
+    isDisabled,
+    fallbackTooltip = 'Installs a copy for Clowdy',
+    onInstall,
+    onInstallGlobally,
+    onCheckAgain,
+}: InstallActionsProps) {
+    if (canInstall || canInstallGlobally) {
+        if (isRunning) return null;
+
+        return (
+            <SplitButton
+                variant="filled"
+                color="secondary"
+                size="sm"
+                isDisabled={!canInstall || isDisabled}
+                isPending={isPending}
+                spinnerPlacement="start"
+                onPress={onInstall}
+                tooltip={
+                    installCommand ? `Downloads and runs the vendor's installer, ${installCommand}` : fallbackTooltip
+                }
+                menuLabel="More installation actions"
+                menuIcon={isChecking ? <Spinner size="inherit" aria-hidden="true" /> : undefined}
+                menu={
+                    <Menu aria-label="Installation actions" size="sm">
+                        {canInstallGlobally && <MenuItem text="Install globally" onAction={onInstallGlobally} />}
+                        {installGuide && (
+                            <MenuItem
+                                href={installGuide}
+                                target="_blank"
+                                rel="noreferrer"
+                                text="Open installation guide"
+                            />
+                        )}
+                        <MenuItem text="Check again" isDisabled={isChecking} onAction={onCheckAgain} />
+                    </Menu>
+                }
+            >
+                Install
+            </SplitButton>
+        );
+    }
+
+    if (!installGuide) return null;
+
+    return (
+        <>
+            <Button variant="bordered" size="sm" href={installGuide} target="_blank" rel="noreferrer">
+                Open installation guide
+            </Button>
+            <Button variant="bordered" size="sm" isPending={isChecking} spinnerPlacement="start" onPress={onCheckAgain}>
+                Check again
+            </Button>
+        </>
+    );
+}

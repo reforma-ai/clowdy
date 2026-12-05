@@ -48,6 +48,7 @@ import { fixtureFileContents } from './fixtureFiles';
 import { applyFolderSettings } from './fixtureFolderSettings';
 import { type FixtureBranchPlace, type FixtureBranchScript, FixtureGitBranches } from './fixtureGitBranches';
 import { type FixtureCloneScript, FixtureGitClone } from './fixtureGitClone';
+import { FixtureGitHubSetup, fixtureMachine } from './fixtureGitHubSetup';
 import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
@@ -106,6 +107,8 @@ import type {
     GitDiscardResult,
     GitFileSides,
     GitHubAccountResult,
+    GitHubSetup,
+    GitHubToolId,
     GitInitResult,
     GitMessage,
     GitPublishRequest,
@@ -153,6 +156,7 @@ import type {
     ThreadNotice,
     WorkspaceId,
 } from '@clowdy/protocol';
+import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 export interface FixtureTransportOptions {
@@ -166,6 +170,8 @@ export interface FixtureTransportOptions {
     branches?: readonly FixtureBranchScript[];
     /** How a clone of a repository ends (`fixtureGitClone.ts`): it goes through unless a script says otherwise. */
     clone?: FixtureCloneScript;
+    /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
+    gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -330,6 +336,7 @@ export class FixtureTransport implements Transport {
     readonly #gitRemote: FixtureGitRemote;
     /** The account `gh` is signed in to, and what publishing a repository to GitHub does (`fixtureGitPublish.ts`). */
     readonly #gitPublish: FixtureGitPublish;
+    readonly #gitHub: FixtureGitHubSetup;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
@@ -343,12 +350,18 @@ export class FixtureTransport implements Transport {
         gitWrites,
         branches,
         clone,
+        gitHub,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#timeline = timeline;
         this.#gitWrites = new FixtureGitWrites(gitWrites);
         this.#gitRemote = new FixtureGitRemote(gitWrites?.remote);
-        this.#gitPublish = new FixtureGitPublish(gitWrites);
+        const machine = fixtureMachine(gitWrites?.github);
+
+        this.#gitPublish = new FixtureGitPublish(gitWrites, machine);
+        this.#gitHub = new FixtureGitHubSetup(machine, { github: gitWrites?.github, ...gitHub }, () =>
+            this.#data.projects.forEach(project => this.#emit(project.id, { type: 'github.changed' }))
+        );
         this.#branches = new FixtureGitBranches(branches);
         this.#gitClone = new FixtureGitClone(clone);
 
@@ -1111,6 +1124,22 @@ export class FixtureTransport implements Transport {
 
     async getGitHubAccount(): Promise<GitHubAccountResult> {
         return structuredClone(await this.#gitPublish.account());
+    }
+
+    getGitHubSetup(): Promise<GitHubSetup> {
+        return this.#gitHub.read();
+    }
+
+    async installGitHubTool(tool: GitHubToolId): Promise<void> {
+        this.#gitHub.install(tool);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        this.#gitHub.signIn();
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        this.#gitHub.cancelSignIn();
     }
 
     async publishGit(

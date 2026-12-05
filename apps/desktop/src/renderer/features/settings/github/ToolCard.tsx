@@ -1,0 +1,148 @@
+import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
+import { Button } from '@clowdy/components/Button';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Text } from '@clowdy/components/Text';
+import { AttentionCircle } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
+
+import { useRootStore } from '../../../stores';
+import { InstallActions } from '../providers/InstallActions';
+import { OperationDialog } from '../providers/OperationDialog';
+import providerStyles from '../providers/ProviderCard.module.css';
+import { useOperation } from '../providers/useOperation';
+import styles from './ToolCard.module.css';
+import { ToolIcon } from './ToolIcon';
+
+import type { GitHubTool } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
+import type { ToolLine } from './gitHubView';
+import type { GitHubCommands } from './useGitHubCommands';
+
+const TONE_COLOR = { default: undefined, muted: 'secondary', warning: 'warning' } as const;
+
+export interface ToolCardProps {
+    tool: GitHubTool;
+    /** What the card says of the program on its line. */
+    line: ToolLine;
+    commands: GitHubCommands;
+    /** The card waits for another program (Git): its install is off. */
+    isWaiting?: boolean;
+    /** Buttons at the end of the first row, after the install's (Sign in). */
+    actions?: ReactNode;
+    /** Plates and notices under the first row, each spanning the card's width (`providerStyles.signIn`). */
+    children?: ReactNode;
+}
+
+/** The class a plate or a notice under the first row takes, so it spans the card as a provider's does. */
+export const TOOL_NOTICE_CLASS = providerStyles.signIn;
+
+/**
+ * One program of the GitHub block, drawn as a provider's card: the mark, the name over its status line, and at the end the install while it is missing and the card's own buttons. An
+ * install that runs shows as a link to its window, one that failed as an alert with its output. The cards of Git and of `gh` are this one, so they look and behave alike.
+ */
+export const ToolCard = observer(function ToolCard({
+    tool,
+    line,
+    commands,
+    isWaiting,
+    actions,
+    children,
+}: ToolCardProps) {
+    const { github } = useRootStore();
+    const operation = useOperation({ id: `github:${tool.id}`, name: tool.name, maintenance: tool.maintenance }, () => ({
+        subject: github.setup?.[tool.id],
+        ready: github.status === 'ready' && !!github.setup,
+    }));
+    const { showUpdate, maintenance, fresh, watched } = operation;
+    const installing =
+        (tool.maintenance?.state === 'running' && tool.maintenance.action === 'install') ||
+        commands.pending.has(`install:${tool.id}`) ||
+        watched?.action === 'install';
+    const failed = !tool.installed && tool.maintenance?.state === 'failed' ? tool.maintenance : undefined;
+    const checking = commands.pending.has('check');
+
+    return (
+        <SettingsLayout.Card as="section" divided aria-label={tool.name} className={providerStyles.card}>
+            <SettingsLayout.Block className={providerStyles.identity}>
+                <span className={providerStyles.icon}>
+                    <ToolIcon tool={tool.id} />
+                </span>
+
+                <div className={providerStyles.who}>
+                    <header className={providerStyles.title}>
+                        <Text variant="md" weight="medium" truncate title={tool.name}>
+                            {tool.name}
+                        </Text>
+                        {tool.version && (
+                            <Text
+                                variant="xs"
+                                color="secondary"
+                                className={providerStyles.version}
+                            >{`v${tool.version}`}</Text>
+                        )}
+                    </header>
+                    <div className={styles.line}>
+                        <Text variant="sm" color={TONE_COLOR[line.tone]} truncate title={line.text}>
+                            {line.text}
+                        </Text>
+                    </div>
+                </div>
+
+                <div className={providerStyles.actions}>
+                    {!tool.installed && (
+                        <InstallActions
+                            canInstall={!!tool.canInstall}
+                            installCommand={tool.installCommand}
+                            installGuide={tool.installGuide}
+                            isRunning={tool.maintenance?.state === 'running'}
+                            isPending={commands.pending.has(`install:${tool.id}`)}
+                            isChecking={checking}
+                            isDisabled={isWaiting}
+                            fallbackTooltip={`Installs ${tool.name}`}
+                            onInstall={() => void operation.start('install', () => commands.install(tool.id))}
+                            onCheckAgain={() => void commands.check()}
+                        />
+                    )}
+                    {actions}
+                </div>
+
+                {!tool.installed && installing && (
+                    <Text as="div" variant="xs" color="secondary" className={providerStyles.signIn} role="status">
+                        <Button variant="inline" onPress={operation.open}>
+                            Installing
+                        </Button>
+                    </Text>
+                )}
+                {!tool.installed && tool.maintenance?.state === 'running' && tool.maintenance.message && (
+                    <Text variant="xs" color="secondary" className={providerStyles.signIn}>
+                        {tool.maintenance.message}
+                    </Text>
+                )}
+                {failed && (
+                    <Alert color="danger" className={providerStyles.signIn}>
+                        <AlertIcon>
+                            <AttentionCircle />
+                        </AlertIcon>
+                        <AlertDescription>{failed.message}</AlertDescription>
+                        {(failed.terminal || failed.log) && (
+                            <AlertAction>
+                                <Button variant="bordered" size="sm" onPress={operation.open}>
+                                    Show output
+                                </Button>
+                            </AlertAction>
+                        )}
+                    </Alert>
+                )}
+                {children}
+            </SettingsLayout.Block>
+            <OperationDialog
+                name={`github-install-${tool.id}`}
+                title={`Install ${tool.name}`}
+                running={!fresh || maintenance?.state === 'running'}
+                isOpen={showUpdate}
+                onOpenChange={operation.changeOpen}
+                maintenance={maintenance}
+            />
+        </SettingsLayout.Card>
+    );
+});

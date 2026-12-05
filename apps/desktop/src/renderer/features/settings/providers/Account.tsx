@@ -14,7 +14,8 @@ import styles from './Account.module.css';
 import { InlineCode } from './InlineCode';
 import { accountLine, isSignInRunning } from './providerView';
 
-import type { AgentInfo } from '@clowdy/protocol';
+import type { AgentInfo, AgentSignInSession } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 import type { useAgentCommands } from './useAgentCommands';
 
 // The terminal is drawn by xterm, which the Providers page has no use for until a sign-in opens one.
@@ -104,16 +105,22 @@ function PasteCodeBox({
     );
 }
 
+export interface SignInPlateProps {
+    session: AgentSignInSession & { step: 'starting' | 'waiting' };
+    /** The cancel is on its way. */
+    cancelling: boolean;
+    onCancel: () => void;
+    /** The box for a code the person pastes back, when the sign-in waits for one (`session.pasteCode`). */
+    paste?: ReactNode;
+    className?: string;
+}
+
 /**
  * A sign-in the daemon runs, as a plate under the card's first row: where to finish it and what happens then, a one-time code when the
  * program printed one, then a link and a button. The link opens the page again (`https:` only: the app opens nothing else) or, for another
- * kind of link, copies it; the button cancels. Nothing when no sign-in runs.
+ * kind of link, copies it; the button cancels. A provider's card and the GitHub card draw the same one.
  */
-export function SignInPanel({ agent, commands, className }: AccountProps & { className?: string }) {
-    const session = agent.signInSession;
-
-    if (!isSignInRunning(session)) return null;
-
+export function SignInPlate({ session, cancelling, onCancel, paste, className }: SignInPlateProps) {
     const { url, code, pasteCode } = session;
     const starting = session.step === 'starting';
 
@@ -140,7 +147,7 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
                         </CopyButton>
                     </div>
                 )}
-                {pasteCode && <PasteCodeBox agent={agent} pasteCode={pasteCode} commands={commands} />}
+                {paste}
             </div>
             <div className={styles.panelActions}>
                 {url &&
@@ -152,16 +159,30 @@ export function SignInPanel({ agent, commands, className }: AccountProps & { cla
                     ) : (
                         <CopyLinkButton url={url} />
                     ))}
-                <Button
-                    variant="bordered"
-                    size="sm"
-                    isPending={commands.pending.has('cancelSignIn')}
-                    onPress={() => void commands.cancelSignIn()}
-                >
+                <Button variant="bordered" size="sm" isPending={cancelling} onPress={onCancel}>
                     Cancel
                 </Button>
             </div>
         </div>
+    );
+}
+
+/** The sign-in of an agent that the daemon runs, as a plate under the card's first row. Nothing when no sign-in runs. */
+export function SignInPanel({ agent, commands, className }: AccountProps & { className?: string }) {
+    const session = agent.signInSession;
+
+    if (!isSignInRunning(session)) return null;
+
+    return (
+        <SignInPlate
+            session={session}
+            cancelling={commands.pending.has('cancelSignIn')}
+            onCancel={() => void commands.cancelSignIn()}
+            paste={
+                session.pasteCode && <PasteCodeBox agent={agent} pasteCode={session.pasteCode} commands={commands} />
+            }
+            className={className}
+        />
     );
 }
 

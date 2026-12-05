@@ -259,7 +259,12 @@ export function RemoteMenu({
                     if (creating || facts.switching || facts.changingBase) return;
                     if (view.action === 'init') void repository.create();
                     else if (view.action === 'publish_repository')
-                        openPublishRepositoryDialog({ transport, facts, folderPath });
+                        openPublishRepositoryDialog({
+                            transport,
+                            facts,
+                            folderPath,
+                            openSettings: () => root.ui.openSettings('source-control'),
+                        });
                     else if (mergePrimary) run('merge-into-checkout');
                     else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);

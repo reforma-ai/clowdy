@@ -300,9 +300,20 @@ function RowTooltip({
     );
 }
 
-export function ChangesNote({ children, icon, title }: { children: ReactNode; icon?: ReactNode; title?: string }) {
+export function ChangesNote({
+    children,
+    icon,
+    title,
+    onPress,
+}: {
+    children: ReactNode;
+    icon?: ReactNode;
+    title?: string;
+    /** The note is a way to somewhere (a hint that opens the page where it is fixed): the row is pressable and `title` names what the press does. */
+    onPress?: () => void;
+}) {
     return (
-        <ChangesItem icon={icon}>
+        <ChangesItem icon={icon} onPress={onPress} pressLabel={onPress ? title : undefined}>
             <span className={styles.note} title={title}>
                 {children}
             </span>

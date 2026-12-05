@@ -1787,6 +1787,58 @@ describe('HttpTransport git writes', () => {
         ).rejects.toMatchObject({ message: 'GitHub CLI did not answer in time', status: 503 });
     });
 
+    it('reads the setup of GitHub on its route, and sends an install and a sign-in to theirs', async () => {
+        const setup = {
+            git: { id: 'git', name: 'Git', installed: true, installGuide: 'https://git-scm.com/downloads' },
+            gh: {
+                id: 'gh',
+                name: 'GitHub CLI',
+                installed: false,
+                installGuide: 'https://github.com/cli/cli#installation',
+            },
+        };
+        const read = transportFor(setup);
+
+        expect(await read.transport.getGitHubSetup()).toEqual(setup);
+        expect(read.sent.map(request => [request.url, request.method ?? 'GET'])).toEqual([
+            ['http://127.0.0.1:4310/v1/github', 'GET'],
+        ]);
+
+        const install = transportFor({});
+
+        await install.transport.installGitHubTool('gh');
+        await install.transport.startGitHubSignIn();
+        await install.transport.cancelGitHubSignIn();
+
+        expect(install.sent.map(request => [request.url, request.method, request.body])).toEqual([
+            ['http://127.0.0.1:4310/v1/github/install', 'POST', { tool: 'gh' }],
+            ['http://127.0.0.1:4310/v1/github/sign-in', 'POST', {}],
+            ['http://127.0.0.1:4310/v1/github/sign-in/cancel', 'POST', {}],
+        ]);
+    });
+
+    it('says why the daemon refused an install or a sign-in of GitHub, with its status', async () => {
+        const refused = transportFor(
+            { ok: false, error: { code: 'conflict', message: 'GitHub CLI is being installed already' } },
+            409
+        );
+
+        await expect(refused.transport.installGitHubTool('gh')).rejects.toMatchObject({
+            message: 'GitHub CLI is being installed already',
+            status: 409,
+        });
+
+        const invalid = transportFor(
+            { ok: false, error: { code: 'invalid', message: 'GitHub CLI is not installed' } },
+            400
+        );
+
+        await expect(invalid.transport.startGitHubSignIn()).rejects.toMatchObject({
+            message: 'GitHub CLI is not installed',
+            status: 400,
+        });
+    });
+
     it('publishes the repository of a place once, with the place and what the person chose', async () => {
         const made = { url: 'https://github.com/acme/app', remote: 'https://github.com/acme/app.git', branch: 'main' };
         const { sent, transport } = transportFor(made);
@@ -2104,6 +2156,24 @@ describe('FixtureTransport git writes', () => {
             expect(fixtureOptions('?fixtures=static&init=failed')).toEqual({ timeline: false, init: 'failed' });
             expect(fixtureOptions('?fixtures=static&init=slow')).toEqual({ timeline: false, init: 'slow' });
             expect(fixtureOptions('?fixtures=static&init=ok')).toEqual({ timeline: false });
+        });
+    });
+
+    describe('the GitHub block', () => {
+        it('is what the page asks for with `&github=`, `&install=` and `&signin=`, and nothing else', () => {
+            expect(fixtureOptions('?fixtures=static&github=no_gh&install=failed&signin=running')).toEqual({
+                timeline: false,
+                github: 'no_gh',
+                install: 'failed',
+                signin: 'running',
+            });
+            expect(fixtureOptions('?fixtures=static&github=none&install=running&signin=failed')).toEqual({
+                timeline: false,
+                github: 'none',
+                install: 'running',
+                signin: 'failed',
+            });
+            expect(fixtureOptions('?fixtures=static&github=bogus&install=ok&signin=')).toEqual({ timeline: false });
         });
     });
 

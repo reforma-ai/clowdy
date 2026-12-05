@@ -1,0 +1,66 @@
+import { toast } from '@clowdy/components/Toast';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { useRootStore } from '../../../stores';
+
+import type { GitHubToolId } from '@clowdy/protocol';
+
+/**
+ * The commands the GitHub cards send. Each reports a refusal as a toast, and is `pending` from the press until the setup was read again, so a button never jumps back before the
+ * new state arrives. `install` answers whether the daemon took the command.
+ */
+export function useGitHubCommands() {
+    const { github } = useRootStore();
+    const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+    const isMounted = useRef(true);
+
+    useEffect(() => {
+        isMounted.current = true;
+
+        return () => {
+            isMounted.current = false;
+        };
+    }, []);
+
+    const send = useCallback(
+        async (key: string, command?: () => Promise<void>): Promise<boolean> => {
+            setPending(keys => new Set(keys).add(key));
+
+            let ok = true;
+
+            try {
+                await command?.();
+            } catch (error) {
+                ok = false;
+                toast.error({ message: error instanceof Error ? error.message : String(error) });
+            }
+
+            // Also after a refusal: the state it answers for (a sign-in that already runs) is the one to show.
+            await github.refresh();
+
+            if (isMounted.current) {
+                setPending(keys => {
+                    const rest = new Set(keys);
+
+                    rest.delete(key);
+
+                    return rest;
+                });
+            }
+
+            return ok;
+        },
+        [github]
+    );
+
+    return {
+        pending,
+        install: (tool: GitHubToolId) => send(`install:${tool}`, () => github.install(tool)),
+        signIn: () => send('signIn', () => github.signIn()),
+        cancelSignIn: () => send('cancelSignIn', () => github.cancelSignIn()),
+        /** Reads the programs and the login again. */
+        check: () => send('check'),
+    };
+}
+
+export type GitHubCommands = ReturnType<typeof useGitHubCommands>;

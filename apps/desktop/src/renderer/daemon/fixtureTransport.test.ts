@@ -2274,4 +2274,37 @@ describe('the fixture sub-agents', () => {
         expect(await lines('r-na-03')).toBeGreaterThan(4);
         expect(await lines('r-na-04')).toBeGreaterThan(16);
     });
+
+    it('announces a change of the GitHub setup to every project when an install or a sign-in starts and ends', async () => {
+        const { transport, events } = await connected({ gitWrites: { github: 'no_gh' } });
+        const changed = () => events.filter(event => event.data.type === 'github.changed');
+        const projects = (await transport.getRootSnapshot()).projects.length;
+
+        await transport.installGitHubTool('gh');
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(changed()).toHaveLength(projects);
+        expect(new Set(changed().map(event => event.projectId)).size).toBe(projects);
+
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(changed()).toHaveLength(projects * 2);
+        expect((await transport.getGitHubSetup()).gh.installed).toBe(true);
+    });
+
+    it('shares the machine with the Publish dialog: an install and a sign-in show in the account it reads', async () => {
+        const { transport } = await connected({ gitWrites: { github: 'no_gh' } });
+
+        expect(await transport.getGitHubAccount()).toEqual({ state: 'no_gh' });
+
+        await transport.installGitHubTool('gh');
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(await transport.getGitHubAccount()).toMatchObject({ state: 'not_signed_in' });
+
+        await transport.startGitHubSignIn();
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(await transport.getGitHubAccount()).toMatchObject({ state: 'ready', login: 'dev' });
+    });
 });

@@ -4,7 +4,7 @@ import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { Collapse, Merge } from '@clowdy/icons/14';
 
-import { useAgents } from '../../stores';
+import { useAgents, useRootStore } from '../../stores';
 import { BranchPullRequestList } from '../changes/BranchPullRequestList';
 import { accessHint, accessHintTitle } from '../changes/gitSummary';
 import { ChangesNote } from './ChangesItem';
@@ -91,6 +91,7 @@ export function hasOwnCommits(git: SummaryGit): boolean {
 /** Pull request rows and meaningful lookup states for the branch. */
 export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const { facts, pullRequests } = git;
+    const root = useRootStore();
     const closeSummary = useCloseSummary();
     const words = { reading: 'Reading pull requests', unreadable: "Couldn't read pull requests" };
     let content: ReactNode;
@@ -104,7 +105,14 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
         const { pullRequest } = facts;
 
         content = hint ? (
-            <ChangesNote icon={<Merge />} title={accessHintTitle(facts.access, facts.repo)}>
+            <ChangesNote
+                icon={<Merge />}
+                title={accessHintTitle(facts.access, facts.repo)}
+                onPress={() => {
+                    closeSummary();
+                    root.ui.openSettings('source-control');
+                }}
+            >
                 {hint}
             </ChangesNote>
         ) : !pullRequest.settled || git.pullRequestsReading ? (

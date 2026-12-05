@@ -1,0 +1,14 @@
+@reference '@clowdy/styles/rulesets';
+
+.loading {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+/* The cards are apart as a provider's are. */
+.cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+}

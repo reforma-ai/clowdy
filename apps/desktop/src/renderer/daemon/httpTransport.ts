@@ -52,6 +52,9 @@ import type {
     GitErrorDetails,
     GitFileSides,
     GitHubAccountResult,
+    GitHubInstallRequest,
+    GitHubSetup,
+    GitHubToolId,
     GitInitRequest,
     GitInitResult,
     GitMessage,
@@ -526,6 +529,22 @@ export class HttpTransport implements Transport {
 
     getGitHubAccount(): Promise<GitHubAccountResult> {
         return this.#read(ROUTES.gitHubAccount);
+    }
+
+    getGitHubSetup(): Promise<GitHubSetup> {
+        return this.#read(ROUTES.github);
+    }
+
+    async installGitHubTool(tool: GitHubToolId): Promise<void> {
+        await this.#write(ROUTES.githubInstall, { tool } satisfies GitHubInstallRequest);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignIn, {});
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignInCancel, {});
     }
 
     publishGit(

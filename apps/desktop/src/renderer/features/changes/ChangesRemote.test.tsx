@@ -23,7 +23,6 @@ import { branchSwitchOf } from './BranchSwitch';
 import { branchPullRequestsOf } from './branchPullRequests';
 import { ChangesSidebar } from './ChangesSidebar';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
-import { resetGitHubSetupAttempts } from './githubSetupAttempt';
 import { placeChangesOf } from './PlaceChanges';
 import { remoteActionsOf } from './RemoteActions';
 import { sourceControlPreferences } from './sourceControlPreferences';
@@ -186,7 +185,6 @@ const historyPr = (number: number, state: GitPullRequestSummary['state'], title:
 });
 
 beforeEach(() => {
-    resetGitHubSetupAttempts();
     const create = Modal.create.bind(Modal);
 
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
@@ -207,7 +205,6 @@ afterEach(async () => {
     stop?.();
     store.dispose();
     sourceControlPreferences.setAutoSync(true);
-    resetGitHubSetupAttempts();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -2645,11 +2642,11 @@ describe('Create PR in the sidebar', () => {
                 data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: access };
             },
         });
-        expect(buttonOf('Ask an agent to set up GitHub CLI')).toBeDefined();
+        expect(buttonOf('Set up GitHub')).toBeDefined();
         expect(buttonOf('Recheck GitHub')).toBeDefined();
     });
 
-    it('keeps an existing new-chat draft when starting setup', async () => {
+    it('opens Settings > Source control for the setup, and leaves an unfinished new-chat draft and the chats alone', async () => {
         await start({
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
@@ -2662,12 +2659,11 @@ describe('Create PR in the sidebar', () => {
             ui.newChatDrafts.updateDoc(ui.draftId!, doc);
         });
         const draftId = ui.draftId!;
-        const chat = store.selectedProject!.chats.get('c-9')!;
-        vi.spyOn(store, 'command')
-            .mockResolvedValueOnce({ ok: true, requestId: 'created', data: { chat } })
-            .mockResolvedValueOnce({ ok: true, requestId: 'sent', data: {} });
-        await press(buttonOf('Ask an agent to set up GitHub CLI')!);
-        expect(store.command).toHaveBeenCalledTimes(2);
+        const command = vi.spyOn(store, 'command');
+        await press(buttonOf('Set up GitHub')!);
+        expect(store.ui.settingsOpen).toBe(true);
+        expect(store.ui.settingsPage).toBe('source-control');
+        expect(command).not.toHaveBeenCalled();
         expect(ui.newChatDrafts.get(draftId)?.doc).toEqual(doc);
     });
 
@@ -2678,7 +2674,7 @@ describe('Create PR in the sidebar', () => {
                 data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: `git@${host}:acme/app.git` };
             },
         });
-        expect(buttonOf('Ask an agent to set up GitHub CLI')).toBeUndefined();
+        expect(buttonOf('Set up GitHub')).toBeUndefined();
     });
 
     it('opens GitLab creation for the published branch without starting GitHub creation', async () => {
@@ -3157,17 +3153,31 @@ describe('publishing a repository from the sync button', () => {
         await open({ github: 'no_gh' });
 
         expect(dialog()!.textContent).toContain('GitHub CLI is not installed');
-        expect(dialog()!.textContent).toContain('Install it on the machine running the daemon');
+        expect(dialog()!.textContent).toContain('Install it in Settings, then publish');
         expect(dialog()!.querySelector('input')).toBeNull();
         expect(publish().disabled).toBe(true);
         expect(cancel().disabled).toBe(false);
+    });
+
+    it('opens Settings > Source control from the dialog, closing it first so Settings is not under it', async () => {
+        await open({ github: 'no_gh' });
+        const settings = [...dialog()!.querySelectorAll('button')].find(
+            candidate => candidate.textContent === 'Open Settings'
+        )!;
+
+        await press(settings);
+        await settle();
+
+        expect(dialog()).toBeNull();
+        expect(store.ui.settingsOpen).toBe(true);
+        expect(store.ui.settingsPage).toBe('source-control');
     });
 
     it('says GitHub CLI is not signed in, leaving Cancel and a held button', async () => {
         await open({ github: 'not_signed_in' });
 
         expect(dialog()!.textContent).toContain('GitHub CLI is not signed in');
-        expect(dialog()!.textContent).toContain('Run gh auth login in a terminal on the machine running the daemon');
+        expect(dialog()!.textContent).toContain('Sign in in Settings, then publish');
         expect(dialog()!.querySelector('input')).toBeNull();
         expect(publish().disabled).toBe(true);
         expect(cancel().disabled).toBe(false);

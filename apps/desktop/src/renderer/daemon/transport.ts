@@ -33,6 +33,8 @@ import type {
     GitDiscardResult,
     GitFileSides,
     GitHubAccountResult,
+    GitHubSetup,
+    GitHubToolId,
     GitInitResult,
     GitMessage,
     GitPublishRequest,
@@ -251,6 +253,20 @@ export interface Transport {
      * `not_signed_in` are answers, not failures: the dialog says what to do. Rejects with a `TransportError` when `gh` cannot be asked in time (503). Asked each time the dialog opens.
      */
     getGitHubAccount: () => Promise<GitHubAccountResult>;
+    /**
+     * What Settings > Source control > GitHub shows (`GET /v1/github`): whether `git` and `gh` are on the machine the daemon runs on, how to install them, who `gh` is signed in as, and the install and the
+     * sign-in the daemon runs. Read again on each ask (the page asks when it opens, when the window gets the focus and when `github.changed` arrives). Rejects with a `TransportError` when the daemon cannot say.
+     */
+    getGitHubSetup: () => Promise<GitHubSetup>;
+    /**
+     * Runs the installer of the machine for `git` or `gh` in a terminal (`POST /v1/github/install`) and answers at once; the progress is `GitHubTool.maintenance`. Rejects with a `TransportError` carrying the daemon's
+     * reason: 409 while one runs, 400 when the tool is there already or this machine has no installer for it. Not retried.
+     */
+    installGitHubTool: (tool: GitHubToolId) => Promise<void>;
+    /** Starts `gh auth login --web --hostname github.com` (`POST /v1/github/sign-in`) and answers at once; its link and one-time code are `GitHubSetup.signInSession`. 409 while one runs, 400 without `gh`. Not retried. */
+    startGitHubSignIn: () => Promise<void>;
+    /** Stops the sign-in in progress (`POST /v1/github/sign-in/cancel`). */
+    cancelGitHubSignIn: () => Promise<void>;
     /**
      * Publishes the repository of a place that has no `origin` to github.com (`POST git/publish`): creates the repository for the signed-in account, or in `organization`, adds it as `origin` and
      * publishes the checked-out branch. Answers the repository's page, the address `origin` was given and the branch. Rejects with a `TransportError` carrying the daemon's reason: 409 for a place that

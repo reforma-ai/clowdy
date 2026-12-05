@@ -16,6 +16,7 @@ import {
     sourceControlPreferences,
 } from '../changes/sourceControlPreferences';
 import { BranchPrefixRow } from './BranchPrefixRow';
+import { GitHubSection } from './github/GitHubSection';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
@@ -96,6 +97,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
 
     return (
         <SettingsLayout.Page>
+            <GitHubSection />
             <SettingsLayout.Section title="Commit messages and pull requests">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row

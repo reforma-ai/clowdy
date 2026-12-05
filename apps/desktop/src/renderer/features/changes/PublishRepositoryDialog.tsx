@@ -34,6 +34,8 @@ export interface PublishRepositoryOptions {
     facts: PlaceFacts;
     /** The folder's path, whose last part is the name the repository is offered under. */
     folderPath: string;
+    /** Opens Settings > Source control, where `gh` is installed and signed in: the dialog has no `RootStore`. It closes first, so Settings is not under it. */
+    openSettings: () => void;
 }
 
 /** What the dialog knows of the person's GitHub login: it is being read, there is one, `gh` cannot tell (missing, no login) or it could not be asked. */
@@ -120,17 +122,22 @@ function Notice({ color = 'warning', children }: { color?: 'warning' | 'danger';
     );
 }
 
-/** `gh` cannot tell who is signed in, with what to do about it. */
-function Setup({ title, hint }: { title: string; hint: string }) {
+/** `gh` cannot tell who is signed in, with what to do about it: the way to Settings, where GitHub is set up. */
+function Setup({ title, hint, onSetup }: { title: string; hint: string; onSetup: () => void }) {
     return (
         <Notice>
             <AlertTitle>{title}</AlertTitle>
             <AlertDescription className="select-text">{hint}</AlertDescription>
+            <AlertAction>
+                <Button variant="bordered" size="sm" onPress={onSetup}>
+                    {TEXT.openSettings}
+                </Button>
+            </AlertAction>
         </Notice>
     );
 }
 
-function PublishRepositoryDialog({ transport, facts, folderPath }: PublishRepositoryOptions) {
+function PublishRepositoryDialog({ transport, facts, folderPath, openSettings }: PublishRepositoryOptions) {
     const { modal } = useModalContext();
     const { account, retry } = useGitHubAccount(transport);
     const [name, setName] = useState(() => repositoryNameOf(folderPath));
@@ -167,6 +174,10 @@ function PublishRepositoryDialog({ transport, facts, folderPath }: PublishReposi
         }
     };
 
+    const setup = () => {
+        modal.cancel();
+        openSettings();
+    };
     const hint = failure?.hint ?? (failure && leavesOrigin(failure.message) ? TEXT.createdHint : undefined);
     const organizations = ready ? account.organizations : [];
     const choices = [
@@ -199,8 +210,10 @@ function PublishRepositoryDialog({ transport, facts, folderPath }: PublishReposi
                     {TEXT.loading}
                 </Text>
             )}
-            {account.kind === 'no_gh' && <Setup title={TEXT.noGh} hint={TEXT.noGhHint} />}
-            {account.kind === 'not_signed_in' && <Setup title={TEXT.notSignedIn} hint={TEXT.notSignedInHint} />}
+            {account.kind === 'no_gh' && <Setup title={TEXT.noGh} hint={TEXT.noGhHint} onSetup={setup} />}
+            {account.kind === 'not_signed_in' && (
+                <Setup title={TEXT.notSignedIn} hint={TEXT.notSignedInHint} onSetup={setup} />
+            )}
             {account.kind === 'failed' && (
                 <Notice color="danger">
                     <AlertTitle>{TEXT.accountFailed}</AlertTitle>

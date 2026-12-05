@@ -1,6 +1,7 @@
 import { TransportError } from './transport';
 
 import type { GitHubAccountResult, GitPublishRequest, GitPublishResult } from '@clowdy/protocol';
+import type { FixtureMachine } from './fixtureGitHubSetup';
 
 /**
  * How the next publish of the fixture ends (the page's `&publish=`): the repository is made and the branch published (`ok`), it takes a while first (`slow`), it is made and the push then fails
@@ -9,10 +10,19 @@ import type { GitHubAccountResult, GitPublishRequest, GitPublishResult } from '@
 export type FixturePublishScript = 'ok' | 'slow' | 'failed' | 'taken';
 
 /**
- * What the fixture's `GET git/github/account` says (the page's `&github=`): the account is signed in (`ready`), it takes a while (`slow`), `gh` is not on the machine (`no_gh`), it has no login
- * for github.com (`not_signed_in`), or it cannot be asked (`failed`).
+ * What the fixture's `GET git/github/account` says, and what Settings > Source control > GitHub starts from (the page's `&github=`): the account is signed in (`ready`), it takes a while (`slow`),
+ * `gh` is not on the machine (`no_gh`), it has no login for github.com (`not_signed_in`), or it cannot be asked (`failed`); and for the block alone, `git` is not on the machine (`no_git`), neither
+ * is (`none`), or `gh` is missing and the machine has no installer for it (`no_installer`, which shows the guide).
  */
-export type FixtureGitHubScript = 'ready' | 'slow' | 'no_gh' | 'not_signed_in' | 'failed';
+export type FixtureGitHubScript =
+    | 'ready'
+    | 'slow'
+    | 'no_gh'
+    | 'not_signed_in'
+    | 'failed'
+    | 'no_git'
+    | 'none'
+    | 'no_installer';
 
 /** The words the page's `&publish=` and `&github=` switches know. */
 export const FIXTURE_PUBLISH_SCRIPTS = ['slow', 'failed', 'taken'] as const satisfies readonly FixturePublishScript[];
@@ -21,6 +31,9 @@ export const FIXTURE_GITHUB_SCRIPTS = [
     'no_gh',
     'not_signed_in',
     'failed',
+    'no_git',
+    'none',
+    'no_installer',
 ] as const satisfies readonly FixtureGitHubScript[];
 
 export interface FixtureGitPublishOptions {
@@ -62,11 +75,14 @@ const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).a
  */
 export class FixtureGitPublish {
     readonly #script: FixtureGitPublishOptions;
+    /** What the machine has: the same one the GitHub block of Settings installs into and signs in on. */
+    readonly #machine: FixtureMachine | undefined;
     /** The repositories made so far, as `owner/name` in lower case, which GitHub treats as one. */
     readonly #made = new Set<string>();
 
-    constructor(script: FixtureGitPublishOptions = {}) {
+    constructor(script: FixtureGitPublishOptions = {}, machine?: FixtureMachine) {
         this.#script = script;
+        this.#machine = machine;
     }
 
     async account(): Promise<GitHubAccountResult> {
@@ -122,10 +138,11 @@ export class FixtureGitPublish {
     /** What `gh` says, with no wait. */
     #account(): GitHubAccountResult {
         const { github } = this.#script;
+        const machine = this.#machine;
 
-        if (github === 'no_gh') return { state: 'no_gh' };
+        if (machine ? !machine.gh : github === 'no_gh') return { state: 'no_gh' };
 
-        if (github === 'not_signed_in') return { state: 'not_signed_in' };
+        if (machine ? !machine.signedIn : github === 'not_signed_in') return { state: 'not_signed_in' };
 
         if (github === 'failed') throw new TransportError(FIXTURE_GITHUB_FAILED_LINE, 503);
 
