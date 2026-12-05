@@ -1,0 +1,9 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The line under the name: the status text, as `Account.module.css` sets a provider's. */
+.line {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+}

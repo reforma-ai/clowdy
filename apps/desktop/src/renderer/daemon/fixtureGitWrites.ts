@@ -4,6 +4,7 @@ import { FIXTURE_UNCOMMITTED_PATHS } from './fixtureData';
 import { TransportError } from './transport';
 
 import type { GitChangedFile, GitCommitResult, GitDiscardResult, GitInitResult, GitMessage } from '@clowdy/protocol';
+import type { FixtureGitHubScript, FixturePublishScript } from './fixtureGitPublish';
 import type { FixtureRemoteScript } from './fixtureGitRemote';
 
 /** How the next commit of the fixture ends: it goes through (`ok`), git says the signing agent could not be reached (`signing`), a hook says no (`hook`), or it takes a while before it goes through (`slow`). */
@@ -26,6 +27,10 @@ export interface FixtureGitWritesOptions {
     init?: FixtureInitScript;
     /** How a discard of a file's changes ends (the page's `&discard=`). */
     discard?: FixtureDiscardScript;
+    /** How publishing a repository to GitHub ends (the page's `&publish=`). */
+    publish?: FixturePublishScript;
+    /** What `GET git/github/account` says (the page's `&github=`). */
+    github?: FixtureGitHubScript;
     message?: FixtureMessageScript;
     /** How a fetch, a pull and a push end and where the branch stands against its upstream (`fixtureGitRemote.ts`). */
     remote?: FixtureRemoteScript;

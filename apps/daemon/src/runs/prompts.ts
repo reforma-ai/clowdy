@@ -361,15 +361,19 @@ export function lostBackgroundMessage(items: readonly BackgroundItem[]): string 
 /** The link added to a pull request when attribution is on. Generation and the turn instruction share it. */
 export const PULL_REQUEST_ATTRIBUTION = 'Made with [Clowdy](https://github.com/reforma-ai/clowdy)';
 
+/** The trailer added to a commit when attribution is on. The daemon's commits and the turn instruction share it. */
+export const COMMIT_ATTRIBUTION = 'Co-Authored-By: Clowdy <noreply@clowdy.app>';
+
 /**
  * On every non-compact turn, including one that resumes a session: the preference can change between turns, and a
- * resumed session does not see an instruction that lived only in an earlier message.
+ * resumed session does not see an instruction that lived only in an earlier message. One setting covers commits and
+ * pull requests. Every turn pays for these words: add none without need.
  */
 export const PULL_REQUEST_ATTRIBUTION_TURN = [
-    'Before creating any pull request, consult `clowdy git pr-attribution`',
+    'Before creating any commit or pull request, consult `clowdy git pr-attribution`',
     '(or `"$CLOWDY_CLI" git pr-attribution`) and use its current enabled value.',
-    `When enabled, end the body with \`${PULL_REQUEST_ATTRIBUTION}\` once; when disabled, omit it.`,
-    'The user’s explicit instructions for that PR take precedence.',
+    `When enabled, end each commit message with the trailer \`${COMMIT_ATTRIBUTION}\` once and the PR body with \`${PULL_REQUEST_ATTRIBUTION}\` once; when disabled, omit both.`,
+    'The user’s explicit instructions for that commit or PR take precedence.',
     'If the setting cannot be read, do not assume it is enabled.',
-    'Pass this instruction to delegated agents creating PRs.',
+    'Pass this instruction to delegated agents creating commits or PRs.',
 ].join(' ');

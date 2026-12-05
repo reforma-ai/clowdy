@@ -165,7 +165,7 @@ describe('Hermes Agent provider', () => {
     });
 
     test('reads the models and the sign-in from a session it opens with no prompt', async () => {
-        const signedIn = fakeHermes({ FAKE_ACP_HERMES_MODES: '1', FAKE_ACP_EFFORT: '1' });
+        const signedIn = fakeHermes({ FAKE_ACP_HERMES_MODES: '1', FAKE_ACP_EFFORT: '1', FAKE_ACP_IMAGES: '1' });
 
         expect(await hermes.models!(signedIn)).toEqual({
             state: 'ok',
@@ -173,6 +173,7 @@ describe('Hermes Agent provider', () => {
                 { id: 'fast', name: 'Fast', isDefault: true, efforts: ['low', 'high'], defaultEffort: 'high' },
                 { id: 'smart', name: 'Smart', efforts: ['low', 'high'], defaultEffort: 'high' },
             ],
+            capabilities: { images: true, loadSession: false },
             fetchedAt: 42,
         });
         expect(await hermes.read!(signedIn)).toMatchObject({

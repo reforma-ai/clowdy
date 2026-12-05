@@ -5,6 +5,7 @@ import { currentPullRequestAttribution } from '../features/changes/sourceControl
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { homeFolder } from '../shared/homeFolder';
 import { ActivityStore } from './ActivityStore';
+import { GitHubStore } from './GitHubStore';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
 import { ProjectIconsStore } from './ProjectIconsStore';
@@ -81,6 +82,8 @@ export class RootStore {
     readonly models: ModelsStore;
     /** The pictures the projects show in place of the folder icon. */
     readonly projectIcons: ProjectIconsStore;
+    /** `git` and `gh` on the machine the daemon runs on, and the sign-in to GitHub, for Settings > Source control. Read when the page first asks. */
+    readonly github: GitHubStore;
     /** Back and forward through what the window showed. */
     readonly history: NavHistory;
     readonly #states = observable.map<ProjectId, ProjectState>({}, { deep: false });
@@ -132,6 +135,7 @@ export class RootStore {
         this.streams = new StreamStore(transport);
         this.models = new ModelsStore(transport);
         this.projectIcons = new ProjectIconsStore(transport);
+        this.github = new GitHubStore(transport);
         makeAutoObservable<RootStore, 'transport'>(this, {
             transport: false,
             ui: false,
@@ -139,6 +143,7 @@ export class RootStore {
             streams: false,
             models: false,
             projectIcons: false,
+            github: false,
             history: false,
             projects: observableRef,
             agents: observableRef,
@@ -496,6 +501,9 @@ export class RootStore {
         } else if (data.type === 'agents.changed') {
             // The daemon announces it once per project: one fetch answers them all.
             this.#scheduleAgents();
+        } else if (data.type === 'github.changed') {
+            // Once per project too: the store reads once for all of them.
+            this.github.changed();
         }
 
         this.#states.get(event.projectId)?.applyEvent(event);
@@ -611,6 +619,8 @@ export class RootStore {
             void this.refreshAgents();
             // An `agents.changed` may have been lost in the gap, and the lists that were opened follow it.
             void this.models.reloadOpened();
+            // So may a `github.changed`.
+            this.github.changed();
         } catch {
             this.#resyncTimer = setTimeout(() => void this.#resync(), RESYNC_RETRY_MS);
         }

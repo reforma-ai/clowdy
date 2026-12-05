@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, useCollapsible } from '@clowdy/components/Collapsible';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
@@ -11,6 +10,7 @@ import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { ChevronDown } from '@clowdy/icons/8';
 import { cn } from '@clowdy/lib';
+import { followedPreset, PERMISSION_PRESET_NAMES } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { useDraftField } from '../useDraftField';
@@ -23,6 +23,11 @@ import type { useAgentCommands } from './useAgentCommands';
 interface SettingsProps {
     agent: AgentInfo;
     commands: ReturnType<typeof useAgentCommands>;
+}
+
+interface AdvancedProps extends SettingsProps {
+    /** Whether the agent is switched on and installed: only then has it permissions to choose. */
+    isOn?: boolean;
 }
 
 function AdvancedTrigger() {
@@ -65,11 +70,11 @@ function programNoteOf(savedPath: string, foundPath: string | undefined): { text
 }
 
 /**
- * Advanced, folded until asked: where the program is, and the environment it starts with. The boxes show what the daemon saved
+ * Advanced, folded until asked: the agent's own permission choice, where the program is, and the environment it starts with. The boxes show what the daemon saved
  * (`agent.overrides`) and follow it when it changes; what the person has typed and not saved is a draft that stays until it is saved or
  * typed away.
  */
-export function ProviderAdvanced({ agent, commands }: SettingsProps) {
+export function ProviderAdvanced({ agent, commands, isOn }: AdvancedProps) {
     const savedPath = agent.overrides?.path ?? '';
     const savedEnv = agent.overrides?.env ? formatEnv(agent.overrides.env) : '';
     // Saved on blur or Enter, as a project's name is. An empty box goes back to the program Clowdy finds. A refused path stays in the box.
@@ -96,6 +101,8 @@ export function ProviderAdvanced({ agent, commands }: SettingsProps) {
         <Collapsible>
             <AdvancedTrigger />
             <AdvancedPanel>
+                {isOn && <PermissionPresets agent={agent} commands={commands} />}
+
                 <SettingsLayout.Row
                     stacked
                     inset={false}
@@ -193,18 +200,40 @@ export function ProviderSettings({
     );
 }
 
-/** The provider's choices, saved by preset id and shown again after the agent is read. */
+/** The key of the line that hands the choice back to Settings > Chat, among the agent's own presets. */
+const FOLLOW = '$follow';
+
+/** What following the global choice comes to for this agent, in a phrase: its own words when it has no such preset. */
+function followNote(agent: AgentInfo, permissions: NonNullable<AgentInfo['permissions']>): string {
+    const followed = followedPreset(
+        permissions.presets.map(preset => preset.id),
+        permissions.global
+    );
+
+    return followed === permissions.global
+        ? `${PERMISSION_PRESET_NAMES[followed]}, as chosen in Settings`
+        : `${PERMISSION_PRESET_NAMES[permissions.global]} is not available in ${agent.name}, so ${PERMISSION_PRESET_NAMES[followed]}`;
+}
+
+/**
+ * What this agent may do without asking: the global choice of Settings > Chat, unless the person picks a preset of its own here. The presets are the
+ * provider's, saved by id and shown again after the agent is read.
+ */
 export function PermissionPresets({ agent, commands }: SettingsProps) {
     const { permissions } = agent;
 
     if (!permissions || permissions.presets.length === 0) return null;
 
-    const selected = permissions.value ?? permissions.default;
+    const selected = permissions.value ?? FOLLOW;
     const isPending = commands.pending.has('permission');
+    const own = permissions.presets.map(preset => ({ ...preset, key: preset.id as string }));
     // Retain an unfamiliar saved value until the person chooses an offered preset.
-    const presets = permissions.presets.some(preset => preset.id === selected)
-        ? permissions.presets
-        : [{ id: selected, name: selected, description: '' }, ...permissions.presets];
+    const known = permissions.value === undefined || own.some(preset => preset.key === permissions.value);
+    const items = [
+        { key: FOLLOW, name: 'Follow the global choice', description: followNote(agent, permissions) },
+        ...(known ? [] : [{ key: selected, name: selected, description: '' }]),
+        ...own,
+    ];
 
     return (
         <SettingsLayout.Row
@@ -215,29 +244,23 @@ export function PermissionPresets({ agent, commands }: SettingsProps) {
         >
             <Select
                 size="sm"
-                items={presets}
+                aria-label="Permissions"
+                items={items}
                 selectedKey={selected}
                 valueDisplay="text"
                 popoverClassName={styles.permissionMenu}
                 onSelectionChange={(key: unknown) => {
-                    if (!isPending && permissions.presets.some(preset => preset.id === key)) {
+                    if (isPending) return;
+
+                    if (key === FOLLOW) {
+                        if (permissions.value !== undefined) void commands.setPermission(null);
+                    } else if (permissions.presets.some(preset => preset.id === key)) {
                         void commands.setPermission(key as PermissionPresetId);
                     }
                 }}
             >
                 {preset => (
-                    <ListBoxItem
-                        id={preset.id}
-                        text={preset.name}
-                        endAffix={
-                            preset.id === permissions.default ? (
-                                <Chip tone="neutral" shape="pill">
-                                    Default
-                                </Chip>
-                            ) : undefined
-                        }
-                        stacked
-                    >
+                    <ListBoxItem id={preset.key} text={preset.name} stacked>
                         <Text slot="label">{preset.name}</Text>
                         <Text slot="description" className={styles.permissionDescription}>
                             {preset.description}

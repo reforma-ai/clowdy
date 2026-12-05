@@ -20,11 +20,14 @@ import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
 import { GitInit } from './git/init';
 import { CommitMessages } from './git/message';
+import { GitPublish } from './git/publish';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
 import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
+import { announceGitHubChanged } from './github/announce';
+import { GitHubSetupService } from './github/setup';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
@@ -58,6 +61,7 @@ import type { Services } from './commands';
 import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
 import type { EventLogPrunerOptions } from './maintenance/eventLog';
+import type { OperationRunner } from './providers/maintenance';
 
 /** Set by `scripts/bundle.ts`: the version of the app bundle this daemon was built into. */
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
@@ -85,6 +89,8 @@ export interface DaemonOptions {
     terminals?: TerminalService;
     /** Replaces the reader of pull requests; tests use it to put a `gh` of their own in the place of the person's. */
     pullRequests?: PullRequests;
+    /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
+    github?: GitHubSetupService;
     /** Replaces the environment of the git writes and its search for the signing agent; tests use it to put an `ssh` and a shell of their own in the place of the person's. */
     gitEnvironment?: WriteEnvironment;
     /** Replaces the runner of the agents' no-tools runs (commit messages); tests use it to give a run a limit of its own. */
@@ -196,22 +202,40 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         );
         const workflows = new WorkflowService({ store, host: workers, config, delay: options.workflowDelay });
         const terminals = options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') });
+        // What an install runs in: a terminal of the personal space, which the person watches.
+        const operationRunner: OperationRunner = (command, signal, onStart) => {
+            const project = getPersonalProject(store.db);
+            if (!project) throw new Error('The personal space is not available on this machine');
+            return runTerminalOperation(terminals, project, command, signal, onStart);
+        };
+        const models =
+            options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() });
         const providers =
             options.providers ??
             new ProvidersService({
                 registry: agents,
                 providers: agents.providerDeclarations(),
                 dataDir: config.dataDir,
-                operationRunner: (command, signal, onStart) => {
-                    const project = getPersonalProject(store.db);
-                    if (!project) throw new Error('The personal space is not available on this machine');
-                    return runTerminalOperation(terminals, project, command, signal, onStart);
-                },
+                operationRunner,
+                onSignedIn: id => models.forget(id),
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
+        // The one `gh` of the daemon: the pull request reads and the publishing of a repository find it and ask for its login once, and the first-publish push is the sidebar's own.
+        const pullRequests = options.pullRequests ?? new PullRequests();
+        const gitRemote = new GitRemote({ store, environment: gitEnvironment });
+        const gitPublish = new GitPublish({ store, pullRequests, remote: gitRemote });
+        // The install of `git` and `gh` and the sign-in of Settings > Source control, which reach `gh` through the same object, and so make its kept answers forget.
+        const github =
+            options.github ??
+            new GitHubSetupService({
+                pullRequests,
+                publish: gitPublish,
+                operationRunner,
+                announce: () => announceGitHubChanged(store),
+            });
         const archiveRetention = new ArchiveRetentionService(
             store,
             () => services,
@@ -235,9 +259,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             skills,
             agents,
             providers,
-            models: options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() }),
+            models,
             terminals,
-            pullRequests: options.pullRequests ?? new PullRequests(),
+            pullRequests,
             createPullRequests: new CreatePullRequests(
                 agents,
                 providers,
@@ -247,7 +271,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 })
             ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
-            gitRemote: new GitRemote({ store, environment: gitEnvironment }),
+            gitRemote,
             gitClone: new GitClone({ projectsDir: config.projectsDir, environment: gitEnvironment }),
             gitBranchMerge: new GitBranchMerge({
                 store,
@@ -257,6 +281,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             gitSwitch: new GitSwitch({ store, environment: gitEnvironment }),
             gitDiscard: new GitDiscard({ store, environment: gitEnvironment }),
             gitInit: new GitInit({ store }),
+            gitPublish,
+            github,
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),
         };
 
@@ -298,6 +324,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.gitSwitch.stop();
                 services.gitDiscard.stop();
                 services.gitInit.stop();
+                services.gitPublish.stop();
+                services.github.stop();
                 chatTitles.stop();
                 services.commitMessages.stop();
                 await pruning;

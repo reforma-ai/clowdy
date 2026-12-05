@@ -42,6 +42,42 @@ async function ended(promise: Promise<unknown>): Promise<boolean> {
 }
 
 describe('ModelsStore', () => {
+    it('does not keep refreshing a list opened only by provider settings', async () => {
+        const getAgentModels = vi.fn(async () => answer('model'));
+        const store = new ModelsStore({ getAgentModels } as unknown as Transport);
+        const list = store.of('custom');
+        await list.checkCapabilities(true);
+        await store.reloadOpened();
+        expect(getAgentModels).toHaveBeenCalledTimes(1);
+        await list.load();
+        await store.reloadOpened();
+        expect(getAgentModels).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not replace an ongoing custom probe with a routine refresh', async () => {
+        const { transport, asked } = slowTransport();
+        const store = new ModelsStore(transport);
+        const list = store.of('custom');
+        const probe = list.reload(true);
+        const refresh = store.reloadOpened();
+        expect(asked).toHaveLength(1);
+        asked[0].release(answer('model'));
+        await Promise.all([probe, refresh]);
+        expect(list.models?.models.map(model => model.id)).toEqual(['model']);
+    });
+
+    it('lets a custom probe replace a routine read already in flight', async () => {
+        const { transport, asked } = slowTransport();
+        const list = new ModelsStore(transport).of('custom');
+        const normal = list.load();
+        const probe = list.reload(true);
+        expect(asked).toHaveLength(2);
+        asked[1].release(answer('model'));
+        asked[0].release({ state: 'unavailable', models: [] });
+        await Promise.all([normal, probe]);
+        expect(list.models?.models.map(model => model.id)).toEqual(['model']);
+    });
+
     it('reads the list of an agent once, however many ask', async () => {
         const reads: string[] = [];
         const store = new ModelsStore({

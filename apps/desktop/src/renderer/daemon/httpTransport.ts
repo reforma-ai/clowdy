@@ -51,9 +51,15 @@ import type {
     GitDiscardResult,
     GitErrorDetails,
     GitFileSides,
+    GitHubAccountResult,
+    GitHubInstallRequest,
+    GitHubSetup,
+    GitHubToolId,
     GitInitRequest,
     GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPushRequest,
@@ -521,6 +527,34 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitInit(projectId), { ...place } satisfies GitInitRequest);
     }
 
+    getGitHubAccount(): Promise<GitHubAccountResult> {
+        return this.#read(ROUTES.gitHubAccount);
+    }
+
+    getGitHubSetup(): Promise<GitHubSetup> {
+        return this.#read(ROUTES.github);
+    }
+
+    async installGitHubTool(tool: GitHubToolId): Promise<void> {
+        await this.#write(ROUTES.githubInstall, { tool } satisfies GitHubInstallRequest);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignIn, {});
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignInCancel, {});
+    }
+
+    publishGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ): Promise<GitPublishResult> {
+        return this.#write(ROUTES.projectGitPublish(projectId), { ...place, ...request } satisfies GitPublishRequest);
+    }
+
     fetchGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
         return this.#write(ROUTES.projectGitRemote(projectId, 'fetch'), { ...place } satisfies GitRemoteRequest);
     }
@@ -886,8 +920,8 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.agents);
     }
 
-    getAgentModels(agentId: string): Promise<AgentModels> {
-        return this.#get(ROUTES.agentModels(agentId));
+    getAgentModels(agentId: string, probe = false): Promise<AgentModels> {
+        return this.#get(`${ROUTES.agentModels(agentId)}${probe ? '?probe=1' : ''}`);
     }
 
     listTerminals(projectId?: ProjectId): Promise<TerminalInfo[]> {

@@ -4,17 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startDaemon } from '../src/daemon';
+import { AgentRegistry } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
 import { claudeModelsError, parseClaudeModels } from '../src/providers/claude/models';
 import { codexModel } from '../src/providers/codex/models';
 import { cursorModels, parseCursorFamilies, parseCursorModels } from '../src/providers/cursor/models';
 import { ModelCatalog } from '../src/providers/models';
 import { openCodeModels } from '../src/providers/opencode';
-import { FAKE_AGENT } from './acp-helpers';
+import { FAKE_AGENT, quietDiscovery } from './acp-helpers';
 import { cleanTempDirs, Harness, testAgents, testConfig, testSpec } from './helpers';
 
 import type { AgentModels } from '@clowdy/protocol';
-import type { AgentRegistry } from '../src/engine/acp/registry';
 
 let root: string;
 
@@ -96,6 +96,85 @@ describe('Pi models', () => {
         const failed = program('failed-pi', 'exit 2');
         const failedCatalog = new ModelCatalog({ registry: registryOf({ pi: failed }), cwd: root });
         expect(await failedCatalog.get('pi')).toMatchObject({ state: 'error', models: [] });
+    });
+});
+
+describe('OMP models', () => {
+    test('uses OMP approval requests when the global choice is to ask', async () => {
+        const registry = new AgentRegistry({ discovery: quietDiscovery() });
+        registry.setGlobalPermission('ask');
+        registry.update('omp', { path: process.execPath });
+        const result = await registry.resolve('omp');
+        expect(result.ok && result.agent.permission).toMatchObject({ preset: 'ask', answer: 'ask' });
+    });
+
+    test('lists available models and reasoning levels', async () => {
+        const omp = program(
+            'omp',
+            `
+            [ "$1 $2" = "models --json" ] || exit 2
+            printf '{"models":[{"selector":"vendor/model","name":"Model","thinking":["low","high"]}]}'
+        `
+        );
+        const catalog = new ModelCatalog({ registry: registryOf({ omp }), cwd: root, now: () => 42 });
+        expect(await catalog.get('omp')).toEqual({
+            state: 'ok',
+            models: [{ id: 'vendor/model', name: 'Model', efforts: ['low', 'high'] }],
+            fetchedAt: 42,
+        });
+    });
+
+    test('does not list models when the CLI returns malformed output', async () => {
+        const omp = program('omp', "printf 'invalid'");
+        const catalog = new ModelCatalog({ registry: registryOf({ omp }), cwd: root });
+        expect(await catalog.get('omp')).toMatchObject({ state: 'error', models: [] });
+    });
+});
+
+describe('custom agent models', () => {
+    test('reads advertised models from an ACP session', async () => {
+        const registry = new AgentRegistry({ discovery: quietDiscovery(), providers: [] });
+        registry.add({
+            id: 'custom',
+            name: 'Custom',
+            command: process.execPath,
+            args: [FAKE_AGENT],
+            env: { FAKE_ACP_IMAGES: '1' },
+        });
+        const catalog = new ModelCatalog({ registry, cwd: root });
+        expect(await catalog.get('custom')).toMatchObject({ state: 'unavailable', models: [] });
+        const result = await catalog.get('custom', true);
+        expect(result.state).toBe('ok');
+        expect(result.models.map(model => model.id)).toEqual(['fast', 'smart']);
+        expect(result.capabilities?.images).toBe(true);
+    });
+
+    test('reads the legacy ACP model list', async () => {
+        const registry = new AgentRegistry({ discovery: quietDiscovery(), providers: [] });
+        registry.add({
+            id: 'custom',
+            name: 'Custom',
+            command: process.execPath,
+            args: [FAKE_AGENT],
+            env: { FAKE_ACP_LEGACY_MODELS: '1' },
+        });
+        const result = await new ModelCatalog({ registry, cwd: root }).get('custom', true);
+        expect(result.models.map(model => model.id)).toEqual(['fast', 'smart']);
+    });
+
+    test('does not claim an empty list means the agent has no models', async () => {
+        const registry = new AgentRegistry({ discovery: quietDiscovery(), providers: [] });
+        registry.add({
+            id: 'custom',
+            name: 'Custom',
+            command: process.execPath,
+            args: [FAKE_AGENT],
+            env: { FAKE_ACP_NO_MODEL: '1' },
+        });
+        const catalog = new ModelCatalog({ registry, cwd: root });
+        const result = await catalog.get('custom', true);
+        expect(result).toMatchObject({ state: 'unavailable', models: [] });
+        expect(await catalog.get('custom')).toEqual(result);
     });
 });
 
@@ -682,6 +761,7 @@ describe('ModelCatalog', () => {
 
         time += 9 * 60_000;
         await catalog.get('claude');
+        await catalog.get('claude', true);
 
         expect(calls).toBe(2);
 
@@ -779,6 +859,32 @@ describe('ModelCatalog', () => {
 describe('GET /v1/agents/:id/models', () => {
     afterEachClean();
 
+    test('probes a custom agent only on request and reuses the result', async () => {
+        const config = testConfig();
+        const agents = testAgents(config);
+        const models = new ModelCatalog({ registry: agents, providers: [], cwd: root });
+        const h = new Harness(await startDaemon(config, { agents, models }), config);
+        harnesses.push(h);
+        h.ok('agent.add', { id: 'mine', name: 'Mine', command: process.execPath, args: [FAKE_AGENT] });
+
+        expect(await (await h.fetch('/v1/agents/mine/models')).json()).toMatchObject({
+            state: 'unavailable',
+            models: [],
+        });
+        const checked = (await (await h.fetch('/v1/agents/mine/models?probe=1')).json()) as AgentModels;
+        expect(checked.models.map(model => model.id)).toEqual(['fast', 'smart']);
+        expect(await (await h.fetch('/v1/agents/mine/models')).json()).toEqual(checked);
+        h.ok('agent.update', { id: 'mine', args: [FAKE_AGENT], env: { FAKE_ACP_NO_MODEL: '1' } });
+        expect(await (await h.fetch('/v1/agents/mine/models')).json()).toMatchObject({
+            state: 'unavailable',
+            models: [],
+        });
+        expect(await (await h.fetch('/v1/agents/mine/models?probe=1')).json()).toMatchObject({
+            state: 'unavailable',
+            models: [],
+        });
+    });
+
     test('answers with the list of an agent, 404 for one that does not exist, and needs the token', async () => {
         const config = testConfig();
         const agents = testAgents(config);
@@ -824,6 +930,7 @@ function afterEachClean() {
 /** A registry that knows the programs by agent id; an id without one is not installed. */
 function registryOf(programs: Record<string, string>): AgentRegistry {
     return {
+        isCustom: () => false,
         probeTarget: async (id: string) =>
             programs[id] ? { program: programs[id], env: { PATH: process.env.PATH ?? '' } } : undefined,
         nameOf: (id: string) => (id === 'claude' ? 'Claude Code' : id === 'opencode' ? 'OpenCode' : id),

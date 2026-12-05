@@ -12,9 +12,11 @@ import type { CreatePullRequests } from '../git/createPullRequest';
 import type { GitDiscard } from '../git/discard';
 import type { GitInit } from '../git/init';
 import type { CommitMessages } from '../git/message';
+import type { GitPublish } from '../git/publish';
 import type { PullRequests } from '../git/pullRequest';
 import type { GitRemote } from '../git/remote';
 import type { GitSwitch } from '../git/switch';
+import type { GitHubSetupService } from '../github/setup';
 import type { PowerService } from '../power';
 import type { ModelCatalog } from '../providers/models';
 import type { ProvidersService } from '../providers/service';
@@ -74,6 +76,10 @@ export interface Services {
     gitDiscard: GitDiscard;
     /** Makes a folder that is no repository one: `git init -b main` and an empty first commit. */
     gitInit: GitInit;
+    /** Publishes a repository that has no origin to github.com through the person's own gh: the account to make it for, and the creation, `origin` and the first push. */
+    gitPublish: GitPublish;
+    /** The install of `git` and `gh` and the sign-in to GitHub, for Settings > Source control. */
+    github: GitHubSetupService;
     /** The commit message an agent the person chose writes for the files they ticked. */
     commitMessages: CommitMessages;
 }

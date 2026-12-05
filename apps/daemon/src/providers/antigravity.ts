@@ -99,7 +99,11 @@ async function readAntigravity(context: ProbeContext): Promise<ProviderRead> {
  */
 async function antigravityModels(context: ProbeContext): Promise<AgentModels> {
     try {
-        const { sessionId, options } = await openedSession(context, ['acp', '--process-per-session'], 30_000);
+        const { sessionId, options, capabilities } = await openedSession(
+            context,
+            ['acp', '--process-per-session'],
+            30_000
+        );
 
         if (sessionId) {
             // Best effort: a conversation that stays is only clutter.
@@ -114,7 +118,7 @@ async function antigravityModels(context: ProbeContext): Promise<AgentModels> {
         const models = modelsOf(options);
 
         return models
-            ? { state: 'ok', models, fetchedAt: context.now() }
+            ? { state: 'ok', models, fetchedAt: context.now(), ...(capabilities && { capabilities }) }
             : { state: 'error', models: [], detail: 'Antigravity listed no models' };
     } catch (error) {
         return {
@@ -234,7 +238,6 @@ export const antigravity: Provider = {
             },
             { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
         ],
-        default: 'ask',
         apply: preset => ({
             ...(preset !== 'full' && { mode: preset === 'ask' ? 'default' : preset, strictMode: true }),
             answer: preset === 'full' ? 'allow' : 'ask',

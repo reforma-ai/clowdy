@@ -1,0 +1,79 @@
+import { Button } from '@clowdy/components/Button';
+import { Dialog } from '@clowdy/components/Modal';
+import { DialogLayout } from '@clowdy/components/modals';
+import { Spinner } from '@clowdy/components/Spinner';
+import { Text } from '@clowdy/components/Text';
+import { useEffect, useMemo } from 'react';
+
+import { TerminalHost } from '../../terminal/TerminalHost';
+import { TerminalSession } from '../../terminal/TerminalsStore';
+import { useTerminalsStore } from '../../terminal/useTerminalsStore';
+import styles from './OperationDialog.module.css';
+
+import type { AgentMaintenance } from '@clowdy/protocol';
+
+export interface OperationDialogProps {
+    /** The name of the dialog, one for each thing the app installs or updates. */
+    name: string;
+    /** `Install Claude Code`. */
+    title: string;
+    /** From the press until the end: the command on its way, or the daemon says it runs. */
+    running: boolean;
+    isOpen: boolean;
+    onOpenChange: (isOpen: boolean) => void;
+    /** The operation as the daemon says it: its terminal, or else what it printed. Nothing until the daemon has taken the command. */
+    maintenance: AgentMaintenance | undefined;
+}
+
+/**
+ * The window of an install or an update: the terminal the daemon runs it in, which the person watches, and the installer's own words when it failed. Without a terminal
+ * (the daemon has none for it) the text it printed. A provider's card and the GitHub card draw the same one.
+ */
+export function OperationDialog({ name, title, running, isOpen, onOpenChange, maintenance }: OperationDialogProps) {
+    const terminals = useTerminalsStore();
+    const terminalInfo = maintenance?.terminal;
+    const terminal = useMemo(() => (terminalInfo ? new TerminalSession(terminalInfo) : undefined), [terminalInfo?.id]);
+
+    useEffect(
+        () => () => {
+            terminal?.view?.dispose();
+            if (terminal) terminal.view = undefined;
+        },
+        [terminal]
+    );
+
+    return (
+        <Dialog name={name} width={720} isOpen={isOpen} onOpenChange={onOpenChange} closeButton closeOnEscape clickOut>
+            <DialogLayout
+                title={
+                    <span className={styles.operationStatus}>
+                        {title}
+                        {running && <Spinner size="xs" aria-hidden="true" />}
+                    </span>
+                }
+                actions={
+                    <Button variant="bordered" size="sm" onPress={() => onOpenChange(false)}>
+                        Close
+                    </Button>
+                }
+            >
+                <div className={styles.operationTerminal}>
+                    <div className={styles.operationOutput}>
+                        {terminal ? (
+                            <TerminalHost session={terminal} onGone={() => terminals.forget(terminal)} />
+                        ) : (
+                            <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
+                                {maintenance?.log || maintenance?.message || 'Starting operation'}
+                            </Text>
+                        )}
+                        {maintenance?.state === 'failed' && maintenance.message && (terminal || maintenance.log) && (
+                            <Text variant="sm" color="danger">
+                                {maintenance.message}
+                            </Text>
+                        )}
+                    </div>
+                </div>
+            </DialogLayout>
+        </Dialog>
+    );
+}

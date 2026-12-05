@@ -32,8 +32,13 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitHubAccountResult,
+    GitHubSetup,
+    GitHubToolId,
     GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPushRequest,
@@ -244,6 +249,37 @@ export interface Transport {
      */
     initGit: (projectId: ProjectId, place: PlaceRef) => Promise<GitInitResult>;
     /**
+     * Who is signed in to github.com through the person's own `gh` (`GET git/github/account`), and the organizations that account belongs to, for the dialog that publishes a repository. `no_gh` and
+     * `not_signed_in` are answers, not failures: the dialog says what to do. Rejects with a `TransportError` when `gh` cannot be asked in time (503). Asked each time the dialog opens.
+     */
+    getGitHubAccount: () => Promise<GitHubAccountResult>;
+    /**
+     * What Settings > Source control > GitHub shows (`GET /v1/github`): whether `git` and `gh` are on the machine the daemon runs on, how to install them, who `gh` is signed in as, and the install and the
+     * sign-in the daemon runs. Read again on each ask (the page asks when it opens, when the window gets the focus and when `github.changed` arrives). Rejects with a `TransportError` when the daemon cannot say.
+     */
+    getGitHubSetup: () => Promise<GitHubSetup>;
+    /**
+     * Runs the installer of the machine for `git` or `gh` in a terminal (`POST /v1/github/install`) and answers at once; the progress is `GitHubTool.maintenance`. Rejects with a `TransportError` carrying the daemon's
+     * reason: 409 while one runs, 400 when the tool is there already or this machine has no installer for it. Not retried.
+     */
+    installGitHubTool: (tool: GitHubToolId) => Promise<void>;
+    /** Starts `gh auth login --web --hostname github.com` (`POST /v1/github/sign-in`) and answers at once; its link and one-time code are `GitHubSetup.signInSession`. 409 while one runs, 400 without `gh`. Not retried. */
+    startGitHubSignIn: () => Promise<void>;
+    /** Stops the sign-in in progress (`POST /v1/github/sign-in/cancel`). */
+    cancelGitHubSignIn: () => Promise<void>;
+    /**
+     * Publishes the repository of a place that has no `origin` to github.com (`POST git/publish`): creates the repository for the signed-in account, or in `organization`, adds it as `origin` and
+     * publishes the checked-out branch. Answers the repository's page, the address `origin` was given and the branch. Rejects with a `TransportError` carrying the daemon's reason: 409 for a place that
+     * has an `origin`, a HEAD that is no branch or has no commit, a merge or rebase in progress and a name the owner already has; 400 for a name or description GitHub would not take; 503 for `gh` missing, not
+     * signed in or GitHub not answering. A push that fails after the repository was made leaves `origin` set and says so (`Created <owner>/<name> on GitHub, but publishing the branch failed: <reason>`).
+     * Not retried: the repository may be half made.
+     */
+    publishGit: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ) => Promise<GitPublishResult>;
+    /**
      * `git fetch origin` in a place (`POST git/fetch`, without the submodules' remotes): brings in what origin has, moves no branch and prunes nothing. Answers the branch's upstream as it stands, with how far apart the two are.
      * Rejects with a `TransportError` carrying git's own line (`conflict`, 409: no network, no permission, a hook) and `hint` when the line names the signing agent, 400 for a place that is no repository or
      * has no `origin`, 503 for one that did not end in about two minutes (a fingerprint that was waited for). Not retried.
@@ -444,7 +480,7 @@ export interface Transport {
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */
-    getAgentModels: (agentId: string) => Promise<AgentModels>;
+    getAgentModels: (agentId: string, probe?: boolean) => Promise<AgentModels>;
     /** The shells the daemon runs, those of one project when it is named: running ones and recently exited ones, oldest first. */
     listTerminals: (projectId?: ProjectId) => Promise<TerminalInfo[]>;
     /** Starts a shell in a folder of a project, at the given size. Rejects with a `TransportError` that carries the daemon's reason when it refuses. */

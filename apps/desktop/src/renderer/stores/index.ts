@@ -1,3 +1,4 @@
+export { GitHubStore } from './GitHubStore';
 export {
     ProjectProvider,
     RootStoreProvider,

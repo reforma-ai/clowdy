@@ -7,8 +7,10 @@ import {
     COMMIT_MESSAGE_SETTING_ID,
     commitMessageAgent,
     DEFAULT_ARCHIVE_RETENTION,
+    DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_SLEEP_MODE,
     folderNames,
+    followedPreset,
     isBusyRunStatus,
     isTerminalRunStatus,
     MAX_ATTACHMENT_BYTES,
@@ -48,6 +50,8 @@ import { fixtureFileContents } from './fixtureFiles';
 import { applyFolderSettings } from './fixtureFolderSettings';
 import { type FixtureBranchPlace, type FixtureBranchScript, FixtureGitBranches } from './fixtureGitBranches';
 import { type FixtureCloneScript, FixtureGitClone } from './fixtureGitClone';
+import { FixtureGitHubSetup, fixtureMachine } from './fixtureGitHubSetup';
+import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
 import { fail, type Outcome, ok } from './fixtureOutcome';
@@ -104,8 +108,13 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitHubAccountResult,
+    GitHubSetup,
+    GitHubToolId,
     GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPullRequestSummary,
@@ -120,6 +129,7 @@ import type {
     GitSyncResult,
     GitSyncTarget,
     GitViewedMark,
+    GlobalPermissionPresetId,
     Health,
     PowerSettings,
     Project,
@@ -149,6 +159,7 @@ import type {
     ThreadNotice,
     WorkspaceId,
 } from '@clowdy/protocol';
+import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 export interface FixtureTransportOptions {
@@ -162,6 +173,8 @@ export interface FixtureTransportOptions {
     branches?: readonly FixtureBranchScript[];
     /** How a clone of a repository ends (`fixtureGitClone.ts`): it goes through unless a script says otherwise. */
     clone?: FixtureCloneScript;
+    /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
+    gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -324,6 +337,9 @@ export class FixtureTransport implements Transport {
     readonly #gitWrites: FixtureGitWrites;
     /** Where each place's branch stands against its upstream, which a fetch, a pull, a push and a commit move. */
     readonly #gitRemote: FixtureGitRemote;
+    /** The account `gh` is signed in to, and what publishing a repository to GitHub does (`fixtureGitPublish.ts`). */
+    readonly #gitPublish: FixtureGitPublish;
+    readonly #gitHub: FixtureGitHubSetup;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
@@ -337,11 +353,18 @@ export class FixtureTransport implements Transport {
         gitWrites,
         branches,
         clone,
+        gitHub,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#timeline = timeline;
         this.#gitWrites = new FixtureGitWrites(gitWrites);
         this.#gitRemote = new FixtureGitRemote(gitWrites?.remote);
+        const machine = fixtureMachine(gitWrites?.github);
+
+        this.#gitPublish = new FixtureGitPublish(gitWrites, machine);
+        this.#gitHub = new FixtureGitHubSetup(machine, { github: gitWrites?.github, ...gitHub }, () =>
+            this.#data.projects.forEach(project => this.#emit(project.id, { type: 'github.changed' }))
+        );
         this.#branches = new FixtureGitBranches(branches);
         this.#gitClone = new FixtureGitClone(clone);
 
@@ -1102,6 +1125,65 @@ export class FixtureTransport implements Transport {
         return structuredClone(result);
     }
 
+    async getGitHubAccount(): Promise<GitHubAccountResult> {
+        return structuredClone(await this.#gitPublish.account());
+    }
+
+    getGitHubSetup(): Promise<GitHubSetup> {
+        return this.#gitHub.read();
+    }
+
+    async installGitHubTool(tool: GitHubToolId): Promise<void> {
+        this.#gitHub.install(tool);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        this.#gitHub.signIn();
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        this.#gitHub.cancelSignIn();
+    }
+
+    async publishGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ): Promise<GitPublishResult> {
+        const status = await this.getGitStatus(projectId, place);
+
+        if (!status.isRepository) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        if (status.origin) throw new TransportError('The repository already has an origin', 409);
+
+        const { head: position, merging, rebasing } = status;
+
+        if (position.kind === 'detached') throw new TransportError('HEAD is detached, switch to a branch first', 409);
+
+        if (position.kind === 'unborn') throw new TransportError('The branch has no commits yet', 409);
+
+        if (rebasing) throw new TransportError('A rebase is in progress', 409);
+
+        if (merging) throw new TransportError('A merge is in progress', 409);
+
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const remotePlace = this.#remotePlace(head, workspace, place);
+
+        const result = await this.#gitPublish.publish(request, {
+            folderPath: folder.path,
+            branch: position.name,
+            // The repository is on GitHub: the folder has `origin` from here on, whether the push goes through or not.
+            onCreated: remote => {
+                this.#data.git[folder.path] = { ...this.#data.git[folder.path], remoteUrl: remote };
+                this.#gitRemote.originAdded();
+            },
+        });
+
+        this.#gitRemote.published(remotePlace);
+
+        return structuredClone(result);
+    }
+
     async generateGitMessage(
         projectId: ProjectId,
         place: PlaceRef,
@@ -1828,6 +1910,7 @@ export class FixtureTransport implements Transport {
         return this.getBriefbackStatus();
     }
 
+    #globalPermission: GlobalPermissionPresetId = DEFAULT_GLOBAL_PERMISSION;
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
     #browserSiteAccess: BrowserSiteAccess = 'ask';
     #browserRevision = crypto.randomUUID();
@@ -2023,6 +2106,21 @@ export class FixtureTransport implements Transport {
         this.#subscribers.forEach(deliver => deliver(event));
     }
 
+    /** What an agent runs on: its own choice, else the global one, else Full access where it has no such preset, as the daemon works it out. */
+    #settlePermissions(agent: AgentInfo): void {
+        const { permissions } = agent;
+
+        if (!permissions) return;
+
+        permissions.global = this.#globalPermission;
+        permissions.effective =
+            permissions.value ??
+            followedPreset(
+                permissions.presets.map(preset => preset.id),
+                this.#globalPermission
+            );
+    }
+
     /** Tells every project's clients to refetch the agents, as the daemon does. */
     #agentsChanged(): void {
         this.#data.projects.forEach(project => this.#emit(project.id, { type: 'agents.changed' }));
@@ -2178,10 +2276,12 @@ export class FixtureTransport implements Transport {
             setting.value = value;
         }
 
-        // `value` is the person's choice only: `null` takes it back, and the agent runs on its provider's default.
+        // `value` is the person's choice only: `null` takes it back, and the agent follows the global choice.
         if (agent.permissions && permission !== undefined) {
             if (permission === null) delete agent.permissions.value;
             else agent.permissions.value = permission;
+
+            this.#settlePermissions(agent);
         }
 
         // What the person changed about how the agent starts, kept as the daemon keeps it: a path they chose (`null` goes
@@ -3051,6 +3151,13 @@ export class FixtureTransport implements Transport {
                 return ok({ settings: command.settings });
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
+            case 'agents.setPermission': {
+                this.#globalPermission = command.preset;
+                data.agents.forEach(agent => this.#settlePermissions(agent));
+                this.#agentsChanged();
+
+                return ok({ preset: command.preset });
+            }
             case 'agents.setSharedSetting': {
                 for (const agent of data.agents) {
                     const setting = agent.settings?.find(candidate => candidate.id === command.id);

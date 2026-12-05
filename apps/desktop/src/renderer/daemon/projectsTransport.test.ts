@@ -18,6 +18,7 @@ import {
     withFixtureWorkspace,
     withFixtureWorktrees,
 } from './fixtureData';
+import { FIXTURE_GITHUB_FAILED_LINE } from './fixtureGitPublish';
 import { FIXTURE_INIT_LINE } from './fixtureGitWrites';
 import { fixtureOptions } from './fixtures';
 import { FixtureTransport } from './fixtureTransport';
@@ -1764,6 +1765,137 @@ describe('HttpTransport git writes', () => {
         expect(failed.sent).toHaveLength(1);
     });
 
+    it('reads the account gh is signed in to on the route for it, whichever way it answers', async () => {
+        const ready = { state: 'ready', host: 'github.com', login: 'dev', organizations: ['acme'] };
+        const { sent, transport } = transportFor(ready);
+
+        expect(await transport.getGitHubAccount()).toEqual(ready);
+        expect(sent.map(request => [request.url, request.method ?? 'GET'])).toEqual([
+            ['http://127.0.0.1:4310/v1/git/github/account', 'GET'],
+        ]);
+        expect(sent[0]!.headers).toMatchObject({ authorization: 'Bearer t' });
+
+        for (const state of ['no_gh', 'not_signed_in']) {
+            expect(await transportFor({ state }).transport.getGitHubAccount()).toEqual({ state });
+        }
+
+        await expect(
+            transportFor(
+                { ok: false, error: { code: 'unavailable', message: 'GitHub CLI did not answer in time' } },
+                503
+            ).transport.getGitHubAccount()
+        ).rejects.toMatchObject({ message: 'GitHub CLI did not answer in time', status: 503 });
+    });
+
+    it('reads the setup of GitHub on its route, and sends an install and a sign-in to theirs', async () => {
+        const setup = {
+            git: { id: 'git', name: 'Git', installed: true, installGuide: 'https://git-scm.com/downloads' },
+            gh: {
+                id: 'gh',
+                name: 'GitHub CLI',
+                installed: false,
+                installGuide: 'https://github.com/cli/cli#installation',
+            },
+        };
+        const read = transportFor(setup);
+
+        expect(await read.transport.getGitHubSetup()).toEqual(setup);
+        expect(read.sent.map(request => [request.url, request.method ?? 'GET'])).toEqual([
+            ['http://127.0.0.1:4310/v1/github', 'GET'],
+        ]);
+
+        const install = transportFor({});
+
+        await install.transport.installGitHubTool('gh');
+        await install.transport.startGitHubSignIn();
+        await install.transport.cancelGitHubSignIn();
+
+        expect(install.sent.map(request => [request.url, request.method, request.body])).toEqual([
+            ['http://127.0.0.1:4310/v1/github/install', 'POST', { tool: 'gh' }],
+            ['http://127.0.0.1:4310/v1/github/sign-in', 'POST', {}],
+            ['http://127.0.0.1:4310/v1/github/sign-in/cancel', 'POST', {}],
+        ]);
+    });
+
+    it('says why the daemon refused an install or a sign-in of GitHub, with its status', async () => {
+        const refused = transportFor(
+            { ok: false, error: { code: 'conflict', message: 'GitHub CLI is being installed already' } },
+            409
+        );
+
+        await expect(refused.transport.installGitHubTool('gh')).rejects.toMatchObject({
+            message: 'GitHub CLI is being installed already',
+            status: 409,
+        });
+
+        const invalid = transportFor(
+            { ok: false, error: { code: 'invalid', message: 'GitHub CLI is not installed' } },
+            400
+        );
+
+        await expect(invalid.transport.startGitHubSignIn()).rejects.toMatchObject({
+            message: 'GitHub CLI is not installed',
+            status: 400,
+        });
+    });
+
+    it('publishes the repository of a place once, with the place and what the person chose', async () => {
+        const made = { url: 'https://github.com/acme/app', remote: 'https://github.com/acme/app.git', branch: 'main' };
+        const { sent, transport } = transportFor(made);
+
+        expect(
+            await transport.publishGit(
+                'prj a',
+                { folderId: 'fld/b', workspaceId: 'wks 1' },
+                { name: 'app', description: 'The app', private: true, organization: 'acme' }
+            )
+        ).toEqual(made);
+        expect(sent.map(request => [request.url, request.method, request.body])).toEqual([
+            [
+                'http://127.0.0.1:4310/v1/projects/prj%20a/git/publish',
+                'POST',
+                {
+                    folderId: 'fld/b',
+                    workspaceId: 'wks 1',
+                    name: 'app',
+                    description: 'The app',
+                    private: true,
+                    organization: 'acme',
+                },
+            ],
+        ]);
+        expect(sent[0]!.headers).toMatchObject({ authorization: 'Bearer t', 'content-type': 'application/json' });
+    });
+
+    it("rejects a publish with the daemon's reason and its status, and never sends it twice", async () => {
+        const taken = transportFor(
+            { ok: false, error: { code: 'conflict', message: 'A repository named app already exists' } },
+            409
+        );
+
+        await expect(
+            taken.transport.publishGit('prj_a', { folderId: 'fld_b' }, { name: 'app', private: false })
+        ).rejects.toMatchObject({ message: 'A repository named app already exists', status: 409 });
+        expect(taken.sent).toHaveLength(1);
+        expect(taken.sent[0]!.body).toEqual({ folderId: 'fld_b', name: 'app', private: false });
+
+        const half = transportFor(
+            {
+                ok: false,
+                error: {
+                    code: 'conflict',
+                    message: 'Created dev/app on GitHub, but publishing the branch failed: no network',
+                },
+            },
+            409
+        );
+
+        await expect(
+            half.transport.publishGit('prj_a', { folderId: 'fld_b' }, { name: 'app', private: true })
+        ).rejects.toMatchObject({ message: expect.stringMatching(/^Created dev\/app on GitHub/), status: 409 });
+        expect(half.sent).toHaveLength(1);
+    });
+
     it('creates a PR for the exact branch and commit without retrying', async () => {
         const { sent, transport } = transportFor({ url: 'https://github.com/acme/repo/pull/1' });
         const { signal } = new AbortController();
@@ -2024,6 +2156,241 @@ describe('FixtureTransport git writes', () => {
             expect(fixtureOptions('?fixtures=static&init=failed')).toEqual({ timeline: false, init: 'failed' });
             expect(fixtureOptions('?fixtures=static&init=slow')).toEqual({ timeline: false, init: 'slow' });
             expect(fixtureOptions('?fixtures=static&init=ok')).toEqual({ timeline: false });
+        });
+    });
+
+    describe('the GitHub block', () => {
+        it('is what the page asks for with `&github=`, `&install=` and `&signin=`, and nothing else', () => {
+            expect(fixtureOptions('?fixtures=static&github=no_gh&install=failed&signin=running')).toEqual({
+                timeline: false,
+                github: 'no_gh',
+                install: 'failed',
+                signin: 'running',
+            });
+            expect(fixtureOptions('?fixtures=static&github=none&install=running&signin=failed')).toEqual({
+                timeline: false,
+                github: 'none',
+                install: 'running',
+                signin: 'failed',
+            });
+            expect(fixtureOptions('?fixtures=static&github=bogus&install=ok&signin=')).toEqual({ timeline: false });
+        });
+    });
+
+    describe('publish', () => {
+        const noOrigin = (gitWrites?: FixtureGitWritesOptions) => worktree({ remote: 'no_origin', ...gitWrites });
+        const statusOf = async (transport: FixtureTransport, at: { folderId: string; workspaceId?: string } = place) =>
+            (await transport.getGitStatus(FIXTURE_PROJECT_ID, at)) as Extract<GitStatus, { isRepository: true }>;
+        const request = { name: 'car-rental', private: true } as const;
+
+        it('says who gh is signed in as and the organizations, unless a script says otherwise', async () => {
+            expect(await worktree().getGitHubAccount()).toEqual({
+                state: 'ready',
+                host: 'github.com',
+                login: 'dev',
+                organizations: ['acme', 'reforma'],
+            });
+            expect(await worktree({ github: 'no_gh' }).getGitHubAccount()).toEqual({ state: 'no_gh' });
+            expect(await worktree({ github: 'not_signed_in' }).getGitHubAccount()).toEqual({ state: 'not_signed_in' });
+            await expect(worktree({ github: 'failed' }).getGitHubAccount()).rejects.toMatchObject({
+                status: 503,
+                message: FIXTURE_GITHUB_FAILED_LINE,
+            });
+        });
+
+        it('makes the repository, adds origin and publishes the branch, so the status shows the normal state', async () => {
+            const transport = noOrigin();
+
+            expect(await statusOf(transport)).toMatchObject({ origin: false });
+            expect(await statusOf(transport)).not.toHaveProperty('upstream');
+
+            expect(await transport.publishGit(FIXTURE_PROJECT_ID, place, { ...request, organization: 'acme' })).toEqual(
+                {
+                    url: 'https://github.com/acme/car-rental',
+                    remote: 'https://github.com/acme/car-rental.git',
+                    branch: 'main',
+                }
+            );
+
+            expect(await statusOf(transport)).toMatchObject({
+                origin: true,
+                upstream: { name: 'origin/main', ahead: 0, behind: 0 },
+            });
+            // The folder's remote is the new one, for what is read of GitHub from it.
+            expect(await transport.getGitPullRequest(FIXTURE_PROJECT_ID, place)).toMatchObject({
+                repo: { host: 'github.com', owner: 'acme', name: 'car-rental' },
+            });
+            // The folder's other places share the repository's origin, with their branch not on it yet.
+            expect(await statusOf(transport, inWorktree)).toMatchObject({ origin: true });
+            expect(await statusOf(transport, inWorktree)).not.toHaveProperty('upstream');
+        });
+
+        it('makes it for the account itself when no organization is named', async () => {
+            const made = await noOrigin().publishGit(FIXTURE_PROJECT_ID, inWorktree, request);
+
+            expect(made).toEqual({
+                url: 'https://github.com/dev/car-rental',
+                remote: 'https://github.com/dev/car-rental.git',
+                branch: 'clowdy/ab12cd34',
+            });
+        });
+
+        it('refuses a repository that has an origin and a folder that is no repository, as the daemon does', async () => {
+            await expect(worktree().publishGit(FIXTURE_PROJECT_ID, place, request)).rejects.toMatchObject({
+                status: 409,
+                message: 'The repository already has an origin',
+            });
+            await expect(
+                new FixtureTransport({ data: createFixtureData() }).publishGit(
+                    FIXTURE_PERSONAL_PROJECT_ID,
+                    { folderId: 'fld_personal' },
+                    request
+                )
+            ).rejects.toMatchObject({ status: 400 });
+        });
+
+        it('refuses a HEAD that is on no branch or has no commit, and a merge or a rebase half done', async () => {
+            const base = await statusOf(noOrigin());
+
+            for (const [fields, message] of [
+                [{ head: { kind: 'detached', commit: 'a'.repeat(40) } }, 'HEAD is detached, switch to a branch first'],
+                [{ head: { kind: 'unborn', name: 'main' } }, 'The branch has no commits yet'],
+                [{ rebasing: true }, 'A rebase is in progress'],
+                [{ merging: { conflicts: 1 } }, 'A merge is in progress'],
+            ] as const) {
+                const transport = noOrigin();
+
+                vi.spyOn(transport, 'getGitStatus').mockResolvedValue({ ...base, ...fields });
+                await expect(transport.publishGit(FIXTURE_PROJECT_ID, place, request)).rejects.toMatchObject({
+                    status: 409,
+                    message,
+                });
+            }
+        });
+
+        it('refuses a repository that already was published, and the same name for the same owner again', async () => {
+            const transport = noOrigin();
+
+            await transport.publishGit(FIXTURE_PROJECT_ID, place, request);
+            await expect(transport.publishGit(FIXTURE_PROJECT_ID, place, request)).rejects.toMatchObject({
+                status: 409,
+                message: 'The repository already has an origin',
+            });
+        });
+
+        it('judges the request as the contract says: the name, the description and the organization', async () => {
+            const transport = noOrigin();
+            const publish = (fields: object) =>
+                transport.publishGit(FIXTURE_PROJECT_ID, place, { ...request, ...fields } as typeof request);
+
+            for (const name of ['', '.', '..', 'car rental', 'car/rental', 'a'.repeat(101)]) {
+                await expect(publish({ name })).rejects.toMatchObject({ status: 400 });
+            }
+
+            await expect(publish({ description: 'x'.repeat(351) })).rejects.toMatchObject({ status: 400 });
+            await expect(publish({ organization: 'nobody' })).rejects.toMatchObject({
+                status: 400,
+                message: 'dev is not a member of nobody',
+            });
+            // Nothing was made by the refusals.
+            expect(await statusOf(transport)).toMatchObject({ origin: false });
+
+            await publish({ name: 'a'.repeat(100), description: 'x'.repeat(350), organization: 'reforma' });
+            expect(await statusOf(transport)).toMatchObject({ origin: true });
+        });
+
+        it('refuses with no gh or no login, as the daemon does: install it and sign in', async () => {
+            for (const github of ['no_gh', 'not_signed_in'] as const) {
+                const transport = noOrigin({ github });
+
+                await expect(transport.publishGit(FIXTURE_PROJECT_ID, place, request)).rejects.toMatchObject({
+                    status: 503,
+                    message: 'Install GitHub CLI and sign in',
+                });
+                expect(await statusOf(transport)).toMatchObject({ origin: false });
+            }
+        });
+
+        it('takes the folder’s own name as taken for `taken`, and goes through with another', async () => {
+            const transport = noOrigin({ publish: 'taken' });
+
+            await expect(transport.publishGit(FIXTURE_PROJECT_ID, place, request)).rejects.toMatchObject({
+                status: 409,
+                message: 'A repository named car-rental already exists',
+            });
+            expect(await statusOf(transport)).toMatchObject({ origin: false });
+
+            await transport.publishGit(FIXTURE_PROJECT_ID, place, { ...request, name: 'car-rental-site' });
+            expect(await statusOf(transport)).toMatchObject({ origin: true });
+        });
+
+        it('leaves origin set when the push fails for `failed`, with the branch not on it', async () => {
+            const transport = noOrigin({ publish: 'failed' });
+
+            await expect(transport.publishGit(FIXTURE_PROJECT_ID, place, request)).rejects.toMatchObject({
+                status: 409,
+                message: expect.stringMatching(
+                    /^Created dev\/car-rental on GitHub, but publishing the branch failed: /
+                ),
+            });
+
+            const status = await statusOf(transport);
+
+            expect(status).toMatchObject({ origin: true });
+            expect(status).not.toHaveProperty('upstream');
+        });
+
+        it('takes a while for `slow`, and then goes through', async () => {
+            vi.useFakeTimers();
+
+            try {
+                const transport = noOrigin({ publish: 'slow' });
+                const pending = transport.publishGit(FIXTURE_PROJECT_ID, place, request);
+                let done = false;
+
+                void pending.then(() => {
+                    done = true;
+                });
+
+                await vi.advanceTimersByTimeAsync(1000);
+                expect(done).toBe(false);
+                await vi.advanceTimersByTimeAsync(2000);
+                expect(await pending).toMatchObject({ branch: 'main' });
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('takes a while to read the account for `&github=slow`', async () => {
+            vi.useFakeTimers();
+
+            try {
+                const pending = worktree({ github: 'slow' }).getGitHubAccount();
+                let done = false;
+
+                void pending.then(() => {
+                    done = true;
+                });
+
+                await vi.advanceTimersByTimeAsync(1000);
+                expect(done).toBe(false);
+                await vi.advanceTimersByTimeAsync(2000);
+                expect(await pending).toMatchObject({ state: 'ready' });
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('is what the page asks for with `&publish=slow|failed|taken` and `&github=slow|no_gh|not_signed_in|failed`, and nothing else', () => {
+            for (const publish of ['slow', 'failed', 'taken']) {
+                expect(fixtureOptions(`?fixtures=static&publish=${publish}`)).toEqual({ timeline: false, publish });
+            }
+
+            for (const github of ['slow', 'no_gh', 'not_signed_in', 'failed']) {
+                expect(fixtureOptions(`?fixtures=static&github=${github}`)).toEqual({ timeline: false, github });
+            }
+
+            expect(fixtureOptions('?fixtures=static&publish=ok&github=ready')).toEqual({ timeline: false });
         });
     });
 

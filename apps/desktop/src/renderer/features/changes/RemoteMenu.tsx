@@ -22,6 +22,7 @@ import {
     updateFromBase,
 } from './changesActions';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
+import { openPublishRepositoryDialog } from './PublishRepositoryDialog';
 import styles from './RemoteMenu.module.css';
 import { useCreateRepository } from './useCreateRepository';
 import { useRemoteActions } from './useRemoteActions';
@@ -113,10 +114,13 @@ function SyncWords({ label, line, tone }: SyncCopy) {
 export function RemoteMenu({
     facts,
     checkoutBranch,
+    folderPath,
     model,
 }: {
     facts: PlaceFacts;
     checkoutBranch?: string;
+    /** The folder's path, whose last part is the name Publish repository offers for the repository. */
+    folderPath: string;
     model: PlaceChanges;
 }) {
     const root = useRootStore();
@@ -254,6 +258,13 @@ export function RemoteMenu({
                 onPress={() => {
                     if (creating || facts.switching || facts.changingBase) return;
                     if (view.action === 'init') void repository.create();
+                    else if (view.action === 'publish_repository')
+                        openPublishRepositoryDialog({
+                            transport,
+                            facts,
+                            folderPath,
+                            openSettings: () => root.ui.openSettings('source-control'),
+                        });
                     else if (mergePrimary) run('merge-into-checkout');
                     else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);

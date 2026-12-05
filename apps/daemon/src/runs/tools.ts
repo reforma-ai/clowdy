@@ -37,7 +37,7 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
     return [
         defineTool(
             'git_pr_attribution',
-            'Reads the current Clowdy pull request attribution preference',
+            'Reads the current Clowdy attribution preference for commits and pull requests',
             z.object({}),
             () => ({ enabled: readPullRequestAttribution(deps.store.db) }),
             { cli: {} }

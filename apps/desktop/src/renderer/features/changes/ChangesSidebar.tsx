@@ -152,7 +152,14 @@ export function ChangesSidebar({
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
                 {(rows.length > 0 || hint || status?.isRepository === true || offersRepository) && (
                     <div className={styles.facts}>
-                        {!git?.gone && <RemoteMenu facts={facts} checkoutBranch={git?.checkoutBranch} model={model} />}
+                        {!git?.gone && (
+                            <RemoteMenu
+                                facts={facts}
+                                checkoutBranch={git?.checkoutBranch}
+                                folderPath={place.folder.path}
+                                model={model}
+                            />
+                        )}
                         {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
                         {hint && !git?.gone && <GitHubSetup facts={facts} />}

@@ -2187,7 +2187,7 @@ describe('requests for permission', () => {
             candidate => candidate.textContent === label
         );
 
-    it('draws each request in the stream, and a click on a decision sends it with the run and the request, and the card keeps it', async () => {
+    it('draws each request in the stream, and a click on a decision sends it with the run and the request, and an allowed card leaves the stream', async () => {
         await start(undefined, withApprovals);
         await draw(FIXTURE_APPROVALS_CHAT_ID);
 
@@ -2206,8 +2206,8 @@ describe('requests for permission', () => {
             approvalId: 'apv-2',
             decision: 'allow_once',
         });
-        expect(card('Run this command')?.textContent).toContain('Allowed once');
-        expect(cardButton('Run this command', 'Allow once')).toBeUndefined();
+        // An allowed request is not kept in the history: the card is gone, the command it let through stays.
+        expect(card('Run this command')).toBeNull();
         // The other two still wait, and so does the run.
         expect(cardButton('Change these files', 'Allow once')).toBeDefined();
         expect(store.selectedProject!.runs.get('r-orch-8')?.status).toBe('waiting_user');

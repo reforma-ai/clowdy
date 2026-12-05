@@ -147,7 +147,7 @@ describe('foldFinishedWork', () => {
             shape(foldFinishedWork([user(0), said(1000, 'Looking.'), permission(2000), tool(3000), said(4000)], false))
         ).toEqual(['user', 'worked(2): Worked for 4s', 'approval', 'assistant']);
 
-        for (const state of ['decided', 'cancelled', 'expired'] as const) {
+        for (const state of ['cancelled', 'expired'] as const) {
             expect(
                 shape(
                     foldFinishedWork(
@@ -157,6 +157,22 @@ describe('foldFinishedWork', () => {
                 )
             ).toEqual(['user', 'worked(3): Worked for 4s', 'assistant']);
         }
+    });
+
+    it('leaves out a request that was allowed, and keeps one that was refused', () => {
+        const items = (decision: 'allow_once' | 'allow_always' | 'reject') => [
+            user(0),
+            tool(1000),
+            { ...permission(2000, 'decided'), body: { ...permission(2000, 'decided').body, decision } } as StreamItem,
+            tool(3000),
+        ];
+
+        for (const decision of ['allow_once', 'allow_always'] as const) {
+            expect(shape(foldFinishedWork(items(decision), true))).toEqual(['user', 'tool', 'tool']);
+            expect(shape(streamBlocks(items(decision), true))).toEqual(['user', 'tools(2)']);
+        }
+
+        expect(shape(foldFinishedWork(items('reject'), true))).toEqual(['user', 'tool', 'approval', 'tool']);
     });
 
     it('does not fold a question away', () => {

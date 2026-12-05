@@ -72,6 +72,17 @@
  *                                         without signing it. What is in the folder stays as it is, untracked. Only a plain folder can be one: a worktree is always a repository, so a `workspaceId` is `conflict`, as is a
  *                                         folder that already is a repository or is inside one (`git rev-parse` says so; an existing `.git` is never touched). A folder that is gone from the disk is `unavailable`
  *                                         and one that is not a directory is `invalid`. A commit that fails after `git init` went through leaves the repository there, with no commit yet. One request at a time per place.
+ * GET  /v1/git/github/account       -> GitHubAccountResult. Who is signed in to github.com through the person's own `gh` (`gh auth status --hostname github.com --active`, then `gh api user` and
+ *                                         `gh api user/orgs`; no token is read, kept or asked for, and no other account is switched to) and the organizations that account belongs to. `state: 'no_gh'` when `gh`
+ *                                         is not on the machine running the daemon and `not_signed_in` when it has no login for github.com. A `gh` that cannot be asked in time is `unavailable`.
+ * POST /v1/projects/:id/git/publish  -> GitPublishResult. Body `GitPublishRequest`. Publishes a repository that has no `origin` to github.com, as GitHub Desktop's Publish repository does: creates the
+ *                                         repository on GitHub for the signed-in account or, with `organization`, in that organization (`gh api`), adds it as `origin` (the address in the protocol `gh`
+ *                                         is set to use, `https` when it says none) and publishes the checked-out branch with the first-publish push (`git push -u origin <branch>`, as `POST .../git/push` does for a
+ *                                         branch with no upstream). Refused as `conflict`: a place that already has an `origin`, a HEAD that is no branch or has no commit yet, a merge or a rebase in progress, a name that
+ *                                         GitHub already has for that owner (`A repository named <name> already exists`); `invalid`: a name or a description GitHub would not take, a place that is no repository;
+ *                                         `unavailable`: `gh` missing or not signed in (`Install GitHub CLI and sign in`) or GitHub not answering. When the repository was made and the push then failed, `origin` is left
+ *                                         set (the repository on GitHub is never deleted) and the error says so (`Created <owner>/<name> on GitHub, but publishing the branch failed: <reason>`): the sync button then
+ *                                         offers Publish branch. One request at a time per place, on the line of the place's git writes. A worktree can publish, since the remote is the repository's.
  * POST /v1/projects/:id/git/fetch    -> GitRemoteResult. Body `GitRemoteRequest` (`folderId`, `workspaceId?`). `git fetch --no-recurse-submodules origin` and nothing else: no `--prune` of its own, no other
  *                                         remote, no submodule's. The answer carries the branch's upstream as it stands after the fetch (`upstream`, with `ahead` and `behind`), when it has one.
  * POST /v1/projects/:id/git/pull     -> GitRemoteResult. Same body. Fetches `origin`, then takes what the upstream has with `git merge --no-edit @{upstream}` (only for a branch whose upstream is the
@@ -843,6 +854,43 @@ export interface GitInitResult {
     sha: string;
     /** The first 7 characters. */
     shortSha: string;
+}
+
+/** What `GET /v1/git/github/account` knows of the person's GitHub login, for the dialog that publishes a repository. */
+export type GitHubAccountResult =
+    | {
+          state: 'ready';
+          host: 'github.com';
+          /** The active account of `gh` for github.com: the one a repository is made for, and the only one offered. */
+          login: string;
+          /** The organizations of that account, by login, in the order GitHub lists them: where it may choose to make the repository instead. */
+          organizations: string[];
+      }
+    | { state: 'no_gh' }
+    | { state: 'not_signed_in' };
+
+/** The body of `POST /v1/projects/:id/git/publish`: the place whose repository is published and what GitHub is told of the new repository. */
+export interface GitPublishRequest {
+    folderId: string;
+    workspaceId?: string;
+    /** The name of the repository on GitHub: 1 to 100 of letters, digits, `.`, `-` and `_`, and not `.` or `..`. */
+    name: string;
+    /** At most 350 characters; empty or absent says nothing. */
+    description?: string;
+    /** `true` makes it a private repository. */
+    private: boolean;
+    /** An organization of the account (`GitHubAccountResult.organizations`) to make it in; absent makes it under the account itself. */
+    organization?: string;
+}
+
+/** What `POST /v1/projects/:id/git/publish` answers once the repository is on GitHub, `origin` is set and the branch is published. */
+export interface GitPublishResult {
+    /** The repository's page: `https://github.com/<owner>/<name>`. */
+    url: string;
+    /** The address `origin` was given, in the protocol `gh` is set to use. */
+    remote: string;
+    /** The branch that was published, with `origin/<branch>` as its upstream. */
+    branch: string;
 }
 
 /**

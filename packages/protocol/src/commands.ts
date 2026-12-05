@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
+import { GLOBAL_PERMISSION_PRESETS, MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
 import {
     LAST_USED,
@@ -565,7 +565,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         args: z.array(z.string()).optional(),
         /** Turns the agent's own settings (`AgentInfo.settings`) on or off by id; settings left out keep their value. */
         settings: z.record(z.string(), z.boolean()).optional(),
-        /** Picks one of the agent's permission presets (`AgentInfo.permissions`); `null` goes back to the agent's default. Left out, the choice stays. */
+        /** Picks one of the agent's permission presets (`AgentInfo.permissions`); `null` takes the choice back, and the agent follows the global one (`agents.setPermission`). Left out, the choice stays. */
         permission: z.enum(PERMISSION_PRESETS).nullable().optional(),
     }),
     /** Starts the agent's own login for the person (also to sign in again as someone else). Answers at once; the progress is `AgentInfo.signInSession`. Refused when one is running. */
@@ -626,6 +626,9 @@ export const commandSchema = z.discriminatedUnion('type', [
             .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
             .nullable(),
     }),
+
+    /** Chooses what every agent runs on that has no choice of its own (Settings > Chat). */
+    z.object({ ...base, type: z.literal('agents.setPermission'), preset: z.enum(GLOBAL_PERMISSION_PRESETS) }),
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),
     z.object({ ...base, type: z.literal('settings.setWorkflowConcurrency'), value: z.number().int().min(1).max(64) }),

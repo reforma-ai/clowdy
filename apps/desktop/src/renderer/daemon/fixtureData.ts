@@ -4,6 +4,7 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
+    DEFAULT_GLOBAL_PERMISSION,
     DOC_SOURCES,
     folderNames,
     MAX_GIT_REVISION_LENGTH,
@@ -420,7 +421,7 @@ function fixtureAgentModels(now: number): Record<string, AgentModels> {
     };
 }
 
-/** The presets of an agent whose provider has modes of its own, in the words of the real Claude Code and Codex providers; none chosen, `auto` is the default. */
+/** The presets of an agent whose provider has modes of its own, in the words of the real Claude Code and Codex providers; none chosen, it follows the global choice, Full access to begin with. */
 function modePresets(descriptions: Record<PermissionPresetId, string>): AgentPermissions {
     return {
         presets: PERMISSION_PRESETS.map(id => ({
@@ -428,11 +429,12 @@ function modePresets(descriptions: Record<PermissionPresetId, string>): AgentPer
             name: PERMISSION_PRESET_NAMES[id],
             description: descriptions[id],
         })),
-        default: 'auto',
+        global: DEFAULT_GLOBAL_PERMISSION,
+        effective: DEFAULT_GLOBAL_PERMISSION,
     };
 }
 
-/** The pair of an agent whose provider declares none: Clowdy asks, or allows everything; `full` is the default, as such an agent has always run. */
+/** The pair of an agent whose provider declares none: Clowdy asks, or allows everything. */
 function clientPresets(): AgentPermissions {
     return {
         presets: [
@@ -447,7 +449,8 @@ function clientPresets(): AgentPermissions {
                 description: 'Clowdy allows everything the agent asks permission for',
             },
         ],
-        default: 'full',
+        global: DEFAULT_GLOBAL_PERMISSION,
+        effective: 'full',
     };
 }
 
@@ -1631,7 +1634,7 @@ export const FIXTURE_APPROVALS_CHAT_ID = 'c-8';
 export const FIXTURE_APPROVALS_RUN_ID = 'r-orch-8';
 
 /**
- * Adds to `data` a chat whose agent waits for the person's permission, and gives it back: one request already answered ("for the session"), then three that
+ * Adds to `data` a chat whose agent waits for the person's permission, and gives it back: one request already answered ("for the session"), which the stream leaves out, then three that
  * are open, a command long enough to be cut, a change to files and a tool, so every body of the approval card has a place on the screen. Not in
  * `createFixtureData`, for the reason `withFixtureFork` gives: a chat more in the car project moves the counts and the order other screens' tests read.
  */

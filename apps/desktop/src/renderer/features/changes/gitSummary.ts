@@ -51,12 +51,12 @@ export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | 
     return undefined;
 }
 
-/** What the hint's tooltip tells the person to do, as the daemon's own words are not shown. */
+/** What the hint's tooltip tells the person pressing it does: it opens Settings > Source control, where GitHub is set up. */
 export function accessHintTitle(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (repo?.host !== 'github.com') return undefined;
 
-    if (access === 'no_gh') return 'Install gh on the machine running the daemon to see pull requests';
-    if (access === 'not_signed_in') return 'Run gh auth login in a terminal on the machine running the daemon';
+    if (access === 'no_gh') return 'Opens Settings to install GitHub CLI';
+    if (access === 'not_signed_in') return 'Opens Settings to sign in to GitHub';
 
     return undefined;
 }

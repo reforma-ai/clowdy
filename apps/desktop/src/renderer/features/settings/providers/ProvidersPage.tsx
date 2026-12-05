@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import { useEffect, useState } from 'react';
@@ -21,6 +21,7 @@ export function ProvidersPage() {
     const { agents, status, error, refresh } = useAgents();
     const root = useRootStore();
     const providers = providerAgents(agents);
+    const custom = providers.find(agent => agent.id === 'custom' && agent.custom);
     const updatable = providers.filter(
         agent =>
             agent.enabled &&
@@ -83,38 +84,49 @@ export function ProvidersPage() {
                     onRetry={() => void refresh()}
                 />
             )}
-            {providers.length === 0 ? (
-                <PanelEmptyState fill={false} label="The daemon lists no agents" />
-            ) : (
-                <SettingsLayout.Section
-                    title="Provider CLIs"
-                    description={
-                        updatable.length > 0
-                            ? `${updatable.length} ${updatable.length === 1 ? 'update is' : 'updates are'} available`
-                            : 'The command line tools behind the providers'
-                    }
-                    action={
-                        updatable.length > 0 && (
-                            <Button
-                                variant="filled"
-                                color="contrast"
-                                size="sm"
-                                className={styles.updateAll}
-                                isPending={updatingAll}
-                                onPress={() => void updateAll()}
-                            >
-                                Update all
-                            </Button>
-                        )
-                    }
-                >
-                    <div className={styles.cards}>
-                        {providers.map(agent => (
+            <SettingsLayout.Section
+                title="Provider CLIs"
+                description={
+                    updatable.length > 0
+                        ? `${updatable.length} ${updatable.length === 1 ? 'update is' : 'updates are'} available`
+                        : 'The command line tools behind the providers'
+                }
+                action={
+                    updatable.length > 0 && (
+                        <Button
+                            variant="filled"
+                            color="contrast"
+                            size="sm"
+                            className={styles.updateAll}
+                            isPending={updatingAll}
+                            onPress={() => void updateAll()}
+                        >
+                            Update all
+                        </Button>
+                    )
+                }
+            >
+                <div className={styles.cards}>
+                    {providers
+                        .filter(agent => agent.id !== 'custom' || !agent.custom)
+                        .map(agent => (
                             <ProviderCard key={agent.id} agent={agent} />
                         ))}
-                    </div>
-                </SettingsLayout.Section>
-            )}
+                    <ProviderCard
+                        agent={
+                            custom ?? {
+                                id: 'custom',
+                                name: 'Custom',
+                                custom: true,
+                                enabled: false,
+                                status: 'missing',
+                                launch: '',
+                            }
+                        }
+                        unconfigured={!custom}
+                    />
+                </div>
+            </SettingsLayout.Section>
         </SettingsLayout.Page>
     );
 }

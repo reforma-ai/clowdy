@@ -66,6 +66,8 @@ export const optionOf = (options: AcpOption[], category: string): AcpOption | un
 export interface OpenedSession {
     sessionId: string;
     options: AcpOption[];
+    capabilities?: { images?: boolean; loadSession?: boolean };
+    legacyModels?: AgentModel[];
 }
 
 /**
@@ -76,7 +78,7 @@ export async function openedSession(context: ProbeContext, args: string[], timeo
     return await withAppServer(
         context,
         async rpc => {
-            await rpc.call('initialize', {
+            const initialized = await rpc.call('initialize', {
                 protocolVersion: 1,
                 clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
                 clientInfo: { name: 'clowdy', title: 'Clowdy', version: '0' },
@@ -84,9 +86,38 @@ export async function openedSession(context: ProbeContext, args: string[], timeo
 
             const answer = await rpc.call('session/new', { cwd: context.cwd, mcpServers: [] });
 
+            const capabilities =
+                isRecord(initialized) && isRecord(initialized.agentCapabilities)
+                    ? initialized.agentCapabilities
+                    : undefined;
+            const prompt =
+                capabilities && isRecord(capabilities.promptCapabilities) ? capabilities.promptCapabilities : undefined;
+            const legacy = isRecord(answer) && isRecord(answer.models) ? answer.models : undefined;
+            const legacyModels = Array.isArray(legacy?.availableModels)
+                ? legacy.availableModels.flatMap((item: unknown) => {
+                      if (!isRecord(item)) return [];
+                      const id = text(item.modelId);
+                      return id
+                          ? [
+                                {
+                                    id,
+                                    name: text(item.name) ?? id,
+                                    ...(legacy?.currentModelId === id && { isDefault: true }),
+                                },
+                            ]
+                          : [];
+                  })
+                : undefined;
             return {
                 sessionId: isRecord(answer) ? (text(answer.sessionId) ?? '') : '',
                 options: parseOptions(answer),
+                ...(legacyModels?.length && { legacyModels }),
+                ...(capabilities && {
+                    capabilities: {
+                        ...(typeof prompt?.image === 'boolean' && { images: prompt.image }),
+                        ...(typeof capabilities.loadSession === 'boolean' && { loadSession: capabilities.loadSession }),
+                    },
+                }),
             };
         },
         timeoutMs,

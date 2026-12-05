@@ -48,7 +48,7 @@ const isAnswer = (item: StreamItem) => item.body.kind === 'assistant' && item.bo
 
 const isThought = (item: StreamItem) => item.body.kind === 'reasoning';
 
-/** What the person must see even in a turn that is over: a failure, a question put to them, and a request for permission that still waits (an answered one is work like any call). */
+/** What the person must see even in a turn that is over: a failure, a question put to them, and a request for permission that still waits (a refused one is work like any call, an allowed one is not drawn). */
 const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
     item.body.kind === 'question' ||
@@ -134,11 +134,19 @@ export function foldFinishedWork(items: readonly StreamItem[], active: boolean):
     });
 }
 
-/** The turns of a stream, each starting at a message of the person's (the first may start earlier). */
+/** A request for permission that was answered with a yes: it is no part of the history, the call it let through says what happened. A refusal, a withdrawn or an expired request stays. */
+const isAllowedApproval = (item: StreamItem) =>
+    item.body.kind === 'approval' &&
+    item.body.state === 'decided' &&
+    (item.body.decision === 'allow_once' || item.body.decision === 'allow_always');
+
+/** The turns of a stream, each starting at a message of the person's (the first may start earlier). A request that was allowed is left out. */
 function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
     const turns: StreamItem[][] = [];
 
     for (const item of items) {
+        if (isAllowedApproval(item)) continue;
+
         if (item.body.kind === 'user' || turns.length === 0) turns.push([item]);
         else turns.at(-1)!.push(item);
     }
