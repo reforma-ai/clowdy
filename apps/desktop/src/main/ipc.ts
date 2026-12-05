@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { THEMES, type Theme } from '@clowdy/constants';
-import { BrowserWindow, dialog, Notification, screen } from 'electron';
+import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 
 import {
     type ClipboardFile,
@@ -134,6 +134,32 @@ export function registerIpc(
         remote,
     }: IpcActions
 ): void {
+    ipcMain.handle(IPC_CHANNELS.systemAccessStatus, event => {
+        assertTrustedSender(event, trustedOrigin);
+        if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');
+        const screenStatus = systemPreferences.getMediaAccessStatus('screen');
+        return {
+            accessibility: systemPreferences.isTrustedAccessibilityClient(false) ? 'allowed' : 'unknown',
+            // macOS can report an ungranted screen preflight before the first request.
+            screen: screenStatus === 'granted' ? 'allowed' : 'unknown',
+        };
+    });
+    ipcMain.handle(IPC_CHANNELS.systemAccessOpen, async (event, kind: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');
+        const panes: Record<string, string> = {
+            accessibility: 'Privacy_Accessibility',
+            screen: 'Privacy_ScreenCapture',
+            notifications: 'Notifications',
+            disk: 'Privacy_AllFiles',
+        };
+        if (typeof kind !== 'string' || !Object.hasOwn(panes, kind)) throw new Error('Invalid system access');
+        const url =
+            kind === 'notifications'
+                ? 'x-apple.systempreferences:com.apple.Notifications-Settings.extension'
+                : `x-apple.systempreferences:com.apple.preference.security?${panes[kind]}`;
+        await shell.openExternal(url);
+    });
     const legacyWatches = new LegacyWatches(getDaemon);
     const legacyReads = new LegacyReads(getDaemon);
     // Keep only categories we have already reported during this window's current outage.

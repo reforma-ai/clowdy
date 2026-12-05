@@ -70,6 +70,7 @@ describe('Settings', () => {
             'Appearance',
             'Chat',
             'Notifications',
+            'System Access',
             'Files',
             'Browser',
             'Source Control',

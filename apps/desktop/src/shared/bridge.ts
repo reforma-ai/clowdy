@@ -7,6 +7,8 @@ export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
     communicationStatus: 'desktop:communication-status',
+    systemAccessStatus: 'desktop:system-access-status',
+    systemAccessOpen: 'desktop:system-access-open',
     askOverlayBounds: 'desktop:ask-overlay-bounds',
     askOverlayCursor: 'desktop:ask-overlay-cursor',
     browserCommand: 'desktop:browser-command',
@@ -222,7 +224,17 @@ export interface CommunicationDiagnostic {
  * What the preload exposes as `window.desktop`. Keep it minimal: the renderer is untrusted and
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
+export type SystemAccessKind = 'accessibility' | 'screen' | 'notifications' | 'disk';
+export interface SystemAccessStatus {
+    accessibility: 'allowed' | 'unknown';
+    screen: 'allowed' | 'unknown';
+}
+
 export interface DesktopBridge {
+    systemAccess?: {
+        status: () => Promise<SystemAccessStatus>;
+        open: (kind: SystemAccessKind) => Promise<void>;
+    };
     /** Reports sanitized daemon communication state to the process that launched the app. */
     reportCommunication?: (status: {
         requests: readonly CommunicationDiagnostic[];

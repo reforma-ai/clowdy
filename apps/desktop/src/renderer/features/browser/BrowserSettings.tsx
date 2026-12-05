@@ -79,7 +79,7 @@ const browserIcons = {
 } as Record<string, typeof BrowserChrome>;
 
 export const BrowserSettings = observer(function BrowserSettings() {
-    const { transport } = useRootStore();
+    const { transport, ui } = useRootStore();
     const [siteSettings, setSiteSettings] = useState<BrowserSettingsValue>();
     const [siteSaving, setSiteSaving] = useState(false);
     const [siteError, setSiteError] = useState<'load' | 'unknown'>();
@@ -241,6 +241,11 @@ export const BrowserSettings = observer(function BrowserSettings() {
                 title="Import browser data"
                 description="Import cookies and supported site storage on this computer. Close the source browser and all Clowdy browser tabs and popups first. Chromium site storage is limited to visited sites; some data cannot be imported. Existing cookies may be replaced, and some sites may still ask you to sign in."
             >
+                {window.desktop?.platform === 'darwin' && (
+                    <Button size="sm" variant="ghost" onPress={() => ui.showSettingsPage('system-access')}>
+                        Safari import access
+                    </Button>
+                )}
                 {error ? (
                     <p role="status">{error}</p>
                 ) : profiles === null ? (
