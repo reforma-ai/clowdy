@@ -657,6 +657,30 @@ describe('the cards', () => {
         expect(button(card('Codex'), 'Update available')).toBeUndefined();
     });
 
+    it('says nothing of updates on a provider that is turned off', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.enabled = false;
+                agent.canUpdate = false;
+                agent.release = { state: 'unknown' };
+                agent.updateGuide = 'https://example.org/update';
+            })
+        );
+        expect(button(card('Codex'), 'Update instructions')).toBeUndefined();
+        expect(button(card('Codex'), 'Check for updates')).toBeUndefined();
+        expect(card('Codex').textContent).not.toContain('Could not check for updates');
+
+        await start(
+            withAgent('codex', agent => {
+                agent.enabled = false;
+                agent.canUpdate = true;
+                agent.release = { state: 'available', latestVersion: '1.2.3' };
+            })
+        );
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+        expect(button(card('Codex'), 'Update')).toBeUndefined();
+    });
+
     it('keeps the cause of an unknown account without repeating the status', async () => {
         await start(
             withAgent('codex', agent => {
@@ -963,7 +987,7 @@ describe('signing in', () => {
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
-    it("follows the daemon's sign-in on a plate with Open sign-in page and Cancel, then shows the account", async () => {
+    it("follows the daemon's sign-in on a plate with Open page next to its heading, then shows the account", async () => {
         await start(signedOut());
         await press(button(card('Codex'), 'Sign in'));
         await act(async () => {
@@ -975,13 +999,13 @@ describe('signing in', () => {
         await draw();
 
         const codex = card('Codex');
-        const open = button(codex, 'Open sign-in page') as HTMLAnchorElement;
+        const open = button(codex, 'Open page') as HTMLAnchorElement;
 
         expect(codex.textContent).toContain('Continue in your browser');
         expect(button(codex, 'Copy link')).toBeUndefined();
         expect(open.getAttribute('href')).toContain('https://auth.openai.com/oauth/authorize');
         expect(open.getAttribute('target')).toBe('_blank');
-        expect(button(codex, 'Cancel')).toBeDefined();
+        expect(button(codex, 'Cancel')).toBeUndefined();
         expect(button(codex, 'Sign in')).toBeUndefined();
         expect(button(codex, 'Refresh usage')).toBeUndefined();
 
@@ -995,21 +1019,6 @@ describe('signing in', () => {
 
         expect(card('Codex').textContent).toContain('dev@example.com');
         expect(button(card('Codex'), 'Sign in again')).toBeDefined();
-    });
-
-    it('cancels a sign-in that is running, and offers it again without a word on it', async () => {
-        await start(signedOut());
-        await press(button(card('Codex'), 'Sign in'));
-        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.signInSession).toBeDefined());
-        await draw();
-        await press(button(card('Codex'), 'Cancel'));
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.signInSession?.step).toBe('cancelled')
-        );
-        await draw();
-
-        expect(card('Codex').textContent).not.toContain('cancelled');
-        expect(button(card('Codex'), 'Sign in')).toBeDefined();
     });
 
     it('shows why a sign-in failed, and offers it again', async () => {
@@ -1058,7 +1067,7 @@ describe('signing in', () => {
         );
 
         expect(button(card('Codex'), 'Copy link')).toBeDefined();
-        expect(button(card('Codex'), 'Open sign-in page')).toBeUndefined();
+        expect(button(card('Codex'), 'Open page')).toBeUndefined();
     });
 
     it("shows the vendor's command when the daemon cannot run the sign-in", async () => {
@@ -1100,8 +1109,8 @@ describe('signing in with a code pasted back', () => {
 
         expect(field()).not.toBeNull();
         expect(card('Claude Code').textContent).toContain('Sign in on the page, then paste what it shows');
-        expect(button(card('Claude Code'), 'Open sign-in page')).toBeDefined();
-        expect(button(card('Claude Code'), 'Cancel')).toBeDefined();
+        expect(button(card('Claude Code'), 'Open page')).toBeDefined();
+        expect(button(card('Claude Code'), 'Cancel')).toBeUndefined();
         // Nothing to submit until something is pasted.
         expect((button(card('Claude Code'), 'Submit code') as HTMLButtonElement).disabled).toBe(true);
 

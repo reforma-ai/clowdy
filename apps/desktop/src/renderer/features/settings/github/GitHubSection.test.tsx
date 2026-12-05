@@ -275,27 +275,14 @@ describe('gh that is installed and not signed in', () => {
         await press(button(gitHub(), 'Sign in'));
         await until(() => expect(gitHub().textContent).toContain(FIXTURE_GITHUB_CODE));
 
-        expect(button(gitHub(), 'Open sign-in page')?.getAttribute('href')).toBe(FIXTURE_GITHUB_SIGN_IN_URL);
-        expect(button(gitHub(), 'Cancel')).toBeDefined();
+        expect(button(gitHub(), 'Open page')?.getAttribute('href')).toBe(FIXTURE_GITHUB_SIGN_IN_URL);
+        expect(button(gitHub(), 'Cancel')).toBeUndefined();
         expect(button(gitHub(), 'Sign in')).toBeUndefined();
 
         await until(() => expect(gitHub().textContent).toContain(`Signed in as @${FIXTURE_GITHUB_LOGIN}`));
 
         expect(gitHub().textContent).not.toContain(FIXTURE_GITHUB_CODE);
         expect(button(gitHub(), 'Sign in again')).toBeDefined();
-    });
-
-    it('goes back to Sign in when Cancel is pressed, with nothing said of a failure', async () => {
-        await start(machine('not_signed_in', { signin: 'running' }));
-
-        await press(button(gitHub(), 'Sign in'));
-        await until(() => expect(button(gitHub(), 'Cancel')).toBeDefined());
-        await press(button(gitHub(), 'Cancel'));
-        await until(() => expect(button(gitHub(), 'Sign in')).toBeDefined());
-
-        expect(gitHub().textContent).toContain('Not signed in');
-        expect(gitHub().textContent).not.toContain(FIXTURE_GITHUB_CODE);
-        expect(gitHub().querySelector('[role="alert"]')).toBeNull();
     });
 
     it('says why a sign-in failed and offers Sign in again', async () => {

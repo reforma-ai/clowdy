@@ -90,7 +90,6 @@ export function useAgentCommands(agentId: string) {
         /** Replaces the variables saved for the agent. */
         setEnv: (env: Record<string, string>) => send('env', { type: 'agent.update', id: agentId, env }),
         signIn: () => send('signIn', { type: 'agent.signIn', id: agentId }),
-        cancelSignIn: () => send('cancelSignIn', { type: 'agent.cancelSignIn', id: agentId }),
         /**
          * Hands the sign-in's program the code the person pasted. A secret: it goes into the command and nowhere else, and the caller clears its box as it sends. The daemon's answer
          * is the agent's id only; a refusal is a toast in the daemon's words, which never quote the code.
