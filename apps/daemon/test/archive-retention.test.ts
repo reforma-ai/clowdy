@@ -1043,3 +1043,33 @@ describe('the head of the event log', () => {
         expect(eventsNeedPurge(h.store.db)).toBe(false);
     });
 });
+
+describe('the schema a delete walks', () => {
+    test('every key that points at a chat or a run is indexed on its own column, so a delete never scans a table for it', async () => {
+        const { h } = await setup();
+        const { db } = h.store;
+        const tables = (
+            db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as {
+                name: string;
+            }[]
+        ).map(row => row.name);
+        const unindexed: string[] = [];
+
+        for (const table of tables) {
+            const keys = db.query(`PRAGMA foreign_key_list(${table})`).all() as { from: string; table: string }[];
+            const indexes = (db.query(`PRAGMA index_list(${table})`).all() as { name: string }[]).map(
+                index => (db.query(`PRAGMA index_info(${index.name})`).all() as { name: string }[])[0]?.name
+            );
+            const primary = (db.query(`PRAGMA table_info(${table})`).all() as { name: string; pk: number }[]).find(
+                column => column.pk === 1
+            )?.name;
+
+            for (const key of keys) {
+                if (!['chats', 'runs', 'stream_items', 'workflow_runs'].includes(key.table)) continue;
+                if (!indexes.includes(key.from) && primary !== key.from) unindexed.push(`${table}.${key.from}`);
+            }
+        }
+
+        expect(unindexed).toEqual([]);
+    });
+});
