@@ -31,6 +31,8 @@ function deletionNotice(chats: number, days: number): string {
 export function ArchiveRetentionRow() {
     const { transport } = useRootStore();
     const [value, setValue] = useState<ArchiveRetention>();
+    /** What the daemon stored is no choice it knows: it deletes nothing, shows Never, and the next choice replaces it. */
+    const [unreadable, setUnreadable] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
 
@@ -38,7 +40,9 @@ export function ArchiveRetentionRow() {
         let cancelled = false;
         void transport.getArchiveRetention().then(
             settings => {
-                if (!cancelled) setValue(settings.value);
+                if (cancelled) return;
+                setValue(settings.value);
+                setUnreadable(settings.unreadable === true);
             },
             () => {
                 if (!cancelled) setError(true);
@@ -54,6 +58,7 @@ export function ArchiveRetentionRow() {
         setBusy(true);
         try {
             setValue((await transport.setArchiveRetention(next)).value);
+            setUnreadable(false);
         } finally {
             setBusy(false);
         }
@@ -101,7 +106,9 @@ export function ArchiveRetentionRow() {
             description={
                 error
                     ? "Couldn't load this setting"
-                    : 'Archived chats and their files are deleted for good, but worktrees and branches stay'
+                    : unreadable
+                      ? 'The saved choice could not be read, so no chat is deleted. Pick a choice to replace it.'
+                      : 'Archived chats and their files are deleted for good, but worktrees and branches stay'
             }
         >
             <Select

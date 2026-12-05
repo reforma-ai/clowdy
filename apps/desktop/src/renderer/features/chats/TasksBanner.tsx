@@ -3,6 +3,7 @@ import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { use } from 'react';
 
+import { TaskPreview } from '../../shared/TaskPreview';
 import { useProjectState, useProjectUi } from '../../stores';
 import { StatusPill } from '../tasks/status';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList, useCloseSummary } from './ComposerBanner';
@@ -70,7 +71,7 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                         aria-label={`${label}, level ${depth + 1}`}
                         endAffix={<StatusPill status={status} />}
                     >
-                        <Text slot="label" title={task.title}>
+                        <Text slot="label">
                             {branches[index].map((branch, column) => {
                                 const current = column === depth - 1;
                                 const continues = continuingBranches.has(branch);
@@ -89,10 +90,16 @@ export function TasksBanner({ progress }: { progress: ChatProgress }) {
                                     />
                                 );
                             })}
-                            <Text variant="xs" color="secondary" className={styles.key}>
-                                {task.key}
-                            </Text>
-                            <Text variant="xs">{task.title}</Text>
+                            <TaskPreview title={task.title} description={task.description} row placement="left">
+                                {() => (
+                                    <>
+                                        <Text variant="xs" color="secondary" className={styles.key}>
+                                            {task.key}
+                                        </Text>
+                                        <Text variant="xs">{task.title}</Text>
+                                    </>
+                                )}
+                            </TaskPreview>
                         </Text>
                     </GridListItem>
                 );
