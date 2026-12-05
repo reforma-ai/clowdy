@@ -344,6 +344,7 @@ export async function approveBrowserContext(
 export class BrowserRepl {
     private leaseId?: string;
     private manual = false;
+    private computerManual = false;
     private busy = false;
     private currentUrl?: string;
     private currentTabId?: string;
@@ -362,7 +363,8 @@ export class BrowserRepl {
         code: string,
         signal: AbortSignal,
         callTitle?: string,
-        persistent = false
+        persistent = false,
+        computerSkillAvailable = false
     ): Promise<BrowserReplResult> {
         if (Buffer.byteLength(code, 'utf8') > 32 * 1024) throw new Error('Browser script exceeds 32 KiB');
         if (signal.aborted) throw new Error('Browser call was cancelled');
@@ -406,10 +408,11 @@ export class BrowserRepl {
         let handoffText = '';
         let timedOut = false;
         let leaseStop: string | undefined;
-        const manual = this.manual
-            ? ''
-            : persistent
-              ? `Computer JavaScript on macOS:
+        const manual =
+            (persistent ? this.computerManual : this.manual) || computerSkillAvailable
+                ? ''
+                : persistent
+                  ? `Computer JavaScript on macOS:
 Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder'). Call await app.getAXState() for numbered elements, or await app.getScreenshot() for window screenshot bytes even when accessibility is unavailable. Click an index with app.click(index), or click a screenshot pixel with app.click([x,y]); use app.drag([x1,y1],[x2,y2]) and app.scroll([x,y], direction, distance) for coordinate input. Capture the current window before coordinate input; it must remain unchanged and frontmost. app.typeText(text, index?) and app.pressKey(key) require a verified focused element or index. Re-read after a stale-reference error and verify unconfirmed input.
 
 Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Right and middle native clicks and pixel scrolling require screenshot coordinates. The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; tab markers do not transfer control.
@@ -426,8 +429,9 @@ ${MANUAL.replace(
         ' A successful navigation or input normally gets an automatic accessibility diff if no later observation was made.',
         ''
     )}`
-              : MANUAL;
-        this.manual = true;
+                  : MANUAL;
+        if (persistent) this.computerManual = true;
+        else this.manual = true;
         let image: BrowserImage | undefined;
         let uiImage: BrowserImage | undefined;
         let logs = '';

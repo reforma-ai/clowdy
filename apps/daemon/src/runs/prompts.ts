@@ -24,6 +24,23 @@ export function skillAvailable(dir: string | undefined, name: string): boolean {
     return dir === undefined || existsSync(join(dir, 'skills', name, 'SKILL.md'));
 }
 
+export function computerSkillAvailable(dir: string | undefined): boolean {
+    if (!dir) return false;
+    try {
+        return !!readFileSync(join(dir, 'skills', 'computer-use', 'SKILL.md'), 'utf8')
+            .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+            .trim();
+    } catch {
+        return false;
+    }
+}
+
+/** Route computer work only when the run includes the CLI and the materialized skill exists. */
+export function computerUsePrompt(skillsDir: string | undefined, cliRegistered: boolean): string {
+    if (!skillsDir || !cliRegistered || !computerSkillAvailable(skillsDir)) return '';
+    return `For website interaction, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI or browser tool is available, unless the user chose another browser. Pass this guidance to subagents working on browser tasks. Web search remains available for search; the desktop may be unavailable or remote.`;
+}
+
 /**
  * What every orchestrator is told about the task tools. Most agents have them as the shell command `clowdy task`; one that uses the MCP door
  * (`AgentSpec.taskTools`) has them as tools of the same names and fields, and this line serves both, so the prompt does not depend on the door.

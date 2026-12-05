@@ -25,6 +25,7 @@ export interface ToolDeps {
         | 'workflowMaxConcurrentAgents'
         | 'workflowRunTimeoutMs'
         | 'workflowCallTimeoutMs'
+        | 'systemSkillsDir'
     >;
     pauseQuestion?: (
         runId: string,

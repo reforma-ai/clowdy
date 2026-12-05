@@ -3,6 +3,7 @@ import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@
 
 import { BrowserBroker } from '../src/browser/broker';
 import { BrowserRepl } from '../src/browser/repl';
+import { browserTools } from '../src/runs/browser-tools';
 
 import type { BrowserRequest } from '@clowdy/protocol';
 import type { BrowserConnection } from '../src/browser/broker';
@@ -905,6 +906,30 @@ test('a script opens, acts and receives a diff; the manual is sent once', async 
         images: [undefined, undefined],
         actions: ['open', 'click', 'observe', 'observe'],
     });
+});
+
+test('the computer skill suppresses both manuals, preserving results and fallback guides', async () => {
+    const { repl } = setup();
+    const first = await repl.execute('6 * 7', signal(), 'Calculate', true, true);
+    expect(first.text).toContain('42');
+    expect(first.text).not.toContain('Computer JavaScript on macOS:');
+    const browser = await repl.execute('return 7', signal(), 'Browser', false, true);
+    expect(browser.text).toContain('7');
+    expect(browser.text).not.toContain('Browser JavaScript:');
+    const fallback = setup().repl;
+    expect((await fallback.execute('6 * 7', signal(), 'Fallback', true)).text).toContain(
+        'Computer JavaScript on macOS:'
+    );
+    expect((await fallback.execute('return 7', signal())).text).toContain('Browser JavaScript:');
+});
+
+test('the browser MCP tool omits its guide when the computer skill is available', async () => {
+    const broker = new BrowserBroker();
+    brokers.push(broker);
+    const tool = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as never, undefined, undefined, true)[0]!;
+    const result = await tool.execute({ title: 'Result', code: 'return 7' }, signal());
+    expect(String(result)).toContain('7');
+    expect(String(result)).not.toContain('Browser JavaScript:');
 });
 
 test('navigation and actions return useful outcomes when the desktop supplies only metadata', async () => {
