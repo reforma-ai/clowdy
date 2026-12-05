@@ -12,7 +12,7 @@ import { appendItem } from '../src/domain/items';
 import { saveWorkflowCall, saveWorkflowRun } from '../src/domain/workflowRuns';
 import { reserveRemoval } from '../src/domain/workspaces';
 import { type ArchiveRetentionOptions, ArchiveRetentionService, type RetentionClock } from '../src/retention';
-import { cleanTempDirs, git, type Harness, startHarness, waitFor } from './helpers';
+import { cleanTempDirs, git, type Harness, restartHarness, startHarness, waitFor } from './helpers';
 
 import type { Chat, Run, WorkflowRun } from '@clowdy/protocol';
 
@@ -179,6 +179,43 @@ describe('the setting', () => {
         expect(await retention.sweep()).toEqual({ chats: 0, failed: 0, more: false });
         expect(exists(old)).toBe(true);
         expect(lines.some(line => line.includes('could not be read'))).toBe(true);
+    });
+
+    test('the routes answer a stored text nobody could have written as Never and say it is unreadable, and a new choice overwrites it', async () => {
+        const { h, retention, archived, exists } = await setup();
+        const old = archived(400 * DAY_MS);
+        const get = async () => {
+            const answer = await h.fetch('/v1/archive-retention');
+
+            return { status: answer.status, body: await answer.json() };
+        };
+        const post = (body: unknown) =>
+            h.fetch('/v1/archive-retention', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+
+        h.store.db.query("INSERT INTO app_settings (key, value) VALUES ('archiveRetention', 'soon')").run();
+
+        // What the sweep uses, which is nothing deleted.
+        expect(await get()).toEqual({ status: 200, body: { value: 'never', unreadable: true } });
+        expect((await retention.sweep()).chats).toBe(0);
+        expect(exists(old)).toBe(true);
+
+        expect(await (await post({ value: 14 })).json()).toEqual({ value: 14 });
+        expect(await get()).toEqual({ status: 200, body: { value: 14 } });
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(old)).toBe(false);
+
+        // Never overwrites it as well, and stays a stored choice of its own.
+        h.store.db.query("UPDATE app_settings SET value = '' WHERE key = 'archiveRetention'").run();
+
+        expect((await get()).body).toEqual({ value: 'never', unreadable: true });
+
+        await post({ value: 'never' });
+
+        expect(await get()).toEqual({ status: 200, body: { value: 'never' } });
     });
 
     test('the routes read, store and refuse it, and the preview deletes nothing', async () => {
@@ -809,6 +846,242 @@ describe('a tree with a very large stream', () => {
         expect(refusals.length).toBeGreaterThan(0);
         expect(new Set(refusals)).toEqual(new Set(['conflict']));
         expect(exists(chat)).toBe(false);
+    });
+});
+
+describe('a choice of Never while a tree is being emptied', () => {
+    test('does not stop it half way: what was begun is ended', async () => {
+        let choose: (() => void) | undefined;
+        const { h, retention, archived, exists } = await setup({
+            heavyRows: 5,
+            chunkRows: 4,
+            yieldToLoop: async () => choose?.(),
+        });
+        const chat = archived(40 * DAY_MS);
+        const run = await finishedRunOf(h, chat);
+
+        for (let index = 0; index < 20; index++) appendItem(h.store, run.id, { kind: 'note', text: `line ${index}` });
+
+        choose = () => {
+            choose = undefined;
+            retention.set('never');
+        };
+
+        const result = await retention.sweep();
+
+        expect(result.chats).toBe(1);
+        expect(exists(chat)).toBe(false);
+        expect(retention.value()).toBe('never');
+    });
+});
+
+describe('a tree that was being emptied when the daemon stopped', () => {
+    /** A heavy archived chat whose emptying is cut after its first piece: the sweep fails there, as a crash would leave it. */
+    async function halfEmptied() {
+        let crash = false;
+        const first = await setup({
+            heavyRows: 5,
+            chunkRows: 4,
+            yieldToLoop: async () => {
+                if (crash) throw new Error('The daemon stopped');
+            },
+        });
+        const chat = first.archived(40 * DAY_MS);
+        const run = await finishedRunOf(first.h, chat);
+
+        for (let index = 0; index < 20; index++) {
+            appendItem(first.h.store, run.id, { kind: 'note', text: `line ${index}` });
+        }
+
+        const rows = (h: Harness) =>
+            (h.store.db.query('SELECT COUNT(*) AS n FROM stream_items WHERE run_id = ?').get(run.id) as { n: number })
+                .n;
+        const before = rows(first.h);
+
+        crash = true;
+        await first.retention.sweep();
+
+        expect(rows(first.h)).toBeGreaterThan(0);
+        expect(rows(first.h)).toBeLessThan(before);
+
+        await first.h.stop();
+
+        const h = await restartHarness(first.h, { archiveRetention: false });
+
+        harnesses.push(h);
+
+        const retention = new ArchiveRetentionService(h.store, () => h.daemon.services, {
+            clock: first.clock,
+            yieldToLoop: async () => undefined,
+            log: line => first.lines.push(line),
+        });
+
+        return { h, chat, run, rows, before, retention, lines: first.lines };
+    }
+
+    test('is refused to restore, to write to, to fork and to edit after the restart, until it is deleted', async () => {
+        const { h, chat, retention } = await halfEmptied();
+        const code = (result: { ok: boolean; error?: { code: string } }) =>
+            result.ok ? 'accepted' : result.error?.code;
+
+        expect(code(h.send('chat.setArchived', { chatId: chat.id, archived: false }))).toBe('conflict');
+        expect(code(h.send('chat.send', { chatId: chat.id, text: 'Come back' }))).toBe('conflict');
+        expect(code(await h.sendAsync('chat.fork', { chatId: chat.id, itemId: 'itm_none' }))).toBe('conflict');
+        expect(code(await h.sendAsync('chat.edit', { chatId: chat.id, itemId: 'itm_none', text: 'Again' }))).toBe(
+            'conflict'
+        );
+        expect(getChat(h.store.db, chat.id)?.archivedAt).toBeDefined();
+
+        await retention.sweep();
+
+        expect(getChat(h.store.db, chat.id)).toBeUndefined();
+    });
+
+    test('is finished at the next sweep whatever the choice is by then, Never included', async () => {
+        const { h, chat, rows, retention } = await halfEmptied();
+
+        retention.set('never');
+
+        const result = await retention.sweep();
+
+        expect(result.chats).toBe(1);
+        expect(getChat(h.store.db, chat.id)).toBeUndefined();
+        expect(rows(h)).toBe(0);
+        // The marker went with the tree: a chat that is not there is not refused for it.
+        expect(
+            h.store.db.query("SELECT 1 FROM app_settings WHERE key LIKE 'archiveRetentionEmptying%'").get()
+        ).toBeNull();
+        expect(eventsNeedPurge(h.store.db)).toBe(true);
+    });
+
+    test('is refused to restore as long as the delete fails, and the next sweep tries again', async () => {
+        const { h, chat, retention, lines } = await halfEmptied();
+        const run = h.store.db.query('SELECT id FROM runs WHERE chat_id = ?').get(chat.id) as { id: string };
+
+        // A run that is at work cannot be deleted, which `deleteChat` says.
+        h.store.db.query("UPDATE runs SET status = 'running' WHERE id = ?").run(run.id);
+
+        expect((await retention.sweep()).failed).toBe(1);
+        expect(h.send('chat.setArchived', { chatId: chat.id, archived: false }).ok).toBe(false);
+        expect(lines.some(line => line.includes(chat.id))).toBe(true);
+
+        h.store.db.query("UPDATE runs SET status = 'succeeded' WHERE id = ?").run(run.id);
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(getChat(h.store.db, chat.id)).toBeUndefined();
+    });
+});
+
+describe('a clock that has jumped forward', () => {
+    /** Everything the daemon wrote is as old as `ago`: it has been off or idle that long. */
+    const age = (h: Harness, clock: FakeClock, ago: number) =>
+        h.store.db.query('UPDATE events SET at = ?').run(clock.time - ago);
+    /** One event written now, by the clock the daemon runs on: somebody used it. */
+    const activity = (h: Harness, projectId: string, clock: FakeClock) =>
+        h.store.db
+            .query('INSERT INTO events (at, project_id, type, data) VALUES (?, ?, ?, ?)')
+            .run(clock.time, projectId, 'notice', JSON.stringify({ type: 'notice', level: 'info', text: 'hello' }));
+    const sweptAt = (h: Harness) =>
+        h.store.db.query("SELECT value FROM app_settings WHERE key = 'archiveRetentionSweptAt'").get() as {
+            value: string;
+        } | null;
+
+    test('deletes nothing when it is more than 3 days ahead of the newest event, says so in one line, and ends the wait with the next event', async () => {
+        const { h, project, clock, lines, retention, archived, exists } = await setup();
+        const chat = archived(40 * DAY_MS, { title: 'Secret plans' });
+
+        clock.time += 4 * DAY_MS;
+
+        const result = await retention.sweep();
+
+        expect(result).toEqual({ chats: 0, failed: 0, more: false });
+        expect(exists(chat)).toBe(true);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).not.toContain('Secret plans');
+        expect(lines[0]).not.toContain(chat.id);
+        // The next hour's sweep says it again, one line each.
+        await retention.sweep();
+        expect(lines).toHaveLength(2);
+
+        activity(h, project.id, clock);
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(chat)).toBe(false);
+    });
+
+    test('deletes when the clock is within 3 days of the newest event, as a daemon that runs does', async () => {
+        const { h, clock, lines, retention, archived, exists } = await setup();
+        const chat = archived(40 * DAY_MS);
+
+        age(h, clock, 0);
+        clock.time += 2.9 * DAY_MS;
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(chat)).toBe(false);
+        expect(lines.every(line => !line.includes('clock'))).toBe(true);
+    });
+
+    test('a daemon that was off for a week sweeps again after its first event', async () => {
+        const { h, project, clock, retention, archived, exists } = await setup();
+        const chat = archived(40 * DAY_MS);
+
+        age(h, clock, 7 * DAY_MS);
+        h.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?)")
+            .run(String(clock.time - 7 * DAY_MS));
+
+        expect((await retention.sweep()).chats).toBe(0);
+        expect(exists(chat)).toBe(true);
+
+        activity(h, project.id, clock);
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(chat)).toBe(false);
+    });
+
+    test('a daemon that sweeps through a quiet stretch with no event is not mistaken for one that was off', async () => {
+        const { h, clock, retention, archived, exists } = await setup();
+        const first = archived(40 * DAY_MS);
+
+        // Its newest event is ten days old, its last sweep a day.
+        age(h, clock, 10 * DAY_MS);
+        h.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?)")
+            .run(String(clock.time - DAY_MS));
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(first)).toBe(false);
+        expect(Number(sweptAt(h)?.value)).toBe(clock.time);
+
+        // Each sweep that completes is the reference of the next, so days with no event do not add up to a jump.
+        for (let round = 0; round < 5; round++) {
+            clock.time += 2 * DAY_MS;
+
+            const chat = archived(40 * DAY_MS);
+
+            age(h, clock, 10 * DAY_MS);
+
+            expect((await retention.sweep()).chats).toBe(1);
+            expect(exists(chat)).toBe(false);
+            expect(Number(sweptAt(h)?.value)).toBe(clock.time);
+        }
+    });
+
+    test('is judged under Never too: a sweep stores its time only when the clock is believed', async () => {
+        const { h, clock, retention } = await setup();
+
+        retention.set('never');
+        await retention.sweep();
+
+        const stored = clock.time;
+
+        expect(Number(sweptAt(h)?.value)).toBe(stored);
+
+        clock.time += 5 * DAY_MS;
+        age(h, clock, 5 * DAY_MS);
+        await retention.sweep();
+
+        expect(Number(sweptAt(h)?.value)).toBe(stored);
     });
 });
 

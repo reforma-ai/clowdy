@@ -11,6 +11,7 @@ import {
     STOPPED_TOOL,
 } from '@clowdy/protocol';
 
+import { chatIsBeingEmptied } from '../db/appSettings';
 import { getChat, listChats } from '../db/chats';
 import { getProject } from '../db/projects';
 import { getRunWork } from '../db/runs';
@@ -176,22 +177,36 @@ export function assertWorkspaceAvailable(store: Store, path: string): void {
     }
 }
 
-export function chatRemovalReserved(store: Store, chatId: string): boolean {
+/** Why the chat may not be touched: its archived tree is being deleted, or it is, or its worktree is, being removed. */
+function removalOf(store: Store, chatId: string): 'deleted' | 'removed' | undefined {
+    // The deletion of an archived chat that began (and may have been cut by a restart): stored, so it outlives the memory of the daemon that began it.
+    if (chatIsBeingEmptied(store.db, chatId)) return 'deleted';
     const reservations = removalReservations.get(store);
-    if (!reservations?.size) return false;
+    if (!reservations?.size) return undefined;
     const chat = getChat(store.db, chatId);
     const cwd = chat?.orchestratorRunId && getRunWork(store.db, chat.orchestratorRunId).cwd;
-    return [...reservations].some(
+    const reserved = [...reservations].some(
         reservation =>
             reservation.chats.has(chatId) ||
             (chat?.workspace !== undefined && reserves(reservation.path, chat.workspace.path)) ||
             (cwd !== undefined && reserves(reservation.path, cwd))
     );
+
+    return reserved ? 'removed' : undefined;
+}
+
+export function chatRemovalReserved(store: Store, chatId: string): boolean {
+    return removalOf(store, chatId) !== undefined;
 }
 
 export function assertChatAvailable(store: Store, chatId: string): void {
-    if (chatRemovalReserved(store, chatId))
-        throw conflict('The chat is being removed or its worktree is being removed');
+    const removal = removalOf(store, chatId);
+
+    if (removal === 'deleted') {
+        throw conflict('The archived chat is being deleted for good and cannot be restored or written to');
+    }
+
+    if (removal === 'removed') throw conflict('The chat is being removed or its worktree is being removed');
 }
 
 /**

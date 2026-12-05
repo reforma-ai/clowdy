@@ -28,9 +28,13 @@ export function parseArchiveRetention(text: string | null | undefined): ArchiveR
     return days;
 }
 
-/** `GET` and `POST /v1/archive-retention`: the choice in force (the default when the person made none). */
+/**
+ * `GET` and `POST /v1/archive-retention`: the choice in force (the default when the person made none). `unreadable` is set, by `GET` only, when what the daemon stored is
+ * no choice it knows: `value` is then `never`, which is what its sweeps do with it, and a `POST` replaces it.
+ */
 export interface ArchiveRetentionSettings {
     value: ArchiveRetention;
+    unreadable?: true;
 }
 
 /** `GET /v1/archive-retention/preview?value=`: how many chats, threads included, a sweep with `value` would delete now. Nothing is deleted. */

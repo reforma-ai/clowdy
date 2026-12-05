@@ -37,6 +37,14 @@ describe('HttpTransport archive retention', () => {
         ]);
     });
 
+    it('passes on that the stored choice could not be read', async () => {
+        const { transport } = recording(
+            () => new Response(JSON.stringify({ value: 'never', unreadable: true }), { status: 200 })
+        );
+
+        expect(await transport.getArchiveRetention()).toEqual({ value: 'never', unreadable: true });
+    });
+
     it('posts the choice and returns the one the daemon answers with', async () => {
         const { calls, transport } = recording(() => new Response(JSON.stringify({ value: 'never' }), { status: 200 }));
 
