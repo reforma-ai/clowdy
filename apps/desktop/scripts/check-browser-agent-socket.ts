@@ -12,9 +12,9 @@ process.on('unhandledRejection', error => {
 void app.whenReady().then(async () => {
     app.setActivationPolicy('accessory');
     const [{ BrowserViews }, { BrowserAgent }, { BrowserControl }] = await Promise.all([
-        import('../src/main/browser'),
-        import('../src/main/browserAgent'),
-        import('../src/main/browserControl'),
+        import('../src/main/browser/browser'),
+        import('../src/main/browser/browserAgent'),
+        import('../src/main/browser/browserControl'),
     ]);
     const window = new BrowserWindow({ show: false, x: -3000, y: 0, width: 600, height: 400, focusable: false });
     window.setOpacity(0);

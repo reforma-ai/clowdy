@@ -14,10 +14,10 @@ try {
         external: ['electron'],
     });
     if (!bundle.success) throw new AggregateError(bundle.logs, 'Browser import check could not be built');
-    const workerDirectory = path.join(directory, 'dist/main/browser-import');
+    const workerDirectory = path.join(directory, 'dist/main/browser/browser-import');
     await mkdir(workerDirectory, { recursive: true });
     const worker = await Bun.build({
-        entrypoints: [path.resolve(import.meta.dir, '../src/main/browser-import/firefoxStorageWorker.ts')],
+        entrypoints: [path.resolve(import.meta.dir, '../src/main/browser/browser-import/firefoxStorageWorker.ts')],
         outdir: workerDirectory,
         naming: 'firefoxStorageWorker.cjs',
         target: 'node',

@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { BrowserControl } from './browserControl';
 
-vi.mock('./browser', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
+vi.mock('./browserAddressPolicy', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
 vi.mock('electron', () => ({
     nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
     screen: { getAllDisplays: () => [{ scaleFactor: 2 }] },

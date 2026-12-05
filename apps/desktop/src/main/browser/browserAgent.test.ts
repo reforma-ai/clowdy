@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { BROWSER_ERROR } from '@clowdy/protocol';
 import { expect, it, vi } from 'vitest';
 
-vi.mock('./browser', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
+vi.mock('./browserAddressPolicy', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
 // Input tests isolate cursor behavior; browserCursor.test.ts covers the real cursor.
 vi.mock('./browserCursor', () => ({
     BrowserCursor: class {
@@ -20,7 +20,7 @@ vi.mock('electron', () => ({
     screen: { getAllDisplays: () => [{ scaleFactor: 2 }] },
 }));
 
-import recorded from '../../scripts/fixtures/browser-observation/recorded.json';
+import recorded from '../../../scripts/fixtures/browser-observation/recorded.json';
 import { BrowserAgent } from './browserAgent';
 
 import type { BrowserActionRequest } from '@clowdy/protocol';
@@ -1433,7 +1433,10 @@ it('keeps control when user input interrupts a responsive coordinate action', as
     }
 });
 
-it('navigates to the requested address after the user completes a handoff', async () => {
+it.each([
+    ['https://other.test', 2],
+    ['https://example.test', 1],
+])('resumes at %s after a completed handoff', async (destination, loads) => {
     let attached = false;
     let url = '';
     const contents = {
@@ -1450,9 +1453,9 @@ it('navigates to the requested address after the user completes a handoff', asyn
         once: () => undefined,
         off: () => undefined,
         isDestroyed: () => false,
-        loadURL: async (address: string) => {
+        loadURL: vi.fn(async (address: string) => {
             url = address;
-        },
+        }),
         getURL: () => url,
         getTitle: () => 'Example',
     };
@@ -1466,15 +1469,95 @@ it('navigates to the requested address after the user completes a handoff', asyn
     await agent.execute(request({ type: 'handoff', reason: 'authentication' }), view);
     agent.end('l');
     expect(view.agentState?.('tab')).toEqual({ phase: 'handed_off' });
-    const next = { ...request({ type: 'open', url: 'https://other.test' }), leaseId: 'next' };
+    const next = { ...request({ type: 'open', url: destination }), leaseId: 'next' };
     await expect(agent.execute(next, view)).rejects.toThrow(BROWSER_ERROR.paused);
     view.onAgentCommand?.('tab', 'done');
     expect(view.agentState?.('tab')).toBeUndefined();
     expect(await agent.execute(next, view)).toMatchObject({
-        url: 'https://other.test',
+        url: destination,
         text: 'The user completed the handoff',
     });
+    expect(contents.loadURL).toHaveBeenCalledTimes(loads);
     agent.end('next');
+});
+
+it('removes pending history-navigation listeners when control ends', async () => {
+    let attached = false;
+    const started = Promise.withResolvers<void>();
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+        },
+        isDestroyed: () => false,
+        loadURL: async () => undefined,
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+        navigationHistory: { canGoBack: () => true, goBack: () => started.resolve() },
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => undefined,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    const pending = agent.execute(request({ type: 'navigate', history: 'back' }), view);
+    await waitForActionEvent(started.promise, pending);
+    expect(contents.listenerCount('did-stop-loading')).toBe(1);
+    agent.end('l');
+    await expect(pending).rejects.toThrow();
+    expect(contents.listenerCount('did-stop-loading')).toBe(0);
+    expect(contents.listenerCount('destroyed')).toBe(0);
+});
+
+it('keeps the lease busy until an asynchronous capture finishes', async () => {
+    let attached = false;
+    const captureStarted = Promise.withResolvers<void>();
+    const capture = Promise.withResolvers<{ toPNG: () => Buffer }>();
+    const contents = {
+        debugger: {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        },
+        on: () => undefined,
+        once: () => undefined,
+        off: () => undefined,
+        isDestroyed: () => false,
+        loadURL: async () => undefined,
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+        capturePage: () => {
+            captureStarted.resolve();
+            return capture.promise;
+        },
+    };
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => undefined,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    const pending = agent.execute(request({ type: 'screenshot' }), view);
+    await waitForActionEvent(captureStarted.promise, pending);
+    await expect(agent.execute(request({ type: 'find', text: 'Example' }), view)).rejects.toThrow(
+        'Browser tab is busy'
+    );
+    capture.resolve({ toPNG: () => Buffer.from('image') });
+    expect((await pending).image?.mimeType).toBe('image/png');
+    agent.end('l');
 });
 
 it('captures a bounded full-page image and rejects oversized pages', async () => {

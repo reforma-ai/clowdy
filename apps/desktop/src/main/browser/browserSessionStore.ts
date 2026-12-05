@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { localFileUrl } from '../shared/browser';
+import { localFileUrl } from '../../shared/browser';
 
 /** Only encrypted, restorable web addresses (and files of this computer) and titles are kept across launches. */
 export interface SavedBrowserSession {

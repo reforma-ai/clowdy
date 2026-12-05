@@ -5,8 +5,8 @@ vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() }, webContents: {
 
 import { dialog, webContents } from 'electron';
 
-import { installBrowserPermissions } from './browser';
 import { installBluetoothChooser, installBrowserDevices } from './browserDevices';
+import { installBrowserPermissions } from './browserPermissions';
 
 import type {
     BaseWindow,

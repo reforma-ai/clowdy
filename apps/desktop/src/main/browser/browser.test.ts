@@ -9,15 +9,11 @@ import {
     isBrowsableFile,
     isWebPage,
     localFileUrl,
-} from '../shared/browser';
-import {
-    browserUrl,
-    browserUserAgent,
-    browserUserUrl,
-    type ExternalOpener,
-    openTabExternally,
-    parseBrowserCommand,
-} from './browser';
+} from '../../shared/browser';
+import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from './browserAddressPolicy';
+import { parseBrowserCommand } from './browserCommands';
+
+import type { ExternalOpener } from './browserAddressPolicy';
 
 describe('browser command boundary', () => {
     it('accepts web addresses and refuses privileged URLs and embedded credentials', () => {

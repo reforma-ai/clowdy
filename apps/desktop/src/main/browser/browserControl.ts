@@ -13,7 +13,7 @@ import type {
     BrowserResult,
     BrowserResultMessage,
 } from '@clowdy/protocol';
-import type { DaemonAddress } from './remote/connection';
+import type { DaemonAddress } from '../remote/connection';
 
 /** An id the daemon could echo back: the contract caps them, and a longer one would only make the daemon close the socket. */
 const echoable = (value: unknown): value is string =>

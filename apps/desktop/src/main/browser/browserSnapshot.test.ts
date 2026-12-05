@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import recorded from '../../scripts/fixtures/browser-observation/recorded.json';
+import recorded from '../../../scripts/fixtures/browser-observation/recorded.json';
 import { BrowserSnapshot } from './browserSnapshot';
 
 function replay(entries: Array<{ method: string; result?: unknown }>) {

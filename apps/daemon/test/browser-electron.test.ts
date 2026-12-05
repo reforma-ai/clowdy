@@ -33,7 +33,7 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             port: 0,
             fetch: () =>
                 new Response(
-                    '<title>Before</title><body style="height:100vh;margin:0" onclick="document.title=\'Clicked\'">Click</body>',
+                    '<title>Before</title><body style="height:100vh;margin:0" onclick="document.title=\'Clicked\'">Click<button style="position:absolute;left:100px;top:100px" onclick="event.stopPropagation();document.title=\'Ref clicked\'">Ref action</button></body>',
                     {
                         headers: { 'content-type': 'text/html' },
                     }
@@ -105,10 +105,12 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
                 `return JSON.stringify(await tab.goto(${JSON.stringify(address)}));`,
                 AbortSignal.timeout(5_000)
             );
-            const navigationOutcome = JSON.parse(navigated.text.split('\n')[1]);
-            expect(navigationOutcome).toContain('Page: Before');
-            expect(navigationOutcome).toContain(address);
-            expect(navigationOutcome).toContain('Generation:');
+            const navigationOutcome = navigated.text.split('\n').find(line => line.startsWith('\"Page: '));
+            expect(navigationOutcome).toBeDefined();
+            const navigationText = JSON.parse(navigationOutcome!);
+            expect(navigationText).toContain('Page: Before');
+            expect(navigationText).toContain(address);
+            expect(navigationText).toContain('Generation:');
             await Bun.sleep(1800);
             const clicked = await repl.execute(
                 'return JSON.stringify(await tab.click({x:10,y:10}));',
@@ -122,6 +124,10 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             );
             expect(resultFromScript.text).toContain('Browser tab:');
             expect(resultFromScript.image).toBeUndefined();
+            const ref = resultFromScript.text.match(/(\d+) button "Ref action"/);
+            expect(ref).not.toBeNull();
+            const refClicked = await repl.execute(`return await tab.click(${ref![1]});`, AbortSignal.timeout(5_000));
+            expect(refClicked.text).toContain('Ref clicked');
             const captured = await repl.execute('await tab.screenshot({fullPage:true});', AbortSignal.timeout(5_000));
             expect(captured.image?.mimeType).toBe('image/jpeg');
             broker.closeRun(runId);
@@ -143,7 +149,10 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
         let child: ReturnType<typeof Bun.spawn> | undefined;
         try {
             const build = await Bun.build({
-                entrypoints: [join(desktop, 'src/main/browserAgent.ts'), join(desktop, 'src/main/browser.ts')],
+                entrypoints: [
+                    join(desktop, 'src/main/browser/browserAgent.ts'),
+                    join(desktop, 'scripts/check-browser-views-entry.ts'),
+                ],
                 outdir: dir,
                 naming: '[name].cjs',
                 target: 'node',
@@ -171,7 +180,7 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             const env: NodeJS.ProcessEnv = {
                 ...process.env,
                 CLOWDY_AGENT_BUNDLE: join(dir, 'browserAgent.cjs'),
-                CLOWDY_VIEWS_BUNDLE: join(dir, 'browser.cjs'),
+                CLOWDY_VIEWS_BUNDLE: join(dir, 'check-browser-views-entry.cjs'),
                 CLOWDY_REACT_FIXTURE: join(dir, 'react-fixture.js'),
             };
             delete env.ELECTRON_RUN_AS_NODE;
