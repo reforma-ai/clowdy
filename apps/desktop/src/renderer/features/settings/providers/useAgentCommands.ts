@@ -82,8 +82,8 @@ export function useAgentCommands(agentId: string) {
         setEnabled: (enabled: boolean) => send('enabled', { type: 'agent.update', id: agentId, enabled }),
         setSetting: (settingId: string, value: boolean) =>
             send(`setting:${settingId}`, { type: 'agent.update', id: agentId, settings: { [settingId]: value } }),
-        /** Picks one of the permission presets the agent offers (`AgentInfo.permissions`). */
-        setPermission: (permission: PermissionPresetId) =>
+        /** Picks one of the permission presets the agent offers (`AgentInfo.permissions`); `null` hands the choice back to the global one. */
+        setPermission: (permission: PermissionPresetId | null) =>
             send('permission', { type: 'agent.update', id: agentId, permission }),
         /** `null` goes back to looking for the program. */
         setPath: (path: string | null) => send('path', { type: 'agent.update', id: agentId, path }),

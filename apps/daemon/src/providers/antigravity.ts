@@ -234,7 +234,6 @@ export const antigravity: Provider = {
             },
             { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
         ],
-        default: 'ask',
         apply: preset => ({
             ...(preset !== 'full' && { mode: preset === 'ask' ? 'default' : preset, strictMode: true }),
             answer: preset === 'full' ? 'allow' : 'ask',

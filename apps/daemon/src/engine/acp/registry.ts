@@ -1,6 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import { COMMIT_MESSAGE_SETTING_ID, PERMISSION_PRESET_NAMES, PERMISSION_PRESETS } from '@clowdy/protocol';
+import {
+    COMMIT_MESSAGE_SETTING_ID,
+    DEFAULT_GLOBAL_PERMISSION,
+    followedPreset,
+    GLOBAL_PERMISSION_PRESETS,
+    PERMISSION_PRESET_NAMES,
+    PERMISSION_PRESETS,
+} from '@clowdy/protocol';
 
 import { errorMessage } from '../../errors';
 import { PROVIDERS } from '../../providers/builtin';
@@ -18,6 +25,7 @@ import type {
     AgentPermissions,
     AgentSetting,
     CommitMessageProvider,
+    GlobalPermissionPresetId,
     PermissionPresetId,
 } from '@clowdy/protocol';
 import type { NodeChoice } from '../../providers/node-runtime';
@@ -70,7 +78,7 @@ export interface ResolvedAgent {
     resumeModelConfigId?: string;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
-    /** The permission preset the agent runs on and what it means for this start: the person's choice, else the provider's default. */
+    /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice, else Full access where the agent has no such preset. */
     permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
 
@@ -82,6 +90,8 @@ interface Stored {
     shared?: Partial<Record<'subagents' | 'promptSuggestions', boolean>>;
     /** The provider the person chose to write the title of a chat whose agent gives none; absent for the first words of the message. */
     chatTitleProvider?: string;
+    /** What every agent without a choice of its own runs on (Settings > Chat); absent for Full access. */
+    permission?: GlobalPermissionPresetId;
 }
 
 export interface AgentRegistryOptions {
@@ -422,6 +432,23 @@ export class AgentRegistry {
         return this.providers.filter(provider => provider.chatTitle).map(provider => provider.spec.id);
     }
 
+    /** What every agent without a choice of its own runs on: the person's choice, else Full access. */
+    globalPermission(): GlobalPermissionPresetId {
+        return this.stored.permission ?? DEFAULT_GLOBAL_PERMISSION;
+    }
+
+    /** Saves the one choice in `agents.json`, which a restart keeps. Agents the person chose a preset for keep it. */
+    setGlobalPermission(preset: GlobalPermissionPresetId): void {
+        if (!GLOBAL_PERMISSION_PRESETS.includes(preset)) {
+            throw new AgentRegistryError('invalid', `There is no preset called "${preset}" for every agent`);
+        }
+
+        this.change(() => {
+            if (preset === DEFAULT_GLOBAL_PERMISSION) delete this.stored.permission;
+            else this.stored.permission = preset;
+        });
+    }
+
     /** The provider the person chose to write titles, or `undefined` for the first words of the message: a stored choice that no provider can honour any more counts as none. */
     chatTitleProvider(): string | undefined {
         const chosen = this.stored.chatTitleProvider;
@@ -509,7 +536,7 @@ export class AgentRegistry {
         override: AgentOverride
     ): { permission: ResolvedAgent['permission']; effect: SettingEffect } {
         const support = this.permissionsOf(id);
-        const preset = chosenPreset(support, override) ?? support.default;
+        const preset = effectivePreset(support, override, this.globalPermission());
         const { mode, strictMode, effect, answer } = support.apply(preset);
 
         return {
@@ -766,7 +793,7 @@ export class AgentRegistry {
                 },
             }),
             ...(provider?.textNote && { textNote: provider.textNote }),
-            permissions: permissionsInfo(this.permissionsOf(entry.id), override),
+            permissions: permissionsInfo(this.permissionsOf(entry.id), override, this.globalPermission()),
             ...((override.path || override.env) && {
                 overrides: {
                     ...(override.path && { path: override.path }),
@@ -880,6 +907,8 @@ export class AgentRegistry {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 const isPreset = (value: unknown): value is PermissionPresetId => PERMISSION_PRESETS.some(preset => preset === value);
+const isGlobalPreset = (value: unknown): value is GlobalPermissionPresetId =>
+    GLOBAL_PERMISSION_PRESETS.some(preset => preset === value);
 const isStrings = (value: unknown): value is Record<string, string> =>
     isRecord(value) && Object.values(value).every(item => typeof item === 'string');
 
@@ -964,6 +993,8 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
         ...(shared && { shared }),
         ...(typeof record.chatTitleProvider === 'string' &&
             AGENT_ID.test(record.chatTitleProvider) && { chatTitleProvider: record.chatTitleProvider }),
+        ...(isGlobalPreset(record.permission) &&
+            record.permission !== DEFAULT_GLOBAL_PERMISSION && { permission: record.permission }),
     };
 }
 
@@ -1000,14 +1031,31 @@ function settingsOf(spec: AgentSpec | undefined, override: AgentOverride): Agent
 const chosenPreset = (support: PermissionSupport, override: AgentOverride): PermissionPresetId | undefined =>
     support.presets.some(preset => preset.id === override.permission) ? override.permission : undefined;
 
+/** What an agent runs on: the person's choice for it, else the global choice, else Full access where the agent has no such preset. */
+const effectivePreset = (
+    support: PermissionSupport,
+    override: AgentOverride,
+    global: GlobalPermissionPresetId
+): PermissionPresetId =>
+    chosenPreset(support, override) ??
+    followedPreset(
+        support.presets.map(preset => preset.id),
+        global
+    );
+
 /** The permission presets of an agent for a person to see and pick from: the names are the same for every agent, the descriptions are the agent's own. A chosen preset the agent no longer offers is not shown as chosen. */
-function permissionsInfo(support: PermissionSupport, override: AgentOverride): AgentPermissions {
+function permissionsInfo(
+    support: PermissionSupport,
+    override: AgentOverride,
+    global: GlobalPermissionPresetId
+): AgentPermissions {
     const chosen = chosenPreset(support, override);
 
     return {
         presets: support.presets.map(({ id, description }) => ({ id, name: PERMISSION_PRESET_NAMES[id], description })),
         ...(chosen && { value: chosen }),
-        default: support.default,
+        global,
+        effective: effectivePreset(support, override, global),
     };
 }
 
