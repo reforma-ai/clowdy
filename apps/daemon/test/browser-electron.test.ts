@@ -1,0 +1,205 @@
+import { afterAll, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import { BrowserRepl } from '../src/browser/repl';
+import { cleanTempDirs, GateEngine, gateEngines, startHarness, waitFor } from './helpers';
+
+import type { Chat } from '@clowdy/protocol';
+
+afterAll(cleanTempDirs);
+
+const desktop = resolve(import.meta.dir, '../../desktop');
+const electron = resolve(desktop, '../../node_modules/.bin/electron');
+
+async function waitForAsync(check: () => Promise<boolean>, label: string): Promise<void> {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+        if (await check()) return;
+        await Bun.sleep(20);
+    }
+    throw new Error(`Timed out waiting for ${label}`);
+}
+
+test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
+    'the daemon drives the isolated Electron browser over its authenticated socket',
+    async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'clowdy-socket-electron-'));
+        const engine = new GateEngine();
+        const h = await startHarness({}, { engines: gateEngines(engine) });
+        const server = Bun.serve({
+            hostname: '127.0.0.1',
+            port: 0,
+            fetch: () =>
+                new Response(
+                    '<title>Before</title><body style="height:100vh;margin:0" onclick="document.title=\'Clicked\'">Click</body>',
+                    {
+                        headers: { 'content-type': 'text/html' },
+                    }
+                ),
+        });
+        let child: ReturnType<typeof Bun.spawn> | undefined;
+        try {
+            const build = await Bun.build({
+                entrypoints: [join(desktop, 'scripts/check-browser-agent-socket.ts')],
+                outdir: dir,
+                naming: 'socket.cjs',
+                target: 'node',
+                format: 'cjs',
+                external: ['electron'],
+            });
+            if (!build.success) throw new Error(`Electron fixture build failed: ${build.logs.join(', ')}`);
+            const project = h.openRepo();
+            const chat = (h.ok('chat.create', { projectId: project.id }) as { chat: Chat }).chat;
+            const runId = (h.ok('chat.send', { chatId: chat.id, text: 'Browser check' }) as { runId: string }).runId;
+            await waitFor(() => h.run(runId).status === 'running', 'run');
+            const owner = { runId, chatId: chat.id };
+            const env: NodeJS.ProcessEnv = {
+                ...process.env,
+                CLOWDY_CHECK_URL: h.url,
+                CLOWDY_CHECK_TOKEN: h.config.token,
+                CLOWDY_CHECK_SPACE: project.id,
+            };
+            delete env.ELECTRON_RUN_AS_NODE;
+            child = Bun.spawn([electron, join(dir, 'socket.cjs'), `--user-data-dir=${join(dir, 'profile')}`], {
+                env,
+                stdout: 'ignore',
+                stderr: 'pipe',
+            });
+            const broker = h.daemon.services.browser;
+            await waitForAsync(async () => {
+                const error = await broker.open(owner, 'about:blank', AbortSignal.abort()).then(
+                    () => '',
+                    e => e.message
+                );
+                return error === 'Browser action was cancelled';
+            }, 'Electron browser socket');
+            const { leaseId, result } = await broker.open(
+                owner,
+                `http://127.0.0.1:${server.port}/`,
+                new AbortController().signal
+            );
+            expect(result.title).toBe('Before');
+            await Bun.sleep(1800);
+            await broker.action(
+                owner,
+                leaseId,
+                { type: 'click', target: { x: 10, y: 10 } },
+                new AbortController().signal
+            );
+            await waitForAsync(async () => {
+                const state = await broker.action(
+                    owner,
+                    leaseId,
+                    { type: 'navigate', history: 'forward' },
+                    new AbortController().signal
+                );
+                return state.result.title === 'Clicked';
+            }, 'page click');
+            broker.closeRun(runId);
+            expect(broker.valid(owner, leaseId)).toBe(false);
+            const repl = new BrowserRepl(broker, owner);
+            const address = `http://127.0.0.1:${server.port}/`;
+            const navigated = await repl.execute(
+                `return JSON.stringify(await tab.goto(${JSON.stringify(address)}));`,
+                AbortSignal.timeout(5_000)
+            );
+            const navigationOutcome = JSON.parse(navigated.text.split('\n')[1]);
+            expect(navigationOutcome).toContain('Page: Before');
+            expect(navigationOutcome).toContain(address);
+            expect(navigationOutcome).toContain('Generation:');
+            await Bun.sleep(1800);
+            const clicked = await repl.execute(
+                'return JSON.stringify(await tab.click({x:10,y:10}));',
+                AbortSignal.timeout(5_000)
+            );
+            expect(JSON.parse(clicked.text.split('\n')[0])).toBe('click sent');
+            expect(clicked.text).toContain('Clicked');
+            const resultFromScript = await repl.execute(
+                'return await tab.getAXState({full:true});',
+                AbortSignal.timeout(5_000)
+            );
+            expect(resultFromScript.text).toContain('Browser tab:');
+            expect(resultFromScript.image).toBeUndefined();
+            const captured = await repl.execute('await tab.screenshot({fullPage:true});', AbortSignal.timeout(5_000));
+            expect(captured.image?.mimeType).toBe('image/jpeg');
+            broker.closeRun(runId);
+        } finally {
+            child?.kill();
+            if (child) await child.exited;
+            server.stop(true);
+            await h.stop();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    },
+    20_000
+);
+
+test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
+    'the isolated Electron page supports element actions and rejects unsafe refs',
+    async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'clowdy-agent-elements-'));
+        let child: ReturnType<typeof Bun.spawn> | undefined;
+        try {
+            const build = await Bun.build({
+                entrypoints: [join(desktop, 'src/main/browserAgent.ts'), join(desktop, 'src/main/browser.ts')],
+                outdir: dir,
+                naming: '[name].cjs',
+                target: 'node',
+                format: 'cjs',
+                external: ['electron'],
+            });
+            if (!build.success) throw new Error(`Browser fixture build failed: ${build.logs.join(', ')}`);
+            const reactEntry = join(dir, 'react-entry.js');
+            writeFileSync(
+                reactEntry,
+                `import React, {useState} from ${JSON.stringify(resolve(desktop, '../../node_modules/react/index.js'))};
+                 import {createRoot} from ${JSON.stringify(resolve(desktop, '../../node_modules/react-dom/client.js'))};
+                 function Fixture(){const [value,setValue]=useState(''); return React.createElement(React.Fragment,null,
+                    React.createElement('input',{'aria-label':'React input',value,onChange:e=>setValue(e.target.value)}),
+                    React.createElement('output',null,value));}
+                 createRoot(document.getElementById('react')).render(React.createElement(Fixture));`
+            );
+            const reactBuild = await Bun.build({
+                entrypoints: [reactEntry],
+                outdir: dir,
+                naming: 'react-fixture.js',
+                target: 'browser',
+            });
+            if (!reactBuild.success) throw new Error(`React fixture build failed: ${reactBuild.logs.join(', ')}`);
+            const env: NodeJS.ProcessEnv = {
+                ...process.env,
+                CLOWDY_AGENT_BUNDLE: join(dir, 'browserAgent.cjs'),
+                CLOWDY_VIEWS_BUNDLE: join(dir, 'browser.cjs'),
+                CLOWDY_REACT_FIXTURE: join(dir, 'react-fixture.js'),
+            };
+            delete env.ELECTRON_RUN_AS_NODE;
+            const fixture = Bun.spawn(
+                [
+                    electron,
+                    join(desktop, 'scripts/check-browser-agent-main.cjs'),
+                    `--user-data-dir=${join(dir, 'profile')}`,
+                ],
+                {
+                    env,
+                    stdout: 'pipe',
+                    stderr: 'pipe',
+                }
+            );
+            child = fixture;
+            const [stdout, stderr, exit] = await Promise.all([
+                new Response(fixture.stdout).text(),
+                new Response(fixture.stderr).text(),
+                fixture.exited,
+            ]);
+            if (exit !== 0) throw new Error(`Isolated Electron exited ${exit}: ${stdout}\n${stderr}`);
+            expect(stdout).toContain('PASS Stage 5 element actions');
+        } finally {
+            child?.kill();
+            if (child) await child.exited;
+            rmSync(dir, { recursive: true, force: true });
+        }
+    },
+    60_000
+);

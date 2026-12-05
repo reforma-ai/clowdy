@@ -2,7 +2,7 @@ import { watch } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
-import { PROTOCOL_VERSION } from '@clowdy/protocol';
+import { BROWSER_ERROR, PROTOCOL_VERSION } from '@clowdy/protocol';
 import {
     app,
     BrowserWindow,
@@ -44,6 +44,7 @@ import { configureSnapshotDirectory } from './browser-import/cookie-database';
 import { importFirefoxStorage, writeSiteStorage } from './browser-import/firefox-storage-writer';
 import { BrowserImportService } from './browser-import/service';
 import { BrowserSessionGate } from './browser-import/session-gate';
+import { BrowserAgent } from './browserAgent';
 import { BrowserControl } from './browserControl';
 import { popupAction } from './browserPopup';
 import { attachBrowserRendererLifecycle } from './browserRendererLifecycle';
@@ -575,7 +576,51 @@ function start(): void {
             return undefined;
         });
         const context = currentContext(runtime);
-        const browserControl = new BrowserControl();
+        const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
+        const browserControl = new BrowserControl(
+            id => browserAgent.end(id),
+            async (request, valid) => {
+                const leasedView = browserAgent.viewForLease(request.leaseId);
+                const candidates = BrowserWindow.getAllWindows().filter(
+                    candidate => !candidate.isDestroyed() && isTrustedUrl(candidate.webContents.getURL(), trustedOrigin)
+                );
+                const window = leasedView
+                    ? candidates.find(candidate => browsers.get(candidate.id) === leasedView)
+                    : (candidates.find(candidate => browserActiveChats.get(candidate.id) === request.chatId) ??
+                      candidates.find(candidate => browsers.has(candidate.id)));
+                if (!window) throw new Error(BROWSER_ERROR.tabHidden);
+                if (!leasedView && browserActiveChats.get(window.id) !== request.chatId) {
+                    if (request.action.type !== 'open' || request.action.attachSelected)
+                        throw new Error(BROWSER_ERROR.tabHidden);
+                    const browser = browsers.get(window.id);
+                    if (!valid() || !browser || browserSessionGate?.busy || closingBrowserWindows.has(window.id))
+                        throw new Error(BROWSER_ERROR.tabHidden);
+                    return browserAgent.execute(request, browser, false);
+                }
+                if (!leasedView) window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
+                const deadline = Date.now() + 10_000;
+                let browser = browsers.get(window.id);
+                while (
+                    (!browser || !browser.controlVisible) &&
+                    Date.now() < deadline &&
+                    valid() &&
+                    !window.isDestroyed()
+                ) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    browser = browsers.get(window.id);
+                }
+                if (
+                    !valid() ||
+                    window.isDestroyed() ||
+                    (!leasedView && browserActiveChats.get(window.id) !== request.chatId)
+                )
+                    throw new Error('Browser lease is unavailable');
+                if (!browser?.controlVisible || browserSessionGate?.busy || closingBrowserWindows.has(window.id))
+                    throw new Error('Browser is unavailable');
+                return browserAgent.execute(request, browser, browserActiveChats.get(window.id) === request.chatId);
+            },
+            () => browserAgent.endAll()
+        );
         let controlRefresh = false;
         const refreshControl = async () => {
             if (controlRefresh) return;

@@ -2,6 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR, terminalTokenProtocol } from '@clowdy/protocol';
 
 import { BrowserControl } from '../../desktop/src/main/browserControl';
+import { BrowserRepl } from '../src/browser/repl';
 import { cleanTempDirs, GateEngine, gateEngines, startHarness, waitFor } from './helpers';
 
 import type { BrowserActionRequest, Chat, StreamItem } from '@clowdy/protocol';
@@ -65,7 +66,8 @@ test('authenticated desktop actions return and persist the capture for the origi
     const engine = new GateEngine();
     const h = await startHarness({}, { engines: gateEngines(engine) });
     try {
-        const { owner, runId } = await startedRun(h, 'test');
+        const project = h.openRepo();
+        const { owner, runId } = await startedRun(h, 'test', project.id);
         const desktop = await connectDesktop(h, hello);
         await greeted(h, owner);
         const broker = h.daemon.services.browser;
@@ -83,10 +85,12 @@ test('authenticated desktop actions return and persist the capture for the origi
         const rows = await toolRows(h, runId);
         expect({
             url: opened.result.url,
+            space: desktop.requests[0].spaceId,
             lease: typeof opened.leaseId,
             rows: rows.map(row => ({ name: row.name, image: row.images?.[0]?.mimeType })),
         }).toEqual({
             url: 'https://example.test/',
+            space: project.id,
             lease: 'string',
             rows: [{ name: 'browser_open', image: 'image/png' }],
         });
@@ -253,4 +257,37 @@ test('the desktop answers a local action it has not built with unsupported until
         const opening = h.daemon.services.browser.open(owner, 'https://example.test/', new AbortController().signal);
         await expect(opening).rejects.toThrow(BROWSER_ERROR.unsupported);
     });
+});
+
+test('a browser script drives the authenticated desktop socket and receives its diff', async () => {
+    const engine = new GateEngine();
+    const h = await startHarness({}, { engines: gateEngines(engine) });
+    try {
+        const { owner } = await startedRun(h, 'test');
+        const desktop = await connectDesktop(h, hello);
+        await greeted(h, owner);
+        const repl = new BrowserRepl(h.daemon.services.browser, owner);
+        const result = repl.execute(
+            'await tab.attachSelected(); await tab.click(7); log("clicked");',
+            new AbortController().signal
+        );
+        await waitFor(() => desktop.requests.length === 1, 'attach request');
+        expect(desktop.requests[0].action).toMatchObject({ type: 'open', attachSelected: true });
+        desktop.answer(desktop.requests[0], {
+            result: { url: 'file:///user-selected.html', title: 'Local', generation: 1 },
+        });
+        await waitFor(() => desktop.requests.length === 2, 'click request');
+        expect(desktop.requests[1].action).toEqual({ type: 'click', target: { ref: 7 } });
+        desktop.answer(desktop.requests[1], {
+            result: { url: 'file:///user-selected.html', title: 'Local', generation: 1 },
+        });
+        await waitFor(() => desktop.requests.length === 3, 'observation request');
+        desktop.answer(desktop.requests[2], {
+            result: { url: 'file:///user-selected.html', title: 'Local', generation: 1, text: '+ 8 button "Saved"' },
+        });
+        expect((await result).text).toContain('+ 8 button "Saved"');
+        desktop.socket.close();
+    } finally {
+        await h.stop();
+    }
 });

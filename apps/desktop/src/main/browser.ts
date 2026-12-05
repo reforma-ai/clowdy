@@ -14,6 +14,22 @@ import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../shared/browser';
 import type { SavedBrowserSession } from './browserSessionStore';
 
+interface ControlledPageCallbacks {
+    popup: (url: string) => void;
+    download: (filename: string) => void;
+    beforeUnload: () => boolean;
+}
+
+const controlledPages = new WeakMap<WebContents, ControlledPageCallbacks>();
+
+/** Route native page events to the current agent lease, if one exists. */
+export function registerControlledPage(contents: WebContents, callbacks: ControlledPageCallbacks): () => void {
+    controlledPages.set(contents, callbacks);
+    return () => {
+        if (controlledPages.get(contents) === callbacks) controlledPages.delete(contents);
+    };
+}
+
 /** Every tab of every space, as the saved session keeps them (`BrowserViews.snapshot`). */
 export interface BrowserSnapshot {
     tabs: Array<{ url: string; title: string; space: string | null }>;
@@ -134,6 +150,60 @@ export class BrowserViews {
     /** The selected tab of each space that is not shown. */
     readonly #selection = new Map<string | null, string>();
     #bounds: BrowserBounds | null = null;
+    onAgentInput?: (contents: WebContents) => void;
+    onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done') => void;
+    agentState?: (id: string) => BrowserTabState['control'];
+
+    registerControlledPage(contents: WebContents, callbacks: ControlledPageCallbacks): () => void {
+        return registerControlledPage(contents, callbacks);
+    }
+
+    agentTab(
+        space: string,
+        existing?: string,
+        attachSelected = false,
+        activate = true
+    ): { id: string; contents: WebContents } {
+        if (this.#closingAll) throw new Error('Browser is closing');
+        let tab = attachSelected
+            ? this.#tabs.find(
+                  item =>
+                      item.id === this.#selected &&
+                      item.space === space &&
+                      localFileUrl(item.view.webContents.getURL()) !== null
+              )
+            : existing
+              ? this.#tabs.find(item => item.id === existing && item.space === space)
+              : undefined;
+        if (attachSelected && !tab) throw new Error('No local page is selected');
+        if (!tab) tab = this.#create(undefined, this.#space !== space || activate, space);
+        else if (activate && this.#space === space) this.#selected = tab.id;
+        if (this.#space === space && this.#selected === tab.id) this.#activateSelected();
+        this.#show();
+        this.#emit();
+        return { id: tab.id, contents: tab.view.webContents };
+    }
+
+    agentVisible(id: string, space: string): boolean {
+        return (
+            this.#space === space &&
+            this.#selected === id &&
+            this.controlVisible &&
+            this.#tabs.some(tab => tab.id === id && !tab.view.webContents.isDestroyed() && tab.error === null)
+        );
+    }
+
+    selectAgentTab(id: string, space: string): void {
+        if (this.#space !== space || !this.#tabs.some(tab => tab.id === id && tab.space === space)) return;
+        this.#selected = id;
+        this.#activateSelected();
+        this.#show();
+        this.#emit();
+    }
+
+    agentChanged(): void {
+        this.#emit();
+    }
 
     constructor(window: BrowserWindow, session: Session, notify: (state: BrowserState) => void) {
         this.#window = window;
@@ -160,6 +230,7 @@ export class BrowserViews {
                     canGoBack: contents.navigationHistory.canGoBack(),
                     canGoForward: contents.navigationHistory.canGoForward(),
                     error,
+                    control: this.agentState?.(id),
                     ...(tab.favicon && { favicon: tab.favicon }),
                 };
             }),
@@ -426,10 +497,12 @@ export class BrowserViews {
         });
         contents.on('will-attach-webview', event => event.preventDefault());
         contents.on('before-mouse-event', (_event, input) => {
+            if (['mouseDown', 'mouseUp', 'mouseWheel'].includes(input.type)) this.onAgentInput?.(contents);
             if (input.type === 'mouseDown' && !this.#window.isDestroyed())
                 this.#window.webContents.send(IPC_CHANNELS.browserPagePointer);
         });
         contents.on('before-input-event', (event, input) => {
+            this.onAgentInput?.(contents);
             if (input.type !== 'keyDown' || input.isAutoRepeat) return;
             const modifier = process.platform === 'darwin' ? input.meta : input.control;
             const key = input.key.toLowerCase();
@@ -471,6 +544,15 @@ export class BrowserViews {
             }
         });
         contents.on('will-prevent-unload', event => {
+            const controlled = controlledPages.get(contents);
+            if (controlled) {
+                try {
+                    if (controlled.beforeUnload()) event.preventDefault();
+                } catch {
+                    // A failed notification leaves navigation blocked without a native dialog.
+                }
+                return;
+            }
             const window = this.windowFor(contents.id);
             if (!window || window.isDestroyed()) return;
             const response = dialog.showMessageBoxSync(window, {
@@ -535,6 +617,15 @@ export class BrowserViews {
         });
 
         contents.setWindowOpenHandler(({ url, disposition }) => {
+            const controlled = controlledPages.get(contents);
+            if (controlled) {
+                try {
+                    controlled.popup(url);
+                } catch {
+                    // Deny the popup even if its notification cannot be delivered.
+                }
+                return { action: 'deny' };
+            }
             if (this.#tabs.find(tab => tab.view.webContents === contents)?.remoteRestricted) return { action: 'deny' };
             if (this.#remoteBlocked(contents, url)) return { action: 'deny' };
             if (this.#closingAll) return { action: 'deny' };
@@ -634,7 +725,17 @@ export class BrowserViews {
                     closing.view.webContents.close({ waitForBeforeUnload: true });
                 break;
             }
+            case 'agentPause':
+            case 'agentResume':
+            case 'agentDone':
+                if (tab)
+                    this.onAgentCommand?.(
+                        tab.id,
+                        command.type === 'agentPause' ? 'pause' : command.type === 'agentResume' ? 'resume' : 'done'
+                    );
+                break;
             case 'navigate': {
+                if (tab) this.onAgentInput?.(tab.view.webContents);
                 const url = browserUserUrl(command.url);
                 if (!url) throw new Error('Invalid browser address');
                 if (tab) {
@@ -643,14 +744,17 @@ export class BrowserViews {
                 break;
             }
             case 'back':
+                if (tab) this.onAgentInput?.(tab.view.webContents);
                 if (tab?.view.webContents.navigationHistory.canGoBack())
                     tab.view.webContents.navigationHistory.goBack();
                 break;
             case 'forward':
+                if (tab) this.onAgentInput?.(tab.view.webContents);
                 if (tab?.view.webContents.navigationHistory.canGoForward())
                     tab.view.webContents.navigationHistory.goForward();
                 break;
             case 'reload':
+                if (tab) this.onAgentInput?.(tab.view.webContents);
                 tab?.view.webContents.reload();
                 break;
             case 'stop':
@@ -914,6 +1018,16 @@ export function installBrowserPermissions(
     });
     installBrowserDevices(session, windowFor);
     session.on('will-download', (event, item, contents) => {
+        const controlled = controlledPages.get(contents);
+        if (controlled) {
+            event.preventDefault();
+            try {
+                controlled.download(item.getFilename());
+            } catch {
+                // The download remains cancelled if its notification fails.
+            }
+            return;
+        }
         const window = windowFor(contents.id);
         if (!window || window.isDestroyed()) {
             event.preventDefault();
@@ -950,6 +1064,10 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
         case 'openExternal':
             if (typeof input.id === 'string' && input.id.length <= 128) return { type: input.type, id: input.id };
             break;
+        case 'agentPause':
+        case 'agentResume':
+        case 'agentDone':
+            return { type: input.type };
         case 'space':
             if (input.space === null) return { type: 'space', space: null };
             if (typeof input.space === 'string' && input.space.length > 0 && input.space.length <= 128)

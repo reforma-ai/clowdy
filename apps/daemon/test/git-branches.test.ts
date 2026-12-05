@@ -115,10 +115,12 @@ describe('GET /v1/projects/:id/git/branches', () => {
         ).id;
         const head = (place: Record<string, string> = {}) =>
             h.fetch(`/v1/projects/${project.id}/git/head?${new URLSearchParams({ folderId, ...place })}`);
-        expect(await json(await head())).toEqual({ branch: 'main' });
-        expect(await json(await head({ workspaceId }))).toEqual({ branch: 'feature/fast' });
+        const readHead = async (place: Record<string, string> = {}) =>
+            json<{ branch: string; detached?: boolean }>(await head(place));
+        expect(await readHead()).toEqual({ branch: 'main' });
+        expect(await readHead({ workspaceId })).toEqual({ branch: 'feature/fast' });
         git(tree, 'switch', '-q', '--detach');
-        expect(await json(await head({ workspaceId }))).toEqual({
+        expect(await readHead({ workspaceId })).toEqual({
             branch: git(tree, 'rev-parse', '--short', 'HEAD').trim(),
             detached: true,
         });

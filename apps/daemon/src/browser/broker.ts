@@ -4,7 +4,7 @@ import { BROWSER_CONTRACT_VERSION, BROWSER_ERROR, browserResultSchema, isTermina
 import { getRun } from '../db/runs';
 import { recordBrowserAction } from '../runs/browser-history';
 
-import type { BrowserAction, BrowserActionRequest, BrowserHello, BrowserResult } from '@clowdy/protocol';
+import type { BrowserAction, BrowserHello, BrowserRequest, BrowserResult } from '@clowdy/protocol';
 import type { Store } from '../store';
 
 /** The desktop owns the actual tabs. The broker never accepts a run identity from an agent. */
@@ -14,12 +14,14 @@ export interface BrowserOwner {
 }
 
 export interface BrowserConnection {
-    send(message: BrowserActionRequest): void;
+    send(message: BrowserRequest): void;
     close(): void;
 }
 
 interface Lease extends BrowserOwner {
     connection: BrowserConnection;
+    spaceId: string;
+    state: 'active' | 'paused' | 'handed_off';
     pending?: {
         actionId: string;
         action: BrowserAction;
@@ -37,11 +39,32 @@ export class BrowserBroker {
     #connection?: BrowserConnection;
     #hellos = new WeakMap<BrowserConnection, BrowserHello>();
     #leases = new Map<string, Lease>();
+    #watchers = new Set<{ owner: BrowserOwner; notify: (reason: string) => void }>();
 
     constructor(
         private readonly timeoutMs = 30_000,
         private readonly store?: Store
     ) {}
+
+    watch(owner: BrowserOwner, notify: (reason: string) => void): () => void {
+        const watcher = { owner, notify };
+        this.#watchers.add(watcher);
+        const lease = [...this.#leases.values()].find(
+            value => value.runId === owner.runId && value.chatId === owner.chatId
+        );
+        if (lease && lease.state !== 'active') notify(BROWSER_ERROR.paused);
+        return () => this.#watchers.delete(watcher);
+    }
+
+    #notify(owner: BrowserOwner, reason: string): void {
+        for (const watcher of this.#watchers) {
+            if (watcher.owner.runId === owner.runId && watcher.owner.chatId === owner.chatId) watcher.notify(reason);
+        }
+    }
+
+    get connected(): boolean {
+        return this.#connection !== undefined;
+    }
 
     valid(owner: BrowserOwner, leaseId: string): boolean {
         const lease = this.#leases.get(leaseId);
@@ -97,20 +120,35 @@ export class BrowserBroker {
     async open(
         owner: BrowserOwner,
         url: string,
-        signal: AbortSignal
+        signal: AbortSignal,
+        options?: { attachSelected?: boolean }
     ): Promise<{ leaseId: string; actionId: string; result: BrowserResult }> {
         const connection = this.#connection;
         if (!connection) throw new Error('Browser desktop is unavailable');
         if (!this.#speaks(connection, { type: 'open', url })) throw new Error(BROWSER_ERROR.updateRequired);
         if (!this.#active(owner)) throw new Error('Browser run is no longer active');
-        const leaseId = randomUUID();
-        this.#leases.set(leaseId, { ...owner, connection });
+        const existing = [...this.#leases.entries()].find(
+            ([, lease]) =>
+                lease.connection === connection && lease.runId === owner.runId && lease.chatId === owner.chatId
+        );
+        if (existing && existing[1].state !== 'active') throw new Error(BROWSER_ERROR.paused);
+        const leaseId = existing?.[0] ?? randomUUID();
+        const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (!spaceId) throw new Error('Browser run is no longer active');
+        if (!existing) this.#leases.set(leaseId, { ...owner, connection, spaceId, state: 'active' });
         try {
-            const response = await this.action(owner, leaseId, { type: 'open', url }, signal);
+            const response = await this.action(owner, leaseId, { type: 'open', url, ...options }, signal);
             if (!this.#leases.has(leaseId)) throw new Error('Browser lease is unavailable');
             return { leaseId, ...response };
         } catch (error) {
-            this.#end(leaseId, 'Browser tab could not be opened');
+            if (
+                !existing &&
+                !(
+                    error instanceof Error &&
+                    (error.message === BROWSER_ERROR.paused || error.message === BROWSER_ERROR.tabHidden)
+                )
+            )
+                this.#end(leaseId, 'Browser tab could not be opened', false);
             throw error;
         }
     }
@@ -124,6 +162,7 @@ export class BrowserBroker {
         const lease = this.#leases.get(leaseId);
         if (!lease || lease.runId !== owner.runId || lease.chatId !== owner.chatId || !this.#active(owner))
             return Promise.reject(new Error('Browser lease is unavailable'));
+        if (lease.state !== 'active') return Promise.reject(new Error(BROWSER_ERROR.paused));
         if (!this.#speaks(lease.connection, action)) return Promise.reject(new Error(BROWSER_ERROR.updateRequired));
         if (lease.pending) return Promise.reject(new Error('Browser tab is busy'));
         if (signal.aborted) {
@@ -146,7 +185,7 @@ export class BrowserBroker {
                 action,
             };
             try {
-                lease.connection.send({ type: 'action', ...owner, actionId, leaseId, action });
+                lease.connection.send({ type: 'action', ...owner, spaceId: lease.spaceId, actionId, leaseId, action });
             } catch {
                 this.#end(leaseId, 'Browser desktop disconnected');
             }
@@ -154,6 +193,23 @@ export class BrowserBroker {
             if (this.#leases.get(leaseId) !== lease) throw new Error('Browser lease is unavailable');
             return result;
         });
+    }
+
+    state(connection: BrowserConnection, leaseId: string, state: 'active' | 'paused' | 'handed_off' | 'ended'): void {
+        const lease = this.#leases.get(leaseId);
+        if (!lease || lease.connection !== connection) return;
+        if (state === 'ended') {
+            this.#end(leaseId, 'Browser page is unavailable');
+            return;
+        }
+        lease.state = state;
+        if (state !== 'active' && lease.pending) {
+            const pending = lease.pending;
+            lease.pending = undefined;
+            pending.cleanup();
+            pending.reject(new Error(BROWSER_ERROR.paused));
+        }
+        if (state === 'paused') this.#notify(lease, BROWSER_ERROR.paused);
     }
 
     /** A late or foreign reply cannot complete another action. */
@@ -198,11 +254,17 @@ export class BrowserBroker {
         }
     }
 
-    #end(leaseId: string, reason: string): void {
+    #end(leaseId: string, reason: string, notify = true): void {
         const lease = this.#leases.get(leaseId);
         if (!lease) return;
         this.#leases.delete(leaseId);
         lease.pending?.cleanup();
         lease.pending?.reject(new Error(reason));
+        if (notify) this.#notify(lease, reason);
+        try {
+            lease.connection.send({ type: 'end', leaseId });
+        } catch {
+            // A disconnected desktop has already lost its transport.
+        }
     }
 }

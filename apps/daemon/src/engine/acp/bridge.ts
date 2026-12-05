@@ -37,7 +37,7 @@ function resultText(result: unknown): string {
         return 'ok';
     }
 
-    return typeof result === 'string' ? result : JSON.stringify(result);
+    return typeof result === 'string' || result instanceof String ? String(result) : JSON.stringify(result);
 }
 
 /** Keep the prompt's aggregate limits when a result carries both a capture and uploaded files. */

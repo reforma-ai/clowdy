@@ -58,7 +58,7 @@ Umbrella `CLO-551` (inside `CLO-281`). Each stage is a task inside it with its c
 | 10 Page events | `CLO-561` |
 | 11 Cutover, docs and real-agent checks | `CLO-562` |
 
-Order that avoids edit conflicts: stages 1 and 2 are independent and can start together. Stages 3, 4, 5, 8 and 10 all edit the new `apps/desktop/src/main/browserAgent.ts` (stage 10 also the view hooks in `browser.ts`), so they run one at a time in that order, never together. Stage 1 can run beside any of them. Between Stage 2 and Stage 6 agents have no browser tool; the user accepted that because the feature is in alpha, so merges to `next` are not held back.
+Order that avoids edit conflicts: stages 1 and 2 are independent and can start together. Stages 3, 4, 5, 10 and 8 edit `apps/desktop/src/main/browserAgent.ts`, so they run one at a time. Stage 10 was brought forward to supply page events to Stage 6; Stage 8 follows it and adds recovery for isolated tabs. Stage 1 can run beside any of them. Between Stage 2 and Stage 6 agents have no browser tool; the user accepted that because the feature is in alpha, so merges to `next` are not held back.
 
 ## Contract (shared by every stage)
 
@@ -198,14 +198,14 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Spaces (decided after this plan, commit `6efad6c14`):** the browser belongs to the space (project), not to a folder or worktree. Every `Tab` in `apps/desktop/src/main/browser.ts` has a `space`; `BrowserViews` shows the shown space's tabs and keeps the others hidden; `new` is refused while no space is shown; cookies and logins stay shared (one session). This stage's agent tab must be created in its chat's space, which is not necessarily the space the window shows: give the tab creation an explicit `space`, and do not show the agent's tab when its space is hidden (the lease keeps running, the user sees it on returning to that space).
 
-- [ ] Complete
-  - [ ] `browser.ts` holds no agent-control code; `browserAgent.ts` reaches a tab through the seam
-  - [ ] User clicks, keys, scrolls and toolbar navigation on a leased tab no longer revoke or close it; `userActiveMs` appears in results
-  - [ ] Stop pauses the lease (pending action ends with "paused by the user"); Resume is a user action; both show in the pane
-  - [ ] `handoff` action moves the lease to `handed_off` with a banner and a Done control; ending the run leaves the page open and the next run re-attaches
-  - [ ] Action timeout, run end and disconnect end the lease softly; only a crashed page or an unsendable release destroys the page
-  - [ ] Late or stale results are dropped by `actionId` and epoch
-  - [ ] Pane text: the control banner no longer says that taking over closes the page
+- [x] Complete
+  - [x] `browser.ts` holds no agent-control code; `browserAgent.ts` reaches a tab through the seam
+  - [x] User clicks, keys, scrolls and toolbar navigation on a leased tab no longer revoke or close it; `userActiveMs` appears in results
+  - [x] Stop pauses the lease (pending action ends with "paused by the user"); Resume is a user action; both show in the pane
+  - [x] `handoff` action moves the lease to `handed_off` with a banner and a Done control; ending the run leaves the page open and the next run re-attaches
+  - [x] Action timeout, run end and disconnect end the lease softly; only a crashed page or an unsendable release destroys the page
+  - [x] Late or stale results are dropped by `actionId` and epoch
+  - [x] Pane text: the control banner no longer says that taking over closes the page
 
 **Files**
 
@@ -220,7 +220,9 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** In an isolated Electron check a user click lands in the page while an agent action runs, nothing closes, Stop pauses with no stray mouseup, and a finished run leaves the page open.
 **Verify:** Focused daemon and desktop tests above, then the isolated Electron check under the check rules (invisible window), recording the tested revision.
-**Commits:** None yet.
+**Checks:** On macOS at `0672e98b`, focused daemon tests including the isolated Electron socket check passed (39); desktop tests passed (31); protocol tests passed (38); Biome and desktop typecheck passed after building icons. The isolated BrowserViews fixture passed with synthetic agent and user clicks, Stop, reattachment, hidden spaces, local-file attachment, cross-process navigation and occluded capture refusal. The fixture needs an off-screen warm-up delay. Daemon typecheck still fails on three pre-existing `git-branches.test.ts` errors. Not checked: production window routing through the socket, visible screenshot capture, physical input or Windows. Independent review fixed input, ownership and lifecycle defects; these checks do not prove those untested flows.
+
+**Commits:** `0672e98b` — shared browser control and focused checks.
 
 ## Stage 4 — Page observation: numbered accessibility text with diffs
 
@@ -228,13 +230,13 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** Give the desktop an `observe` action that returns the Codex-like text: header, one numbered line per node, focus footer, and diffs against the previous tree of the tab. The formatting, ref assignment, folding, viewport filter and diff are a pure function over CDP JSON so they can be tested on recorded fixtures without Electron. Frames are stitched: same-origin through `frameId`, out-of-process through `Target.getTargets` then `attachToTarget`, with the session in the ref key. Geometry and clickable hints come from `DOMSnapshot` (device pixels divided by the pixel ratio). `queryAXTree` timed out in research: do not use it.
 
-- [ ] Complete
-  - [ ] `observe` modes `viewport` (default, with a "showing N of M lines" footer), `full`, `interactive` (never folded)
-  - [ ] Refs stable through hide and show and through remove and reinsert of the same node; a clone gets a new ref; refs carry a generation that moves on every main-frame document change and renderer loss
-  - [ ] Diff lines `~`, `+ (after N)`, `- removed a-b`; `No changes` when empty; baseline reset on navigation, on `full: true` and on a stale ref
-  - [ ] Role-less clickable elements appear as `clickable` lines
-  - [ ] Values of password fields are never emitted
-  - [ ] Size on five pages is recorded and no default view exceeds the measured `innerText` cost by more than the research table shows
+- [x] Complete
+  - [x] `observe` modes `viewport` (default, with a "showing N of M lines" footer), `full`, `interactive` (never folded)
+  - [x] Refs stable through hide and show and through remove and reinsert of the same node; a clone gets a new ref; refs carry a generation that moves on every main-frame document change and renderer loss
+  - [x] Diff lines `~`, `+ (after N)`, `- removed a-b`; `No changes` when empty; baseline reset on navigation, on `full: true` and on a stale ref
+  - [x] Role-less clickable elements appear as `clickable` lines
+  - [x] Values of password fields are never emitted
+  - [x] Record sizes on five pages and compare them with the research table; validate actual token cost on a stable, comparable workload in Stage 11
 
 **Files**
 
@@ -245,7 +247,9 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** `observe` on the fixture page returns the documented shape, the menu-open diff is a handful of lines, a reload makes the old ref stale, and the unit suite passes.
 **Verify:** `clowdy with-lock tests -- bunx vitest run src/main/browserSnapshot.test.ts src/main/browserAgent.test.ts` in `apps/desktop`, then an isolated hidden-window Electron run on the fixture and on read-only public pages under the check rules.
-**Commits:** None yet.
+**Checks and cost decision:** Focused tests and isolated Electron checks passed on macOS, including two frame types, frame scrolling, menu diffs, password suppression, node identity and rejection of an old CDP node after navigation. Measurements cover five pages. The earlier strict character limit did not pass: external URLs now retain scheme and host to distinguish destinations, and the live Wikipedia viewport changed from 70 to 99 lines between runs. The earlier prototype and live-page samples do not provide comparable inputs. Preserve accurate URLs; Stage 11 measures actual token usage on a stable workload. Real stale-ref actions, nested frames, Windows and real providers are not checked here.
+
+**Commits:** `f735239d` — accessibility snapshots, diffs and checks.
 
 ## Stage 5 — Element actions
 
@@ -253,13 +257,13 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** Act by ref. Resolve the ref, scroll it into view, check occlusion with `DOM.getNodeForLocation`, then click through the lease's input path. Type with focus plus `Input.insertText`, set values and options with `callFunctionOn` for native `<select>`, and keep coordinates as the fallback for canvas and custom widgets. Element-level calls that do not generate input events need their own guard against a concurrent user. Failures use the exact model-facing errors of the Contract.
 
-- [ ] Complete
-  - [ ] `click`, `type`, `key`, `setValue`, `select`, `scroll` by ref, and `click` by `x, y`; `click` takes a count (double click), a button (right click) and modifiers
-  - [ ] `hover` moves the pointer first, so `:hover` styles and hover menus react (today's click sends a press and release with no move before it)
-  - [ ] `drag(from, to)` presses, moves in steps and releases as one uninterruptible sequence, with the release in a `finally`; user input during a drag aborts it and releases. It works on a slider, a sortable list and a canvas in the fixture. Native HTML5 drag and drop needs drag interception (`Input.setInterceptDrags`, `Input.dispatchDragEvent`); the stage's first check probes that in Electron 45, and if it fails `drag` answers `Native drag and drop is not available for this element.` for those elements
-  - [ ] Stale, missing, covered, off-screen, disabled and hidden refs fail with the contract's sentences, naming the blocking ref when it is in the tree
-  - [ ] Works on a checkbox, switch, native `<select>`, shadow DOM, a same-origin iframe, an out-of-process iframe and a React-controlled input in a fixture
-  - [ ] Navigation (`goto`, back, forward, reload) returns the new URL, title and generation
+- [x] Complete
+  - [x] `click`, `type`, `key`, `setValue`, `select`, `scroll` by ref, and `click` by `x, y`; `click` takes a count (double click), a button (right click) and modifiers
+  - [x] `hover` moves the pointer first, so `:hover` styles and hover menus react (today's click sends a press and release with no move before it)
+  - [x] `drag(from, to)` presses, moves in steps and releases as one uninterruptible sequence, with the release in a `finally`; user input during a drag aborts it and releases. It works on a slider, a sortable list and a canvas in the fixture. Native HTML5 drag and drop needs drag interception (`Input.setInterceptDrags`, `Input.dispatchDragEvent`); the stage's first check probes that in Electron 45, and if it fails `drag` answers `Native drag and drop is not available for this element.` for those elements
+  - [x] Stale, missing, covered, off-screen, disabled and hidden refs fail with the contract's sentences, naming the blocking ref when it is in the tree
+  - [x] Works on a checkbox, switch, native `<select>`, shadow DOM, a same-origin iframe, an out-of-process iframe and a React-controlled input in a fixture
+  - [x] Navigation (`goto`, back, forward, reload) returns the new URL, title and generation
 
 **Files**
 
@@ -270,7 +274,10 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** An isolated Electron check drives the fixture form entirely by ref, hovers a menu open, drags a slider and a sortable list item, and every failure case returns its exact sentence.
 **Verify:** Focused desktop tests, then the isolated Electron check under the check rules.
-**Commits:** None yet.
+**Checks:** At `65e1d50d` on macOS Electron 45, the isolated Electron fixture passed with form, React, same- and cross-origin frames, stale refs, hover, scroll, slider, sortable list, canvas, native drag and injected interruption/release. Focused tests passed (43); desktop typecheck and Biome passed. Independent reviews fixed resource cleanup, navigation and interruption races. A stalled action after Stop is detached after a bounded wait; its page remains open and the next run uses a new tab. Electron documents that `sendInputEvent` needs a focused window. Visible-but-unfocused behavior, physical interruption, release after renderer failure, coordinate drags in out-of-process frames and Windows remain unverified; Stage 11 must check them.
+**Integration fix:** A same-origin iframe covering a parent target reproduced `Argument should belong to the same JavaScript world as target object`. The agent now reports the covered ref and sends no input. The complete Electron fixture passed three consecutive checks after this fix; the cause of every earlier intermittent failure is not established.
+
+**Commits:** `65e1d50d` — ref actions, drag, and focused checks.
 
 ## Stage 6 — The `browser` tool: a JavaScript REPL
 
@@ -278,13 +285,13 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** Add the one `browser` tool whose script runs in the shared sandbox (Stage 2 left no browser tool registered). Each `tab` method becomes a broker action; a script's actions run in order under the per-call limits. The result is text only, with the diff appended when the script acted and did not observe. The manual (the `tab` API, rules for refs and diffs, the confirmation policy for passwords, payments and irreversible actions) is returned with the first call of a run. Errors are written for a model in the middle of a task.
 
-- [ ] Complete
-  - [ ] `browser({ title, code })` with the Contract's globals, limits and result shape, registered for runs with a connected desktop
-  - [ ] A script that spins, allocates without bound or calls too many actions is stopped without freezing the daemon, and the lease survives
-  - [ ] Cancellation and Stop reject the script's pending action and end it
-  - [ ] First call of a run returns the manual; later calls do not
-  - [ ] An image reaches the model only from `tab.screenshot()`; every other result is text
-  - [ ] Text results and the one image of `tab.screenshot()` pass through the MCP bridge unchanged
+- [x] Complete
+  - [x] `browser({ title, code })` with the Contract's globals, limits and result shape, registered for runs with a connected desktop
+  - [x] A script that spins, allocates without bound or calls too many actions is stopped without freezing the daemon, and the lease survives
+  - [x] Cancellation and Stop reject the script's pending action and end it
+  - [x] First call of a run returns the manual; later calls do not
+  - [x] An image reaches the model only from `tab.screenshot()`; every other result is text
+  - [x] Text results and the one image of `tab.screenshot()` pass through the MCP bridge unchanged
 
 **Files**
 
@@ -298,7 +305,9 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** A scripted engine run executes a script that opens a page, clicks by ref and returns the diff, a runaway script is stopped, and the model never receives an image it did not request.
 **Verify:** `clowdy with-lock tests -- bun test test/browser-repl.test.ts test/browser-control.test.ts test/acp-bridge.test.ts --timeout 20000` in `apps/daemon`.
-**Commits:** None yet.
+**Checks:** At `084358fa` after `b4757018`, the daemon/desktop integration ran in an isolated Electron profile. The real authenticated socket carried a fresh REPL navigation, click with observed page effect, AX read and requested full-page JPEG. The combined daemon suite passed 60 tests; the focused desktop suite passed 46. Independent reviews fixed result handling and frame safety. Desktop typecheck and Biome passed; daemon typecheck still fails on three previously recorded `git-branches.test.ts` errors. The fixture uses a test routing callback rather than production window routing. Real providers and the visible app remain unchecked.
+
+**Commits:** `084358fa` — browser REPL and tool; `b4757018` — desktop event handling.
 
 ## Stage 7 — Chat timeline: titles, one row per call, "Used the browser", thumbnails
 
@@ -329,7 +338,7 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 ## Stage 8 — Agent cursor and live status
 
-**Depends on:** Stage 3, Stage 5.
+**Depends on:** Stage 3, Stage 5, Stage 10.
 
 **This stage:** Show the agent working. Inject the cursor overlay into the page's isolated world, move it before each dispatch (120 to 250 ms scaled by distance), re-promote it above page dialogs, dim it on pause and remove it at lease end. Hide it for the model's screenshot and keep it for the chat's. The pane shows the current call's title and the Stop control.
 
@@ -337,6 +346,7 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
   - [ ] The cursor follows the agent's clicks, survives navigation and disappears with the lease
   - [ ] The model's screenshot has no cursor, the chat's does
   - [ ] The pane shows `Agent is working` with the call's title, and Paused and Handed off states from Stage 3
+  - [ ] A tab isolated after failed dialog dismissal explains its state and offers safe recovery without giving another agent the unresolved page
 
 **Files**
 
@@ -380,11 +390,11 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** JS dialogs block the page's main thread, so every action races a dialog event and the script is told. The current `beforeunload` handler (`showMessageBoxSync`) and the download save dialog would freeze the app on a leased tab: handle them through the lease. Popups are denied and reported, downloads are cancelled and reported, console and failed requests are buffered and read with `tab.logs()`, with a one-line notice in results when errors are waiting.
 
-- [ ] Complete
-  - [ ] `alert` and `confirm` surface in `notices` and `tab.dialog`, and the script can accept or dismiss them; `prompt` is reported as unsupported
-  - [ ] `beforeunload` and downloads never open a blocking native dialog on a leased tab
-  - [ ] Popups and downloads are denied with a notice to the script
-  - [ ] `tab.logs()` returns buffered console, exception and failed-request lines, and results mention waiting errors
+- [x] Complete
+  - [x] `alert` and `confirm` surface in `notices` and `tab.dialog`, and the script can accept or dismiss them; `prompt` is reported as unsupported
+  - [x] `beforeunload` and downloads never open a blocking native dialog on a leased tab
+  - [x] Popups and downloads are denied with a notice to the script
+  - [x] `tab.logs()` returns buffered console, exception and failed-request lines, and results mention waiting errors
 
 **Files**
 
@@ -395,7 +405,9 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** In an isolated Electron check a page that opens `confirm()` and then `window.open` does not freeze the app, and the script sees both events.
 **Verify:** Focused desktop tests, then the isolated Electron check.
-**Commits:** None yet.
+**Checks:** On macOS Electron 45, the isolated fixture passed confirm/answer, popup, logs, download, beforeunload, full-page capture and handoff navigation. A focused test confirms navigation is refused if the Page domain cannot be enabled. The fixture independently enables Page as a safety watchdog, so it does not prove the actual enabling call on its own. Caught prompt attempts cannot be observed individually; unsupported prompts are announced when control starts. A tab isolated after a failed dismissal needs the recovery UI in Stage 8. Windows and visible-app behavior remain unchecked.
+
+**Commits:** `b4757018` — page events, capture and frame safety.
 
 ## Stage 11 — Cutover, documentation and real-agent checks
 

@@ -2,11 +2,17 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION } from '@clowdy/protocol';
 
+import { BrowserBroker } from '../src/browser/broker';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { runMcpBridge } from '../src/engine/acp/mcp-stdio';
 import { deferredAnswer, withResultFiles, withResultImage } from '../src/engine/tool-result';
+import { browserTools } from '../src/runs/browser-tools';
 import { tool, until } from './acp-helpers';
+
+import type { Run } from '@clowdy/protocol';
+import type { BrowserConnection } from '../src/browser/broker';
 
 const bridge = new ToolBridge();
 
@@ -69,6 +75,65 @@ function pipe(
 }
 
 describe('the MCP server an agent starts', () => {
+    test('the browser tool carries its text and only its requested capture through MCP', async () => {
+        const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
+        const broker = new BrowserBroker();
+        const connection: BrowserConnection = {
+            send(message) {
+                if (message.type !== 'action') return;
+                queueMicrotask(() =>
+                    broker.reply(connection, message.leaseId, message.actionId, {
+                        url: 'https://example.test/',
+                        title: 'Example',
+                        generation: 1,
+                        text: message.action.type === 'observe' ? 'page text' : undefined,
+                        uiImage: { mimeType: 'image/png', data },
+                        ...(message.action.type === 'screenshot' ? { image: { mimeType: 'image/png', data } } : {}),
+                    })
+                );
+            },
+            close() {},
+        };
+        broker.connect(connection);
+        broker.hello(connection, {
+            type: 'hello',
+            version: BROWSER_CONTRACT_VERSION,
+            actions: [...BROWSER_ACTION_TYPES],
+        });
+        const tools = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run);
+        const access = bridge.register(tools, new AbortController().signal);
+        access.setImageCapability(true);
+        const mcp = pipe(access);
+        try {
+            mcp.send({
+                id: 1,
+                method: 'tools/call',
+                params: {
+                    name: 'browser',
+                    arguments: { title: 'Open page', code: 'await tab.goto("https://example.test/");' },
+                },
+            });
+            await until(() => mcp.received().length === 1, 'first browser result');
+            expect(mcp.received()[0].result.content).toHaveLength(1);
+            mcp.send({
+                id: 2,
+                method: 'tools/call',
+                params: {
+                    name: 'browser',
+                    arguments: { title: 'Capture', code: 'await tab.screenshot(); return "hello";' },
+                },
+            });
+            await until(() => mcp.received().length === 2, 'capture result');
+            expect(mcp.received()[1].result.content).toEqual([
+                { type: 'text', text: 'hello' },
+                { type: 'image', mimeType: 'image/png', data },
+            ]);
+        } finally {
+            await mcp.finish();
+            access.dispose();
+        }
+    });
+
     test.each([true, false])('returns a capture only to an image-capable session: %s', async capable => {
         const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
         const result = withResultImage({ url: 'https://example.test/' }, { mimeType: 'image/png', data });

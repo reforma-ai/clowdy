@@ -12,6 +12,36 @@ Measured with the repo's Electron 45.2.1 (Chromium 156.0.8078.75) on macOS, hidd
 - Stale refs are detectable: after a reload the old `backendNodeId` failed with `Node with given id does not belong to the document`, and new ids did not reuse old numbers in that probe. Keep a per-tab navigation generation anyway.
 - Acting by ref, background (hidden window) operation, screenshot formats and Playwright relay are unverified. Section 4 to 7 give a design by inference and the checks still needed.
 
+## Stage 4 candidate measurements (2026-12-05)
+
+At `ef673f69c` with the uncommitted Stage 4 snapshot, agent, test and fixture changes, Electron 45.2.1 on macOS used an isolated profile and an inactive opacity-zero offscreen window at 1280×800. The fixture server bound to loopback. One read per public page; output includes the header and footer and tokens are not measured. The fixture differs from the research fixture, so its cost is not comparable. Public content and loading may vary.
+
+| Page | body.innerText characters | Viewport observation characters | Lines |
+| --- | ---: | ---: | ---: |
+| Stage 4 fixture | 22 | 254 | 9 |
+| example.com | 917 | 1,151 | 9 |
+| reforma.ai | 3,869 | 839 | 17 |
+| Python json docs | 27,461 | 6,687 | 204 |
+| Wikipedia Web browser | 20,413 | 5,743 | 141 |
+
+The default output exceeds the earlier fold-and-viewport figures on example.com, Python docs and Wikipedia; the cost criterion remains open. These are one-run measurements, not a controlled performance benchmark.
+
+The final follow-up run after review fixes at the same revision with further uncommitted Stage 4 changes used the same isolated Electron setup and the fixture's frame scroll, node removal, clone and reload checks. The observation size includes header and footer; `fresh body` is a fresh snapshot with those two lines omitted, to compare with the earlier research tree. The other size keeps refs issued during previous navigations in the same tab. One read per page; content and timing can change.
+
+| Page | innerText characters | Existing tab, total | Fresh tab, total | Fresh body |
+| --- | ---: | ---: | ---: | ---: |
+| Fixture | 22 | 255 | not measured | not measured |
+| example.com | 917 | 1,151 | 1,144 | 1,021 |
+| reforma.ai | 3,869 | 808 | 799 | 632 |
+| Python json docs | 27,461 | 5,344 | 5,275 | 5,077 |
+| Wikipedia Web browser | 20,413 | 3,938 | 3,724 | 3,568 |
+
+After removing repeated image descriptions from named controls, the fresh body exceeds the earlier fold-and-viewport figures on example.com and reforma.ai, while Wikipedia is below its earlier figure. The cost criterion remains open; header/footer and changing page contents limit direct comparisons. Frame scroll was checked for both same-origin and out-of-process fixture frames. Windows, nested frames and ref actions remain unverified.
+
+### URL fidelity follow-up
+
+On `ef673f69c` with the reviewed Stage 4 changes, the isolated Electron fixture and public-page run exited 0. Fresh viewport bodies measured 1,019 characters on example.com, 616 on reforma.ai, 5,041 on the Python docs and 4,319 on Wikipedia. The Wikipedia page had 99 lines in this run, versus 70 in the preceding sample. The output keeps external schemes and hosts and redacts URL credentials; the earlier prototype shortened origins. These single live-page readings do not establish a controlled performance comparison. Stage 11 records real token use on a stable workload.
+
 ## Findings
 
 ### 1. Snapshot source (measured)
