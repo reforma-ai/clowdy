@@ -216,3 +216,19 @@ export function clearEmptying(db: Database, rootId: string): void {
 
     writeEmptying(db, rest);
 }
+
+/** When the last sweep that was allowed to delete ended (`archiveRetentionSweptAt`, milliseconds): what the clock is compared with besides the newest event. */
+export function readSweptAt(db: Database): number | undefined {
+    const raw = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'archiveRetentionSweptAt'")
+        .get()?.value;
+    const at = raw === undefined ? Number.NaN : Number(raw);
+
+    return Number.isFinite(at) ? at : undefined;
+}
+
+export function writeSweptAt(db: Database, at: number): void {
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(String(at));
+}

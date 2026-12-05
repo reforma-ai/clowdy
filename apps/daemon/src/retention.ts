@@ -7,12 +7,15 @@ import {
     eventsNeedPurge,
     markEmptying,
     readArchiveRetention,
+    readSweptAt,
     setEventsNeedPurge,
     writeArchiveRetention,
+    writeSweptAt,
 } from './db/appSettings';
 import { getChat } from './db/chats';
 import {
     chatIdsOfTree,
+    clockIsBelieved,
     countExpiredChats,
     cutoffOf,
     deleteStreamRows,
@@ -231,9 +234,23 @@ export class ArchiveRetentionService {
 
         const days = this.#days();
 
+        // A clock far ahead of everything the daemon did is a jump, and every archived chat would be old by it: nothing is swept until the log shows the clock is in use.
+        if (!clockIsBelieved(this.#store.db, this.#clock.now(), readSweptAt(this.#store.db))) {
+            if (days !== 'never') {
+                this.#log(
+                    '[clowdy] archived chats were not swept: the clock is more than 3 days ahead of the last activity'
+                );
+            }
+
+            this.#record(result);
+
+            return result;
+        }
+
         if (days === 'never') {
             this.#failed.clear();
             this.#record(result);
+            writeSweptAt(this.#store.db, this.#clock.now());
 
             return result;
         }
@@ -281,6 +298,8 @@ export class ArchiveRetentionService {
         }
 
         this.#record(result);
+
+        writeSweptAt(this.#store.db, this.#clock.now());
 
         // Once the backlog is gone, one pass over the event log takes what the deleted chats left in it.
         if (!result.more && !this.#stopped && this.#days() !== 'never') {

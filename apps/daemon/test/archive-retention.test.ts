@@ -935,6 +935,119 @@ describe('a tree that was being emptied when the daemon stopped', () => {
     });
 });
 
+describe('a clock that has jumped forward', () => {
+    /** Everything the daemon wrote is as old as `ago`: it has been off or idle that long. */
+    const age = (h: Harness, clock: FakeClock, ago: number) =>
+        h.store.db.query('UPDATE events SET at = ?').run(clock.time - ago);
+    /** One event written now, by the clock the daemon runs on: somebody used it. */
+    const activity = (h: Harness, projectId: string, clock: FakeClock) =>
+        h.store.db
+            .query('INSERT INTO events (at, project_id, type, data) VALUES (?, ?, ?, ?)')
+            .run(clock.time, projectId, 'notice', JSON.stringify({ type: 'notice', level: 'info', text: 'hello' }));
+    const sweptAt = (h: Harness) =>
+        h.store.db.query("SELECT value FROM app_settings WHERE key = 'archiveRetentionSweptAt'").get() as {
+            value: string;
+        } | null;
+
+    test('deletes nothing when it is more than 3 days ahead of the newest event, says so in one line, and ends the wait with the next event', async () => {
+        const { h, project, clock, lines, retention, archived, exists } = await setup();
+        const chat = archived(40 * DAY_MS, { title: 'Secret plans' });
+
+        clock.time += 4 * DAY_MS;
+
+        const result = await retention.sweep();
+
+        expect(result).toEqual({ chats: 0, failed: 0, more: false });
+        expect(exists(chat)).toBe(true);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).not.toContain('Secret plans');
+        expect(lines[0]).not.toContain(chat.id);
+        // The next hour's sweep says it again, one line each.
+        await retention.sweep();
+        expect(lines).toHaveLength(2);
+
+        activity(h, project.id, clock);
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(chat)).toBe(false);
+    });
+
+    test('deletes when the clock is within 3 days of the newest event, as a daemon that runs does', async () => {
+        const { h, clock, lines, retention, archived, exists } = await setup();
+        const chat = archived(40 * DAY_MS);
+
+        age(h, clock, 0);
+        clock.time += 2.9 * DAY_MS;
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(chat)).toBe(false);
+        expect(lines.every(line => !line.includes('clock'))).toBe(true);
+    });
+
+    test('a daemon that was off for a week sweeps again after its first event', async () => {
+        const { h, project, clock, retention, archived, exists } = await setup();
+        const chat = archived(40 * DAY_MS);
+
+        age(h, clock, 7 * DAY_MS);
+        h.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?)")
+            .run(String(clock.time - 7 * DAY_MS));
+
+        expect((await retention.sweep()).chats).toBe(0);
+        expect(exists(chat)).toBe(true);
+
+        activity(h, project.id, clock);
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(chat)).toBe(false);
+    });
+
+    test('a daemon that sweeps through a quiet stretch with no event is not mistaken for one that was off', async () => {
+        const { h, clock, retention, archived, exists } = await setup();
+        const first = archived(40 * DAY_MS);
+
+        // Its newest event is ten days old, its last sweep a day.
+        age(h, clock, 10 * DAY_MS);
+        h.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?)")
+            .run(String(clock.time - DAY_MS));
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(first)).toBe(false);
+        expect(Number(sweptAt(h)?.value)).toBe(clock.time);
+
+        // Each sweep that completes is the reference of the next, so days with no event do not add up to a jump.
+        for (let round = 0; round < 5; round++) {
+            clock.time += 2 * DAY_MS;
+
+            const chat = archived(40 * DAY_MS);
+
+            age(h, clock, 10 * DAY_MS);
+
+            expect((await retention.sweep()).chats).toBe(1);
+            expect(exists(chat)).toBe(false);
+            expect(Number(sweptAt(h)?.value)).toBe(clock.time);
+        }
+    });
+
+    test('is judged under Never too: a sweep stores its time only when the clock is believed', async () => {
+        const { h, clock, retention } = await setup();
+
+        retention.set('never');
+        await retention.sweep();
+
+        const stored = clock.time;
+
+        expect(Number(sweptAt(h)?.value)).toBe(stored);
+
+        clock.time += 5 * DAY_MS;
+        age(h, clock, 5 * DAY_MS);
+        await retention.sweep();
+
+        expect(Number(sweptAt(h)?.value)).toBe(stored);
+    });
+});
+
 describe('the event log', () => {
     /** A row of the log as it is, past the hooks that read the shape of a real event: some of what is made up here has none. */
     const emit = (h: Harness, projectId: string, data: { type: string } & Record<string, unknown>) =>

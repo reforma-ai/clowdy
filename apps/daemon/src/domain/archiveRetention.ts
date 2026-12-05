@@ -85,6 +85,27 @@ export function expiredArchivedTrees(
     return trees;
 }
 
+/** How far ahead of everything the daemon last did a clock may be before a sweep does not believe it: a jump of the system time would turn every archived chat into an old one. */
+export const MAX_CLOCK_LEAD_MS = 3 * DAY_MS;
+
+/** When the newest event of the log was written, or nothing for a log without events (the cursor is the key: one step of an index). */
+export function newestEventAt(db: Database): number | undefined {
+    const row = db.query('SELECT at FROM events ORDER BY cursor DESC LIMIT 1').get() as { at: number } | null;
+
+    return row?.at;
+}
+
+/**
+ * Whether `now` may be believed: it is not more than `MAX_CLOCK_LEAD_MS` ahead of the newer of the newest event and the last sweep that deleted. A daemon that has done
+ * nothing for longer than that (it was off, the machine slept) fails it until something is written to the log, and so does one whose clock was moved forward. A log with
+ * no event and no sweep has nothing to compare with.
+ */
+export function clockIsBelieved(db: Database, now: number, sweptAt: number | undefined): boolean {
+    const reference = Math.max(newestEventAt(db) ?? Number.NEGATIVE_INFINITY, sweptAt ?? Number.NEGATIVE_INFINITY);
+
+    return now - reference <= MAX_CLOCK_LEAD_MS;
+}
+
 /** The chat with every thread below it as the tree is now, the chat first, or nothing when the chat is gone. */
 export function chatIdsOfTree(db: Database, rootId: string): string[] {
     const rows = db
