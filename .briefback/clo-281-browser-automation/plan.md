@@ -257,13 +257,13 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** Act by ref. Resolve the ref, scroll it into view, check occlusion with `DOM.getNodeForLocation`, then click through the lease's input path. Type with focus plus `Input.insertText`, set values and options with `callFunctionOn` for native `<select>`, and keep coordinates as the fallback for canvas and custom widgets. Element-level calls that do not generate input events need their own guard against a concurrent user. Failures use the exact model-facing errors of the Contract.
 
-- [ ] Complete
-  - [ ] `click`, `type`, `key`, `setValue`, `select`, `scroll` by ref, and `click` by `x, y`; `click` takes a count (double click), a button (right click) and modifiers
-  - [ ] `hover` moves the pointer first, so `:hover` styles and hover menus react (today's click sends a press and release with no move before it)
-  - [ ] `drag(from, to)` presses, moves in steps and releases as one uninterruptible sequence, with the release in a `finally`; user input during a drag aborts it and releases. It works on a slider, a sortable list and a canvas in the fixture. Native HTML5 drag and drop needs drag interception (`Input.setInterceptDrags`, `Input.dispatchDragEvent`); the stage's first check probes that in Electron 45, and if it fails `drag` answers `Native drag and drop is not available for this element.` for those elements
-  - [ ] Stale, missing, covered, off-screen, disabled and hidden refs fail with the contract's sentences, naming the blocking ref when it is in the tree
-  - [ ] Works on a checkbox, switch, native `<select>`, shadow DOM, a same-origin iframe, an out-of-process iframe and a React-controlled input in a fixture
-  - [ ] Navigation (`goto`, back, forward, reload) returns the new URL, title and generation
+- [x] Complete
+  - [x] `click`, `type`, `key`, `setValue`, `select`, `scroll` by ref, and `click` by `x, y`; `click` takes a count (double click), a button (right click) and modifiers
+  - [x] `hover` moves the pointer first, so `:hover` styles and hover menus react (today's click sends a press and release with no move before it)
+  - [x] `drag(from, to)` presses, moves in steps and releases as one uninterruptible sequence, with the release in a `finally`; user input during a drag aborts it and releases. It works on a slider, a sortable list and a canvas in the fixture. Native HTML5 drag and drop needs drag interception (`Input.setInterceptDrags`, `Input.dispatchDragEvent`); the stage's first check probes that in Electron 45, and if it fails `drag` answers `Native drag and drop is not available for this element.` for those elements
+  - [x] Stale, missing, covered, off-screen, disabled and hidden refs fail with the contract's sentences, naming the blocking ref when it is in the tree
+  - [x] Works on a checkbox, switch, native `<select>`, shadow DOM, a same-origin iframe, an out-of-process iframe and a React-controlled input in a fixture
+  - [x] Navigation (`goto`, back, forward, reload) returns the new URL, title and generation
 
 **Files**
 
@@ -274,7 +274,8 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** An isolated Electron check drives the fixture form entirely by ref, hovers a menu open, drags a slider and a sortable list item, and every failure case returns its exact sentence.
 **Verify:** Focused desktop tests, then the isolated Electron check under the check rules.
-**Commits:** None yet.
+**Checks:** At `65e1d50d` on macOS Electron 45, the isolated Electron fixture passed with form, React, same- and cross-origin frames, stale refs, hover, scroll, slider, sortable list, canvas, native drag and injected interruption/release. Focused tests passed (43); desktop typecheck and Biome passed. Independent reviews fixed resource cleanup, navigation and interruption races. A stalled action after Stop is detached after a bounded wait; its page remains open and the next run uses a new tab. Electron documents that `sendInputEvent` needs a focused window. Visible-but-unfocused behavior, physical interruption, release after renderer failure, coordinate drags in out-of-process frames and Windows remain unverified; Stage 11 must check them.
+**Commits:** `65e1d50d` — ref actions, drag, and focused checks.
 
 ## Stage 6 — The `browser` tool: a JavaScript REPL
 
