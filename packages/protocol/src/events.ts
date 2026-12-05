@@ -85,6 +85,13 @@ export type EventType = EventData['type'];
 /** `GET /v1/events` frame names. */
 export const SSE_EVENT = 'clowdy';
 
+/**
+ * The last frame of a stream that cannot go on: the log no longer holds the events after the stream's position (the pruner removed them). Its data is the
+ * details of the 410 that a request for that position now gets (`reason`, `cursor`, `oldest`, `head`), and the stream ends after it. A client that reconnects
+ * from the cursor it has reads that 410 and takes a new snapshot.
+ */
+export const SSE_RESYNC_EVENT = 'resync';
+
 /** Events for a project plus the docs tree: what `GET /v1/projects/:id/snapshot` returns, as of `cursor`. `tasks` leaves out the archived ones (`TaskArchivePage`). */
 export interface ProjectSnapshot {
     cursor: number;

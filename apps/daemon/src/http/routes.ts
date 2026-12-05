@@ -40,7 +40,7 @@ import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
 import { commandResponse, failure, json } from './responses';
-import { eventStream, gitCloneStream, gitSyncStream } from './sse';
+import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
 
 import type {
     GitErrorDetails,
@@ -372,22 +372,24 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/events$/,
             handle: (request, url) => {
-                const head = store.headCursor();
                 const cursor = integerParam(
                     url.searchParams.get('cursor') ?? request.headers.get('last-event-id'),
                     'cursor',
-                    head
+                    store.headCursor()
                 );
+                const refusal = resumeRefusal(store, cursor);
 
-                if (cursor > head) {
+                if (refusal) {
                     return json(
                         {
                             ok: false,
                             error: {
                                 code: 'invalid',
                                 message:
-                                    'The cursor is ahead of the event log; fetch a new snapshot and resume from its cursor',
-                                details: { cursor, head },
+                                    refusal.reason === 'ahead'
+                                        ? 'The cursor is ahead of the event log; fetch a new snapshot and resume from its cursor'
+                                        : 'The cursor is older than the events the log keeps; fetch a new snapshot and resume from its cursor',
+                                details: refusal,
                             },
                         },
                         410

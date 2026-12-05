@@ -38,8 +38,10 @@ export interface RunPromptSuggestion {
  *                                            detached HEAD the short hash with `detached`, read as a folder's is; absent when the project has none)
  * GET  /v1/events?cursor=N                -> text/event-stream of ClowdyEvent (frame name `clowdy`, id = cursor); without a
  *                                            cursor the stream is live only; `Last-Event-ID` also resumes; `&projectId=ID`
- *                                            limits it to one project. 410 when the cursor is ahead of the log (the log is not pruned
- *                                            yet, so a cursor is never too old): fetch a snapshot and resume from its cursor.
+ *                                            limits it to one project. 410 when the cursor is ahead of the log or older than the
+ *                                            three days it keeps (`error.details.reason` is `ahead` or `pruned`): fetch a snapshot
+ *                                            and resume from its cursor. A stream the pruner passes while it replays ends with a
+ *                                            last `resync` frame (`SSE_RESYNC_EVENT`), after which the same 410 answers a reconnect.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)

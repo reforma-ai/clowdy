@@ -26,6 +26,7 @@ import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
+import { EventLogPruner } from './maintenance/eventLog';
 import { PowerService, type SleepBlocker } from './power';
 import { announceAgentsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
@@ -54,6 +55,7 @@ import type { DaemonInfo } from '@clowdy/protocol';
 import type { Services } from './commands';
 import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
+import type { EventLogPrunerOptions } from './maintenance/eventLog';
 
 /** Set by `scripts/bundle.ts`: the version of the app bundle this daemon was built into. */
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
@@ -87,6 +89,8 @@ export interface DaemonOptions {
     textGeneration?: TextGeneration;
     /** The system assertion is supplied by the entry point; test daemons do not change host sleep. */
     sleepBlocker?: SleepBlocker;
+    /** Replaces the retention and the timing of the event log's pruner; tests use it to prune at once. */
+    eventLog?: EventLogPrunerOptions;
     heartbeatMs?: number;
     /** Replaces the wait between the attempts of a workflow call and between the tries of a notice; tests use it to retry at once. */
     workflowDelay?: Delay;
@@ -144,6 +148,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 providers: agents.providerDeclarations(),
             });
         const chatTitles = new ChatTitles({ store, agents, generation: textGeneration });
+        const eventLog = new EventLogPruner(store, options.eventLog);
         // A turn asks for its tools when it starts, by which time the thread service below exists.
         const driver = new RunDriver({
             store,
@@ -265,6 +270,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 completions.stop();
                 unsubscribePower?.();
                 power.stop();
+                // Before the store closes: a sweep in progress ends between two chunks.
+                await eventLog.stop();
                 await directServer?.stop(true);
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
@@ -345,6 +352,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 power.refresh();
         });
         power.start();
+        // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
+        eventLog.start();
 
         return { info, services, stop };
     } catch (error) {

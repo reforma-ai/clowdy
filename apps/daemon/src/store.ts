@@ -147,10 +147,28 @@ export class Store {
         return () => this.listeners.delete(listener);
     }
 
-    /** The cursor of the newest event; 0 for an empty log. */
+    /**
+     * The cursor of the newest event; 0 for a log that never held one. It never goes back: the pruner keeps the newest row, and a log with no row left
+     * still answers from the sequence of the table, so a snapshot's cursor stays a place the log can be resumed from.
+     */
     headCursor(): number {
-        return (this.db.query('SELECT COALESCE(MAX(cursor), 0) AS cursor FROM events').get() as { cursor: number })
-            .cursor;
+        return (
+            this.db
+                .query(
+                    `SELECT COALESCE((SELECT MAX(cursor) FROM events), (SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0) AS cursor`
+                )
+                .get() as { cursor: number }
+        ).cursor;
+    }
+
+    /**
+     * The lowest cursor a client can resume from without missing an event: the one just before the oldest event the log still holds (0 while nothing
+     * was pruned). A stream that resumes from a lower cursor would skip the events the pruner removed, so it is refused (`GET /v1/events` answers 410).
+     */
+    floorCursor(): number {
+        const row = this.db.query('SELECT MIN(cursor) AS oldest FROM events').get() as { oldest: number | null };
+
+        return row.oldest === null ? this.headCursor() : row.oldest - 1;
     }
 
     eventsAfter(cursor: number, projectId: string | undefined, limit: number): ClowdyEvent[] {
