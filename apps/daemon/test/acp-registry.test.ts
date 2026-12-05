@@ -748,6 +748,7 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg)).toEqual({
                 memory: false,
                 connectors: false,
+                chrome: true,
                 subagents: true,
                 longContext: true,
                 artifacts: false,
@@ -814,6 +815,7 @@ describe('AgentRegistry', () => {
                 settings: {
                     memory: true,
                     connectors: true,
+                    chrome: false,
                     subagents: false,
                     longContext: false,
                     artifacts: true,
@@ -823,6 +825,7 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg)).toEqual({
                 memory: true,
                 connectors: true,
+                chrome: false,
                 subagents: false,
                 longContext: false,
                 artifacts: true,
@@ -842,6 +845,7 @@ describe('AgentRegistry', () => {
             expect(agent.sessionMeta).toEqual({
                 claudeCode: {
                     options: {
+                        extraArgs: { 'no-chrome': null },
                         disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow', 'Agent', 'Task', 'ListAgents'],
                     },
                 },
@@ -853,11 +857,20 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg)).toEqual({
                 memory: false,
                 connectors: true,
+                chrome: false,
                 subagents: false,
                 longContext: false,
                 artifacts: true,
                 commitMessage: false,
                 promptSuggestions: true,
+            });
+            reg.update('claude', { settings: { chrome: true } });
+            expect((await start(reg)).sessionMeta).toEqual({
+                claudeCode: {
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow', 'Agent', 'Task', 'ListAgents'],
+                    },
+                },
             });
         });
 
@@ -1070,12 +1083,19 @@ describe('AgentRegistry', () => {
             const dir = mkdtempSync(join(root, 'data-'));
             const reg = registry(dir);
 
-            reg.update('claude', { settings: { memory: true }, env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'true' } });
+            reg.update('claude', {
+                settings: { memory: true, chrome: false },
+                env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'true' },
+            });
 
             expect(() => reg.update('claude', { settings: { nothing: true } })).toThrow('no setting called');
             expect(() => reg.update('cursor', { settings: { memory: true } })).toThrow('no setting called');
-            expect(await settingsOf(registry(dir))).toMatchObject({ memory: true });
-            expect((await start(registry(dir))).env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'true' });
+            expect(await settingsOf(registry(dir))).toMatchObject({ memory: true, chrome: false });
+            const restarted = await start(registry(dir));
+            expect(restarted.env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'true' });
+            expect(restarted.sessionMeta).toMatchObject({
+                claudeCode: { options: { extraArgs: { 'no-chrome': null } } },
+            });
             expect((await byId(registry(dir), 'claude'))?.overrides).toEqual({
                 env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'true' },
             });
