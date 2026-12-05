@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { BrowserRepl } from '../src/browser/repl';
 import { cleanTempDirs, GateEngine, gateEngines, startHarness, waitFor } from './helpers';
 
 import type { Chat } from '@clowdy/protocol';
@@ -98,6 +99,32 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             }, 'page click');
             broker.closeRun(runId);
             expect(broker.valid(owner, leaseId)).toBe(false);
+            const repl = new BrowserRepl(broker, owner);
+            const address = `http://127.0.0.1:${server.port}/`;
+            const navigated = await repl.execute(
+                `return JSON.stringify(await tab.goto(${JSON.stringify(address)}));`,
+                AbortSignal.timeout(5_000)
+            );
+            const navigationOutcome = JSON.parse(navigated.text.split('\n')[1]);
+            expect(navigationOutcome).toContain('Page: Before');
+            expect(navigationOutcome).toContain(address);
+            expect(navigationOutcome).toContain('Generation:');
+            await Bun.sleep(1800);
+            const clicked = await repl.execute(
+                'return JSON.stringify(await tab.click({x:10,y:10}));',
+                AbortSignal.timeout(5_000)
+            );
+            expect(JSON.parse(clicked.text.split('\n')[0])).toBe('click sent');
+            expect(clicked.text).toContain('Clicked');
+            const resultFromScript = await repl.execute(
+                'return await tab.getAXState({full:true});',
+                AbortSignal.timeout(5_000)
+            );
+            expect(resultFromScript.text).toContain('Browser tab:');
+            expect(resultFromScript.image).toBeUndefined();
+            const captured = await repl.execute('await tab.screenshot({fullPage:true});', AbortSignal.timeout(5_000));
+            expect(captured.image?.mimeType).toBe('image/jpeg');
+            broker.closeRun(runId);
         } finally {
             child?.kill();
             if (child) await child.exited;

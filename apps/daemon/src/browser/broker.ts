@@ -39,11 +39,32 @@ export class BrowserBroker {
     #connection?: BrowserConnection;
     #hellos = new WeakMap<BrowserConnection, BrowserHello>();
     #leases = new Map<string, Lease>();
+    #watchers = new Set<{ owner: BrowserOwner; notify: (reason: string) => void }>();
 
     constructor(
         private readonly timeoutMs = 30_000,
         private readonly store?: Store
     ) {}
+
+    watch(owner: BrowserOwner, notify: (reason: string) => void): () => void {
+        const watcher = { owner, notify };
+        this.#watchers.add(watcher);
+        const lease = [...this.#leases.values()].find(
+            value => value.runId === owner.runId && value.chatId === owner.chatId
+        );
+        if (lease && lease.state !== 'active') notify(BROWSER_ERROR.paused);
+        return () => this.#watchers.delete(watcher);
+    }
+
+    #notify(owner: BrowserOwner, reason: string): void {
+        for (const watcher of this.#watchers) {
+            if (watcher.owner.runId === owner.runId && watcher.owner.chatId === owner.chatId) watcher.notify(reason);
+        }
+    }
+
+    get connected(): boolean {
+        return this.#connection !== undefined;
+    }
 
     valid(owner: BrowserOwner, leaseId: string): boolean {
         const lease = this.#leases.get(leaseId);
@@ -127,7 +148,7 @@ export class BrowserBroker {
                     (error.message === BROWSER_ERROR.paused || error.message === BROWSER_ERROR.tabHidden)
                 )
             )
-                this.#end(leaseId, 'Browser tab could not be opened');
+                this.#end(leaseId, 'Browser tab could not be opened', false);
             throw error;
         }
     }
@@ -188,6 +209,7 @@ export class BrowserBroker {
             pending.cleanup();
             pending.reject(new Error(BROWSER_ERROR.paused));
         }
+        if (state === 'paused') this.#notify(lease, BROWSER_ERROR.paused);
     }
 
     /** A late or foreign reply cannot complete another action. */
@@ -232,12 +254,13 @@ export class BrowserBroker {
         }
     }
 
-    #end(leaseId: string, reason: string): void {
+    #end(leaseId: string, reason: string, notify = true): void {
         const lease = this.#leases.get(leaseId);
         if (!lease) return;
         this.#leases.delete(leaseId);
         lease.pending?.cleanup();
         lease.pending?.reject(new Error(reason));
+        if (notify) this.#notify(lease, reason);
         try {
             lease.connection.send({ type: 'end', leaseId });
         } catch {
