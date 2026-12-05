@@ -5,6 +5,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { type Ref, useImperativeHandle, useRef } from 'react';
 
 import styles from './ChangesList.module.css';
+import { CreateRepositoryButton } from './CreateRepositoryButton';
 import { DiffCard } from './DiffCard';
 import { LIST_TEXT, listStateOf } from './listState';
 
@@ -54,7 +55,14 @@ export function ChangesList({
         case 'loading':
             return <PanelLoadingState />;
         case 'notRepository':
-            return <PanelEmptyState title={LIST_TEXT.notRepository} description={LIST_TEXT.notRepositoryHint} />;
+            return (
+                <PanelEmptyState
+                    title={LIST_TEXT.notRepository}
+                    description={LIST_TEXT.notRepositoryHint}
+                    // A worktree always is a repository: only a folder's own checkout can be offered one.
+                    action={place.workspace ? undefined : <CreateRepositoryButton facts={model.facts} />}
+                />
+            );
         case 'failed':
             return (
                 <PanelEmptyState

@@ -18,6 +18,8 @@ import {
     withFixtureWorkspace,
     withFixtureWorktrees,
 } from './fixtureData';
+import { FIXTURE_INIT_LINE } from './fixtureGitWrites';
+import { fixtureOptions } from './fixtures';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
 
@@ -1727,6 +1729,41 @@ describe('HttpTransport git writes', () => {
         expect(sent[0]!.headers).toMatchObject({ authorization: 'Bearer t', 'content-type': 'application/json' });
     });
 
+    it('asks for a repository in the folder of a place, once, and gives the branch and the first commit', async () => {
+        const made = { branch: 'main', sha: 'b'.repeat(40), shortSha: 'bbbbbbb' };
+        const { sent, transport } = transportFor(made);
+
+        expect(await transport.initGit('prj a', { folderId: 'fld/b' })).toEqual(made);
+        expect(sent.map(request => [request.url, request.method, request.body])).toEqual([
+            ['http://127.0.0.1:4310/v1/projects/prj%20a/git/init', 'POST', { folderId: 'fld/b' }],
+        ]);
+        expect(sent[0]!.headers).toMatchObject({ authorization: 'Bearer t', 'content-type': 'application/json' });
+    });
+
+    it("rejects an init with the daemon's reason and its status, and never sends it twice", async () => {
+        const refused = transportFor(
+            { ok: false, error: { code: 'conflict', message: '/work/app is already a git repository' } },
+            409
+        );
+
+        await expect(refused.transport.initGit('prj_a', { folderId: 'fld_b' })).rejects.toMatchObject({
+            message: '/work/app is already a git repository',
+            status: 409,
+        });
+        expect(refused.sent).toHaveLength(1);
+
+        const failed = transportFor(
+            { ok: false, error: { code: 'unavailable', message: 'The initial commit failed: blocked by a hook' } },
+            503
+        );
+
+        await expect(failed.transport.initGit('prj_a', { folderId: 'fld_b' })).rejects.toMatchObject({
+            message: 'The initial commit failed: blocked by a hook',
+            status: 503,
+        });
+        expect(failed.sent).toHaveLength(1);
+    });
+
     it('creates a PR for the exact branch and commit without retrying', async () => {
         const { sent, transport } = transportFor({ url: 'https://github.com/acme/repo/pull/1' });
         const { signal } = new AbortController();
@@ -1901,6 +1938,94 @@ describe('FixtureTransport git writes', () => {
                 files: Array<{ path: string }>;
             }
         ).files.map(file => file.path);
+
+    describe('init', () => {
+        const personal = { folderId: 'fld_personal' };
+
+        it('makes a folder that is no repository one, on main, and says so to the status afterwards', async () => {
+            const transport = new FixtureTransport({ data: createFixtureData() });
+
+            expect(await transport.getGitStatus(FIXTURE_PERSONAL_PROJECT_ID, personal)).toEqual({
+                isRepository: false,
+            });
+
+            const made = await transport.initGit(FIXTURE_PERSONAL_PROJECT_ID, personal);
+
+            expect(made).toEqual({
+                branch: 'main',
+                sha: expect.stringMatching(/^[0-9a-f]{40}$/),
+                shortSha: expect.stringMatching(/^[0-9a-f]{7}$/),
+            });
+            expect(made.shortSha).toBe(made.sha.slice(0, 7));
+            expect(await transport.getGitStatus(FIXTURE_PERSONAL_PROJECT_ID, personal)).toMatchObject({
+                isRepository: true,
+                head: { kind: 'branch', name: 'main' },
+            });
+            expect(await transport.getGitChanges(FIXTURE_PERSONAL_PROJECT_ID, personal, 'all')).toMatchObject({
+                isRepository: true,
+            });
+        });
+
+        it('refuses a folder that already is a repository, a worktree and a folder the project has not, as the daemon does', async () => {
+            const transport = new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) });
+
+            await expect(transport.initGit(FIXTURE_PROJECT_ID, place)).rejects.toMatchObject({
+                status: 409,
+                message: expect.stringContaining('is already a git repository'),
+            });
+            await expect(transport.initGit(FIXTURE_PROJECT_ID, inWorktree)).rejects.toMatchObject({
+                status: 409,
+                message: 'A worktree is already a git repository',
+            });
+            await expect(transport.initGit(FIXTURE_PROJECT_ID, { folderId: 'fld_none' })).rejects.toMatchObject({
+                status: 404,
+            });
+
+            await transport.initGit(FIXTURE_PERSONAL_PROJECT_ID, personal);
+            await expect(transport.initGit(FIXTURE_PERSONAL_PROJECT_ID, personal)).rejects.toMatchObject({
+                status: 409,
+            });
+        });
+
+        it('says the first commit failed when the page asks for it, and leaves the folder as it was', async () => {
+            const transport = new FixtureTransport({ data: createFixtureData(), gitWrites: { init: 'failed' } });
+
+            await expect(transport.initGit(FIXTURE_PERSONAL_PROJECT_ID, personal)).rejects.toMatchObject({
+                status: 503,
+                message: FIXTURE_INIT_LINE,
+            });
+            expect(await transport.getGitStatus(FIXTURE_PERSONAL_PROJECT_ID, personal)).toEqual({
+                isRepository: false,
+            });
+        });
+
+        it('takes a while for `slow`, and then goes through', async () => {
+            vi.useFakeTimers();
+
+            try {
+                const transport = new FixtureTransport({ data: createFixtureData(), gitWrites: { init: 'slow' } });
+                const pending = transport.initGit(FIXTURE_PERSONAL_PROJECT_ID, personal);
+                let done = false;
+
+                void pending.then(() => {
+                    done = true;
+                });
+
+                await vi.advanceTimersByTimeAsync(1000);
+                expect(done).toBe(false);
+                await vi.advanceTimersByTimeAsync(2000);
+                expect(await pending).toMatchObject({ branch: 'main' });
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('is what the page asks for with `&init=slow|failed`, and nothing else', () => {
+            expect(fixtureOptions('?fixtures=static&init=failed')).toEqual({ timeline: false, init: 'failed' });
+            expect(fixtureOptions('?fixtures=static&init=slow')).toEqual({ timeline: false, init: 'slow' });
+            expect(fixtureOptions('?fixtures=static&init=ok')).toEqual({ timeline: false });
+        });
+    });
 
     it('takes the committed files out of the uncommitted list and the status, and leaves the other files and scopes as they are', async () => {
         const transport = worktree();

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { toast } from '@clowdy/components/Toast';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -1415,6 +1416,176 @@ describe('the states instead of the cards', () => {
         expect(container.textContent).toContain('Not a git repository');
         expect(container.textContent).toContain('Changes show here once the folder is one');
         expect(cards()).toHaveLength(0);
+    });
+
+    describe('Create repository', () => {
+        const createButton = () =>
+            [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+                candidate => candidate.textContent?.trim() === 'Create repository'
+            );
+
+        /** The Changes tab of the personal space, whose fixture folder is no repository, with `initGit` and the status reads of the transport counted. */
+        async function openPersonal(initGit?: (base: FixtureTransport) => Transport['initGit']) {
+            const asked = { init: [] as unknown[][], status: 0 };
+
+            await start({
+                chat: null,
+                wrap: base =>
+                    overrideTransport(base, {
+                        initGit: async (...args) => {
+                            asked.init.push(args);
+
+                            return initGit ? initGit(base)(...args) : base.initGit(...args);
+                        },
+                        getGitStatus: async (...args) => {
+                            asked.status++;
+
+                            return base.getGitStatus(...args);
+                        },
+                    }),
+            });
+            store.selectProject(FIXTURE_PERSONAL_PROJECT_ID);
+            store.ui.forProject(FIXTURE_PERSONAL_PROJECT_ID).showSidePanelTab('changes');
+            await draw();
+
+            return asked;
+        }
+
+        it('is offered under the words, makes the folder a repository on a press, and then the tab is the one of a repository', async () => {
+            const asked = await openPersonal();
+
+            expect(container.textContent).toContain('Not a git repository');
+            expect(createButton()).toBeDefined();
+            // The offer sits under the text, as the action of the state.
+            const title = [...container.querySelectorAll('*')].find(
+                element => element.children.length === 0 && element.textContent === 'Not a git repository'
+            )!;
+
+            expect(title.compareDocumentPosition(createButton()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+            const statusReads = asked.status;
+
+            await press(createButton()!);
+            await settle();
+            await settle();
+
+            expect(asked.init).toEqual([[FIXTURE_PERSONAL_PROJECT_ID, { folderId: 'fld_personal' }]]);
+            // The facts were read again for the place, which is how the tab learns what the folder is now.
+            expect(asked.status).toBeGreaterThan(statusReads);
+            expect(container.textContent).not.toContain('Not a git repository');
+            expect(createButton()).toBeUndefined();
+            expect(container.textContent).toContain('No changes');
+            expect(
+                (await transport.getGitStatus(FIXTURE_PERSONAL_PROJECT_ID, { folderId: 'fld_personal' })).isRepository
+            ).toBe(true);
+        });
+
+        it('is pending while the daemon works, and a second press meanwhile asks for nothing', async () => {
+            let finish: () => void = () => undefined;
+            const asked = await openPersonal(
+                () => () =>
+                    new Promise(resolve => {
+                        finish = () => resolve({ branch: 'main', sha: 'c'.repeat(40), shortSha: 'ccccccc' });
+                    })
+            );
+            const button = createButton()!;
+
+            await press(button);
+            await settle();
+
+            expect(button.hasAttribute('data-pending')).toBe(true);
+
+            await press(button);
+            await settle();
+            expect(asked.init).toHaveLength(1);
+
+            finish();
+            await settle();
+        });
+
+        it("says why it failed in a toast with the daemon's reason, and offers it again", async () => {
+            const error = vi.spyOn(toast, 'error').mockReturnValue('error');
+
+            try {
+                const asked = await openPersonal(() => async () => {
+                    throw new TransportError('The initial commit failed: Author identity unknown', 503);
+                });
+
+                await press(createButton()!);
+                await settle();
+
+                expect(error).toHaveBeenCalledWith({
+                    title: "Couldn't create the repository",
+                    message: 'The initial commit failed: Author identity unknown',
+                });
+                expect(container.textContent).toContain('Not a git repository');
+                expect(createButton()!.hasAttribute('data-pending')).toBe(false);
+
+                await press(createButton()!);
+                await settle();
+                expect(asked.init).toHaveLength(2);
+                expect(error).toHaveBeenCalledTimes(2);
+            } finally {
+                error.mockRestore();
+            }
+        });
+
+        it('shows what a folder that is a repository after all is, when the daemon refuses it as one', async () => {
+            const error = vi.spyOn(toast, 'error').mockReturnValue('error');
+
+            try {
+                await openPersonal(base => async () => {
+                    // Somebody made it a repository meanwhile: what the daemon says of the folder now is what the tab shows.
+                    await base.initGit(FIXTURE_PERSONAL_PROJECT_ID, { folderId: 'fld_personal' });
+
+                    throw new TransportError('/Users/dev/Clowdy/Personal is already a git repository', 409);
+                });
+
+                await press(createButton()!);
+                await settle();
+                await settle();
+
+                expect(error).toHaveBeenCalledWith({
+                    title: "Couldn't create the repository",
+                    message: '/Users/dev/Clowdy/Personal is already a git repository',
+                });
+                expect(container.textContent).not.toContain('Not a git repository');
+                expect(createButton()).toBeUndefined();
+            } finally {
+                error.mockRestore();
+            }
+        });
+
+        it('is not there for a folder that is a repository, with or without changes', async () => {
+            await start({ chat: null });
+            await draw();
+
+            expect(container.textContent).toContain('No changes');
+            expect(createButton()).toBeUndefined();
+
+            act(() => root.unmount());
+            root = createRoot(container);
+            store.dispose();
+            await start();
+            await draw();
+
+            expect(cards().length).toBeGreaterThan(0);
+            expect(createButton()).toBeUndefined();
+        });
+
+        it('is not there for a worktree, which is a repository whatever a read says of it', async () => {
+            await start({
+                wrap: base =>
+                    overrideTransport(base, {
+                        getGitStatus: async (project, place) =>
+                            place.workspaceId ? { isRepository: false } : base.getGitStatus(project, place),
+                    }),
+            });
+            await draw();
+
+            expect(container.textContent).toContain('Not a git repository');
+            expect(createButton()).toBeUndefined();
+        });
     });
 
     it('says the list could not be read when it cannot, and reads it again on a press', async () => {
