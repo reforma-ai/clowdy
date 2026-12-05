@@ -9,6 +9,7 @@ import { WriteEnvironment } from '../src/git/writeEnv';
 import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
 
 import type { GitHubAccountResult, GitPublishRequest, GitPublishResult, GitRemoteResult } from '@clowdy/protocol';
+import type { Place } from '../src/domain/places';
 import type { Harness } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -366,6 +367,22 @@ withStandIn('GET /v1/git/github/account', () => {
         gh.set('signed-out');
         expect(await publisher.account()).toEqual({ state: 'not_signed_in' });
         expect(asked()).toBe(2);
+        publisher.stop();
+    });
+
+    test('does not go on showing the account once a publish found its login no good', async () => {
+        const { publisher, gh } = await directly();
+        const place = { path: repository() } as Place;
+
+        expect(await publisher.account()).toMatchObject({ state: 'ready', login: 'octo' });
+
+        // The login goes bad inside the few seconds the answer is kept: the publish finds out, and what was kept goes with it.
+        gh.set('revoked');
+        await expect(publisher.publish(place, { folderId: 'none', name: 'app', private: true })).rejects.toMatchObject({
+            code: 'unavailable',
+            message: 'Install GitHub CLI and sign in',
+        });
+        expect(await publisher.account()).toEqual({ state: 'not_signed_in' });
         publisher.stop();
     });
 

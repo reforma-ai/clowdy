@@ -7,6 +7,7 @@ import { gitFactsOf } from './gitFacts';
 import {
     accountWords,
     isAfterCreation,
+    leavesOrigin,
     MAX_REPOSITORY_NAME,
     publishRepository,
     repositoryNameOf,
@@ -65,6 +66,16 @@ describe('accountWords and isAfterCreation', () => {
     it('knows the daemon’s line for a push that failed after the repository was made', () => {
         expect(isAfterCreation('Created dev/app on GitHub, but publishing the branch failed: no network')).toBe(true);
         expect(isAfterCreation('A repository named app already exists')).toBe(false);
+    });
+
+    it('knows a repository that was made and left as origin from one that was made and not connected', () => {
+        expect(leavesOrigin('Created dev/app on GitHub, but publishing the branch failed: no network')).toBe(true);
+        expect(
+            leavesOrigin(
+                'Created dev/app on GitHub (https://github.com/dev/app.git), but adding it as origin failed: An origin was added meanwhile, so the repository was not connected'
+            )
+        ).toBe(false);
+        expect(leavesOrigin('A repository named app already exists')).toBe(false);
     });
 });
 

@@ -17,6 +17,7 @@ import styles from './PublishRepositoryDialog.module.css';
 import {
     accountWords,
     isAfterCreation,
+    leavesOrigin,
     MAX_REPOSITORY_DESCRIPTION,
     MAX_REPOSITORY_NAME,
     publishRepository,
@@ -46,7 +47,7 @@ type AccountState =
 interface Failure {
     message: string;
     hint?: string;
-    /** The repository was made on GitHub and `origin` is set: publishing again is not the way, the sync button offers Publish branch. */
+    /** The repository was made on GitHub: publishing again is not the way, it would be refused as taken. */
     afterCreation: boolean;
 }
 
@@ -166,7 +167,7 @@ function PublishRepositoryDialog({ transport, facts, folderPath }: PublishReposi
         }
     };
 
-    const hint = failure?.hint ?? (failure?.afterCreation ? TEXT.createdHint : undefined);
+    const hint = failure?.hint ?? (failure && leavesOrigin(failure.message) ? TEXT.createdHint : undefined);
     const organizations = ready ? account.organizations : [];
     const choices = [
         { id: NONE, label: TEXT.noOrganization },
@@ -265,6 +266,7 @@ function PublishRepositoryDialog({ transport, facts, folderPath }: PublishReposi
                         <FormField layout="vertical" size="sm" isDisabled={pending}>
                             <FormField.Label>{TEXT.organization}</FormField.Label>
                             <Select
+                                aria-label={TEXT.organization}
                                 size="sm"
                                 variant="bordered"
                                 items={choices}

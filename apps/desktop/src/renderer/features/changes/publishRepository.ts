@@ -60,8 +60,15 @@ export function repositoryNameProblem(name: string): string | undefined {
     if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return 'Use letters, digits, dots, dashes and underscores';
 }
 
-/** Whether a failure of the publish is one that came after the repository was made: the daemon then leaves `origin` set and says so (`Created <owner>/<name> on GitHub, but …`). */
+/** Whether a failure of the publish is one that came after the repository was made: the daemon says so (`Created <owner>/<name> on GitHub, but …`) and never deletes it. */
 export const isAfterCreation = (message: string): boolean => message.startsWith('Created ');
+
+/**
+ * Whether a failure after the repository was made left it as `origin`, so the sidebar offers Publish branch: the push failed (`…, but publishing the branch failed: …`). One that failed to add the
+ * repository as `origin` (`…, but adding it as origin failed: …`) has not, or found somebody else's there: the sidebar says nothing of the new repository, and the message has its address.
+ */
+export const leavesOrigin = (message: string): boolean =>
+    isAfterCreation(message) && message.includes(', but publishing the branch failed: ');
 
 /**
  * Publishes the repository of a place to GitHub (`POST git/publish`): the daemon creates it, adds it as `origin` and publishes the checked-out branch. The places of the folder are read again afterwards

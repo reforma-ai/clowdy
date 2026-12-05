@@ -402,7 +402,11 @@ export class GitPublish {
         if (run.code !== 0) {
             const refused = refusal(run, wanted);
 
-            if (refused.message === SIGN_IN) this.#pullRequests.forgetLogin(HOST);
+            if (refused.message === SIGN_IN) {
+                // The login is no good: the account that was kept for the dialog is not the one `gh` has, so the next read asks again.
+                this.#pullRequests.forgetLogin(HOST);
+                this.#accounts.delete(HOST);
+            }
 
             throw refused;
         }

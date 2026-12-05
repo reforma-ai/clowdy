@@ -2896,6 +2896,17 @@ describe('publishing a repository from the sync button', () => {
         expect(options().map(candidate => candidate.textContent?.trim())).toEqual(['None', 'acme', 'reforma']);
     });
 
+    it('names the organization choice by its label, not only by the value it shows', async () => {
+        await open();
+
+        const names = (select()!.getAttribute('aria-labelledby') ?? '')
+            .split(' ')
+            .map(id => document.getElementById(id))
+            .map(element => element?.getAttribute('aria-label') ?? element?.textContent);
+
+        expect(names).toContain('Organization');
+    });
+
     it('closes on Cancel without asking the daemon to publish', async () => {
         await open();
         const publishGit = vi.spyOn(transport, 'publishGit');
@@ -3089,6 +3100,26 @@ describe('publishing a repository from the sync button', () => {
         await press(cancel());
         await settle();
         expect(dialog()).toBeNull();
+    });
+
+    it('does not send the person to Publish branch when the repository was made and not connected as origin', async () => {
+        await open();
+        vi.spyOn(transport, 'publishGit').mockRejectedValue(
+            new TransportError(
+                'Created dev/car-rental on GitHub (https://github.com/dev/car-rental.git), but adding it as origin failed: git could not add the remote',
+                409
+            )
+        );
+        await press(publish());
+        await settle();
+        await settle();
+
+        expect(failure()?.textContent).toContain(
+            'Created dev/car-rental on GitHub (https://github.com/dev/car-rental.git)'
+        );
+        expect(failure()?.textContent).not.toContain('Publish branch');
+        // The repository is on GitHub all the same: publishing again could only be refused as taken.
+        expect(publish().disabled).toBe(true);
     });
 
     it('shows a daemon refusal of another kind inline too, with its hint', async () => {
