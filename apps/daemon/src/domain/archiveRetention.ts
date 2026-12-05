@@ -85,6 +85,23 @@ export function expiredArchivedTrees(
     return trees;
 }
 
+/** The chat with every thread below it as the tree is now, the chat first, or nothing when the chat is gone. */
+export function chatIdsOfTree(db: Database, rootId: string): string[] {
+    const rows = db
+        .query(`
+        WITH RECURSIVE tree(id) AS (
+            SELECT id FROM chats WHERE id = ?1
+            UNION
+            SELECT c.id FROM chats c JOIN tree ON c.parent_chat_id = tree.id
+        )
+        SELECT id FROM tree
+    `)
+        .all(rootId) as { id: string }[];
+    const ids = rows.map(row => row.id);
+
+    return ids.includes(rootId) ? [rootId, ...ids.filter(id => id !== rootId)] : [];
+}
+
 /** How many chats, threads included, a sweep with this cutoff would delete now. */
 export function countExpiredChats(db: Database, cutoff: number): number {
     return expiredArchivedTrees(db, cutoff).reduce((total, tree) => total + tree.chatIds.length, 0);

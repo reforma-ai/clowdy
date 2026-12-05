@@ -12,7 +12,7 @@ import { appendItem } from '../src/domain/items';
 import { saveWorkflowCall, saveWorkflowRun } from '../src/domain/workflowRuns';
 import { reserveRemoval } from '../src/domain/workspaces';
 import { type ArchiveRetentionOptions, ArchiveRetentionService, type RetentionClock } from '../src/retention';
-import { cleanTempDirs, git, type Harness, startHarness, waitFor } from './helpers';
+import { cleanTempDirs, git, type Harness, restartHarness, startHarness, waitFor } from './helpers';
 
 import type { Chat, Run, WorkflowRun } from '@clowdy/protocol';
 
@@ -809,6 +809,129 @@ describe('a tree with a very large stream', () => {
         expect(refusals.length).toBeGreaterThan(0);
         expect(new Set(refusals)).toEqual(new Set(['conflict']));
         expect(exists(chat)).toBe(false);
+    });
+});
+
+describe('a choice of Never while a tree is being emptied', () => {
+    test('does not stop it half way: what was begun is ended', async () => {
+        let choose: (() => void) | undefined;
+        const { h, retention, archived, exists } = await setup({
+            heavyRows: 5,
+            chunkRows: 4,
+            yieldToLoop: async () => choose?.(),
+        });
+        const chat = archived(40 * DAY_MS);
+        const run = await finishedRunOf(h, chat);
+
+        for (let index = 0; index < 20; index++) appendItem(h.store, run.id, { kind: 'note', text: `line ${index}` });
+
+        choose = () => {
+            choose = undefined;
+            retention.set('never');
+        };
+
+        const result = await retention.sweep();
+
+        expect(result.chats).toBe(1);
+        expect(exists(chat)).toBe(false);
+        expect(retention.value()).toBe('never');
+    });
+});
+
+describe('a tree that was being emptied when the daemon stopped', () => {
+    /** A heavy archived chat whose emptying is cut after its first piece: the sweep fails there, as a crash would leave it. */
+    async function halfEmptied() {
+        let crash = false;
+        const first = await setup({
+            heavyRows: 5,
+            chunkRows: 4,
+            yieldToLoop: async () => {
+                if (crash) throw new Error('The daemon stopped');
+            },
+        });
+        const chat = first.archived(40 * DAY_MS);
+        const run = await finishedRunOf(first.h, chat);
+
+        for (let index = 0; index < 20; index++) {
+            appendItem(first.h.store, run.id, { kind: 'note', text: `line ${index}` });
+        }
+
+        const rows = (h: Harness) =>
+            (h.store.db.query('SELECT COUNT(*) AS n FROM stream_items WHERE run_id = ?').get(run.id) as { n: number })
+                .n;
+        const before = rows(first.h);
+
+        crash = true;
+        await first.retention.sweep();
+
+        expect(rows(first.h)).toBeGreaterThan(0);
+        expect(rows(first.h)).toBeLessThan(before);
+
+        await first.h.stop();
+
+        const h = await restartHarness(first.h, { archiveRetention: false });
+
+        harnesses.push(h);
+
+        const retention = new ArchiveRetentionService(h.store, () => h.daemon.services, {
+            clock: first.clock,
+            yieldToLoop: async () => undefined,
+            log: line => first.lines.push(line),
+        });
+
+        return { h, chat, run, rows, before, retention, lines: first.lines };
+    }
+
+    test('is refused to restore, to write to, to fork and to edit after the restart, until it is deleted', async () => {
+        const { h, chat, retention } = await halfEmptied();
+        const code = (result: { ok: boolean; error?: { code: string } }) =>
+            result.ok ? 'accepted' : result.error?.code;
+
+        expect(code(h.send('chat.setArchived', { chatId: chat.id, archived: false }))).toBe('conflict');
+        expect(code(h.send('chat.send', { chatId: chat.id, text: 'Come back' }))).toBe('conflict');
+        expect(code(await h.sendAsync('chat.fork', { chatId: chat.id, itemId: 'itm_none' }))).toBe('conflict');
+        expect(code(await h.sendAsync('chat.edit', { chatId: chat.id, itemId: 'itm_none', text: 'Again' }))).toBe(
+            'conflict'
+        );
+        expect(getChat(h.store.db, chat.id)?.archivedAt).toBeDefined();
+
+        await retention.sweep();
+
+        expect(getChat(h.store.db, chat.id)).toBeUndefined();
+    });
+
+    test('is finished at the next sweep whatever the choice is by then, Never included', async () => {
+        const { h, chat, rows, retention } = await halfEmptied();
+
+        retention.set('never');
+
+        const result = await retention.sweep();
+
+        expect(result.chats).toBe(1);
+        expect(getChat(h.store.db, chat.id)).toBeUndefined();
+        expect(rows(h)).toBe(0);
+        // The marker went with the tree: a chat that is not there is not refused for it.
+        expect(
+            h.store.db.query("SELECT 1 FROM app_settings WHERE key LIKE 'archiveRetentionEmptying%'").get()
+        ).toBeNull();
+        expect(eventsNeedPurge(h.store.db)).toBe(true);
+    });
+
+    test('is refused to restore as long as the delete fails, and the next sweep tries again', async () => {
+        const { h, chat, retention, lines } = await halfEmptied();
+        const run = h.store.db.query('SELECT id FROM runs WHERE chat_id = ?').get(chat.id) as { id: string };
+
+        // A run that is at work cannot be deleted, which `deleteChat` says.
+        h.store.db.query("UPDATE runs SET status = 'running' WHERE id = ?").run(run.id);
+
+        expect((await retention.sweep()).failed).toBe(1);
+        expect(h.send('chat.setArchived', { chatId: chat.id, archived: false }).ok).toBe(false);
+        expect(lines.some(line => line.includes(chat.id))).toBe(true);
+
+        h.store.db.query("UPDATE runs SET status = 'succeeded' WHERE id = ?").run(run.id);
+
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(getChat(h.store.db, chat.id)).toBeUndefined();
     });
 });
 
