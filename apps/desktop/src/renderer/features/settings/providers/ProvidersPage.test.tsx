@@ -13,7 +13,7 @@ import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 import { named } from '../accessibleName';
 import { ProvidersPage } from './ProvidersPage';
 
-import type { AgentInfo } from '@clowdy/protocol';
+import type { AgentInfo, CommandResult } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -209,6 +209,56 @@ describe('the cards', () => {
             args: ['acp', '--flag'],
         });
         expect(getAgentModels).toHaveBeenCalledWith('custom', true);
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Command saved' });
+    });
+
+    it('does not submit the same command twice and allows retry after a refusal', async () => {
+        await start();
+        let finish!: (result: CommandResult) => void;
+        const pending = new Promise<CommandResult>(resolve => {
+            finish = resolve;
+        });
+        const command = vi.spyOn(store, 'command').mockReturnValueOnce(pending);
+        const custom = card('Custom');
+        const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'hermes acp');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const save = button(custom, 'Save')!;
+        await act(async () => {
+            save.click();
+            save.click();
+        });
+        expect(command).toHaveBeenCalledTimes(1);
+        await act(async () => finish({ ok: false, requestId: '1', error: { code: 'invalid', message: 'Refused' } }));
+        expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' });
+        command.mockResolvedValue({ ok: true, requestId: '2', data: {} });
+        await press(button(custom, 'Save'));
+        expect(command).toHaveBeenCalledTimes(2);
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Command saved' });
+    });
+
+    it('shows why a custom agent could not be checked', async () => {
+        const data = createFixtureData();
+        data.agents.push({
+            id: 'custom',
+            name: 'Custom',
+            custom: true,
+            enabled: true,
+            status: 'ready',
+            launch: 'broken',
+            customCommand: { command: 'broken', args: [] },
+        });
+        const base = new FixtureTransport({ data });
+        await start(
+            overrideTransport(base, {
+                getAgentModels: async () => ({ state: 'error', models: [], detail: 'Custom did not answer in time' }),
+            })
+        );
+        await vi.waitFor(() => expect(store.models.of('custom').status).toBe('ready'));
+        await draw();
+        expect(card('Custom').textContent).toContain('Custom did not answer in time');
     });
 
     it('keeps the custom card and its input when the agent is added', async () => {
