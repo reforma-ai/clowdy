@@ -107,6 +107,7 @@ export interface RunPromptSuggestion {
  * POST /v1/projects/:id/git/commit        -> GitCommitResult (commits the files the person ticked, `paths`, with `message`: the first route that changes a repository)
  * POST /v1/projects/:id/git/message       -> GitMessage (a commit message for the ticked files, written by the provider the person turned `Commit messages` on for). Both are described in `git.ts`
  * POST /v1/projects/:id/git/discard      -> GitDiscardResult (discards the changes of the files named in `paths`, without keeping recovery copies)
+ * POST /v1/projects/:id/git/init         -> GitInitResult (makes a folder that is no repository one: `git init -b main` and an empty first commit, as a new space's folder is made; body `GitInitRequest`, described in `git.ts`)
  * POST /v1/projects/:id/git/fetch|pull|push|update|abort -> GitRemoteResult (the routes that reach `origin`, and abort, which does not: a fetch, a pull that merges when the branch diverged, a push or
  *                                            the first publish, an update that merges the base, and abort of a merge that stopped). A merge that stops on conflicts answers `state: 'conflicts'`.
  *                                            Body `GitRemoteRequest`, described in `git.ts`
@@ -199,6 +200,7 @@ export const ROUTES = {
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,
     projectGitCommit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/commit`,
+    projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
     projectGitMessage: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/message`,
     projectGitBranches: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branches`,
     projectGitSwitch: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/switch`,

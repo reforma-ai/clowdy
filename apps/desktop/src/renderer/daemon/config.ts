@@ -53,6 +53,7 @@ const unconfigured: Transport = {
     clearGitViewed: noDaemon,
     commitGit: noDaemon,
     discardGit: noDaemon,
+    initGit: noDaemon,
     generateGitMessage: noDaemon,
     createGitPullRequest: noDaemon,
     fetchGit: noDaemon,

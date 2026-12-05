@@ -10,6 +10,7 @@ import type { GitClone } from '../git/clone';
 import type { GitWrites } from '../git/commit';
 import type { CreatePullRequests } from '../git/createPullRequest';
 import type { GitDiscard } from '../git/discard';
+import type { GitInit } from '../git/init';
 import type { CommitMessages } from '../git/message';
 import type { PullRequests } from '../git/pullRequest';
 import type { GitRemote } from '../git/remote';
@@ -71,6 +72,8 @@ export interface Services {
     gitSwitch: GitSwitch;
     /** The discard of the changes of single files, without recovery copies. */
     gitDiscard: GitDiscard;
+    /** Makes a folder that is no repository one: `git init -b main` and an empty first commit. */
+    gitInit: GitInit;
     /** The commit message an agent the person chose writes for the files they ticked. */
     commitMessages: CommitMessages;
 }

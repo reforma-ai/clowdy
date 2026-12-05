@@ -3,7 +3,7 @@ import { MAX_GIT_DISCARD_PATHS } from '@clowdy/protocol';
 import { FIXTURE_UNCOMMITTED_PATHS } from './fixtureData';
 import { TransportError } from './transport';
 
-import type { GitChangedFile, GitCommitResult, GitDiscardResult, GitMessage } from '@clowdy/protocol';
+import type { GitChangedFile, GitCommitResult, GitDiscardResult, GitInitResult, GitMessage } from '@clowdy/protocol';
 import type { FixtureRemoteScript } from './fixtureGitRemote';
 
 /** How the next commit of the fixture ends: it goes through (`ok`), git says the signing agent could not be reached (`signing`), a hook says no (`hook`), or it takes a while before it goes through (`slow`). */
@@ -17,8 +17,13 @@ export type FixtureMessageScript = 'ok' | 'failed' | 'slow';
  */
 export type FixtureDiscardScript = 'ok' | 'slow' | 'refused' | 'hook';
 
+/** How the next `git init` of the fixture ends: the folder becomes a repository (`ok`), it takes a while first (`slow`), or git fails on the first commit (`failed`). */
+export type FixtureInitScript = 'ok' | 'slow' | 'failed';
+
 export interface FixtureGitWritesOptions {
     commit?: FixtureCommitScript;
+    /** How making a folder a repository ends (the page's `&init=`). */
+    init?: FixtureInitScript;
     /** How a discard of a file's changes ends (the page's `&discard=`). */
     discard?: FixtureDiscardScript;
     message?: FixtureMessageScript;
@@ -41,6 +46,8 @@ export const FIXTURE_SIGNING_HINT = "The signing agent couldn't be reached";
 export const FIXTURE_HOOK_LINE = 'pre-commit: 2 problems in src/limits.ts';
 /** What the daemon says when a file has merge conflicts. */
 export const FIXTURE_CONFLICT_LINE = 'Resolve the conflict first';
+/** What git says when the first commit of a new repository fails. */
+export const FIXTURE_INIT_LINE = 'The initial commit failed: Author identity unknown';
 /** What a `post-checkout` hook that fails after a discard says. */
 export const FIXTURE_DISCARD_HOOK_LINE = 'post-checkout: git-lfs was not found on your path';
 
@@ -159,6 +166,17 @@ export class FixtureGitWrites {
         const sha = (0xc0ffee00 + ++this.#count).toString(16).padEnd(40, '0');
 
         return { sha, shortSha: sha.slice(0, 7), subject: message.trim().split('\n')[0]!.trim() };
+    }
+
+    /** Ends a `git init` as the script says: it takes a while, or git fails on the first commit; otherwise it is made, and the caller makes the folder a repository. */
+    async init(): Promise<GitInitResult> {
+        if (this.#script.init === 'slow') await sleep(SLOW_MS);
+
+        if (this.#script.init === 'failed') throw new TransportError(FIXTURE_INIT_LINE, 503);
+
+        const sha = (0xc1ea7000 + ++this.#count).toString(16).padEnd(40, '0');
+
+        return { branch: 'main', sha, shortSha: sha.slice(0, 7) };
     }
 
     /** The message of the files, or why it could not be written. */

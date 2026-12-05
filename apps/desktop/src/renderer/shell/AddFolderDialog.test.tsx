@@ -127,18 +127,31 @@ describe('Add to space', () => {
 
     describe('cloning from it', () => {
         const REPOSITORY = 'https://github.com/acme/booking-api.git';
+        const TARGET = '/Users/dev/Clowdy/Projects/booking-api';
 
         /** A clone the test ends itself. */
         const pendingClone = () => {
-            let done!: (path: string) => void;
+            let signal: AbortSignal | undefined;
+            let report: ((progress: { label: string; percent?: number }) => void) | undefined;
+            let settleClone: { resolve: (path: string) => void; reject: (error: unknown) => void } | undefined;
             const cloneGit = vi.fn(
-                () =>
-                    new Promise<string>(resolve => {
-                        done = resolve;
+                (_request: unknown, onProgress?: typeof report, abort?: AbortSignal) =>
+                    new Promise<string>((resolve, reject) => {
+                        signal = abort;
+                        report = onProgress;
+                        settleClone = { resolve, reject };
+                        abort?.addEventListener('abort', () => reject(abort.reason), { once: true });
                     })
             );
 
-            return { cloneGit: cloneGit as unknown as Transport['cloneGit'], finish: (path: string) => done(path) };
+            return {
+                cloneGit: cloneGit as unknown as Transport['cloneGit'],
+                calls: cloneGit,
+                signal: () => signal,
+                report: (progress: { label: string; percent?: number }) => report?.(progress),
+                finish: (path: string) => settleClone!.resolve(path),
+                fail: (error: unknown) => settleClone!.reject(error),
+            };
         };
 
         /** Starts the clone of `REPOSITORY` from the dialog and leaves it running. */
@@ -157,33 +170,141 @@ describe('Add to space', () => {
             vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
         });
 
-        it('keeps the dialog open under the clone form, and puts the folder the clone made in the list', async () => {
+        it('lists the folder at once, says how far the clone has got, and keeps the dialog open', async () => {
+            const clone = pendingClone();
+            await open(vi.fn(), { cloneGit: clone.cloneGit });
+            await startClone();
+
+            expect(clone.calls).toHaveBeenCalledOnce();
+            expect(document.body.querySelector('input[aria-label="Repository address"]')).toBeNull();
+            expect(rows()).toEqual([TARGET]);
+            expect(document.body.textContent).toContain('Starting the clone');
+            expect(button('Add to space').disabled).toBe(false);
+
+            await act(async () => clone.report({ label: 'Receiving objects', percent: 42 }));
+
+            expect(document.body.textContent).toContain('Receiving objects 42%');
+        });
+
+        it('turns the row into the folder the clone made', async () => {
             const clone = pendingClone();
             const onAdd = vi.fn();
             await open(onAdd, { cloneGit: clone.cloneGit });
             await startClone();
-
-            expect(clone.cloneGit).toHaveBeenCalledOnce();
-            expect(document.body.querySelector('input[aria-label="Repository address"]')).toBeNull();
-            expect(button('Add to space')).toBeDefined();
-
-            await act(async () => clone.finish('/Users/dev/code/booking-api'));
+            await act(async () => clone.finish('/private/Users/dev/code/booking-api'));
             await settle();
 
-            expect(rows()).toEqual(['/Users/dev/code/booking-api']);
+            expect(rows()).toEqual(['/private/Users/dev/code/booking-api']);
+            expect(document.body.textContent).not.toContain('Starting the clone');
             expect(onAdd).not.toHaveBeenCalled();
+
+            await press('Add to space');
+
+            expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/private/Users/dev/code/booking-api']);
         });
 
-        it('sends the folder to the space itself when the clone ends after the dialog is gone', async () => {
+        it('cancels the clone when its row is removed, and a failed clone takes its row away', async () => {
+            const clone = pendingClone();
+            await open(vi.fn(), { cloneGit: clone.cloneGit });
+            await startClone();
+            await act(async () =>
+                document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove booking-api"]')!.click()
+            );
+            await settle();
+
+            expect(clone.signal()?.aborted).toBe(true);
+            expect(rows()).toEqual([]);
+
+            await startClone();
+            await act(async () => clone.fail(new Error('Repository not found')));
+            await settle();
+
+            expect(rows()).toEqual([]);
+        });
+
+        it('keeps the row of a new clone when the clone it replaced ends late', async () => {
+            const calls: Array<{ resolve: (path: string) => void; reject: (error: unknown) => void }> = [];
+            const cloneGit = vi.fn(
+                () =>
+                    new Promise<string>((resolve, reject) => {
+                        calls.push({ resolve, reject });
+                    })
+            ) as unknown as Transport['cloneGit'];
+            const onAdd = vi.fn();
+            await open(onAdd, { cloneGit });
+            await startClone();
+            await act(async () =>
+                document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove booking-api"]')!.click()
+            );
+            await startClone();
+
+            expect(calls).toHaveLength(2);
+            expect(rows()).toEqual([TARGET]);
+
+            // The daemon is slow to clean up after the first one: it ends once the second has taken its place.
+            await act(async () => calls[0]!.reject(new DOMException('Aborted', 'AbortError')));
+            await settle();
+
+            expect(rows()).toEqual([TARGET]);
+            expect(document.body.textContent).toContain('Starting the clone');
+
+            await act(async () => calls[1]!.resolve(TARGET));
+            await settle();
+            await press('Add to space');
+
+            expect(onAdd).toHaveBeenCalledExactlyOnceWith([TARGET]);
+        });
+
+        it('sends the folders that are there and lets the clone join the space when it is made', async () => {
+            const clone = pendingClone();
+            const onAdd = vi.fn();
+            (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/work/ready'] };
+            await open(onAdd, { cloneGit: clone.cloneGit });
+            await press('Add folders…');
+            await startClone();
+
+            expect(rows()).toEqual(['/work/ready', TARGET]);
+
+            await press('Add to space');
+
+            // The dialog does not wait for the clone.
+            expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/work/ready']);
+            expect(Modal.opened).toHaveLength(0);
+
+            await act(async () => clone.finish(TARGET));
+            await settle();
+
+            expect(onAdd).toHaveBeenCalledTimes(2);
+            expect(onAdd).toHaveBeenLastCalledWith([TARGET]);
+        });
+
+        it('closes with nothing sent while only a clone is listed, and the folder goes to the space when it is made', async () => {
+            const clone = pendingClone();
+            const onAdd = vi.fn();
+            await open(onAdd, { cloneGit: clone.cloneGit });
+            await startClone();
+            await press('Add to space');
+
+            expect(onAdd).not.toHaveBeenCalled();
+            expect(Modal.opened).toHaveLength(0);
+            expect(clone.signal()?.aborted).toBe(false);
+
+            await act(async () => clone.finish(TARGET));
+            await settle();
+
+            expect(onAdd).toHaveBeenCalledExactlyOnceWith([TARGET]);
+        });
+
+        it('sends the folder to the space itself when the clone ends after the dialog was dismissed', async () => {
             const clone = pendingClone();
             const onAdd = vi.fn();
             await open(onAdd, { cloneGit: clone.cloneGit });
             await startClone();
             await act(async () => Modal.opened.at(-1)!.cancel());
-            await act(async () => clone.finish('/Users/dev/code/booking-api'));
+            await act(async () => clone.finish(TARGET));
             await settle();
 
-            expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/Users/dev/code/booking-api']);
+            expect(onAdd).toHaveBeenCalledExactlyOnceWith([TARGET]);
         });
     });
 });
