@@ -1042,6 +1042,10 @@ export class BrowserAgent {
                         this.#check(lease, epoch);
                         this.#checkTarget(lease, action.target);
                         if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+                        await lease.cursor?.click();
+                        this.#check(lease, epoch);
+                        this.#checkTarget(lease, action.target);
+                        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
                         const params = { x, y, button: action.button ?? 'left', clickCount, modifiers };
                         await this.#pair(
                             lease,
