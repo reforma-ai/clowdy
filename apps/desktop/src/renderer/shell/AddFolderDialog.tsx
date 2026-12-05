@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
-import { type FormEvent, useId, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 
 import styles from './AddFolderDialog.module.css';
 import { FolderList } from './FolderList';
@@ -45,7 +45,6 @@ function AddFolderForm({
     lifecycle: { active: boolean };
 }) {
     const { modal } = useModalContext();
-    const foldersId = useId();
     const [folders, setFolders] = useState<string[]>([]);
 
     const submit = (event: FormEvent) => {
@@ -62,10 +61,7 @@ function AddFolderForm({
         <form className={styles.form} onSubmit={submit}>
             <Text variant="heading-3">Add to space</Text>
 
-            <div className={styles.field} role="group" aria-labelledby={foldersId}>
-                <Text id={foldersId} variant="heading-5">
-                    Folders
-                </Text>
+            <div role="group" aria-label="Folders">
                 <FolderList
                     items={folderEntries(folders)}
                     getKey={entry => entry.path}
