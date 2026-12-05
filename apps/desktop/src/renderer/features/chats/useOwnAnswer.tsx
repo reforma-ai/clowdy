@@ -5,7 +5,7 @@ import { useProjectState } from '../../stores';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AnswerField } from './AnswerField';
 import { registerAnswerBox } from './answerBoxes';
-import { draftOf, dropDraft, messageOf, useDraftRevision } from './composerDrafts';
+import { draftOf, dropDraft, messageOf, useDraftHasWords } from './composerDrafts';
 import { takeFiles } from './composerFiles';
 import { pasteFiles } from './pastedFiles';
 import { useComposerFiles } from './useComposerFiles';
@@ -42,7 +42,7 @@ export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: strin
     const { folders } = useProjectState().project;
     const place = chatPlace(folders, chat);
     // The draft is read when the panel asks; the panel is told that there are words, or that there are none, here.
-    useDraftRevision();
+    const hasWords = useDraftHasWords(key);
 
     const words = () => messageOf(draftOf(key), run?.engine);
     const pasteInto = (files: readonly File[]) =>
@@ -80,7 +80,7 @@ export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: strin
                 controls={controls}
             />
         ),
-        empty: words() === '' && attach.files.length === 0,
+        empty: !hasWords && attach.files.length === 0,
         blocked: attach.uploading
             ? 'Wait until the files are uploaded'
             : attach.failed
