@@ -6,6 +6,7 @@ import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore }
 import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
 import { startSideChat } from '../sideChats/startSideChat';
+import { useSidePanel } from '../sidePanel/useSidePanel';
 import { CancelledAnswerDraft } from './CancelledAnswerDraft';
 import { ChatControls } from './ChatControls';
 import { ChatDropZone } from './ChatDropZone';
@@ -69,7 +70,8 @@ export function ChatView({
     const composer = useRef<ComposerHandle>(null);
     const streamView = useRef<StreamViewHandle>(null);
     const messageTarget = useMessageTarget();
-    const summaryColumn = ui.sidePanelOpen && ui.sidePanelTab === 'info';
+    const panel = useSidePanel();
+    const summaryColumn = !sideChat && panel.open && panel.tab === 'info';
     const stream = useChatStream(chat);
     const onMessageRevealed = useCallback(
         (found: boolean) => {

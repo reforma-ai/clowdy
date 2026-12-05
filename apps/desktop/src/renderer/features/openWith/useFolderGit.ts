@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { useRootStore } from '../../stores';
+import { keepEqual } from '../changes/keepEqual';
 import { type WorkspaceRef, workspaceHead } from './workspaceHead';
 
 import type { FolderId, ProjectId, ProjectWorkspaceInfo } from '@clowdy/protocol';
@@ -51,6 +52,16 @@ class FolderGitStore {
         for (const [key] of idle.slice(0, Math.max(0, idle.length - 8))) this.entries.delete(key);
     }
 
+    /** Keeps the last answer when the new one says the same, and tells the views only of what changed: they are not drawn again for a read that found nothing. */
+    private settle(entry: { read?: Read; listeners: Set<() => void> }, read: Read) {
+        const kept = keepEqual(entry.read, read);
+
+        if (kept === entry.read) return;
+
+        entry.read = kept;
+        for (const listener of entry.listeners) listener();
+    }
+
     refresh(key: string, projectId: ProjectId, folderId: FolderId, workspace?: WorkspaceRef) {
         const entry = this.entry(key);
         // Move recently used places to the end of the idle eviction order.
@@ -70,7 +81,7 @@ class FolderGitStore {
                         if (request !== entry.request || this.entries.get(key) !== entry) return;
                         answeredHead = true;
                         const workspaces = entry.read?.workspaces;
-                        entry.read = {
+                        this.settle(entry, {
                             git: entry.read?.git,
                             workspaces:
                                 workspace && head.branch && workspaces
@@ -79,8 +90,7 @@ class FolderGitStore {
                                       )
                                     : workspaces,
                             head: head.branch ? head : undefined,
-                        };
-                        for (const listener of entry.listeners) listener();
+                        });
                     },
                     () => undefined
                 );
@@ -92,12 +102,11 @@ class FolderGitStore {
                 const folder = info?.folders.find(candidate => candidate.folderId === folderId);
                 const foundWorkspace = workspace && info?.workspaces?.find(row => row.workspaceId === workspace.id);
                 const missing = folder?.exists === false || foundWorkspace?.exists === false;
-                entry.read = {
+                this.settle(entry, {
                     git: folder && { remoteUrl: folder.remoteUrl, branch: folder.branch, detached: folder.detached },
                     workspaces: info?.workspaces,
                     head: answeredHead && !missing ? entry.read?.head : undefined,
-                };
-                for (const listener of entry.listeners) listener();
+                });
             },
             () => undefined
         );

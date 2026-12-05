@@ -6,7 +6,9 @@ import { cn } from '@clowdy/lib';
 import { useState } from 'react';
 
 import { getTheme, setTheme } from '../../theme';
+import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
+import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './AppearancePage.module.css';
 import { PanelOrderSettings } from './PanelOrderSettings';
 import { ThemePreview } from './ThemePreview';
@@ -44,7 +46,7 @@ export function AppearancePage() {
     return (
         <SettingsLayout.Page description="How Clowdy looks on this computer">
             <SettingsLayout.Section title="Theme">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     <SettingsLayout.Row title="Color theme" description="Choose your preferred color theme">
                         <Box direction="row" gap="lg" role="group" aria-label="Theme">
                             {THEME_CARDS.map(({ id, label }) => (
@@ -58,6 +60,99 @@ export function AppearancePage() {
                                         applyTheme(id);
                                     }}
                                 />
+                            ))}
+                        </Box>
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row title="Space switcher" description="Choose how to switch spaces">
+                        <Box direction="row" gap="lg" role="group" aria-label="Space switcher">
+                            {(
+                                [
+                                    { mode: 'selector', label: 'Default' },
+                                    { mode: 'tabs', label: 'Top tabs' },
+                                    { mode: 'rail', label: 'Side rail' },
+                                ] as const
+                            ).map(({ mode, label }) => (
+                                <PreviewCard
+                                    key={mode}
+                                    label={label}
+                                    isActive={spaceSwitcher.mode === mode}
+                                    onSelect={() => spaceSwitcher.setMode(mode)}
+                                >
+                                    <div className={styles.spacePreview} data-mode={mode} aria-hidden="true">
+                                        {mode === 'tabs' && (
+                                            <div className={styles.spaceTabs}>
+                                                <i>A</i>
+                                                <i>B</i>
+                                                <i>C</i>
+                                            </div>
+                                        )}
+                                        {mode === 'rail' && (
+                                            <div className={styles.spaceRail}>
+                                                <i>A</i>
+                                                <i>B</i>
+                                                <i>C</i>
+                                            </div>
+                                        )}
+                                        <div className={styles.spaceSidebar}>
+                                            {mode !== 'rail' ? (
+                                                <div className={styles.spaceSelector}>
+                                                    <i>A</i>
+                                                    <span />
+                                                    <b />
+                                                </div>
+                                            ) : (
+                                                <div className={styles.spaceTitle} />
+                                            )}
+                                            <div className={styles.spaceLines}>
+                                                <b />
+                                                <b />
+                                                <b />
+                                            </div>
+                                            {mode === 'selector' && (
+                                                <div className={styles.spaceDots}>
+                                                    <i />
+                                                    <i />
+                                                    <i />
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </PreviewCard>
+                            ))}
+                        </Box>
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Side rails"
+                        description="Choose how icons and labels appear in the side rails"
+                    >
+                        <Box direction="row" gap="lg" role="group" aria-label="Side rails">
+                            {[
+                                { label: 'Normal', shown: true },
+                                { label: 'Compact', shown: false },
+                            ].map(({ label, shown }) => (
+                                <PreviewCard
+                                    key={label}
+                                    label={label}
+                                    isActive={railLabels.shown === shown}
+                                    onSelect={() => railLabels.setShown(shown)}
+                                >
+                                    <div
+                                        className={styles.modePreview}
+                                        aria-hidden="true"
+                                        data-compact={!shown || undefined}
+                                    >
+                                        <div className={styles.modeContent}>
+                                            <i />
+                                            <i />
+                                            <i />
+                                        </div>
+                                        <div className={styles.modeRail}>
+                                            <i />
+                                            <i />
+                                            <i />
+                                        </div>
+                                    </div>
+                                </PreviewCard>
                             ))}
                         </Box>
                     </SettingsLayout.Row>
@@ -133,7 +228,38 @@ function ThemeCard({
     onSelect: () => void;
 }) {
     return (
-        <Box gap="md" align="start">
+        <PreviewCard label={label} isActive={isActive} onSelect={onSelect}>
+            <div className={cn(styles.preview, theme === 'system' && styles.system)}>
+                {theme === 'system' ? (
+                    <>
+                        <div className={styles.systemLight}>
+                            <ThemePreview theme="light" />
+                        </div>
+                        <div className={styles.systemDark}>
+                            <ThemePreview theme="dark" />
+                        </div>
+                    </>
+                ) : (
+                    <ThemePreview theme={theme} />
+                )}
+            </div>
+        </PreviewCard>
+    );
+}
+
+function PreviewCard({
+    label,
+    isActive,
+    onSelect,
+    children,
+}: {
+    label: string;
+    isActive: boolean;
+    onSelect: () => void;
+    children: React.ReactNode;
+}) {
+    return (
+        <Box gap="md" align="center">
             <Card
                 variant="bordered"
                 size="sm"
@@ -153,22 +279,11 @@ function ThemeCard({
                     }
                 }}
             >
-                <div className={cn(styles.preview, theme === 'system' && styles.system)}>
-                    {theme === 'system' ? (
-                        <>
-                            <div className={styles.systemLight}>
-                                <ThemePreview theme="light" />
-                            </div>
-                            <div className={styles.systemDark}>
-                                <ThemePreview theme="dark" />
-                            </div>
-                        </>
-                    ) : (
-                        <ThemePreview theme={theme} />
-                    )}
-                </div>
+                {children}
             </Card>
-            <Text variant="sm">{label}</Text>
+            <Text variant="sm" align="center">
+                {label}
+            </Text>
         </Box>
     );
 }

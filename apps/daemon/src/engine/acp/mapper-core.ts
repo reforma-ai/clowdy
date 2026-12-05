@@ -202,11 +202,15 @@ export interface Tool {
 /** The tool calls of one prompt, by id. */
 export class ToolLedger {
     private tools = new Map<string, Tool>();
+    private suppressed = new Set<string>();
     private imageCache = new Map<string, number>();
     private imageCacheSize = 0;
 
     /** `toolNames`: the tools the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
-    constructor(private toolNames: readonly string[]) {}
+    constructor(
+        private toolNames: readonly string[],
+        private suppressedToolNames: readonly string[] = []
+    ) {}
 
     get(id: string): Tool | undefined {
         return this.tools.get(id);
@@ -231,6 +235,9 @@ export class ToolLedger {
     /** The name the runtime knows a tool call by: its own tool's bare name, else the agent's name for it, else its kind. */
     private nameOf(update: ToolFacts, previous?: string): string {
         const claude = (update._meta?.claudeCode as { toolName?: unknown } | undefined)?.toolName;
+        const input = isRecord(update.rawInput) ? update.rawInput : undefined;
+        if (input?.server === 'clowdy' && typeof input.tool === 'string' && this.toolNames.includes(input.tool))
+            return input.tool;
         const candidates = [
             typeof claude === 'string' ? claude : undefined,
             update.name ?? undefined,
@@ -276,7 +283,7 @@ export class ToolLedger {
             ...(agentId !== undefined && { agentId }),
         };
 
-        tool.name = this.nameOf(update, known?.name);
+        if (!this.suppressed.has(id)) tool.name = this.nameOf(update, known?.name);
 
         if (update.rawInput !== undefined && update.rawInput !== null) {
             tool.input = update.rawInput;
@@ -311,6 +318,36 @@ export class ToolLedger {
         }
 
         this.tools.set(id, tool);
+
+        // The outer tool owns its own row only when its lifecycle is wired. Keep the ledger entry for updates and approvals.
+        const claude = (update._meta?.claudeCode as { toolName?: unknown } | undefined)?.toolName;
+        const candidates = [update.name, update.title, typeof claude === 'string' ? claude : undefined];
+        const pattern = new RegExp(`(?:^|[^a-z0-9_]|__)${escape(tool.name)}(?:$|[^a-z0-9_])`, 'i');
+        const input = isRecord(update.rawInput) ? update.rawInput : undefined;
+        // When a provider identifies the server explicitly, do not trust an inconsistent title to override it.
+        const qualified =
+            typeof input?.server === 'string'
+                ? input.server === 'clowdy' && input.tool === tool.name
+                : candidates.some(
+                      value =>
+                          typeof value === 'string' &&
+                          /(?:^|__|[/. :])clowdy(?:__|[/. :])/i.test(value) &&
+                          pattern.test(value)
+                  );
+        if (
+            agentId === undefined &&
+            !tool.sent &&
+            qualified &&
+            this.toolNames.includes(tool.name) &&
+            this.suppressedToolNames.includes(tool.name)
+        )
+            this.suppressed.add(id);
+        // Keep failed and cancelled provider calls: they may have failed before the daemon created its row.
+        // A dispatched failure can therefore appear twice, but an early failure remains visible.
+        if (this.suppressed.has(id) && tool.state !== 'error') {
+            tool.images = undefined;
+            return undefined;
+        }
 
         const event: ToolEvent = {
             type: 'tool',

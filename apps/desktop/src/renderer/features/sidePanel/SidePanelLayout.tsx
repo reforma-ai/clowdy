@@ -1,6 +1,6 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup, usePanelRef } from '@clowdy/components/Resizable';
 import { cn } from '@clowdy/lib';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { SidebarWidthContext } from '../../shared/SidebarWidthContext';
 import { SIDEBAR_MIN_WIDTH } from '../../shared/sidebarWidth';
@@ -28,7 +28,7 @@ import type { PanelWidthKind } from './panelWidth';
  */
 export function SidePanelLayout({ children }: { children: ReactNode }) {
     const { open, tab, tabHasTree, expanded } = useSidePanel();
-    const kind = tab === 'info' ? 'info' : 'shared';
+    const kind = tab;
     const group = useRef<HTMLDivElement>(null);
     const [sidebarWidth, setSidebarWidth] = useState(0);
     const [groupWidth, setGroupWidth] = useState(0);
@@ -114,7 +114,7 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
 
                 {open && (
                     <SideColumn
-                        key={kind}
+                        key={kind === 'info' ? 'info' : 'shared'}
                         panel={panel}
                         group={group}
                         kind={kind}
@@ -154,6 +154,12 @@ function SideColumn({
     const [width] = useState(() => readSidePanelWidth(browserStorage(), kind));
     const id = useId();
     const { expanded, tabHasTree } = useSidePanel();
+    const previousKind = useRef(kind);
+    useLayoutEffect(() => {
+        if (previousKind.current === kind) return;
+        previousKind.current = kind;
+        panel.current?.resize(`${readSidePanelWidth(browserStorage(), kind)}px`);
+    }, [kind, panel]);
     useEffect(() => {
         const element = group.current;
         if (!element) return;

@@ -8,6 +8,9 @@ Source: [alrra/browser-logos](https://github.com/alrra/browser-logos/tree/58881b
 
 | Local file | Upstream file |
 | --- | --- |
+| `browser-brave.svg` | `src/brave/brave.svg` |
+| `browser-chromium.svg` | `src/chromium/chromium.svg` |
+| `browser-vivaldi.svg` | `src/vivaldi/vivaldi.svg` |
 | `browser-chrome.svg` | `src/chrome/chrome.svg` |
 | `browser-edge.svg` | `src/edge/edge.svg` |
 | `browser-firefox.svg` | `src/firefox/firefox.svg` |
@@ -16,6 +19,12 @@ Source: [alrra/browser-logos](https://github.com/alrra/browser-logos/tree/58881b
 | `browser-samsung-internet.svg` | `src/samsung-internet/samsung-internet.svg` |
 
 Logos and trademarks belong to their respective owners. The collection's remaining material is MIT-licensed; see [LICENSE-browser-logos.txt](LICENSE-browser-logos.txt).
+
+The Dia mark used by desktop browser settings is the official [site favicon](https://www.diabrowser.com/favicon-96x96.png), stored at `apps/desktop/src/renderer/features/browser/assets/dia.png`. Its trademark belongs to its owner.
+
+## Simple Icons
+
+`browser-arc.svg` comes from [Simple Icons 16.0.0](https://github.com/simple-icons/simple-icons/blob/16.0.0/icons/arc.svg), released under CC0-1.0. The path is colored for contrast and the trademark belongs to its owner.
 
 ## SuperTinyIcons
 
@@ -33,6 +42,6 @@ MIT license: [LICENSE-supertinyicons.txt](LICENSE-supertinyicons.txt). The white
 
 The Edge and Firefox sources use `x` as an alias for the XLink namespace; it was renamed to the standard `xlink` alias before normalization so SVG reference rewriting and React both recognize it.
 
-All nine SVGs passed through the installed SVGO `prefixIds` plugin only, using `clowdy-<local filename without .svg>` as the prefix. This namespaces gradient, filter, clip, and class references when different logos appear together. Geometry and colors are preserved. Do not run the ordinary monochrome icon optimization on these assets.
+The original nine SVGs passed through the installed SVGO `prefixIds` plugin only, using `clowdy-<local filename without .svg>` as the prefix. This namespaces gradient, filter, clip, and class references when different logos appear together. The Brave and Vivaldi gradient IDs were likewise prefixed; Chromium needs no IDs. Geometry and colors are preserved. Do not run the ordinary monochrome icon optimization on these assets.
 
 macOS and iOS reuse `Apple` from `@clowdy/icons/logo`. Chrome OS reuses the Chrome logo. Device icons reuse the existing `Desktop`, `Mobile`, and `Tablet` components.

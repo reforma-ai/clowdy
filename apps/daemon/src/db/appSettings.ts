@@ -1,10 +1,59 @@
-import { branchPrefixOf, branchPrefixProblem, delegationSettingsSchema } from '@clowdy/protocol';
+import { randomUUID } from 'node:crypto';
+import {
+    type ArchiveRetention,
+    archiveRetentionSchema,
+    branchPrefixOf,
+    branchPrefixProblem,
+    DEFAULT_ARCHIVE_RETENTION,
+    delegationSettingsSchema,
+    parseArchiveRetention,
+} from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
 
 const ATTRIBUTION_CONFLICT = 'Pull request attribution preferences conflict; resolve this in Source Control settings';
+
+export function readBrowserSiteAccess(db: Database): import('@clowdy/protocol').BrowserSiteAccess {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'browserSiteAccess'")
+        .get()?.value;
+    if (value === undefined || value === 'ask') return 'ask';
+    if (value === 'allow') return 'allow';
+    throw invalid('Browser settings could not be read');
+}
+
+/** A read fences any older request that has not yet committed. */
+export function readBrowserSettings(db: Database): import('@clowdy/protocol').BrowserSettings {
+    return db.transaction(() => {
+        const siteAccess = readBrowserSiteAccess(db);
+        const revision = randomUUID();
+        db.query(
+            "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccessRevision', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        ).run(revision);
+        return { siteAccess, revision };
+    })();
+}
+
+export function writeBrowserSiteAccess(
+    db: Database,
+    value: import('@clowdy/protocol').BrowserSiteAccess,
+    revision: string
+): import('@clowdy/protocol').BrowserSettings {
+    return db.transaction(() => {
+        const current = db
+            .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'browserSiteAccessRevision'")
+            .get()?.value;
+        if (current !== revision) throw conflict('Browser settings changed, reload and try again');
+        db.query(
+            "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccess', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        ).run(value);
+        const next = randomUUID();
+        db.query("UPDATE app_settings SET value = ? WHERE key = 'browserSiteAccessRevision'").run(next);
+        return { siteAccess: value, revision: next };
+    })();
+}
 
 /** The daemon is the authority for all devices and agent sessions connected to it. */
 export function readPullRequestAttribution(db: Database): boolean {
@@ -106,4 +155,121 @@ export function writeThreadLimit(db: Database, key: ThreadLimitKey, value: numbe
         'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
     ).run(`threadLimit.${key}`, String(value));
     return value;
+}
+
+/**
+ * When archived chats are deleted for good. The key is absent until the person chooses: that is `DEFAULT_ARCHIVE_RETENTION` (30 days), so an install that never
+ * opened the setting deletes. `never` is a value of its own, stored as text (`never`, `7`), which is how it differs from nothing stored.
+ */
+export function readArchiveRetention(db: Database): ArchiveRetention {
+    const raw = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'archiveRetention'")
+        .get()?.value;
+    if (raw === undefined) return DEFAULT_ARCHIVE_RETENTION;
+    const value = parseArchiveRetention(raw);
+    if (value === undefined) throw new Error('Archive retention could not be read');
+    return value;
+}
+
+export function writeArchiveRetention(db: Database, value: unknown): ArchiveRetention {
+    const parsed = archiveRetentionSchema.safeParse(value);
+    if (!parsed.success) throw invalid('Archive retention is none of never, 3, 7, 10, 14 and 30 days');
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('archiveRetention', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(String(parsed.data));
+    return parsed.data;
+}
+
+/** Set when a sweep deleted chats: their events stay in the log until a pass over it has removed them (`purgeOrphanEvents`), which a restart may interrupt. */
+export function eventsNeedPurge(db: Database): boolean {
+    return db.query("SELECT 1 FROM app_settings WHERE key = 'archiveRetentionEventsDirty'").get() !== null;
+}
+
+export function setEventsNeedPurge(db: Database, needed: boolean): void {
+    if (needed) {
+        db.query("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('archiveRetentionEventsDirty', '1')").run();
+    } else {
+        db.query("DELETE FROM app_settings WHERE key = 'archiveRetentionEventsDirty'").run();
+    }
+}
+
+/* ------------------------- Archived chats being emptied ------------------------ */
+
+const EMPTYING_KEY = 'archiveRetentionEmptying';
+
+/** An archived chat with the threads below it, whose deletion the sweep has begun: `rootId` first, then every chat of the tree. */
+export interface EmptyingTree {
+    rootId: string;
+    chatIds: string[];
+}
+
+function readEmptying(db: Database): Record<string, string[]> {
+    const raw = db
+        .query<{ value: string }, [string]>('SELECT value FROM app_settings WHERE key = ?')
+        .get(EMPTYING_KEY)?.value;
+    if (raw === undefined) return {};
+
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        const trees: Record<string, string[]> = {};
+
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+            for (const [rootId, chatIds] of Object.entries(parsed)) {
+                if (Array.isArray(chatIds) && chatIds.every(id => typeof id === 'string')) trees[rootId] = chatIds;
+            }
+        }
+
+        return trees;
+    } catch {
+        return {};
+    }
+}
+
+function writeEmptying(db: Database, trees: Record<string, string[]>): void {
+    if (Object.keys(trees).length === 0) {
+        db.query('DELETE FROM app_settings WHERE key = ?').run(EMPTYING_KEY);
+    } else {
+        db.query(
+            'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+        ).run(EMPTYING_KEY, JSON.stringify(trees));
+    }
+}
+
+/**
+ * The trees whose deletion the sweep has begun and not ended. A tree with a very large stream is emptied in pieces, and a restart or a crash between two pieces would leave
+ * the chat archived, half empty and open to a restore: the mark, stored before the first piece, says it is being deleted. It is no migration, one row of `app_settings`.
+ */
+export function emptyingTrees(db: Database): EmptyingTree[] {
+    return Object.entries(readEmptying(db)).map(([rootId, chatIds]) => ({ rootId, chatIds }));
+}
+
+/** Whether the chat is in a tree whose deletion has begun. The common answer, none, is one read of one row. */
+export function chatIsBeingEmptied(db: Database, chatId: string): boolean {
+    return Object.values(readEmptying(db)).some(chatIds => chatIds.includes(chatId));
+}
+
+export function markEmptying(db: Database, rootId: string, chatIds: readonly string[]): void {
+    writeEmptying(db, { ...readEmptying(db), [rootId]: [...chatIds] });
+}
+
+export function clearEmptying(db: Database, rootId: string): void {
+    const { [rootId]: _gone, ...rest } = readEmptying(db);
+
+    writeEmptying(db, rest);
+}
+
+/** When the last sweep that was allowed to delete ended (`archiveRetentionSweptAt`, milliseconds): what the clock is compared with besides the newest event. */
+export function readSweptAt(db: Database): number | undefined {
+    const raw = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'archiveRetentionSweptAt'")
+        .get()?.value;
+    const at = raw === undefined ? Number.NaN : Number(raw);
+
+    return Number.isFinite(at) ? at : undefined;
+}
+
+export function writeSweptAt(db: Database, at: number): void {
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(String(at));
 }

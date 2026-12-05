@@ -2,13 +2,18 @@
 export interface BrowserTabState {
     id: string;
     title: string;
+    favicon?: string;
     url: string;
     loading: boolean;
     canGoBack: boolean;
     canGoForward: boolean;
     error: string | null;
-    interrupted?: boolean;
-    control?: { chatId: string; leaseId: string; takingOver: boolean; disconnected?: boolean };
+    control?: {
+        phase: 'active' | 'paused' | 'handed_off' | 'isolated';
+        callTitle?: string;
+        isolation?: 'dialog' | 'cleanup' | 'waiting';
+        retryAvailable?: boolean;
+    };
 }
 
 export interface BrowserState {
@@ -28,16 +33,91 @@ export type BrowserCommand =
     | { type: 'state' }
     | { type: 'new'; url?: string }
     | { type: 'select' | 'close'; id: string }
-    | { type: 'takeover'; id: string }
     | { type: 'navigate'; url: string }
-    | { type: 'back' | 'forward' | 'reload' | 'stop' }
-    | { type: 'bounds'; bounds: BrowserBounds | null };
+    | { type: 'openExternal'; id: string }
+    | { type: 'back' | 'forward' | 'reload' | 'stop' | 'agentPause' | 'agentResume' | 'agentDone' }
+    | { type: 'agentRetry' | 'agentClose'; id: string }
+    | { type: 'bounds'; bounds: BrowserBounds | null }
+    /** The space (project) the window shows, or none: the browser shows the tabs of that space, and a tab opened now belongs to it. */
+    | { type: 'space'; space: string | null };
 
-/** Turn a typed address or search into a web URL. */
+/** Addresses that can be handed to the system browser. */
+export function externalBrowserUrl(value: string): string | null {
+    const url = URL.parse(value);
+    return url &&
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname &&
+        !url.username &&
+        !url.password
+        ? url.href
+        : null;
+}
+
+/**
+ * The address of a file on this computer: `file:` with no host, or the host `localhost` (which the URL parser drops). A host names another machine, and opening
+ * one reaches out to it (Windows signs in with the user's credentials), so it is refused, as are credentials in the address.
+ */
+export function localFileUrl(value: string): string | null {
+    const url = URL.parse(value.trim());
+    return url && url.protocol === 'file:' && url.hostname === '' && !url.username && !url.password ? url.href : null;
+}
+
+/** An absolute path on this computer, as the system writes it: `/home/me/a.html`, `C:\Users\me\a.html`. A network path (`//host/share`, `\\host\share`) is not one. */
+const ABSOLUTE_PATH = /^(?:\/(?!\/)|[a-z]:[\\/])/i;
+
+/** The `file:` address of an absolute path on this computer, or null for anything that is not one. */
+export function fileUrl(path: string): string | null {
+    if (!ABSOLUTE_PATH.test(path) || path.length > 8192) return null;
+    const drive = /^[a-z]:/i.test(path);
+    const segments = (drive ? path.replace(/\\/g, '/') : path).split('/');
+    // A drive letter keeps its colon; every other part is written the way an address needs it, so `#`, `?` and `%` in a name stay in the name.
+    const encoded = segments.map((segment, index) =>
+        drive && index === 0 ? segment.toUpperCase() : encodeURIComponent(segment)
+    );
+
+    return localFileUrl(`file://${drive ? '/' : ''}${encoded.join('/')}`);
+}
+
+/** What a page of the browser can show without a program of its own: web pages, pictures and the PDF viewer. The row menu of a file offers Open in Browser for these. */
+const BROWSABLE_FILE = /\.(?:html?|xhtml|svg|pdf|png|jpe?g|gif|webp|avif|ico|bmp)$/i;
+
+/** A page that has only its source to show in the Files tab, and its page to show in the browser: the files a press on a chip offers both of. */
+const WEB_PAGE = /\.(?:html?|xhtml)$/i;
+
+/** Whether this file is a web page, which the Files tab shows as source and the browser as a page. */
+export function isWebPage(path: string): boolean {
+    return WEB_PAGE.test(path);
+}
+
+/** Whether the browser shows this file as it is, rather than saving it. */
+export function isBrowsableFile(path: string): boolean {
+    return BROWSABLE_FILE.test(path);
+}
+
+/**
+ * The address of a web page that is a file of this computer (`.html`, `.htm`, `.xhtml`), which the system can open in its browser. Not another file: the system opens
+ * what it finds, and a `file:` address of a program would run it.
+ */
+export function externalFileUrl(value: string): string | null {
+    const url = localFileUrl(value);
+
+    return url && isWebPage(decodeURIComponent(new URL(url).pathname)) ? url : null;
+}
+
+/** Whether the system browser can be given this tab: a web address, or a web page that is a file of this computer. */
+export function canOpenExternally(value: string): boolean {
+    return externalBrowserUrl(value) !== null || externalFileUrl(value) !== null;
+}
+
+/** Turn a typed address or search into a URL: a web address, or a file of this computer typed as `file://` or as its path. */
 export function browserAddress(value: string): string | null {
     const input = value.trim();
     if (!input || input.length > 8192) return null;
     if (input === 'about:blank') return input;
+    if (/^file:/i.test(input)) return localFileUrl(input);
+    if (ABSOLUTE_PATH.test(input)) return fileUrl(input);
+    // A network path names another machine, which opening would reach out to: neither a file nor a search.
+    if (/^(?:\\\\|\/\/)/.test(input)) return null;
     let candidate: string;
     if (/^https?:\/\//i.test(input) || /^blob:/i.test(input)) candidate = input;
     else if (

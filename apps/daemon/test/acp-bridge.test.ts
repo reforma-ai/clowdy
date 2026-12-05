@@ -1,21 +1,18 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION } from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { runMcpBridge } from '../src/engine/acp/mcp-stdio';
-import {
-    deferredAnswer,
-    withResultDelivery,
-    withResultFiles,
-    withResultGuard,
-    withResultImage,
-} from '../src/engine/tool-result';
+import { deferredAnswer, withResultFiles, withResultImage } from '../src/engine/tool-result';
+import { browserTools } from '../src/runs/browser-tools';
 import { tool, until } from './acp-helpers';
+
+import type { Run } from '@clowdy/protocol';
+import type { BrowserConnection } from '../src/browser/broker';
 
 const bridge = new ToolBridge();
 
@@ -78,198 +75,103 @@ function pipe(
 }
 
 describe('the MCP server an agent starts', () => {
-    test('releases takeover when the real relay dies while frozen output is blocked', async () => {
-        const broker = new BrowserBroker();
-        const messages: any[] = [];
-        const desktop = { send: (message: unknown) => messages.push(message), close() {} };
-        const owner = { runId: 'run', chatId: 'chat' };
-        broker.connect(desktop);
-        const opening = broker.open(owner, 'https://example.test/', new AbortController().signal);
-        broker.reply(desktop, messages[0].leaseId, messages[0].actionId, { url: 'https://example.test/' });
-        const { leaseId } = await opening;
-        let permitAcquired = false;
-        const result = withResultDelivery(
-            withResultGuard({ text: 'x'.repeat(1024 * 1024) }, () => broker.valid(owner, leaseId)),
-            () => {
-                const release = broker.delivery(owner, leaseId);
-                permitAcquired = !!release;
-                return release;
-            }
+    test('identical MCP calls reach the daemon without their transport request IDs', async () => {
+        const access = bridge.register([tool('echo', async input => input)], new AbortController().signal);
+        const bodies: unknown[] = [];
+        const forwarding = Object.assign(
+            async (...args: Parameters<typeof fetch>) => {
+                const [input, init] = args;
+                if (String(input).endsWith('/call')) bodies.push(JSON.parse(String(init?.body)));
+                return fetch(input, init);
+            },
+            { preconnect: fetch.preconnect }
         );
-        const access = bridge.register([tool('browser_inspect', async () => result)], new AbortController().signal);
-        const env = Object.fromEntries((access.server?.env ?? []).map(({ name, value }) => [name, value]));
-        const child = spawn(process.execPath, [join(import.meta.dir, '../src/engine/acp/mcp-stdio.ts')], {
-            env: { ...process.env, ...env },
-            stdio: ['pipe', 'pipe', 'pipe'],
-        });
-        const closed = once(child, 'close');
-        child.stderr.resume();
-        child.stdout.on('readable', () => undefined);
+        const mcp = pipe(access, forwarding);
         try {
-            child.stdin.write(
-                `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_inspect' } })}\n`
-            );
-            await until(() => permitAcquired && child.stdout.readableLength > 0, 'relay output stalled in pipe');
-            broker.takeover(desktop, leaseId);
-            expect(messages.some(message => message.type === 'released')).toBe(true);
-            const exit = once(child, 'exit');
-            child.kill('SIGKILL');
-            await exit;
-            broker.closeRun(owner.runId);
-            const reconnectMessages: any[] = [];
-            const reconnect = { send: (message: unknown) => reconnectMessages.push(message), close() {} };
-            broker.connect(reconnect);
-            broker.takeover(reconnect, leaseId);
-            expect(reconnectMessages.some(message => message.type === 'released')).toBe(true);
-        } finally {
-            child.kill('SIGKILL');
-            child.stdin.destroy();
-            child.stdout.destroy();
-            child.stderr.destroy();
-            await closed;
-            access.dispose();
-        }
-    });
-
-    test('takeover releases while an already captured MCP image is still writing', async () => {
-        const broker = new BrowserBroker();
-        const messages: any[] = [];
-        const desktop = { send: (message: unknown) => messages.push(message), close() {} };
-        const owner = { runId: 'run', chatId: 'chat' };
-        broker.connect(desktop);
-        const opening = broker.open(owner, 'https://example.test/', new AbortController().signal);
-        const request = messages[0];
-        broker.reply(desktop, request.leaseId, request.actionId, { url: 'https://example.test/' });
-        const { leaseId } = await opening;
-        const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
-        const result = withResultDelivery(
-            withResultGuard(withResultImage({ url: 'https://example.test/' }, { mimeType: 'image/png', data }), () =>
-                broker.valid(owner, leaseId)
-            ),
-            () => broker.delivery(owner, leaseId)
-        );
-        const access = bridge.register([tool('browser_screenshot', async () => result)], new AbortController().signal);
-        access.setImageCapability(true);
-        let writing = false;
-        let delivered = '';
-        let finishWrite: () => void = () => undefined;
-        const mcp = pipe(access, fetch, async line => {
-            writing = true;
-            await new Promise<void>(resolve => {
-                finishWrite = resolve;
-            });
-            delivered = line;
-        });
-        try {
-            mcp.send({ id: 1, method: 'tools/call', params: { name: 'browser_screenshot', arguments: {} } });
-            await until(() => writing, 'delayed MCP write');
-            broker.takeover(desktop, leaseId);
-            expect(messages.some(message => message.type === 'released')).toBe(true);
-            finishWrite();
-            await until(() => !!delivered, 'frozen image delivered');
-            expect(JSON.parse(delivered).result.content).toContainEqual({ type: 'image', mimeType: 'image/png', data });
-        } finally {
-            finishWrite();
-            await mcp.finish();
-            access.dispose();
-        }
-    });
-
-    test('suppresses a response lost before parsing and releases its delivery', async () => {
-        const broker = new BrowserBroker();
-        const messages: any[] = [];
-        const desktop = { send: (message: unknown) => messages.push(message), close() {} };
-        const owner = { runId: 'run', chatId: 'chat' };
-        broker.connect(desktop);
-        const opening = broker.open(owner, 'https://example.test/', new AbortController().signal);
-        broker.reply(desktop, messages[0].leaseId, messages[0].actionId, { url: 'https://example.test/' });
-        const { leaseId } = await opening;
-        const result = withResultDelivery(
-            withResultGuard({ url: 'https://example.test/' }, () => broker.valid(owner, leaseId)),
-            () => broker.delivery(owner, leaseId)
-        );
-        const access = bridge.register([tool('browser_screenshot', async () => result)], new AbortController().signal);
-        const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
-            const response = await fetch(input, init);
-            if (String(input).endsWith('/call')) {
-                broker.takeover(desktop, leaseId);
-                expect(messages.some(message => message.type === 'released')).toBe(true);
-                throw new Error('Response lost');
-            }
-            return response;
-        }) as typeof fetch;
-        const mcp = pipe(access, fetcher);
-        try {
-            mcp.send({ id: 1, method: 'tools/call', params: { name: 'browser_screenshot', arguments: {} } });
-            await until(() => messages.some(message => message.type === 'released'), 'suppression ack');
-            expect(mcp.received()[0].result.isError).toBe(true);
+            mcp.send({ id: 'request-a', method: 'tools/call', params: { name: 'echo', arguments: { title: 'Same' } } });
+            mcp.send({ id: 'request-b', method: 'tools/call', params: { name: 'echo', arguments: { title: 'Same' } } });
+            await until(() => mcp.received().length === 2, 'both calls');
+            expect(bodies).toEqual([
+                { name: 'echo', arguments: { title: 'Same' } },
+                { name: 'echo', arguments: { title: 'Same' } },
+            ]);
         } finally {
             await mcp.finish();
             access.dispose();
         }
     });
-
-    test('an early suppression prevents the delayed call from starting', async () => {
-        let invoked = false;
-        const access = bridge.register(
-            [
-                tool('browser_inspect', async () => {
-                    invoked = true;
-                    return {};
-                }),
-            ],
-            new AbortController().signal
-        );
-        const env = Object.fromEntries((access.server?.env ?? []).map(({ name, value }) => [name, value]));
-        const headers = { authorization: `Bearer ${env.CLOWDY_BRIDGE_TOKEN}`, 'content-type': 'application/json' };
-        const ticket = crypto.randomUUID();
-        try {
-            const ack = await fetch(`${env.CLOWDY_BRIDGE_URL}/delivery-ack`, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({ ticket }),
-            });
-            const call = await fetch(`${env.CLOWDY_BRIDGE_URL}/call`, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({ name: 'browser_inspect', deliveryId: ticket }),
-            });
-            expect({
-                status: ack.status,
-                error: ((await call.json()) as { isError: boolean }).isError,
-                invoked,
-            }).toEqual({ status: 204, error: true, invoked: false });
-        } finally {
-            access.dispose();
-        }
-    });
-    test('does not publish a capture when control is revoked while preparing the result', async () => {
-        let active = true;
+    test('the browser tool carries its text and only its requested capture through MCP', async () => {
         const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
-        const result = withResultGuard(
-            withResultImage(
-                {
-                    toJSON() {
-                        queueMicrotask(() => {
-                            active = false;
-                        });
-                        return { url: 'https://example.test/' };
-                    },
-                },
-                { mimeType: 'image/png', data }
-            ),
-            () => active
-        );
-        const access = bridge.register([tool('browser_screenshot', async () => result)], new AbortController().signal);
+        const broker = new BrowserBroker();
+        const connection: BrowserConnection = {
+            send(message) {
+                if (message.type !== 'action') return;
+                queueMicrotask(() =>
+                    broker.reply(
+                        connection,
+                        message.leaseId,
+                        message.actionId,
+                        message.action.type === 'context'
+                            ? {
+                                  generation: '00000000-0000-4000-8000-000000000001',
+                                  top: {
+                                      kind: 'site',
+                                      origin: 'https://example.test',
+                                      generation: '00000000-0000-4000-8000-000000000002',
+                                  },
+                                  frames: [],
+                                  complete: false,
+                              }
+                            : {
+                                  url: 'https://example.test/',
+                                  title: 'Example',
+                                  generation: 1,
+                                  text: message.action.type === 'observe' ? 'page text' : undefined,
+                                  uiImage: { mimeType: 'image/png', data },
+                                  ...(message.action.type === 'screenshot'
+                                      ? { image: { mimeType: 'image/png', data } }
+                                      : {}),
+                              }
+                    )
+                );
+            },
+            close() {},
+        };
+        broker.connect(connection);
+        broker.hello(connection, {
+            type: 'hello',
+            version: BROWSER_CONTRACT_VERSION,
+            actions: [...BROWSER_ACTION_TYPES],
+        });
+        const runs = { approveSite: async () => true } as unknown as Parameters<typeof browserTools>[2];
+        const tools = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run, runs);
+        const access = bridge.register(tools, new AbortController().signal);
         access.setImageCapability(true);
         const mcp = pipe(access);
         try {
-            mcp.send({ id: 1, method: 'tools/call', params: { name: 'browser_screenshot', arguments: {} } });
-            await until(() => mcp.received().length === 1, 'revoked screenshot');
-            expect(mcp.received()[0].result).toEqual({
-                isError: true,
-                content: [{ type: 'text', text: 'Browser control was revoked' }],
+            mcp.send({
+                id: 1,
+                method: 'tools/call',
+                params: {
+                    name: 'browser',
+                    arguments: { title: 'Open page', code: 'await tab.goto("https://example.test/");' },
+                },
             });
+            await until(() => mcp.received().length === 1, 'first browser result');
+            expect(mcp.received()[0].result.content).toHaveLength(1);
+            mcp.send({
+                id: 2,
+                method: 'tools/call',
+                params: {
+                    name: 'browser',
+                    arguments: { title: 'Capture', code: 'await tab.screenshot(); return "hello";' },
+                },
+            });
+            await until(() => mcp.received().length === 2, 'capture result');
+            expect(mcp.received()[1].result.content).toEqual([
+                { type: 'text', text: 'hello' },
+                { type: 'image', mimeType: 'image/png', data },
+            ]);
         } finally {
             await mcp.finish();
             access.dispose();

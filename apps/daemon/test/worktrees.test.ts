@@ -451,6 +451,24 @@ describe('GET /v1/projects/:id/worktrees', () => {
         expect(await at(clean)).toMatchObject({ changes: 0 });
     });
 
+    test('keeps what it counted for the lists, and counts again for a read a removal acts on (`fresh`)', async () => {
+        const { h, project, at, found } = await setup();
+        const path = found('busy');
+
+        expect(await at(path)).toMatchObject({ changes: 0 });
+
+        // An agent or a terminal writes in the tree, through no request of the daemon's.
+        writeFileSync(join(path, 'new.txt'), 'new\n');
+        expect(await at(path)).toMatchObject({ changes: 0 });
+
+        const response = await h.fetch(`/v1/projects/${project.id}/worktrees?fresh=1`);
+        const fresh = ((await response.json()) as FolderWorktrees[])[0].worktrees.find(row => row.path === real(path));
+
+        expect(fresh).toMatchObject({ changes: 1 });
+        // What the fresh read found is what the lists are shown next.
+        expect(await at(path)).toMatchObject({ changes: 1 });
+    });
+
     test('does not count what .gitignore hides, and counts a staged change once', async () => {
         const { at, found } = await setup();
         const path = found('ignored');

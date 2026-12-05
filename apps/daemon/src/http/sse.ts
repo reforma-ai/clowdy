@@ -1,4 +1,4 @@
-import { SSE_EVENT } from '@clowdy/protocol';
+import { SSE_EVENT, SSE_RESYNC_EVENT } from '@clowdy/protocol';
 
 import { CommandError, HTTP_STATUS } from '../errors';
 
@@ -19,6 +19,28 @@ const frame = (row: EventRow) =>
     encoder.encode(
         `id: ${row.cursor}\nevent: ${SSE_EVENT}\ndata: {"cursor":${row.cursor},"at":${row.at},"projectId":${JSON.stringify(row.project_id)},"data":${row.data}}\n\n`
     );
+
+/** Why the log cannot be followed from a cursor: it is ahead of the newest event, or older than what the pruner kept. */
+export interface ResumeRefusal {
+    reason: 'ahead' | 'pruned';
+    cursor: number;
+    head: number;
+    /** The cursor of the oldest event the log holds; only for `pruned`. */
+    oldest?: number;
+}
+
+/** Whether a stream cannot go on from `cursor` (the details of the 410 a request for it gets); `undefined` when it can. */
+export function resumeRefusal(store: Store, cursor: number): ResumeRefusal | undefined {
+    const head = store.headCursor();
+
+    if (cursor > head) {
+        return { reason: 'ahead', cursor, head };
+    }
+
+    const floor = store.floorCursor();
+
+    return cursor < floor ? { reason: 'pruned', cursor, head, oldest: floor + 1 } : undefined;
+}
 
 /** A write runs to completion even if the client stops reading its progress. */
 export function gitSyncStream(
@@ -152,6 +174,19 @@ export function eventStream(
         },
         async pull(controller) {
             for (;;) {
+                // The pruner may have passed this stream's position while its consumer was slow: the events it removed would be skipped without a word. The stream ends
+                // with the signal instead, and the client that reconnects from the cursor it has is answered 410, which is a resync.
+                const refusal = resumeRefusal(store, position);
+
+                if (refusal?.reason === 'pruned') {
+                    controller.enqueue(
+                        encoder.encode(`event: ${SSE_RESYNC_EVENT}\ndata: ${JSON.stringify(refusal)}\n\n`)
+                    );
+                    controller.close();
+
+                    return;
+                }
+
                 const events = store.eventRowsAfter(position, projectId, BATCH);
 
                 if (events.length > 0) {

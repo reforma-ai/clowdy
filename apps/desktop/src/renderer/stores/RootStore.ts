@@ -1,5 +1,6 @@
 import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
+import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { homeFolder } from '../shared/homeFolder';
@@ -13,7 +14,7 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 
 import type { AgentInfo, ClowdyEvent, CommandResult, Project, ProjectId } from '@clowdy/protocol';
-import type { CommandInput, FeedStatus, Transport } from '../daemon/transport';
+import type { CommandInput, CommunicationStatus, FeedStatus, Transport } from '../daemon/transport';
 
 /** How long the feed must stay down before the person is told. A reconnect inside this time is invisible. */
 export const BANNER_DELAY_MS = 3000;
@@ -64,6 +65,8 @@ export class RootStore {
     syncStatus: SyncStatus = 'connected';
     /** True once the feed has been down for `BANNER_DELAY_MS`. */
     bannerVisible = false;
+    communication: CommunicationStatus = { requests: [], unavailableWatches: 0 };
+    communicationRecovered = false;
     /** Counts `skills.changed` events; the Skills settings refetch the catalog when it changes. */
     skillsRevision = 0;
     /** The agents the daemon knows, with who is signed in to each, their usage and settings. Loaded at start, and again on every `agents.changed`. */
@@ -89,6 +92,8 @@ export class RootStore {
     #agentsInflight: Promise<void> | undefined;
     #agentsScheduled = false;
     #bannerTimer: ReturnType<typeof setTimeout> | undefined;
+    #communicationTimer: ReturnType<typeof setTimeout> | undefined;
+    #unsubscribeCommunication: (() => void) | undefined;
     #resyncTimer: ReturnType<typeof setTimeout> | undefined;
     #activityRetryTimer: ReturnType<typeof setTimeout> | undefined;
     #activityRefreshId = 0;
@@ -140,6 +145,25 @@ export class RootStore {
         });
         // After `makeAutoObservable`: the history watches `selectedProjectId`, which is not observable before it.
         this.history = new NavHistory(this);
+        this.#unsubscribeCommunication = transport.subscribeCommunication?.(status => {
+            if (typeof window !== 'undefined') window.desktop?.reportCommunication?.(status);
+            runInAction(() => {
+                const hadWarning = this.communication.requests.length > 0 || this.communication.unavailableWatches > 0;
+                const hasWarning = status.requests.length > 0 || status.unavailableWatches > 0;
+                this.communication = status;
+                clearTimeout(this.#communicationTimer);
+                this.communicationRecovered = hadWarning && !hasWarning;
+                if (this.communicationRecovered) {
+                    this.#communicationTimer = setTimeout(
+                        () =>
+                            runInAction(() => {
+                                this.communicationRecovered = false;
+                            }),
+                        BANNER_DELAY_MS
+                    );
+                }
+            });
+        });
     }
 
     /** The selected project, once it has a state (it may still be loading). */
@@ -275,7 +299,12 @@ export class RootStore {
             if (request !== this.#agentsSeq) return;
 
             runInAction(() => {
-                this.agents = agents;
+                // The daemon answers with the same agents in new objects, as JSON does, on every focus and `agents.changed`: what did not change stays the object it was, so the
+                // badges, the model pickers and the settings that read it are not drawn again for a read that found nothing.
+                const kept = keepEqual(this.agents, agents);
+
+                if (kept !== this.agents) this.agents = kept;
+
                 this.agentsStatus = 'ready';
                 this.agentsError = '';
             });
@@ -377,6 +406,8 @@ export class RootStore {
         this.activity.dispose();
         this.history.dispose();
         this.#unsubscribe?.();
+        this.#unsubscribeCommunication?.();
+        clearTimeout(this.#communicationTimer);
         clearTimeout(this.#bannerTimer);
         clearTimeout(this.#resyncTimer);
     }

@@ -63,6 +63,26 @@ describe("what the Files tree's row menu is given to open a row in", () => {
         ]);
     });
 
+    it('shows a web page, a picture or a PDF in the Browser tab by where it is on the disk, as the first item, and no other row', () => {
+        const inBrowser = vi.fn();
+        const page: FileEntry = { path: 'lab/style-picker.html', kind: 'file' };
+        const [browser, ...rest] = itemsOf([page], { inBrowser });
+
+        expect(labels([browser!, ...rest])).toEqual([
+            ['Open in Browser', undefined],
+            ['Copy path', ['Absolute path', 'Relative path']],
+            ['Open in…', ['Open in Cursor', 'Show in Finder', 'Open in GitHub']],
+        ]);
+        expect(browser!.icon).not.toBeUndefined();
+
+        browser!.onAction();
+
+        expect(inBrowser).toHaveBeenCalledExactlyOnceWith('/Users/dev/app/lab/style-picker.html');
+        expect(labels(itemsOf([FILE], { inBrowser })).map(([label]) => label)).toEqual(['Copy path', 'Open in…']);
+        expect(labels(itemsOf([DIRECTORY], { inBrowser })).map(([label]) => label)).toEqual(['Copy path', 'Open in…']);
+        expect(labels(itemsOf([page])).map(([label]) => label)).toEqual(['Copy path', 'Open in…']);
+    });
+
     it('has no Open in Files, since the tree is the built-in file manager', () => {
         const [, submenu] = itemsOf([FILE]);
 

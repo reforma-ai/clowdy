@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TransportError } from '../../daemon/transport';
 import { isPicture } from '../../shared/pictures';
 import { useRootStore } from '../../stores';
+import { requestPreview } from '../../stream/previewRequests';
 import { admitFiles, draftFileOf, filesOf, patchFile, releaseFiles, setFiles, useDraftFiles } from './composerFiles';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -16,39 +17,69 @@ export function useComposerFiles(
     key: string,
     projectId: ProjectId | undefined,
     setHasFiles?: (value: boolean) => void,
-    resolveKey?: () => string
+    resolveKey?: () => string,
+    onDiscard?: (fileKey: string) => void
 ) {
     const { transport } = useRootStore();
     const files = useDraftFiles(key);
     const checked = useRef(new Set<string>());
     const [previewFailures, setPreviewFailures] = useState<ReadonlySet<string>>(new Set());
 
+    const discard = (file: (typeof files)[number]) => {
+        const current = filesOf(key).find(item => item.key === file.key);
+        if (!current || current.attachment?.id !== file.attachment?.id) return;
+        setFiles(
+            key,
+            filesOf(key).filter(item => item.key !== file.key)
+        );
+        setHasFiles?.(filesOf(key).length > 0);
+        releaseFiles([current]);
+        onDiscard?.(file.key);
+    };
+
     useEffect(() => {
-        if (!projectId) return;
+        let gone = false;
+        const pending = new Map<string, () => void>();
         for (const file of files) {
+            if (file.status === 'error' && !file.source) {
+                discard(file);
+                continue;
+            }
+            if (!projectId) continue;
             if (!file.attachment || file.source || file.preview || file.status !== 'ready') continue;
             const checkKey = `${key}:${file.key}`;
             if (checked.current.has(checkKey)) continue;
             checked.current.add(checkKey);
-            void transport
-                .getAttachment(projectId, file.attachment.id)
+            const request = requestPreview(transport, `attachment:${file.attachment.id}`, signal =>
+                transport.getAttachment(projectId, file.attachment!.id, signal)
+            );
+            pending.set(checkKey, request.cancel);
+            void request.promise
                 .then(blob => {
+                    pending.delete(checkKey);
+                    if (gone) return;
                     if (!isPicture(file.mediaType)) return;
                     const preview = URL.createObjectURL(blob);
                     if (!patchFile(key, file.key, { preview })) URL.revokeObjectURL(preview);
                 })
                 .catch(error => {
+                    pending.delete(checkKey);
+                    if (gone) return;
                     setPreviewFailures(current => new Set(current).add(checkKey));
                     if (error instanceof TransportError && error.status === 404) {
-                        patchFile(key, file.key, {
-                            status: 'error',
-                            error: 'File unavailable; remove and attach it again',
-                        });
+                        discard(file);
                     } else {
                         toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
                     }
                 });
         }
+        return () => {
+            gone = true;
+            for (const [checkKey, cancel] of pending) {
+                cancel();
+                checked.current.delete(checkKey);
+            }
+        };
     }, [files, key, projectId, transport]);
 
     const upload = useCallback(
@@ -144,10 +175,7 @@ export function useComposerFiles(
                     await transport.getAttachment(projectId, file.attachment.id);
                 } catch (error) {
                     if (error instanceof TransportError && error.status === 404) {
-                        patchFile(key, file.key, {
-                            status: 'error',
-                            error: 'File unavailable; remove and attach it again',
-                        });
+                        discard(file);
                     } else {
                         toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
                     }
@@ -156,7 +184,7 @@ export function useComposerFiles(
             }
             return true;
         },
-        [key, projectId, transport]
+        [key, projectId, transport, setHasFiles, onDiscard]
     );
 
     return {

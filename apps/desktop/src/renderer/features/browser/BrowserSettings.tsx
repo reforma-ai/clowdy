@@ -2,14 +2,37 @@ import { Button } from '@clowdy/components/Button';
 import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Spinner } from '@clowdy/components/Spinner';
 import { Switch } from '@clowdy/components/Switch';
+import { toast } from '@clowdy/components/Toast';
+import { Globe } from '@clowdy/icons/14';
+import {
+    BrowserArc,
+    BrowserBrave,
+    BrowserChrome,
+    BrowserChromium,
+    BrowserEdge,
+    BrowserFirefox,
+    BrowserOpera,
+    BrowserSafari,
+    BrowserVivaldi,
+} from '@clowdy/icons/assets';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { useRootStore } from '../../stores';
+import diaIcon from './assets/dia.png';
+import styles from './BrowserSettings.module.css';
 import { dismissBrowserImportOffer } from './browserImportOffer';
 import { browserPreference } from './browserPreference';
 
+import type { BrowserSettings as BrowserSettingsValue, BrowserSiteAccess } from '@clowdy/protocol';
 import type { BrowserImportProfile, BrowserImportResult } from '../../../shared/browser';
+
+const SITE_ACCESS: { id: BrowserSiteAccess; label: string }[] = [
+    { id: 'ask', label: 'Ask once per site' },
+    { id: 'allow', label: 'Allow all sites' },
+];
 
 function resultMessage(result: BrowserImportResult): string {
     if (result.ok) {
@@ -43,14 +66,163 @@ function resultMessage(result: BrowserImportResult): string {
     }
 }
 
+const browserIcons = {
+    Arc: BrowserArc,
+    Brave: BrowserBrave,
+    Chromium: BrowserChromium,
+    Vivaldi: BrowserVivaldi,
+    'Google Chrome': BrowserChrome,
+    'Microsoft Edge': BrowserEdge,
+    Firefox: BrowserFirefox,
+    Opera: BrowserOpera,
+    Safari: BrowserSafari,
+} as Record<string, typeof BrowserChrome>;
+
 export const BrowserSettings = observer(function BrowserSettings() {
+    const { transport } = useRootStore();
+    const [siteSettings, setSiteSettings] = useState<BrowserSettingsValue>();
+    const [siteSaving, setSiteSaving] = useState(false);
+    const [siteError, setSiteError] = useState<'load' | 'unknown'>();
+    const siteGeneration = useRef(0);
+    useEffect(() => {
+        const generation = ++siteGeneration.current;
+        let active = true;
+        setSiteSettings(undefined);
+        setSiteError(undefined);
+        setSiteSaving(false);
+        void transport.getBrowserSettings().then(
+            settings => {
+                if (active) setSiteSettings(settings);
+            },
+            () => {
+                if (active) setSiteError('load');
+            }
+        );
+        return () => {
+            active = false;
+            if (siteGeneration.current === generation) siteGeneration.current++;
+        };
+    }, [transport]);
     const bridge = window.desktop?.browser;
     const [profiles, setProfiles] = useState<BrowserImportProfile[] | null>(null);
-    const [selected, setSelected] = useState<string | null>(null);
-    const [pending, setPending] = useState(false);
-    const [message, setMessage] = useState<string>();
+    const [selected, setSelected] = useState<Record<string, string>>({});
+    const [pending, setPending] = useState<string | null>(null);
+    const [imported, setImported] = useState<Set<string>>(() => new Set());
+    const [error, setError] = useState<string>();
+
+    useEffect(() => {
+        if (!bridge) {
+            setError('Browser import is available in the desktop app');
+            return;
+        }
+        let active = true;
+        void bridge.importSources().then(
+            found => {
+                if (active) setProfiles(found);
+            },
+            () => {
+                if (active) setError('Couldn’t find browser profiles');
+            }
+        );
+        return () => {
+            active = false;
+        };
+    }, [bridge]);
+
+    const groups = new Map<string, BrowserImportProfile[]>();
+    for (const profile of profiles ?? []) {
+        const group = groups.get(profile.browser) ?? [];
+        group.push(profile);
+        groups.set(profile.browser, group);
+    }
+
     return (
         <SettingsLayout.Page description="Choose where links open and import browser data">
+            <SettingsLayout.Section title="Agent access">
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Site access"
+                        description={
+                            siteError
+                                ? siteError === 'load'
+                                    ? 'Could not load browser settings'
+                                    : 'Could not confirm site access'
+                                : 'Choose when agents need approval to use a site'
+                        }
+                    >
+                        <Select
+                            size="sm"
+                            aria-label="Site access"
+                            items={SITE_ACCESS}
+                            selectedKey={siteSettings?.siteAccess ?? null}
+                            isDisabled={!siteSettings || siteSaving}
+                            onSelectionChange={(key: unknown) => {
+                                const choice = SITE_ACCESS.find(option => option.id === key);
+                                if (!choice || !siteSettings) return;
+                                const generation = siteGeneration.current;
+                                setSiteSaving(true);
+                                void transport
+                                    .setBrowserSiteAccess(choice.id, siteSettings.revision)
+                                    .then(
+                                        settings => {
+                                            if (siteGeneration.current === generation) setSiteSettings(settings);
+                                        },
+                                        async () => {
+                                            if (siteGeneration.current !== generation) return;
+                                            toast.error({ message: 'Could not confirm site access' });
+                                            try {
+                                                const settings = await transport.getBrowserSettings();
+                                                if (siteGeneration.current === generation) {
+                                                    setSiteSettings(settings);
+                                                    setSiteError(undefined);
+                                                }
+                                            } catch {
+                                                if (siteGeneration.current === generation) {
+                                                    setSiteSettings(undefined);
+                                                    setSiteError('unknown');
+                                                }
+                                            }
+                                        }
+                                    )
+                                    .finally(() => {
+                                        if (siteGeneration.current === generation) setSiteSaving(false);
+                                    });
+                            }}
+                        >
+                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                        </Select>
+                        {siteError && (
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                isDisabled={siteSaving}
+                                onPress={() => {
+                                    const generation = siteGeneration.current;
+                                    setSiteSaving(true);
+                                    void transport
+                                        .getBrowserSettings()
+                                        .then(
+                                            settings => {
+                                                if (siteGeneration.current === generation) {
+                                                    setSiteSettings(settings);
+                                                    setSiteError(undefined);
+                                                }
+                                            },
+                                            () => {
+                                                if (siteGeneration.current === generation) setSiteError('load');
+                                            }
+                                        )
+                                        .finally(() => {
+                                            if (siteGeneration.current === generation) setSiteSaving(false);
+                                        });
+                                }}
+                            >
+                                Retry
+                            </Button>
+                        )}
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
             <SettingsLayout.Section title="Links">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
@@ -69,103 +241,95 @@ export const BrowserSettings = observer(function BrowserSettings() {
                 title="Import browser data"
                 description="Import cookies and supported site storage on this computer. Close the source browser and all Clowdy browser tabs and popups first. Chromium site storage is limited to visited sites; some data cannot be imported. Existing cookies may be replaced, and some sites may still ask you to sign in."
             >
-                <SettingsLayout.Card divided>
-                    <SettingsLayout.Row
-                        title="Find browser profiles"
-                        description={
-                            profiles === null && message ? (
-                                <span role="status">{message}</span>
-                            ) : window.desktop?.platform === 'win32' ? (
-                                'Firefox is supported on Windows; Chromium cookies may be protected by Windows'
-                            ) : (
-                                'Chrome, Dia, Firefox, Safari and other supported browsers'
-                            )
-                        }
-                    >
-                        <Button
-                            size="sm"
-                            variant="filling"
-                            color="secondary"
-                            isDisabled={!bridge || pending}
-                            isPending={pending && profiles === null}
-                            onPress={() => {
-                                if (!bridge) return;
-                                setPending(true);
-                                setMessage(undefined);
-                                void bridge
-                                    .importSources()
-                                    .then(found => {
-                                        setProfiles(found);
-                                        setSelected(found[0]?.id ?? null);
-                                    })
-                                    .catch(() => setMessage('Couldn’t find browser profiles'))
-                                    .finally(() => setPending(false));
-                            }}
-                        >
-                            Find browsers
-                        </Button>
-                    </SettingsLayout.Row>
-                    {profiles !== null && (
-                        <SettingsLayout.Row
-                            title="Browser profile"
-                            description={
-                                profiles.length === 0
-                                    ? 'No supported profiles found'
-                                    : window.desktop?.platform === 'win32'
-                                      ? 'Chromium cookies may be protected by Windows'
-                                      : 'Some browsers may ask for Keychain or Full Disk Access'
-                            }
-                            controlWidth="14rem"
-                        >
-                            <Select
-                                size="sm"
-                                items={profiles}
-                                selectedKey={selected}
-                                isDisabled={profiles.length === 0 || pending}
-                                placeholder="Choose a profile"
-                                onSelectionChange={(key: unknown) => setSelected(typeof key === 'string' ? key : null)}
-                            >
-                                {profile => (
-                                    <ListBoxItem id={profile.id} text={`${profile.browser} — ${profile.profile}`} />
-                                )}
-                            </Select>
-                        </SettingsLayout.Row>
-                    )}
-                    {profiles !== null && (
-                        <SettingsLayout.Row
-                            title="Import data"
-                            description={message && <span role="status">{message}</span>}
-                        >
-                            <Button
-                                size="sm"
-                                variant="filling"
-                                color="primary"
-                                isDisabled={!bridge || !selected || pending}
-                                isPending={pending}
-                                onPress={() => {
-                                    if (!bridge || !selected) return;
-                                    setPending(true);
-                                    setMessage(undefined);
-                                    void bridge
-                                        .importData(selected)
-                                        .then(result => {
-                                            if (
-                                                result.ok &&
-                                                (result.imported > 0 || (result.siteStorage?.imported ?? 0) > 0) &&
-                                                (!result.siteStorage || result.siteStorage.status === 'complete')
-                                            )
-                                                dismissBrowserImportOffer();
-                                            setMessage(resultMessage(result));
-                                        })
-                                        .catch(() => setMessage('Couldn’t import browser data'))
-                                        .finally(() => setPending(false));
-                                }}
-                            >
-                                Import data
-                            </Button>
-                        </SettingsLayout.Row>
-                    )}
-                </SettingsLayout.Card>
+                {error ? (
+                    <p role="status">{error}</p>
+                ) : profiles === null ? (
+                    <div className={styles.loading} role="status">
+                        <Spinner size="sm" /> Finding browsers
+                    </div>
+                ) : profiles.length === 0 ? (
+                    <p role="status">No supported browsers found</p>
+                ) : (
+                    <SettingsLayout.Card divided>
+                        {[...groups].map(([browser, options]) => {
+                            const profile = selected[browser] ?? options[0]!.id;
+                            const Icon = browserIcons[browser];
+                            const done = imported.has(profile);
+                            return (
+                                <SettingsLayout.Row
+                                    key={browser}
+                                    title={
+                                        <span className={styles.browser}>
+                                            {browser === 'Dia' ? (
+                                                <img className={styles.icon} src={diaIcon} alt="" />
+                                            ) : Icon ? (
+                                                <Icon size={20} />
+                                            ) : (
+                                                <Globe />
+                                            )}{' '}
+                                            {browser}
+                                        </span>
+                                    }
+                                >
+                                    <div className={styles.actions}>
+                                        {options.length > 1 && (
+                                            <Select
+                                                size="sm"
+                                                aria-label={`${browser} profile`}
+                                                items={options}
+                                                selectedKey={profile}
+                                                isDisabled={pending !== null}
+                                                onSelectionChange={(key: unknown) => {
+                                                    if (typeof key === 'string')
+                                                        setSelected(current => ({ ...current, [browser]: key }));
+                                                }}
+                                            >
+                                                {option => <ListBoxItem id={option.id} text={option.profile} />}
+                                            </Select>
+                                        )}
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            color="secondary"
+                                            aria-label={`${done ? 'Imported' : 'Import'} ${browser}`}
+                                            isDisabled={!bridge || pending !== null || done}
+                                            isPending={pending === profile}
+                                            onPress={() => {
+                                                if (!bridge || pending) return;
+                                                setPending(profile);
+                                                void bridge
+                                                    .importData(profile)
+                                                    .then(result => {
+                                                        const complete =
+                                                            result.ok &&
+                                                            (!result.siteStorage ||
+                                                                result.siteStorage.status === 'complete');
+                                                        if (complete) {
+                                                            setImported(current => new Set(current).add(profile));
+                                                            if (
+                                                                result.imported > 0 ||
+                                                                (result.siteStorage?.imported ?? 0) > 0
+                                                            )
+                                                                dismissBrowserImportOffer();
+                                                            toast.success({ message: resultMessage(result) });
+                                                        } else if (result.ok)
+                                                            toast.warning({ message: resultMessage(result) });
+                                                        else toast.error({ message: resultMessage(result) });
+                                                    })
+                                                    .catch(() =>
+                                                        toast.error({ message: 'Couldn’t import browser data' })
+                                                    )
+                                                    .finally(() => setPending(null));
+                                            }}
+                                        >
+                                            {done ? 'Imported' : 'Import'}
+                                        </Button>
+                                    </div>
+                                </SettingsLayout.Row>
+                            );
+                        })}
+                    </SettingsLayout.Card>
+                )}
             </SettingsLayout.Section>
         </SettingsLayout.Page>
     );

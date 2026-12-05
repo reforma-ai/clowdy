@@ -1,108 +1,63 @@
+import { BROWSER_ERROR } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { withResultDelivery, withResultGuard, withResultImage } from '../engine/tool-result';
+import { BrowserRepl } from '../browser/repl';
+import { withResultImage } from '../engine/tool-result';
+import { beginBrowserCall, finishBrowserCall } from './browser-history';
 import { defineTool } from './tool-kit';
 
-import type { Run, ToolImageData } from '@clowdy/protocol';
-import type { BrowserAction, BrowserBroker, BrowserOwner } from '../browser/broker';
+import type { Run } from '@clowdy/protocol';
+import type { BrowserBroker } from '../browser/broker';
 import type { ToolDefinition } from '../engine/types';
+import type { Store } from '../store';
+import type { RunService } from './service';
 
-const lease = z.string().uuid();
-const url = z
-    .string()
-    .max(8192)
-    .url()
-    .refine(value => {
-        const parsed = URL.parse(value);
-        return !!parsed && ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password;
-    });
-const coordinate = z.number().finite().min(0).max(32768);
-const delta = z.number().finite().min(-32768).max(32768);
-
-/** The captured run is the authority; model input can only name its own opaque lease. */
-export function browserTools(broker: BrowserBroker, run: Run): ToolDefinition[] {
+export function browserTools(broker: BrowserBroker, run: Run, runs?: RunService, store?: Store): ToolDefinition[] {
     if (!run.chatId) return [];
-    const owner: BrowserOwner = { runId: run.id, chatId: run.chatId };
-    function output(leaseId: string, value: unknown) {
-        const result = value as { url: string; text?: string; image?: ToolImageData };
-        const data = { leaseId, url: result.url, ...(result.text !== undefined && { text: result.text }) };
-        if (result.image) withResultImage(data, result.image);
-        return withResultDelivery(
-            withResultGuard(data, () => broker.valid(owner, leaseId)),
-            () => broker.delivery(owner, leaseId)
-        );
-    }
-    async function act(leaseId: string, action: BrowserAction, signal: AbortSignal) {
-        const result = await broker.action(owner, leaseId, action, signal);
-        if (!broker.valid(owner, leaseId)) throw new Error('Browser control was revoked');
-        return output(leaseId, result.result);
-    }
+    const repl = new BrowserRepl(
+        broker,
+        { runId: run.id, chatId: run.chatId },
+        runs ? (origin, signal) => runs.approveSite(run, origin, signal) : undefined
+    );
     return [
         defineTool(
-            'browser_open',
-            'Open a visible browser tab for this chat and return its lease',
-            z.object({ url }).strict(),
-            async (input, signal) => {
-                const opened = await broker.open(owner, input.url, signal);
-                if (!broker.valid(owner, opened.leaseId)) throw new Error('Browser control was revoked');
-                return output(opened.leaseId, opened.result);
+            'browser',
+            'Control the embedded browser with JavaScript. Start with await tab.goto("https://example.com/") or await tab.attachSelected() for the selected local file page. The first script run includes a guide. Use a short title in the user’s language.',
+            z.object({
+                title: z.string().trim().min(1).max(120),
+                code: z
+                    .string()
+                    .refine(value => Buffer.byteLength(value, 'utf8') <= 32 * 1024, 'Script exceeds 32 KiB'),
+            }),
+            async ({ code, title }, signal) => {
+                const started = store && beginBrowserCall(store, run.id, title);
+                try {
+                    const result = await repl.execute(code, signal, title);
+                    if (signal.aborted) throw new Error('Browser call was cancelled');
+                    const outgoing = result.image
+                        ? withResultImage(new String(result.text), result.image)
+                        : result.text;
+                    if (store && started)
+                        finishBrowserCall(store, started, {
+                            state: 'done',
+                            ...((result.uiImage ?? result.image) && { screenshot: result.uiImage ?? result.image }),
+                        });
+                    return outgoing;
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : '';
+                    const reason = signal.aborted
+                        ? 'cancelled'
+                        : message.startsWith('Site access was denied')
+                          ? 'denied'
+                          : message === 'Browser call timed out'
+                            ? 'timed_out'
+                            : message === BROWSER_ERROR.paused
+                              ? 'paused'
+                              : 'failed';
+                    if (store && started) finishBrowserCall(store, started, { state: 'error', reason });
+                    throw error;
+                }
             }
-        ),
-        defineTool(
-            'browser_navigate',
-            'Navigate an owned browser tab',
-            z.object({ leaseId: lease, url }).strict(),
-            (input, signal) => act(input.leaseId, { type: 'navigate', url: input.url }, signal)
-        ),
-        defineTool(
-            'browser_inspect',
-            'Read visible browser page text',
-            z.object({ leaseId: lease }).strict(),
-            (input, signal) => act(input.leaseId, { type: 'inspect' }, signal)
-        ),
-        defineTool(
-            'browser_click',
-            'Click viewport coordinates in an owned browser tab',
-            z.object({ leaseId: lease, x: coordinate, y: coordinate }).strict(),
-            (input, signal) => act(input.leaseId, { type: 'click', x: input.x, y: input.y }, signal)
-        ),
-        defineTool(
-            'browser_type',
-            'Type text into the focused browser control',
-            z.object({ leaseId: lease, text: z.string().max(16000) }).strict(),
-            (input, signal) => act(input.leaseId, { type: 'type', text: input.text }, signal)
-        ),
-        defineTool(
-            'browser_key',
-            'Press a browser keyboard key',
-            z
-                .object({
-                    leaseId: lease,
-                    key: z
-                        .string()
-                        .min(1)
-                        .max(64)
-                        .regex(/^[a-zA-Z0-9+ _-]+$/),
-                })
-                .strict(),
-            (input, signal) => act(input.leaseId, { type: 'key', key: input.key }, signal)
-        ),
-        defineTool(
-            'browser_scroll',
-            'Scroll the browser viewport at coordinates',
-            z.object({ leaseId: lease, x: coordinate, y: coordinate, deltaX: delta, deltaY: delta }).strict(),
-            (input, signal) =>
-                act(
-                    input.leaseId,
-                    { type: 'scroll', x: input.x, y: input.y, deltaX: input.deltaX, deltaY: input.deltaY },
-                    signal
-                )
-        ),
-        defineTool(
-            'browser_screenshot',
-            'Capture the owned visible browser tab',
-            z.object({ leaseId: lease }).strict(),
-            (input, signal) => act(input.leaseId, { type: 'screenshot' }, signal)
         ),
     ];
 }

@@ -1,4 +1,5 @@
 import {
+    browserDesktopMessageSchema,
     FS_VERSION_HEADER,
     MAX_TERMINAL_INPUT_BYTES,
     PROTOCOL_HEADER,
@@ -7,8 +8,10 @@ import {
 } from '@clowdy/protocol';
 
 import { CommandError, invalid, TooLargeError } from '../errors';
+import { forgetTreeReads } from '../git/state';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
 import { fsRoutes } from './fs-routes';
+import { followFsWatchSocket, isFsWatchSocket, openFsWatchSocket } from './fs-watch-socket';
 import { ALLOWED_HEADERS, isAllowedOrigin, isLoopbackHost, protocolMismatch, tokenMatches } from './guard';
 import { bodyTooLarge, failure, forbidden, unauthorized } from './responses';
 import { createRoutes } from './routes';
@@ -17,9 +20,10 @@ import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } 
 import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
 import type { Services } from '../commands';
+import type { FsWatchSocketData } from './fs-watch-socket';
 import type { TerminalSocketData } from './terminals';
 
-type SocketData = TerminalSocketData | { browser: true };
+type SocketData = TerminalSocketData | FsWatchSocketData | { browser: true };
 
 export interface ServerOptions {
     services: Services;
@@ -88,6 +92,11 @@ export function startServer({
             return unauthorized();
         }
 
+        // What the lists of worktrees kept of the trees (`forgetTreeReads`) is not good after a request that changes something: the list the person asks for next shows the change.
+        const changes = match.method !== 'GET';
+
+        if (changes) forgetTreeReads();
+
         try {
             const params = (match.pattern.exec(url.pathname) ?? []).slice(1).map(decode);
 
@@ -108,6 +117,8 @@ export function startServer({
             console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);
 
             return failure('internal', 'The daemon failed to handle the request');
+        } finally {
+            if (changes) forgetTreeReads();
         }
     }
 
@@ -127,6 +138,8 @@ export function startServer({
 
         // A terminal's stream is a WebSocket, which a page opens without CORS and without headers: the token comes as a subprotocol, and the origin was checked above.
         const pathname = new URL(request.url).pathname;
+        if (isFsWatchSocket(request, pathname))
+            return openFsWatchSocket(request, socketServer as Server<FsWatchSocketData>, services, heartbeatMs);
         if (pathname === '/v1/browser/control' && request.method === 'GET') {
             if (origin !== null) return forbidden('Browser control requires a desktop connection');
             const offered = request.headers.get('sec-websocket-protocol');
@@ -216,6 +229,10 @@ export function startServer({
             maxPayloadLength: 4 * 1024 * 1024 + 32768,
             open(socket) {
                 if ('terminalId' in socket.data) return terminal.open?.(socket as ServerWebSocket<TerminalSocketData>);
+                if ('fsWatch' in socket.data) {
+                    void followFsWatchSocket(socket as ServerWebSocket<FsWatchSocketData>);
+                    return;
+                }
                 const connection: BrowserConnection = {
                     send: message => {
                         if (socket.send(JSON.stringify(message)) <= 0)
@@ -227,6 +244,7 @@ export function startServer({
                 services.browser.connect(connection);
             },
             message(socket, message) {
+                if ('fsWatch' in socket.data) return socket.close(1008, 'File watch is read only');
                 if ('terminalId' in socket.data) {
                     if (
                         (typeof message === 'string' ? Buffer.byteLength(message) : message.byteLength) >
@@ -238,18 +256,15 @@ export function startServer({
                 const connection = browsers.get(socket);
                 if (!connection || typeof message !== 'string') return socket.close(1008, 'Invalid browser message');
                 try {
-                    const data = JSON.parse(message);
-                    if (data && data.type === 'takeover' && typeof data.leaseId === 'string')
-                        services.browser.takeover(connection, data.leaseId);
-                    else if (
-                        data &&
-                        data.type === 'result' &&
-                        typeof data.leaseId === 'string' &&
-                        typeof data.actionId === 'string' &&
-                        (data.error === undefined || (typeof data.error === 'string' && data.error.length <= 2048))
-                    )
-                        services.browser.reply(connection, data.leaseId, data.actionId, data.result, data.error);
-                    else socket.close(1008, 'Invalid browser message');
+                    const data = browserDesktopMessageSchema.safeParse(JSON.parse(message));
+                    if (!data.success) return socket.close(1008, 'Invalid browser message');
+                    if (data.data.type === 'hello') services.browser.hello(connection, data.data);
+                    else if (data.data.type === 'state')
+                        services.browser.state(connection, data.data.leaseId, data.data.state);
+                    else {
+                        const { leaseId, actionId, result, error } = data.data;
+                        services.browser.reply(connection, leaseId, actionId, result, error);
+                    }
                 } catch {
                     socket.close(1008, 'Invalid browser message');
                 }
@@ -258,6 +273,10 @@ export function startServer({
                 if ('terminalId' in socket.data) terminal.drain?.(socket as ServerWebSocket<TerminalSocketData>);
             },
             close(socket, code, reason) {
+                if ('fsWatch' in socket.data) {
+                    void socket.data.fsWatch.cancel().catch(() => undefined);
+                    return;
+                }
                 if ('terminalId' in socket.data)
                     terminal.close?.(socket as ServerWebSocket<TerminalSocketData>, code, reason);
                 else {

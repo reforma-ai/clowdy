@@ -1,6 +1,7 @@
 import { use, useEffect, useState } from 'react';
 
 import { isPicture } from '../shared/pictures';
+import { requestPreview } from './previewRequests';
 import { StreamLinksContext } from './StreamLinks';
 
 import type { Attachment } from '@clowdy/protocol';
@@ -22,9 +23,14 @@ export function useAttachmentPreviews(
 
         let gone = false;
         const urls: string[] = [];
+        const requests: Array<{ cancel(): void }> = [];
 
         for (const attachment of pictures) {
-            attachmentBlob(attachment).then(
+            const request = requestPreview(attachmentBlob, `attachment:${attachment.id}`, signal =>
+                attachmentBlob(attachment, signal)
+            );
+            requests.push(request);
+            request.promise.then(
                 blob => {
                     if (gone) return;
 
@@ -42,6 +48,7 @@ export function useAttachmentPreviews(
 
         return () => {
             gone = true;
+            requests.forEach(request => request.cancel());
             urls.forEach(url => URL.revokeObjectURL(url));
             setPreviews(new Map());
         };

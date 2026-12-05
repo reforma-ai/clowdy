@@ -15,7 +15,7 @@ body {
 :root {
     /* Shared by the plates, rail and portal-mounted toast region. */
     --plate-inset: var(--spacing-6);
-    --side-rail-width: 56px;
+    --side-rail-width: 52px;
     /* Where the top band's content starts past the window buttons: 8px closer than the overlay's own inset. */
     --titlebar-inset: max(0px, env(titlebar-area-x, 0px) - var(--spacing-8));
     /* Windows caption buttons sit past the titlebar area. On macOS this is 0. */
@@ -25,6 +25,11 @@ body {
     --titlebar-trailing-height: calc(var(--titlebar-height) * sign(var(--titlebar-inset-end)));
     /* The window buttons' height over the top-left corner: macOS only, 0 on Windows. */
     --titlebar-leading-height: 0px;
+}
+
+body:has([data-side-rail-compact]) {
+    --plate-inset: var(--spacing-4);
+    --side-rail-width: 38px;
 }
 
 /* ToastRegion is portalled to body, so it inherits these from the window rather than the shell. */

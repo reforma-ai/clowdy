@@ -4,6 +4,8 @@ import { cn } from '@clowdy/lib';
 import { useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
+import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
+import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { RemoteBanner } from '../features/remote';
@@ -47,7 +49,11 @@ export function Shell() {
             <div className={styles.window}>
                 <TitleBand />
                 <RemoteBanner />
-                <div className={styles.body}>
+                <div
+                    className={styles.body}
+                    data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}
+                >
+                    {root.phase === 'ready' && spaceSwitcher.mode === 'rail' && <SpaceSwitcher vertical />}
                     <SidePanelLayout>
                         <main
                             className={cn(

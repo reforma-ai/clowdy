@@ -30,7 +30,17 @@ function Note({ children }: { children: string }) {
 }
 
 /** The body of an open card for what is known of its file. */
-function Body({ body, file, onRetry }: { body: CardBody; file: GitChangedFile; onRetry: () => void }) {
+function Body({
+    body,
+    file,
+    onRetry,
+    wrap,
+}: {
+    body: CardBody;
+    file: GitChangedFile;
+    onRetry: () => void;
+    wrap: boolean;
+}) {
     // Words selected in the diff go to the chat with the file's path and their lines of the new text.
     const addToChat = useAddToChat(() => file.path);
 
@@ -67,6 +77,7 @@ function Body({ body, file, onRetry }: { body: CardBody; file: GitChangedFile; o
                     modified={body.modified}
                     extensions={addToChat}
                     estimatedLines={estimatedLines(file)}
+                    wrap={wrap}
                 />
             );
     }
@@ -225,6 +236,7 @@ export function DiffCard({
                             <Body
                                 body={cardBody(file, entry, previous)}
                                 file={file}
+                                wrap={model.wrapLines}
                                 onRetry={() => model.sides.retry(request)}
                             />
                         </div>

@@ -792,6 +792,12 @@
                     "name": "home",
                     "sourceHash": "381435c675101fd2aa48082225256723278531996710c784008bcbe9b32d3fec"
                 },
+                "16920:2": {
+                    "file": "home-filled.svg",
+                    "fingerprint": "358da49aae6f89603a86ca8852d17e7455f0b890a925bb6094b290deabdbcc36",
+                    "name": "home-filled",
+                    "sourceHash": "efb97069765a0b0c6e71160d38257433b3b2f993d0f91ea97fd6d3f6e471e04f"
+                },
                 "2962:31356": {
                     "file": "page.svg",
                     "fingerprint": "e40216b19a2125df627e0fe6dd292d27295228264900641f1918b60256ab6a8c",

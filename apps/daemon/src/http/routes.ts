@@ -1,10 +1,13 @@
 import { cpus } from 'node:os';
 import {
+    archiveRetentionSchema,
+    BROWSER_SITE_ACCESS,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     MAX_ATTACHMENT_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
+    parseArchiveRetention,
     parseGitScope,
     SLEEP_MODES,
 } from '@clowdy/protocol';
@@ -12,7 +15,13 @@ import { z } from 'zod';
 
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { executeCommandAsync, waitsForAgent } from '../commands';
-import { readPullRequestAttribution, readThreadLimits, writePullRequestAttribution } from '../db/appSettings';
+import {
+    readBrowserSettings,
+    readPullRequestAttribution,
+    readThreadLimits,
+    writeBrowserSiteAccess,
+    writePullRequestAttribution,
+} from '../db/appSettings';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
@@ -34,15 +43,18 @@ import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
-import { folderHead, projectFolderGit, workingTreeRoot } from '../git/state';
+import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
+import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
 import { commandResponse, failure, json } from './responses';
-import { eventStream, gitCloneStream, gitSyncStream } from './sse';
+import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
 
 import type {
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
     GitErrorDetails,
     GitPullRequestArchiveRequest,
     GitRemoteAction,
@@ -245,6 +257,8 @@ export function createRoutes(context: RouteContext): Route[] {
         } finally {
             gitOperations--;
             gitFinishedAt = Date.now();
+            // A sync answers with a stream at once and changes the tree after the request is over: what the lists of worktrees kept is forgotten when the write ends too.
+            forgetTreeReads();
         }
     };
     /** The worktree a request of the documents or the file names asks for (`workspaceId`), in place of its folder's own checkout; none when it names no workspace. */
@@ -303,6 +317,65 @@ export function createRoutes(context: RouteContext): Route[] {
                 } satisfies Health),
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        // The size is read from file sizes and page counts, never by a scan. A compaction answers only once it is over: the daemon does nothing else while it runs.
+        {
+            method: 'GET',
+            pattern: /^\/v1\/database$/,
+            handle: () => json(databaseInfo(store, services.runs.activeCount())),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/database\/compact$/,
+            handle: request => {
+                context.keepOpen(request);
+
+                return json(compactDatabase(store, services.runs.activeCount()));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/browser-settings$/,
+            handle: () => Response.json(readBrowserSettings(store.db), { headers: { 'cache-control': 'no-store' } }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/browser-settings$/,
+            handle: async request => {
+                const { siteAccess, revision } = await readJson(
+                    request,
+                    z.object({ siteAccess: z.enum(BROWSER_SITE_ACCESS), revision: z.uuid() })
+                );
+                return json(writeBrowserSiteAccess(store.db, siteAccess, revision));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/archive-retention$/,
+            handle: () => json(services.archiveRetention.settings() satisfies ArchiveRetentionSettings),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/archive-retention$/,
+            handle: async request => {
+                const { value } = await readJson(request, z.object({ value: archiveRetentionSchema }));
+
+                return json({ value: services.archiveRetention.set(value) } satisfies ArchiveRetentionSettings);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/archive-retention\/preview$/,
+            handle: (_request, url) => {
+                const value = parseArchiveRetention(url.searchParams.get('value'));
+
+                if (value === undefined) throw invalid('The value is none of never, 3, 7, 10, 14 and 30');
+
+                return json({
+                    value,
+                    chats: services.archiveRetention.preview(value),
+                } satisfies ArchiveRetentionPreview);
+            },
+        },
         {
             method: 'GET',
             pattern: /^\/v1\/pull-request-attribution$/,
@@ -370,22 +443,24 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/events$/,
             handle: (request, url) => {
-                const head = store.headCursor();
                 const cursor = integerParam(
                     url.searchParams.get('cursor') ?? request.headers.get('last-event-id'),
                     'cursor',
-                    head
+                    store.headCursor()
                 );
+                const refusal = resumeRefusal(store, cursor);
 
-                if (cursor > head) {
+                if (refusal) {
                     return json(
                         {
                             ok: false,
                             error: {
                                 code: 'invalid',
                                 message:
-                                    'The cursor is ahead of the event log; fetch a new snapshot and resume from its cursor',
-                                details: { cursor, head },
+                                    refusal.reason === 'ahead'
+                                        ? 'The cursor is ahead of the event log; fetch a new snapshot and resume from its cursor'
+                                        : 'The cursor is older than the events the log keeps; fetch a new snapshot and resume from its cursor',
+                                details: refusal,
                             },
                         },
                         410
@@ -587,8 +662,12 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git$/,
-            handle: async (_request, url, [id]) =>
-                json(await projectFolderGit(requireProject(store, id), url.searchParams.get('folderId') ?? '')),
+            handle: async (request, url, [id]) => {
+                // One status per worktree: as long as the list of worktrees (below), so kept open as it is.
+                context.keepOpen(request);
+
+                return json(await projectFolderGit(requireProject(store, id), url.searchParams.get('folderId') ?? ''));
+            },
         },
         {
             method: 'GET',
@@ -710,7 +789,18 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/worktrees$/,
-            handle: async (_request, _url, [id]) => json(await projectWorktrees(store, requireProject(store, id))),
+            handle: async (request, url, [id]) => {
+                const project = requireProject(store, id);
+
+                // A repository with a hundred worktrees on a busy machine may take longer than a connection's idle timeout, and its reads go on when the
+                // connection is cut, so the window would ask again for what is already being read; each git read has a timeout of its own.
+                context.keepOpen(request);
+
+                // A read a removal acts on (the confirmation, the check before it) asks for the trees as they are now, not as the lists kept them a few seconds ago.
+                if (url.searchParams.get('fresh') === '1') forgetTreeReads();
+
+                return json(await projectWorktrees(store, project));
+            },
         },
         {
             method: 'GET',

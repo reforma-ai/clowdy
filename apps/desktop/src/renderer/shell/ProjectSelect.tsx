@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { listBoxItemDataShow, Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
-import { ChevronDown, Folder, Home, Sliders } from '@clowdy/icons/14';
+import { ChevronDown, Folder, HomeFilled, Sliders } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { ActivityIndicator } from '../shared/ActivityIndicator';
@@ -145,7 +145,7 @@ export function ProjectSelect() {
                                 aria-label={label(personal)}
                                 text={personal.name}
                                 description="For personal work"
-                                icon={<Home />}
+                                icon={<HomeFilled />}
                                 stacked
                                 data-align="center"
                                 // The row shuts the menu itself (`onAction`): a press on the settings button inside it must not.

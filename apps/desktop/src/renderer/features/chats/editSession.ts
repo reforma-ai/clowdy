@@ -1,9 +1,17 @@
 import { isPicture } from '../../shared/pictures';
+import { requestPreview } from '../../stream/previewRequests';
 import { restoreAttachmentReferences } from './attachmentReferences';
 import { docOfMessage, dropDraft, isDoc, messageOf, saveDraft } from './composerDrafts';
 import { type DraftFile, filesOf, patchFile, releaseFiles, setFiles, takeFiles } from './composerFiles';
 
 import type { Attachment } from '@clowdy/protocol';
+
+const pendingPreviews = new Map<string, Array<{ cancel(): void }>>();
+
+function cancelPreviews(key: string): void {
+    pendingPreviews.get(key)?.forEach(request => request.cancel());
+    pendingPreviews.delete(key);
+}
 
 /** What an edit session starts from: a message the person sent. */
 export interface EditedMessage {
@@ -21,9 +29,10 @@ export interface EditedMessage {
 export function beginEditSession(
     key: string,
     message: EditedMessage,
-    attachmentBlob?: (attachment: Attachment) => Promise<Blob>,
+    attachmentBlob?: (attachment: Attachment, signal?: AbortSignal) => Promise<Blob>,
     engine?: string
 ): void {
+    cancelPreviews(key);
     releaseFiles(takeFiles(key));
     saveDraft(
         key,
@@ -48,8 +57,14 @@ export function beginEditSession(
 
     if (!attachmentBlob) return;
 
+    const requests: Array<{ cancel(): void }> = [];
+    pendingPreviews.set(key, requests);
     for (const file of files.filter(candidate => isPicture(candidate.mediaType))) {
-        attachmentBlob(file.attachment!).then(
+        const request = requestPreview(attachmentBlob, `attachment:${file.attachment!.id}`, signal =>
+            attachmentBlob(file.attachment!, signal)
+        );
+        requests.push(request);
+        request.promise.then(
             blob => {
                 // The card was taken off, or the session is over: nobody would let go of the URL.
                 if (!filesOf(key).some(held => held.key === file.key)) return;
@@ -68,6 +83,7 @@ export function beginEditSession(
  * message itself are never offered, since it still has them. A session whose edit went through passes none: the daemon keeps what the edit named.
  */
 export function endEditSession(key: string, discard?: (attachment: Attachment) => void): void {
+    cancelPreviews(key);
     dropDraft(key);
 
     const files = takeFiles(key);

@@ -21,16 +21,19 @@ import { pruneDiscardCopies } from './git/discardCopies';
 import { CommitMessages } from './git/message';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
+import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
+import { EventLogPruner } from './maintenance/eventLog';
 import { PowerService, type SleepBlocker } from './power';
 import { announceAgentsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
 import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
+import { type ArchiveRetentionOptions, ArchiveRetentionService } from './retention';
 import { Autopilot } from './runs/autopilot';
 import { ChatTitles } from './runs/chatTitles';
 import { ChatCompletions } from './runs/completion';
@@ -53,6 +56,7 @@ import type { DaemonInfo } from '@clowdy/protocol';
 import type { Services } from './commands';
 import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
+import type { EventLogPrunerOptions } from './maintenance/eventLog';
 
 /** Set by `scripts/bundle.ts`: the version of the app bundle this daemon was built into. */
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
@@ -86,9 +90,13 @@ export interface DaemonOptions {
     textGeneration?: TextGeneration;
     /** The system assertion is supplied by the entry point; test daemons do not change host sleep. */
     sleepBlocker?: SleepBlocker;
+    /** Replaces the retention and the timing of the event log's pruner; tests use it to prune at once. */
+    eventLog?: EventLogPrunerOptions;
     heartbeatMs?: number;
     /** Replaces the wait between the attempts of a workflow call and between the tries of a notice; tests use it to retry at once. */
     workflowDelay?: Delay;
+    /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
+    archiveRetention?: ArchiveRetentionOptions | false;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
 }
@@ -143,6 +151,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 providers: agents.providerDeclarations(),
             });
         const chatTitles = new ChatTitles({ store, agents, generation: textGeneration });
+        const eventLog = new EventLogPruner(store, options.eventLog);
         // A turn asks for its tools when it starts, by which time the thread service below exists.
         const driver = new RunDriver({
             store,
@@ -202,12 +211,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const files = new FilesService();
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
+        const archiveRetention = new ArchiveRetentionService(
+            store,
+            () => services,
+            options.archiveRetention === false ? undefined : options.archiveRetention
+        );
         const services: Services = {
             browser,
             config,
             store,
             runs,
             power,
+            archiveRetention,
             driver,
             queue,
             autopilot,
@@ -264,6 +279,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 completions.stop();
                 unsubscribePower?.();
                 power.stop();
+                // Before the store closes: a sweep in the middle of its deletes ends at the next tree.
+                await archiveRetention.stop();
+                // The same for the event log's: a sweep in progress ends between two chunks.
+                await eventLog.stop();
                 await directServer?.stop(true);
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
@@ -332,15 +351,21 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             startedAt,
         };
         removeInfo = writeDaemonInfo(config.dataDir, info);
+        // The runs seen at rest since the daemon started: a run that comes to rest has changed its tree as an agent does, outside any request (`treeReadsAfterRest`).
+        const atRest = new Set<string>();
         unsubscribePower = store.subscribe(events => {
             for (const event of events) {
                 if (event.data.type === 'run.upserted' && isTerminalRunStatus(event.data.run.status))
                     browser.closeRun(event.data.run.id);
             }
+            treeReadsAfterRest(events, atRest);
             if (events.some(event => ['run.upserted', 'chat.deleted', 'project.deleted'].includes(event.data.type)))
                 power.refresh();
         });
         power.start();
+        if (options.archiveRetention !== false) archiveRetention.start();
+        // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
+        eventLog.start();
 
         return { info, services, stop };
     } catch (error) {

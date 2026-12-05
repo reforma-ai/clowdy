@@ -11,12 +11,14 @@ import styles from './SyncBanner.module.css';
 export function SyncBanner() {
     const root = useRootStore();
 
-    if (!root.bannerVisible || remoteEnvironments.interrupted) return null;
+    if (remoteEnvironments.interrupted) return null;
+
+    if (!root.bannerVisible) return null;
 
     return (
         <div className={styles.banner} role="status">
             <Spinner size="xs" />
-            Can&apos;t reach the daemon. Retrying…
+            Can't reach the daemon. Retrying…
         </div>
     );
 }

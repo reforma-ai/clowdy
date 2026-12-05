@@ -29,16 +29,17 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             taskOfKey: (key: string) => project.taskOfKey(key),
             skillOfName,
             onOpenTask: (taskId: string) => ui.openTask(taskId),
-            attachmentBlob: (attachment: Attachment) => root.transport.getAttachment(project.id, attachment.id),
-            imagePathBlob: async (path: string) => {
+            attachmentBlob: (attachment: Attachment, signal?: AbortSignal) =>
+                root.transport.getAttachment(project.id, attachment.id, signal),
+            imagePathBlob: async (path: string, signal?: AbortSignal) => {
                 if (!chat) throw new Error('Image unavailable');
                 const place = chatPlace(project.project.folders, chat);
                 const ref = { folderId: place.folder.id, workspaceId: place.workspace?.id };
-                const resolved = await root.transport.resolvePath(project.id, ref, path);
+                const resolved = await root.transport.resolvePath(project.id, ref, path, signal);
                 if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
                 const file = await root.transport
                     .fileSystem(project.id, ref.folderId, ref.workspaceId)
-                    .read(resolved.relative);
+                    .read(resolved.relative, signal);
                 return file.kind === 'binary' ? file.blob : new Blob([file.text]);
             },
             hasChat: (chatId: string) => project.chats.has(chatId),

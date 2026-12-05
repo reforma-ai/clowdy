@@ -82,7 +82,7 @@ describe('beginEditSession', () => {
             expect(filesOf(key).find(file => file.name === 'form.png')?.preview).toBe('blob:preview-1')
         );
 
-        expect(blobs).toHaveBeenCalledExactlyOnceWith(form);
+        expect(blobs).toHaveBeenCalledExactlyOnceWith(form, expect.any(AbortSignal));
         expect(filesOf(key).find(file => file.name === 'notes.txt')?.preview).toBeUndefined();
     });
 
@@ -96,6 +96,7 @@ describe('beginEditSession', () => {
         );
 
         beginEditSession(key, { text: 'Hello', attachments: [form] }, blobs);
+        await vi.waitFor(() => expect(blobs).toHaveBeenCalledOnce());
         endEditSession(key);
         arrive(new Blob(['x']));
         await Promise.resolve();
@@ -103,6 +104,20 @@ describe('beginEditSession', () => {
 
         expect(created).toEqual([]);
         expect(filesOf(key)).toEqual([]);
+    });
+
+    it('cancels a pending preview when the edit ends', async () => {
+        let signal: AbortSignal | undefined;
+        const blobs = vi.fn((_file: Attachment, next?: AbortSignal) => {
+            signal = next;
+            return new Promise<Blob>((_resolve, reject) =>
+                next?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+            );
+        });
+        beginEditSession(key, { text: 'Hello', attachments: [form] }, blobs);
+        await vi.waitFor(() => expect(blobs).toHaveBeenCalledOnce());
+        endEditSession(key);
+        expect(signal?.aborted).toBe(true);
     });
 
     it('shows a picture without a preview when its bytes cannot be had', async () => {

@@ -141,6 +141,47 @@ function transfer(): DataTransfer {
 }
 
 describe('Composer files', () => {
+    it('keeps six restored attachments from issuing concurrent reads and aborts on unmount', async () => {
+        const files = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => {
+            const attachment = { id, name: `${id}.txt`, mediaType: 'text/plain', size: 1 };
+            return { key: id, ...attachment, status: 'ready' as const, attachment };
+        });
+        setFiles(chat.id, files);
+        let signal: AbortSignal | undefined;
+        reads.mockImplementation((_project, _id, next: AbortSignal) => {
+            signal = next;
+            return new Promise<Blob>((_resolve, reject) =>
+                next.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+            );
+        });
+        await mount();
+        expect(reads).toHaveBeenCalledTimes(1);
+        await act(async () => root.unmount());
+        expect(signal?.aborted).toBe(true);
+        expect(reads).toHaveBeenCalledTimes(1);
+    });
+
+    it('bounds restored-file checks and cancels an abandoned read', async () => {
+        const files = ['a', 'b', 'c'].map(id => {
+            const attachment = { id, name: `${id}.txt`, mediaType: 'text/plain', size: 1 };
+            return { key: id, ...attachment, status: 'ready' as const, attachment };
+        });
+        setFiles(chat.id, files);
+        let firstSignal: AbortSignal | undefined;
+        reads.mockImplementationOnce((_project, _id, signal: AbortSignal) => {
+            firstSignal = signal;
+            return new Promise<Blob>((_resolve, reject) =>
+                signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+            );
+        });
+        await mount();
+        expect(reads).toHaveBeenCalledTimes(1);
+        await act(async () => button('Remove a.txt')!.click());
+        expect(firstSignal?.aborted).toBe(true);
+        expect(reads).toHaveBeenCalledTimes(3);
+        expect(filesOf(chat.id).map(file => file.key)).toEqual(['b', 'c']);
+    });
+
     it('shows a loading tile until a restored picture is retrieved', async () => {
         const picture = { id: 'picture', name: 'picture.png', mediaType: 'image/png', size: 1 };
         let finish!: (blob: Blob) => void;
@@ -213,12 +254,34 @@ describe('Composer files', () => {
         expect(sent).toHaveLength(1);
     });
 
-    it('blocks sending an attachment that expired after upload', async () => {
+    it('removes an attachment that expired after upload and leaves the message in the draft', async () => {
         await mount();
         await pick(new File(['a'], 'a.txt', { type: 'text/plain' }));
+        act(() => editor().commands.insertContent('Keep this message'));
         reads.mockRejectedValueOnce(new TransportError('Missing', 404));
         await act(async () => button('Send')!.click());
-        expect([sent, filesOf(chat.id).map(file => file.status)]).toEqual([[], ['error']]);
+        expect([sent, filesOf(chat.id), field().textContent]).toEqual([[], [], 'Keep this message']);
+        await act(async () => button('Send')!.click());
+        expect(sent[0]).toMatchObject({ text: 'Keep this message' });
+    });
+
+    it('removes a missing restored file without removing other files', async () => {
+        const missing = { id: 'missing', name: 'missing.txt', mediaType: 'text/plain', size: 1 };
+        const present = { id: 'present', name: 'present.txt', mediaType: 'text/plain', size: 1 };
+        setFiles(chat.id, [
+            { key: 'missing', ...missing, status: 'ready', attachment: missing },
+            { key: 'present', ...present, status: 'ready', attachment: present },
+        ]);
+        reads.mockRejectedValueOnce(new TransportError('Missing', 404));
+        await mount();
+        expect(filesOf(chat.id).map(file => file.key)).toEqual(['present']);
+        expect(deletions).not.toHaveBeenCalled();
+    });
+
+    it('removes an interrupted upload restored without its source', async () => {
+        setFiles(chat.id, [{ key: 'interrupted', name: 'a.txt', mediaType: 'text/plain', size: 1, status: 'error' }]);
+        await mount();
+        expect([filesOf(chat.id), tiles()]).toEqual([[], []]);
     });
     it('keeps later files when the pending message succeeds', async () => {
         let finish!: (result: CommandResult) => void;

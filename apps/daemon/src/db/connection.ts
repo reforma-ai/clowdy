@@ -16,6 +16,12 @@ export function openDatabase(path: string, migrations: Migration[] = MIGRATIONS)
 
     const db = new Database(path, { create: true });
 
+    // Only a database with nothing in it takes the mode (it is part of the file's header, written with the first table): one made earlier is converted by the compaction
+    // (`maintenance/database.ts`). Before the journal mode, which writes the header too.
+    if ((db.query('PRAGMA page_count').get() as { page_count: number }).page_count === 0) {
+        db.run('PRAGMA auto_vacuum = INCREMENTAL');
+    }
+
     if (path !== MEMORY) {
         db.run('PRAGMA journal_mode = WAL');
         db.run('PRAGMA synchronous = NORMAL');

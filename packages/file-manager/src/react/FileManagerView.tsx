@@ -168,10 +168,14 @@ export const FileManagerView = observer(function FileManagerView({
                             displayPath={displayPath}
                             editorExtensions={editorExtensions}
                             toolbar={
-                                <>
-                                    {toggle && <SidebarToggle open={shown} onPress={toggle} />}
-                                    {!shown && end}
-                                </>
+                                shown ? (
+                                    toggle && <SidebarToggle open={shown} onPress={toggle} />
+                                ) : (
+                                    <div className={styles.closedActions}>
+                                        {toggle && <SidebarToggle open={shown} onPress={toggle} />}
+                                        {end}
+                                    </div>
+                                )
                             }
                         />
                     </ResizablePanel>

@@ -96,7 +96,8 @@ interface StoredProjectUi {
     agentsFoldedByChat: Record<ChatId, boolean>;
     sidePanelOpen: boolean;
     sidePanelTab: SidePanelTab;
-    sidePanelExpanded: boolean;
+    sidePanelExpanded?: boolean;
+    sidePanelExpandedTabs?: Partial<Record<SidePanelTab, boolean>>;
     tasksView: TasksView;
     tasksScope: TaskId | null;
     tasksSubtasks: boolean;
@@ -225,10 +226,18 @@ export class ProjectUi {
     /** The tab the side panel shows, kept for the project: the one it was left on. */
     sidePanelTab: SidePanelTab = 'files';
     /**
-     * The side panel takes the place of the chat, and only the list of chats stays beside it. It is the project's choice, kept for it and apart from whether the panel is open:
+     * Each tab can take the place of the chat, leaving only the list of chats beside it. The choice is kept per project and tab, apart from whether the panel is open:
      * a shut panel shows the chat in full and brings the panel back expanded. Choosing a chat while the panel covers it shuts the panel and leaves the choice (`showChat`).
      */
-    sidePanelExpanded = false;
+    sidePanelExpandedTabs: Partial<Record<SidePanelTab, boolean>> = {};
+
+    get sidePanelExpanded(): boolean {
+        return this.sidePanelExpandedTabs[this.sidePanelTab] === true;
+    }
+
+    set sidePanelExpanded(expanded: boolean) {
+        this.sidePanelExpandedTabs = { ...this.sidePanelExpandedTabs, [this.sidePanelTab]: expanded };
+    }
     tasksView: TasksView = 'board';
     /**
      * Tasks: the task whose insides the screen shows, `null` for the project's roots. It names a task the project may no longer hold, which is why the screen
@@ -361,7 +370,14 @@ export class ProjectUi {
             }
             this.sidePanelOpen = stored.sidePanelOpen === true;
             this.sidePanelTab = SIDE_PANEL_TABS.find(tab => tab === stored.sidePanelTab) ?? this.sidePanelTab;
-            this.sidePanelExpanded = stored.sidePanelExpanded === true;
+            if (stored.sidePanelExpandedTabs && typeof stored.sidePanelExpandedTabs === 'object') {
+                for (const [tab, expanded] of Object.entries(stored.sidePanelExpandedTabs)) {
+                    const knownTab = SIDE_PANEL_TABS.find(candidate => candidate === tab);
+                    if (knownTab && expanded === true) this.sidePanelExpandedTabs[knownTab] = true;
+                }
+            } else if (stored.sidePanelExpanded === true) {
+                this.sidePanelExpandedTabs[this.sidePanelTab] = true;
+            }
             this.tasksView = stored.tasksView === 'list' ? 'list' : 'board';
             this.tasksScope = idOrNull(stored.tasksScope);
             this.tasksSubtasks = stored.tasksSubtasks === true;
@@ -407,7 +423,7 @@ export class ProjectUi {
                 agentsFoldedByChat: Object.fromEntries(this.#agentsFoldedByChat),
                 sidePanelOpen: this.sidePanelOpen,
                 sidePanelTab: this.sidePanelTab,
-                sidePanelExpanded: this.sidePanelExpanded,
+                sidePanelExpandedTabs: { ...this.sidePanelExpandedTabs },
                 tasksView: this.tasksView,
                 tasksScope: this.tasksScope,
                 tasksSubtasks: this.tasksSubtasks,
@@ -832,7 +848,7 @@ export class ProjectUi {
     /**
      * Sets the panel to one of the three sizes the corner button's menu offers: hidden, beside the chat (`half`), or in the chat's place (`wide`). Hiding keeps the choice of
      * the expanded size, so the panel comes back in it by the keys. The Tasks tab has no size of its own to choose: any size but hidden shows it, in the chat's place, and the
-     * project's choice for the other tabs is left as it was.
+     * other tabs' choices are left as they were.
      */
     setSidePanelSize(size: SidePanelSize): void {
         this.sidePanelOpen = size !== 'hide';

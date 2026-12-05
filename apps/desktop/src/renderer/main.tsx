@@ -5,9 +5,11 @@ import { installLongPressContextMenu } from '@clowdy/components/Popover';
 import { mount } from '@clowdy/lib/react';
 
 import { App } from './App';
+import { startComposerRing } from './stream/composerRing';
 import { initTheme } from './theme';
 
 initTheme();
+startComposerRing();
 // A touch held still opens the context menu of what is under it, for every menu that opens on a right-click.
 installLongPressContextMenu();
 mount(App, '#root');

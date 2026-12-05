@@ -2,12 +2,19 @@ import type { FileSystemProvider, SearchService } from '@clowdy/file-manager/pro
 import type {
     AgentInfo,
     AgentModels,
+    ArchiveRetention,
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
     Attachment,
+    BrowserSettings,
+    BrowserSiteAccess,
     ChatId,
     ChatWorkspaceRemoval,
     ClowdyEvent,
     Command,
     CommandResult,
+    DatabaseCompactResult,
+    DatabaseInfo,
     DocsTree,
     FolderGit,
     FolderId,
@@ -90,8 +97,34 @@ export type StreamTarget = { runId: RunId } | { chatId: ChatId };
  */
 export type FeedStatus = 'connected' | 'reconnecting' | 'resync';
 
+/** Safe, aggregate diagnostics; never includes request paths, bodies, credentials or file names. */
+export interface CommunicationRequest {
+    kind: 'message' | 'attachment' | 'git' | 'files' | 'other';
+    method: string;
+    operation?:
+        | 'command'
+        | 'upload'
+        | 'download'
+        | 'git-status'
+        | 'git-operation'
+        | 'file-read'
+        | 'file-write'
+        | 'other';
+    phase?: 'headers' | 'body' | 'bridge';
+    elapsedMs?: number;
+    background?: boolean;
+}
+
+export interface CommunicationStatus {
+    requests: readonly CommunicationRequest[];
+    unavailableWatches: number;
+    resolved?: readonly (CommunicationRequest & { outcome: 'progress' | 'completed' | 'failed' | 'cancelled' })[];
+}
+
 /** One folder of a project as the file manager uses it: a file system, and the search through its contents when the daemon has one (the file manager reads the files one by one without). */
 export interface ProjectFileSystem extends FileSystemProvider {
+    /** Cancels a read that is no longer needed, such as a closed image preview. */
+    read(path: string, signal?: AbortSignal): ReturnType<FileSystemProvider['read']>;
     search?: SearchService;
 }
 
@@ -110,6 +143,8 @@ export interface ResolvedPath {
 
 /** The only way the UI talks to a daemon. */
 export interface Transport {
+    /** Optional diagnostics for a live HTTP connection. */
+    subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;
     getProjectSnapshot: (projectId: ProjectId) => Promise<ProjectSnapshot>;
     /**
@@ -294,9 +329,10 @@ export interface Transport {
     /**
      * Every worktree of every folder of a project, with the chats that work in each, how many files are changed and whether its work is in the base: what the Manage worktrees
      * dialog lists. One entry per folder in the project's order, a folder that is no repository (or is gone) with no worktrees. Read when asked, never pushed: worktrees change
-     * in a terminal or by an agent. Rejects with a `TransportError` of status 404 for a project the daemon does not have.
+     * in a terminal or by an agent. The daemon keeps what it read of each tree for a few seconds; `fresh` reads every tree now, for a read a removal acts on. Rejects with a
+     * `TransportError` of status 404 for a project the daemon does not have.
      */
-    getProjectWorktrees: (projectId: ProjectId) => Promise<FolderWorktrees[]>;
+    getProjectWorktrees: (projectId: ProjectId, options?: { fresh?: boolean }) => Promise<FolderWorktrees[]>;
     /**
      * Whether GitHub can be asked about a place (the person's `gh` found and signed in for the host of the place's `origin`: `access`) and the pull request of its branch with the
      * state of its checks, or none. Read when asked, never pushed: the daemon asks `gh` once per branch and keeps the answer for a few seconds, so several windows cost one call.
@@ -368,9 +404,9 @@ export interface Transport {
     /** Stores a file in the project, to go with the next message of one of its chats. Rejects with a `TransportError` that carries the daemon's reason when it refuses. */
     uploadAttachment: (projectId: ProjectId, file: File) => Promise<Attachment>;
     /** The bytes of an attachment, to show it. */
-    getAttachment: (projectId: ProjectId, attachmentId: string) => Promise<Blob>;
+    getAttachment: (projectId: ProjectId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
     /** Reads an image belonging to one tool result. */
-    getToolImage: (runId: RunId, itemId: string, imageId: string) => Promise<Blob>;
+    getToolImage: (runId: RunId, itemId: string, imageId: string, signal?: AbortSignal) => Promise<Blob>;
     /** Removes a file that was uploaded and not sent. */
     deleteAttachment: (projectId: ProjectId, attachmentId: string) => Promise<void>;
     /** The icon the daemon finds in the project's main folder (a favicon, an app icon), or `undefined` when there is none. */
@@ -383,9 +419,21 @@ export interface Transport {
     /** What the daemon says about itself: the bundle version it runs, its protocol and since when it has been running. The request carries no token and no protocol header, so a daemon of another major answers too. */
     getHealth: (signal?: AbortSignal) => Promise<Health>;
     getPowerSettings: () => Promise<PowerSettings>;
+    getBrowserSettings: () => Promise<BrowserSettings>;
+    setBrowserSiteAccess: (siteAccess: BrowserSiteAccess, revision: string) => Promise<BrowserSettings>;
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
+    /** When the daemon deletes archived chats for good: the choice in force, 30 days while the person chose nothing. */
+    getArchiveRetention: () => Promise<ArchiveRetentionSettings>;
+    /** Stores the choice. Answers the one in force. */
+    setArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionSettings>;
+    /** How many chats, threads included, the daemon would delete now with that choice. Nothing is deleted. */
+    previewArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionPreview>;
+    /** The size of the daemon's database (file, WAL, free pages) and what a compaction needs. Read from file sizes and page counts, never by a scan. */
+    getDatabaseInfo: () => Promise<DatabaseInfo>;
+    /** Rewrites the daemon's database once. The daemon answers nothing while it runs and replies when it is over; refused (`TransportError` 409) while agents are at work or the disk is too full. */
+    compactDatabase: () => Promise<DatabaseCompactResult>;
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */

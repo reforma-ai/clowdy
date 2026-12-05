@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { HALF_MIN_WINDOW_WIDTH } from './panelWidth';
+import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
+import {
+    COMPACT_HALF_MIN_WINDOW_WIDTH,
+    COMPACT_SIDE_RAIL_WIDTH,
+    HALF_MIN_WINDOW_WIDTH,
+    SIDE_RAIL_WIDTH,
+} from './panelWidth';
+import { railLabels } from './railLabelsPreference';
 import { useWindowFitsHalf } from './useWindowFitsHalf';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,6 +57,8 @@ let root: Root;
 let store: RootStore;
 
 beforeEach(() => {
+    railLabels.setShown(true);
+    spaceSwitcher.setMode('selector');
     store = new RootStore(new FixtureTransport());
     container = document.createElement('div');
     document.body.append(container);
@@ -60,6 +69,8 @@ afterEach(() => {
     act(() => root.unmount());
     container.remove();
     store.dispose();
+    railLabels.setShown(true);
+    spaceSwitcher.setMode('selector');
     vi.unstubAllGlobals();
 });
 
@@ -78,7 +89,12 @@ describe('useWindowFitsHalf', () => {
 
         mount();
 
-        expect(window.queries).toEqual([`(min-width: ${HALF_MIN_WINDOW_WIDTH}px)`]);
+        expect(window.queries).toEqual([
+            `(min-width: ${HALF_MIN_WINDOW_WIDTH}px)`,
+            `(min-width: ${COMPACT_HALF_MIN_WINDOW_WIDTH}px)`,
+            `(min-width: ${HALF_MIN_WINDOW_WIDTH + SIDE_RAIL_WIDTH}px)`,
+            `(min-width: ${COMPACT_HALF_MIN_WINDOW_WIDTH + COMPACT_SIDE_RAIL_WIDTH}px)`,
+        ]);
         expect(store.ui.windowFitsHalf).toBe(false);
     });
 
@@ -103,5 +119,23 @@ describe('useWindowFitsHalf', () => {
 
         act(() => root.render(<RootStoreProvider value={store}>{null}</RootStoreProvider>));
         expect(window.listeners.size).toBe(0);
+    });
+
+    it('updates the fit as the rail changes width', () => {
+        fakeWindow(COMPACT_HALF_MIN_WINDOW_WIDTH);
+        mount();
+        expect(store.ui.windowFitsHalf).toBe(false);
+        act(() => railLabels.setShown(false));
+        expect(store.ui.windowFitsHalf).toBe(true);
+        act(() => railLabels.setShown(true));
+        expect(store.ui.windowFitsHalf).toBe(false);
+    });
+
+    it('accounts for the left rail when deciding whether the panel fits', () => {
+        fakeWindow(HALF_MIN_WINDOW_WIDTH);
+        mount();
+        expect(store.ui.windowFitsHalf).toBe(true);
+        act(() => spaceSwitcher.setMode('rail'));
+        expect(store.ui.windowFitsHalf).toBe(false);
     });
 });

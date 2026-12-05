@@ -3,7 +3,9 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { useLayoutEffect, useRef } from 'react';
 
 import { useChatStream, useProjectState, useProjectUi } from '../../stores';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { infoChat } from '../sidePanel/infoSelection';
 import styles from './InfoTab.module.css';
 import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
@@ -13,7 +15,11 @@ import { ComposerBannerVariantContext } from './summaryContext';
 export function InfoTab() {
     const project = useProjectState();
     const ui = useProjectUi();
-    const chat = !ui.draft && ui.chatId ? project.chats.get(ui.chatId) : undefined;
+    const chat = alwaysShowInfo.enabled
+        ? infoChat(project, ui)
+        : !ui.draft && ui.chatId
+          ? project.chats.get(ui.chatId)
+          : undefined;
     const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const stream = useChatStream(chat);
     const panel = useRef<HTMLDivElement>(null);
@@ -33,12 +39,14 @@ export function InfoTab() {
 
     return (
         <div ref={panel} className={styles.column}>
-            <PanelHeader>
-                <span>Chat summary</span>
-                <PanelHeader.Actions>
-                    <ClosePanelButton />
-                </PanelHeader.Actions>
-            </PanelHeader>
+            {!alwaysShowInfo.enabled && (
+                <PanelHeader>
+                    <span>Chat summary</span>
+                    <PanelHeader.Actions>
+                        <ClosePanelButton />
+                    </PanelHeader.Actions>
+                </PanelHeader>
+            )}
             {chat ? (
                 <ComposerBannerVariantContext value="popover">
                     <Scrollable className={styles.scroll} contentClass={styles.content}>

@@ -22,6 +22,207 @@
     transform: translateY(0);
 }
 
+/* Miniature of the side panel and its rail, with labels represented by short lines. */
+.modePreview {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+    background: var(--color-secondary-light);
+}
+
+.modeContent {
+    flex: 1;
+    margin: 6px 0 0 4px;
+    padding: 5px;
+    border-radius: 3px 0 0 0;
+    background: var(--color-surface);
+}
+
+.modeContent i {
+    display: block;
+    width: 85%;
+    height: 3px;
+    margin-bottom: 4px;
+    border-radius: 2px;
+    background: var(--color-secondary-border);
+}
+
+.modeContent i:first-child {
+    width: 60%;
+    background: var(--color-secondary-content);
+}
+
+.modeRail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 14px;
+    padding-top: 5px;
+}
+
+.modeRail i {
+    width: 5px;
+    height: 5px;
+    border-radius: 2px;
+    background: var(--color-secondary-content);
+}
+
+.modeRail i::after {
+    display: block;
+    width: 9px;
+    height: 2px;
+    margin: 6px 0 0 -2px;
+    border-radius: 1px;
+    background: var(--color-secondary-border);
+    content: '';
+}
+
+.modePreview:not([data-compact]) .modeRail {
+    gap: 5px;
+}
+
+.modePreview[data-compact] .modeRail {
+    width: 10px;
+}
+
+.modePreview[data-compact] .modeRail i::after {
+    display: none;
+}
+
+.spacePreview {
+    position: relative;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+    background: var(--color-secondary-light);
+}
+.spaceRail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 17px;
+    padding-top: 3px;
+}
+.spaceSidebar {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    margin: 3px 3px 0;
+    padding: 4px;
+    border-radius: 4px 4px 0 0;
+    background: var(--color-surface);
+}
+.spacePreview[data-mode='rail'] .spaceSidebar {
+    margin-left: 0;
+}
+.spaceSelector {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 3px;
+    height: 13px;
+    padding: 2px 3px;
+    border: 1px solid var(--color-secondary-border);
+    border-radius: 3px;
+}
+.spaceSelector span,
+.spaceTitle {
+    width: 17px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--color-secondary-content);
+}
+.spaceSelector b {
+    width: 4px;
+    height: 4px;
+    margin-left: auto;
+    border-right: 1px solid var(--color-secondary-content);
+    border-bottom: 1px solid var(--color-secondary-content);
+    transform: translateY(-1px) rotate(45deg);
+}
+.spaceTabs {
+    display: flex;
+    position: absolute;
+    top: 2px;
+    left: 5px;
+    gap: 2px;
+    z-index: 1;
+}
+.spacePreview[data-mode='tabs'] .spaceSidebar {
+    margin-top: 15px;
+}
+.spaceSelector i,
+.spaceTabs i,
+.spaceRail i {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--color-primary-muted-light);
+    color: var(--color-primary);
+    font-size: 6px;
+    font-style: normal;
+    font-weight: 600;
+    line-height: 1;
+}
+.spaceTabs i:nth-child(2),
+.spaceRail i:nth-child(2) {
+    background: var(--color-secondary-muted);
+    color: var(--color-text);
+}
+.spaceLines {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 5px;
+}
+.spaceLines b {
+    width: 75%;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--color-secondary-border);
+}
+.spaceLines b:nth-child(2) {
+    width: 55%;
+}
+.spacePreview:not([data-mode='rail']) .spaceLines b:last-child {
+    display: none;
+}
+.spacePreview[data-mode='tabs'] .spaceSidebar {
+    padding-bottom: 2px;
+}
+.spacePreview[data-mode='tabs'] .spaceLines {
+    margin-top: 3px;
+}
+.spacePreview[data-mode='tabs'] .spaceLines b:nth-child(2) {
+    display: none;
+}
+.spaceDots {
+    display: flex;
+    justify-content: center;
+    gap: 3px;
+    margin-top: auto;
+    padding: 2px 0;
+}
+.spaceDots i {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--color-secondary-border);
+}
+.spaceDots i:first-child {
+    background: var(--color-primary);
+}
+
 /* System shows both: the halves slide apart a little on hover. */
 .system {
     position: relative;

@@ -12,7 +12,7 @@ import { overrideTransport } from '../daemon/testing';
 import { BANNER_DELAY_MS, RootStore } from './RootStore';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
-import type { FeedStatus } from '../daemon/transport';
+import type { CommunicationStatus, FeedStatus } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
 
 function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & { data: Record<string, string> } {
@@ -477,6 +477,28 @@ describe('RootStore projects', () => {
 });
 
 describe('RootStore sync status', () => {
+    it('keeps the warning while either requests or watches are delayed and clears the recovery notice', () => {
+        let update: (status: CommunicationStatus) => void = () => {};
+        const unsubscribe = vi.fn();
+        const transport = overrideTransport(new FixtureTransport(), {
+            subscribeCommunication: listener => {
+                update = listener;
+                return unsubscribe;
+            },
+        });
+        const root = new RootStore(transport, { storage: memoryStorage() });
+        update({ requests: [{ kind: 'message', method: 'POST' }], unavailableWatches: 1 });
+        update({ requests: [], unavailableWatches: 1 });
+        expect(root.communicationRecovered).toBe(false);
+        expect(root.communication.unavailableWatches).toBe(1);
+        update({ requests: [], unavailableWatches: 0 });
+        expect(root.communicationRecovered).toBe(true);
+        vi.advanceTimersByTime(BANNER_DELAY_MS);
+        expect(root.communicationRecovered).toBe(false);
+        root.dispose();
+        expect(unsubscribe).toHaveBeenCalledOnce();
+    });
+
     it('shows nothing while the feed is healthy', async () => {
         const root = new RootStore(new FixtureTransport(), { storage: memoryStorage() });
 

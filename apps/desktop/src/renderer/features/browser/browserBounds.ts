@@ -2,7 +2,10 @@ import type { BrowserBounds } from '../../../shared/browser';
 
 /** Native views sit above the renderer, so app overlays must temporarily hide them. */
 const OVERLAYS =
-    '[data-modal-overlay], [data-modal-clickout-layer], [data-toast], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]';
+    '[data-browser-page-overlay], [data-modal-overlay], [data-modal-clickout-layer], [data-toast], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]';
+
+/** The least of the page that is worth showing above a toast: a sliver of a page is no page, so a toast that leaves less than this hides it as before. */
+const MIN_PAGE_HEIGHT = 160;
 
 function touchesOverlay(node: Node, host: HTMLElement): boolean {
     if (!(node instanceof Element)) return false;
@@ -27,8 +30,14 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         frame = 0;
         if (stopped) return;
         const rect = host.getBoundingClientRect();
+        const ancestors: Element[] = [];
+        for (let node: Element | null = host; node; node = node.parentElement) ancestors.push(node);
+        const isAnimating = (node: Element) =>
+            node.getAnimations?.().some(animation => animation.playState === 'running' || animation.pending);
+        // Native views cannot inherit the panel's opening opacity or clipping.
+        const panelAnimating = ancestors.some(node => node.hasAttribute('data-side-panel') && isAnimating(node));
         const overlays = [...document.querySelectorAll<HTMLElement>(OVERLAYS)];
-        const covered = overlays.some(overlay => {
+        const covering = overlays.filter(overlay => {
             const box = overlay.getBoundingClientRect();
             return (
                 box.width > 0 &&
@@ -40,12 +49,24 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
                 getComputedStyle(overlay).visibility !== 'hidden'
             );
         });
+        // A toast is a small note that comes and goes, and a progress toast stays for as long as the work lasts. It does not take the page away: the page ends where the toast
+        // begins, and both show. Anything else that covers the page (a menu, a dialog) hides it.
+        const covered = covering.some(overlay => !overlay.matches('[data-toast]'));
+        const toastTop = Math.min(
+            rect.bottom,
+            ...covering
+                .filter(overlay => overlay.matches('[data-toast]'))
+                .map(overlay => overlay.getBoundingClientRect().top)
+        );
         const x = Math.max(0, Math.ceil(rect.left));
         const y = Math.max(0, Math.ceil(rect.top));
         const right = Math.min(window.innerWidth, Math.floor(rect.right));
-        const bottom = Math.min(window.innerHeight, Math.floor(rect.bottom));
+        const pageBottom = Math.min(window.innerHeight, Math.floor(rect.bottom));
+        const bottom = Math.min(pageBottom, Math.floor(toastTop));
+        // A toast that leaves too little of the page hides it, as a menu does.
+        const room = bottom < pageBottom ? MIN_PAGE_HEIGHT : 1;
         const bounds =
-            !covered && document.visibilityState === 'visible' && right > x && bottom > y
+            !covered && !panelAnimating && document.visibilityState === 'visible' && right > x && bottom - y >= room
                 ? { x, y, width: right - x, height: bottom - y }
                 : null;
         const next = JSON.stringify(bounds);
@@ -55,14 +76,7 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         }
 
         // Resizing observers do not fire while a CSS transform moves a panel or overlay.
-        const animated: Element[] = [...overlays];
-        for (let node: Element | null = host; node; node = node.parentElement) animated.push(node);
-        if (
-            animated.some(node =>
-                node.getAnimations?.().some(animation => animation.playState === 'running' || animation.pending)
-            )
-        )
-            schedule();
+        if (ancestors.some(isAnimating) || overlays.some(isAnimating)) schedule();
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
@@ -87,6 +101,7 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
             'style',
             'hidden',
             'aria-hidden',
+            'data-browser-page-overlay',
             'data-modal-overlay',
             'data-modal-clickout-layer',
             'data-toast',

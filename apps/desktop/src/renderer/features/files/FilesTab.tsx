@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 
 import { useCommands, useHotkeyScope } from '../../hotkeys';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
 import { mentionFilesIntoComposer, useCanMentionFiles } from '../chats/composerBridge';
 import { FILE_REFERENCE_DRAG_TYPE, fileReferences } from '../chats/fileReferences';
 import { useAddToChat } from '../chats/useAddToChat';
@@ -47,12 +48,14 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
         return path && !isSamePlace(place, currentPlace(project, ui)) ? absolutePath(placePath(place), path) : path;
     });
     const canMentionFiles = useCanMentionFiles();
+    const inBrowser = useOpenFileInBrowser();
     const openItems = openInMenuItems({
         projectId: project.id,
         place,
         programs: chosenPrograms(apps),
         git,
         inTerminal: relative => void openInTerminal(root, project.id, place, relative),
+        inBrowser,
     });
 
     // The tree of every place follows the one choice of the window; a place that was not on show when it changed catches up here.

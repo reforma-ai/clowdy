@@ -1,13 +1,54 @@
 import { createServer } from 'node:http';
-import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION, SSE_RESYNC_EVENT } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { FEED_IDLE_MS, HttpTransport, RECONNECT_MAX_MS, RECONNECT_MIN_MS } from './httpTransport';
-import { type FeedStatus, TransportError } from './transport';
+import {
+    COMMUNICATION_DELAY_MS,
+    FEED_IDLE_MS,
+    HttpTransport,
+    monitorBody,
+    RECONNECT_MAX_MS,
+    RECONNECT_MIN_MS,
+} from './httpTransport';
+import { type CommunicationStatus, type FeedStatus, TransportError } from './transport';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
 
 type FetchCall = { url: string; init: RequestInit };
+
+describe('monitored response semantics', () => {
+    it('clones an unread body without sharing consumption state or headers', async () => {
+        const response = monitorBody(
+            new Response('hello', { status: 201, headers: { 'content-type': 'text/plain', 'x-test': 'original' } }),
+            () => undefined,
+            () => undefined
+        );
+        const clone = response.clone();
+        clone.headers.set('x-test', 'clone');
+        expect({ status: clone.status, header: response.headers.get('x-test'), used: response.bodyUsed }).toEqual({
+            status: 201,
+            header: 'original',
+            used: false,
+        });
+        expect(await clone.text()).toBe('hello');
+        expect({ clone: clone.bodyUsed, original: response.bodyUsed }).toEqual({ clone: true, original: false });
+        expect(await response.text()).toBe('hello');
+        expect(() => response.clone()).toThrow(TypeError);
+    });
+
+    it('rejects cloning or consuming a locked body until the reader releases it', async () => {
+        const response = monitorBody(
+            new Response('hello'),
+            () => undefined,
+            () => undefined
+        );
+        const reader = response.body!.getReader();
+        expect(() => response.clone()).toThrow(TypeError);
+        await expect(response.text()).rejects.toThrow(TypeError);
+        reader.releaseLock();
+        expect(await response.text()).toBe('hello');
+    });
+});
 
 const json = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -79,6 +120,524 @@ function openSse() {
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('identifies a delayed tool image as a background download without exposing its identifiers', async () => {
+        vi.useFakeTimers();
+        try {
+            let finish!: (value: Response) => void;
+            const fetch = (() =>
+                new Promise<Response>(resolve => {
+                    finish = resolve;
+                })) as typeof globalThis.fetch;
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'private-token', fetch });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const pending = transport.getToolImage(
+                'secret-run',
+                'secret-item',
+                'secret-image',
+                new AbortController().signal
+            );
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    operation: 'download',
+                    method: 'GET',
+                    phase: 'headers',
+                    background: true,
+                    elapsedMs: 10000,
+                }),
+            ]);
+            expect(JSON.stringify(statuses)).not.toMatch(/secret|private/);
+            finish(new Response('image'));
+            await pending;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    it('registers a bridged read before a watch is synchronously cancelled', async () => {
+        const calls: string[] = [];
+        const request = vi.fn(async () => {
+            calls.push('request');
+            return { status: 200, version: null, body: new TextEncoder().encode('[]') };
+        });
+        const close = vi.fn(async () => {
+            calls.push('close');
+        });
+        vi.stubGlobal('window', { desktop: { legacyWatch: { request, close } } });
+        vi.stubGlobal(
+            'WebSocket',
+            class {
+                onclose: (() => void) | null = null;
+                close() {
+                    this.onclose?.();
+                }
+            }
+        );
+        try {
+            const files = new HttpTransport({ url: 'http://daemon', token: 'secret' }).fileSystem('project', 'folder');
+            const stop = files.watch!(() => {});
+            const listing = files.list();
+            stop();
+            await listing;
+            expect(calls).toEqual(['request', 'close']);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('reports delayed bridged file reads without retrying and clears them on success or failure', async () => {
+        vi.useFakeTimers();
+        const pending: Array<{
+            resolve: (value: { status: number; version: string | null; body: Uint8Array }) => void;
+            reject: (reason: Error) => void;
+        }> = [];
+        const request = vi.fn(
+            () =>
+                new Promise<{ status: number; version: string | null; body: Uint8Array }>((resolve, reject) =>
+                    pending.push({ resolve, reject })
+                )
+        );
+        vi.stubGlobal('window', { desktop: { legacyWatch: { request } } });
+        try {
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret' });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const files = transport.fileSystem('private-project', 'private-folder');
+            const listing = files.list('private-path');
+            const reading = files.read('private-file').catch(error => error);
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)).toEqual({
+                requests: [
+                    {
+                        kind: 'files',
+                        method: 'GET',
+                        operation: 'file-read',
+                        phase: 'bridge',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
+                    {
+                        kind: 'files',
+                        method: 'GET',
+                        operation: 'file-read',
+                        phase: 'bridge',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
+                ],
+                unavailableWatches: 0,
+            });
+            expect(JSON.stringify(statuses)).not.toMatch(/private|secret/);
+            expect(request).toHaveBeenCalledTimes(2);
+            pending[0]!.resolve({ status: 200, version: null, body: new TextEncoder().encode('[]') });
+            expect(await listing).toEqual([]);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({ kind: 'files', method: 'GET', operation: 'file-read', phase: 'bridge' }),
+            ]);
+            pending[1]!.reject(new Error('Connection closed'));
+            expect(await reading).toMatchObject({ code: 'Unavailable' });
+            expect(statuses.at(-1)).toMatchObject({
+                requests: [],
+                unavailableWatches: 0,
+                resolved: [{ outcome: 'failed', operation: 'file-read' }],
+            });
+            expect(request).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.unstubAllGlobals();
+            vi.useRealTimers();
+        }
+    });
+
+    it('resets bridged file-read warnings on body progress', async () => {
+        vi.useFakeTimers();
+        let progress!: () => void;
+        let finish!: (result: { status: number; version: null; body: Uint8Array }) => void;
+        const request = (_input: unknown, onProgress: () => void) => {
+            progress = onProgress;
+            return new Promise<{ status: number; version: null; body: Uint8Array }>(resolve => {
+                finish = resolve;
+            });
+        };
+        vi.stubGlobal('window', { desktop: { legacyWatch: { request } } });
+        try {
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret' });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const pending = transport.fileSystem('project', 'folder').list();
+            await vi.advanceTimersByTimeAsync(6000);
+            progress();
+            await vi.advanceTimersByTimeAsync(6000);
+            progress();
+            await vi.advanceTimersByTimeAsync(6000);
+            finish({ status: 200, version: null, body: new TextEncoder().encode('[]') });
+            expect(await pending).toEqual([]);
+            expect(statuses).toEqual([{ requests: [], unavailableWatches: 0 }]);
+        } finally {
+            vi.unstubAllGlobals();
+            vi.useRealTimers();
+        }
+    });
+
+    it('reports slow requests together and clears each only when it ends, without repeating mutations', async () => {
+        vi.useFakeTimers();
+        try {
+            const pending: Array<(response: Response) => void> = [];
+            const fetchImpl = vi.fn(
+                () => new Promise<Response>(resolve => pending.push(resolve))
+            ) as unknown as typeof fetch;
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+            const statuses: CommunicationStatus[] = [];
+            const stop = transport.subscribeCommunication(status => statuses.push(status));
+            const first = transport.uploadAttachment('private-project', new File(['secret'], 'secret.txt'));
+            const second = transport.getGitStatus('private-project', { folderId: 'private-folder' });
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)).toEqual({
+                requests: [
+                    {
+                        kind: 'attachment',
+                        method: 'POST',
+                        operation: 'upload',
+                        phase: 'headers',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
+                    {
+                        kind: 'git',
+                        method: 'GET',
+                        operation: 'git-status',
+                        phase: 'headers',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
+                ],
+                unavailableWatches: 0,
+            });
+            expect(JSON.stringify(statuses)).not.toContain('private');
+            expect(JSON.stringify(statuses)).not.toContain('secret');
+            expect(fetchImpl).toHaveBeenCalledTimes(2);
+            pending[0](json({ id: 'attachment' }));
+            await first;
+            expect(statuses.at(-1)).toMatchObject({
+                requests: [{ kind: 'git', method: 'GET', phase: 'headers' }],
+                unavailableWatches: 0,
+                resolved: [{ outcome: 'progress', operation: 'upload' }],
+            });
+            pending[1](json({}));
+            await second;
+            expect(statuses.at(-1)).toMatchObject({
+                requests: [],
+                unavailableWatches: 0,
+                resolved: [{ outcome: 'progress', operation: 'git-status' }],
+            });
+            stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('warns when an upload response body stalls, clears on progress and completion, and never repeats the upload', async () => {
+        vi.useFakeTimers();
+        try {
+            let source!: ReadableStreamDefaultController<Uint8Array>;
+            const response = new Response(
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        source = controller;
+                    },
+                }),
+                {
+                    headers: { 'content-type': 'application/json' },
+                }
+            );
+            const fetchImpl = vi.fn(async () => response) as unknown as typeof fetch;
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const upload = transport.uploadAttachment('project', new File(['x'], 'a.txt'));
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS + 500);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'attachment',
+                    method: 'POST',
+                    operation: 'upload',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
+            source.enqueue(new TextEncoder().encode('{"id":'));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(statuses.at(-1)?.requests).toEqual([]);
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS - 1);
+            source.enqueue(new TextEncoder().encode('"a"}'));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(statuses.at(-1)?.requests).toEqual([]);
+            source.close();
+            expect(await upload).toMatchObject({ id: 'a' });
+            expect(statuses.at(-1)?.requests).toEqual([]);
+            expect(fetchImpl).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not warn about a response that keeps making progress', async () => {
+        vi.useFakeTimers();
+        try {
+            let source!: ReadableStreamDefaultController<Uint8Array>;
+            const response = new Response(
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        source = controller;
+                    },
+                })
+            );
+            const transport = new HttpTransport({
+                url: 'http://daemon',
+                token: 'secret',
+                fetch: scriptedFetch([response]).fetchImpl,
+            });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const pending = transport.getAttachment('project', 'attachment');
+            await vi.advanceTimersByTimeAsync(6000);
+            source.enqueue(new TextEncoder().encode('a'));
+            await vi.advanceTimersByTimeAsync(6000);
+            source.enqueue(new TextEncoder().encode('b'));
+            await vi.advanceTimersByTimeAsync(6000);
+            source.close();
+            expect(await (await pending).text()).toBe('ab');
+            expect(statuses).toEqual([{ requests: [], unavailableWatches: 0 }]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('reports an inactive command response without sending the command again', async () => {
+        vi.useFakeTimers();
+        try {
+            let body!: ReadableStreamDefaultController<Uint8Array>;
+            const response = new Response(
+                new ReadableStream<Uint8Array>({
+                    start: controller => {
+                        body = controller;
+                    },
+                })
+            );
+            const fetchImpl = vi.fn(async () => response) as unknown as typeof fetch;
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const pending = transport.command({ type: 'chat.rename', chatId: 'c1', title: 'x', requestId: 'once' });
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'message',
+                    method: 'POST',
+                    operation: 'command',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
+            body.enqueue(new TextEncoder().encode('{"ok":true,"requestId":"once","data":{}}'));
+            body.close();
+            expect(await pending).toMatchObject({ ok: true, requestId: 'once' });
+            expect(statuses.at(-1)?.requests).toEqual([]);
+            expect(fetchImpl).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('clears a stalled body warning when reading fails', async () => {
+        vi.useFakeTimers();
+        try {
+            let source!: ReadableStreamDefaultController<Uint8Array>;
+            const response = new Response(
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        source = controller;
+                    },
+                })
+            );
+            const transport = new HttpTransport({
+                url: 'http://daemon',
+                token: 'secret',
+                fetch: scriptedFetch([response]).fetchImpl,
+            });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const pending = transport.getAttachment('project', 'attachment');
+            const rejected = expect(pending).rejects.toThrow('connection dropped');
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'attachment',
+                    method: 'GET',
+                    operation: 'download',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
+            source.error(new Error('connection dropped'));
+            await rejected;
+            expect(statuses.at(-1)?.requests).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('reports a stalled refusal body and clears the warning when it arrives', async () => {
+        vi.useFakeTimers();
+        try {
+            let source!: ReadableStreamDefaultController<Uint8Array>;
+            const response = new Response(
+                new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        source = controller;
+                    },
+                }),
+                { status: 409, headers: { 'content-type': 'text/event-stream' } }
+            );
+            const transport = new HttpTransport({
+                url: 'http://daemon',
+                token: 'secret',
+                fetch: scriptedFetch([response]).fetchImpl,
+            });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const pending = transport.getGitStatus('project', { folderId: 'folder' });
+            const rejected = expect(pending).rejects.toBeInstanceOf(TransportError);
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'git',
+                    method: 'GET',
+                    operation: 'git-status',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
+            source.enqueue(new TextEncoder().encode('{"error":{"message":"no"}}'));
+            source.close();
+            await rejected;
+            expect(statuses.at(-1)?.requests).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('clears a stalled body warning when the caller aborts a read', async () => {
+        vi.useFakeTimers();
+        try {
+            const abort = new AbortController();
+            const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+                new Response(
+                    new ReadableStream<Uint8Array>({
+                        start(controller) {
+                            init?.signal?.addEventListener('abort', () =>
+                                controller.error(new DOMException('Aborted', 'AbortError'))
+                            );
+                        },
+                    })
+                )) as typeof fetch;
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret', fetch: fetchImpl });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const pending = transport.resolvePath('project', { folderId: 'folder' }, 'a', abort.signal);
+            const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'other',
+                    method: 'GET',
+                    operation: 'other',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
+            abort.abort();
+            await rejected;
+            expect(statuses.at(-1)?.requests).toEqual([]);
+            expect(statuses.at(-1)?.resolved).toEqual([expect.objectContaining({ outcome: 'cancelled' })]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not flag a long-lived event feed as a slow request', async () => {
+        vi.useFakeTimers();
+        try {
+            const stream = openSse();
+            const transport = new HttpTransport({
+                url: 'http://daemon',
+                token: 'secret',
+                fetch: scriptedFetch([stream.response]).fetchImpl,
+            });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const stop = transport.subscribe(
+                0,
+                () => {},
+                () => {}
+            );
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS + 1);
+            expect(statuses).toEqual([{ requests: [], unavailableWatches: 0 }]);
+            stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('reports unavailable watches separately until each is stopped', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal(
+            'WebSocket',
+            class {
+                constructor() {
+                    throw new Error('No connection');
+                }
+            }
+        );
+        try {
+            const transport = new HttpTransport({
+                url: 'http://daemon',
+                token: 'secret',
+                sleep: () => new Promise(() => {}),
+            });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const files = transport.fileSystem('project', 'folder');
+            const stopFirst = files.watch!(() => {});
+            const stopSecond = files.watch!(() => {});
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS - 1);
+            expect(statuses.at(-1)?.unavailableWatches).toBe(0);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(statuses.at(-1)).toEqual({ requests: [], unavailableWatches: 2 });
+            stopFirst();
+            expect(statuses.at(-1)?.unavailableWatches).toBe(1);
+            stopSecond();
+            expect(statuses.at(-1)?.unavailableWatches).toBe(0);
+        } finally {
+            vi.unstubAllGlobals();
+            vi.useRealTimers();
+        }
+    });
+    it('keeps the warning until file resync completes even when the stream is healthy', async () => {
+        vi.useFakeTimers();
+        try {
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'secret' });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const files = transport.fileSystem('project', 'folder');
+            files.reportResyncStatus?.('pending');
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.unavailableWatches).toBe(1);
+            files.reportResyncStatus?.('complete');
+            expect(statuses.at(-1)?.unavailableWatches).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
     it('does not forward the bearer to a redirect destination', async () => {
         let received = false;
         let authorization: string | undefined;
@@ -502,6 +1061,35 @@ describe('HttpTransport event feed', () => {
 
         expect(statuses).toEqual(['resync']);
         expect(calls).toHaveLength(1);
+    });
+
+    it('turns a stream the daemon ends with a resync frame into a resync: the reconnect from the last cursor gets 410', async () => {
+        // The pruner passed the stream while it replayed: the daemon sends what was read, a `resync` frame, and ends the stream. The cursor the client has is
+        // then older than the log, so the request that follows is the 410 above.
+        const gone = `event: ${SSE_RESYNC_EVENT}\ndata: {"reason":"pruned","cursor":12,"head":900,"oldest":500}\n\n`;
+        const { fetchImpl, calls } = scriptedFetch([
+            sseResponse([eventFrame(11), eventFrame(12), gone]),
+            new Response(null, { status: 410 }),
+        ]);
+        const events: number[] = [];
+        const statuses: FeedStatus[] = [];
+        const transport = new HttpTransport({
+            url: 'http://d',
+            token: 't',
+            fetch: fetchImpl,
+            sleep: async () => undefined,
+        });
+
+        transport.subscribe(
+            10,
+            event => events.push(event.cursor),
+            status => statuses.push(status)
+        );
+        await vi.waitFor(() => expect(statuses.at(-1)).toBe('resync'));
+
+        expect(events).toEqual([11, 12]);
+        expect(statuses).toEqual(['connected', 'reconnecting', 'resync']);
+        expect(calls.map(call => call.url)).toEqual(['http://d/v1/events?cursor=10', 'http://d/v1/events?cursor=12']);
     });
 
     it('stops without a further request once unsubscribed', async () => {

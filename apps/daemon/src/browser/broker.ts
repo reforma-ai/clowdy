@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { isTerminalRunStatus } from '@clowdy/protocol';
+import {
+    BROWSER_CONTRACT_VERSION,
+    BROWSER_ERROR,
+    browserCallTitleSchema,
+    browserContextSchema,
+    browserResultSchema,
+    isTerminalRunStatus,
+} from '@clowdy/protocol';
 
 import { getRun } from '../db/runs';
-import { withResultImage } from '../engine/tool-result';
-import { recordBrowserAction } from '../runs/browser-history';
 
+import type { BrowserAction, BrowserContext, BrowserHello, BrowserRequest, BrowserResult } from '@clowdy/protocol';
 import type { Store } from '../store';
 
 /** The desktop owns the actual tabs. The broker never accepts a run identity from an agent. */
@@ -13,80 +19,122 @@ export interface BrowserOwner {
     chatId: string;
 }
 
-export type BrowserAction =
-    | { type: 'open'; url: string }
-    | { type: 'navigate'; url: string }
-    | { type: 'inspect' }
-    | { type: 'click'; x: number; y: number }
-    | { type: 'type'; text: string }
-    | { type: 'key'; key: string }
-    | { type: 'scroll'; x: number; y: number; deltaX: number; deltaY: number }
-    | { type: 'screenshot' };
-
-export interface BrowserRequest extends BrowserOwner {
-    type: 'action';
-    actionId: string;
-    leaseId: string;
-    action: BrowserAction;
-}
-
-export type BrowserMessage = BrowserRequest | { type: 'revoke' | 'released'; leaseId: string };
 export interface BrowserConnection {
-    send(message: BrowserMessage): void;
+    send(message: BrowserRequest): void;
     close(): void;
 }
 
 interface Lease extends BrowserOwner {
     connection: BrowserConnection;
+    spaceId: string;
+    state: 'active' | 'paused' | 'handed_off';
+    operation?: boolean;
+    staged?: { actionId: string; action: BrowserAction; result: BrowserResult; cleanup: () => void };
     pending?: {
         actionId: string;
         action: BrowserAction;
-        resolve: (value: { actionId: string; result: unknown }) => void;
+        resolve: (value: { actionId: string; result: BrowserResult }) => void;
+        resolveContext?: (value: BrowserContext) => void;
         reject: (error: Error) => void;
         cleanup: () => void;
     };
 }
 
-/** Run-bound leases: a lost connection, cancellation or takeover invalidates the entire lease. */
+function callTitle(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined;
+    const parsed = browserCallTitleSchema.safeParse(value);
+    if (!parsed.success) throw new Error('Invalid browser call title');
+    return parsed.data;
+}
+
+function immutableContext(context: BrowserContext): BrowserContext {
+    const copy = structuredClone(context);
+    Object.freeze(copy.top);
+    for (const frame of copy.frames) Object.freeze(frame);
+    Object.freeze(copy.frames);
+    return Object.freeze(copy);
+}
+
+/**
+ * Run-bound leases over the tabs of one desktop: a lost connection, cancellation or the end of the run ends the lease. The desktop must open with a hello that
+ * speaks `BROWSER_CONTRACT_VERSION` and lists the action, or the broker sends it nothing, and the tool says to update Clowdy.
+ */
 export class BrowserBroker {
     #connection?: BrowserConnection;
+    #hellos = new WeakMap<BrowserConnection, BrowserHello>();
     #leases = new Map<string, Lease>();
-    #releasing = new Map<string, BrowserConnection>();
-    #closing = new Set<BrowserConnection>();
-    #released = new Set<string>();
+    #watchers = new Set<{ owner: BrowserOwner; notify: (reason: string) => void }>();
 
     constructor(
         private readonly timeoutMs = 30_000,
         private readonly store?: Store
     ) {}
 
+    watch(owner: BrowserOwner, notify: (reason: string) => void): () => void {
+        const watcher = { owner, notify };
+        this.#watchers.add(watcher);
+        const lease = [...this.#leases.values()].find(
+            value => value.runId === owner.runId && value.chatId === owner.chatId
+        );
+        if (lease && lease.state !== 'active') notify(BROWSER_ERROR.paused);
+        return () => this.#watchers.delete(watcher);
+    }
+
+    #notify(owner: BrowserOwner, reason: string): void {
+        for (const watcher of this.#watchers) {
+            if (watcher.owner.runId === owner.runId && watcher.owner.chatId === owner.chatId) watcher.notify(reason);
+        }
+    }
+
+    get connected(): boolean {
+        return this.#connection !== undefined;
+    }
+
     valid(owner: BrowserOwner, leaseId: string): boolean {
         const lease = this.#leases.get(leaseId);
         return !!lease && lease.runId === owner.runId && lease.chatId === owner.chatId && this.#active(owner);
     }
 
-    /** Once captured, a result contains only pre-takeover data and cannot acquire new browser access. */
-    delivery(owner: BrowserOwner, leaseId: string): (() => void) | undefined {
-        if (!this.valid(owner, leaseId)) return undefined;
-        return () => undefined;
+    /** Clear the title when the serial browser call ends, without reading the page. */
+    clearCallTitle(owner: BrowserOwner, leaseId: string): boolean {
+        const lease = this.#leases.get(leaseId);
+        if (!lease || !this.valid(owner, leaseId)) return false;
+        try {
+            lease.connection.send({ type: 'activity', leaseId });
+            return true;
+        } catch {
+            this.#end(leaseId, 'Browser desktop disconnected');
+            return false;
+        }
     }
 
-    #release(leaseId: string): void {
-        const connection = this.#releasing.get(leaseId);
-        if (!connection) return;
-        try {
-            connection.send({ type: 'released', leaseId });
-        } catch {
-            // A reconnect can ask again, including after outstanding deliveries are acknowledged.
+    /** Discard an unapproved result, including its capture, without publishing it. */
+    discardResult(owner: BrowserOwner, leaseId: string, actionId: string): void {
+        const lease = this.#leases.get(leaseId);
+        if (
+            !lease ||
+            lease.runId !== owner.runId ||
+            lease.chatId !== owner.chatId ||
+            lease.staged?.actionId !== actionId
+        )
             return;
-        }
-        this.#releasing.delete(leaseId);
-        this.#released.add(leaseId);
-        if (this.#released.size > 256) this.#released.delete(this.#released.values().next().value as string);
-        if (this.#closing.has(connection) && ![...this.#releasing.values()].includes(connection)) {
-            this.#closing.delete(connection);
-            connection.close();
-        }
+        lease.staged.cleanup();
+        lease.staged = undefined;
+    }
+
+    /** Consume the staged result only after the caller has approved its destination. */
+    publishApproved(owner: BrowserOwner, leaseId: string, actionId: string): boolean {
+        const lease = this.#leases.get(leaseId);
+        if (
+            !lease ||
+            !this.valid(owner, leaseId) ||
+            lease.staged?.actionId !== actionId ||
+            (lease.state !== 'active' && !(lease.state === 'handed_off' && lease.staged.action.type === 'handoff'))
+        )
+            return false;
+        lease.staged.cleanup();
+        lease.staged = undefined;
+        return true;
     }
 
     #active(owner: BrowserOwner): boolean {
@@ -95,10 +143,16 @@ export class BrowserBroker {
         return !!run && run.chatId === owner.chatId && !isTerminalRunStatus(run.status);
     }
 
+    /** Whether the connection spoke this version of the contract and answers the action: anything else gets no request. */
+    #speaks(connection: BrowserConnection, action: BrowserAction): boolean {
+        const hello = this.#hellos.get(connection);
+        return hello?.version === BROWSER_CONTRACT_VERSION && hello.actions.includes(action.type);
+    }
+
     stop(): void {
         if (this.#connection) {
             const connection = this.#connection;
-            for (const id of this.#leases.keys()) this.#revoke(id, 'Browser daemon stopped', true);
+            for (const id of this.#leases.keys()) this.#end(id, 'Browser daemon stopped');
             this.#connection = undefined;
             connection.close();
         }
@@ -108,73 +162,219 @@ export class BrowserBroker {
         if (this.#connection) {
             const previous = this.#connection;
             for (const [id, lease] of this.#leases) {
-                if (lease.connection === previous) this.#revoke(id, 'Browser desktop was replaced', true);
+                if (lease.connection === previous) this.#end(id, 'Browser desktop was replaced');
             }
             this.#connection = undefined;
-            if ([...this.#releasing.values()].includes(previous)) this.#closing.add(previous);
-            else previous.close();
+            previous.close();
         }
         this.#connection = connection;
+    }
+
+    /** The desktop's first message; a later one replaces it. */
+    hello(connection: BrowserConnection, hello: BrowserHello): void {
+        if (this.#connection === connection) this.#hellos.set(connection, hello);
     }
 
     disconnect(connection: BrowserConnection): void {
         if (this.#connection !== connection) return;
         this.#connection = undefined;
         for (const [id, lease] of this.#leases) {
-            if (lease.connection === connection) this.#revoke(id, 'Browser desktop disconnected', false);
-        }
-    }
-
-    /** Only the connection that holds a lease can report takeover. */
-    takeover(connection: BrowserConnection, leaseId: string): void {
-        if (this.#leases.get(leaseId)?.connection === connection)
-            this.#revoke(leaseId, 'Browser control was taken over', false);
-        else if (this.#connection === connection && this.#releasing.has(leaseId)) {
-            this.#releasing.set(leaseId, connection);
-            this.#release(leaseId);
-        } else if (this.#connection === connection && this.#released.has(leaseId)) {
-            connection.send({ type: 'released', leaseId });
+            if (lease.connection === connection) this.#end(id, 'Browser desktop disconnected');
         }
     }
 
     async open(
         owner: BrowserOwner,
         url: string,
-        signal: AbortSignal
-    ): Promise<{ leaseId: string; actionId: string; result: unknown }> {
+        signal: AbortSignal,
+        options?: { attachSelected?: boolean; callTitle?: string }
+    ): Promise<{ leaseId: string; actionId: string; result: BrowserResult }> {
+        owner = { ...owner };
         const connection = this.#connection;
         if (!connection) throw new Error('Browser desktop is unavailable');
+        if (!this.#speaks(connection, { type: 'open', url })) throw new Error(BROWSER_ERROR.updateRequired);
         if (!this.#active(owner)) throw new Error('Browser run is no longer active');
-        const leaseId = randomUUID();
-        this.#leases.set(leaseId, { ...owner, connection });
+        const existing = [...this.#leases.entries()].find(
+            ([, lease]) =>
+                lease.connection === connection && lease.runId === owner.runId && lease.chatId === owner.chatId
+        );
+        if (existing && existing[1].state !== 'active') throw new Error(BROWSER_ERROR.paused);
+        const leaseId = existing?.[0] ?? randomUUID();
+        const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (!spaceId) throw new Error('Browser run is no longer active');
+        if (!existing) this.#leases.set(leaseId, { ...owner, connection, spaceId, state: 'active' });
         try {
-            const response = await this.action(owner, leaseId, { type: 'open', url }, signal);
+            const response = await this.action(
+                owner,
+                leaseId,
+                {
+                    type: 'open',
+                    url,
+                    ...(options?.attachSelected !== undefined && { attachSelected: options.attachSelected }),
+                },
+                signal,
+                undefined,
+                options?.callTitle
+            );
+            if (signal.aborted) {
+                this.#end(leaseId, 'Browser action was cancelled');
+                throw new Error('Browser action was cancelled');
+            }
             if (!this.#leases.has(leaseId)) throw new Error('Browser lease is unavailable');
             return { leaseId, ...response };
         } catch (error) {
-            this.#revoke(leaseId, 'Browser tab could not be opened', true);
+            if (
+                !existing &&
+                !(
+                    error instanceof Error &&
+                    (error.message === BROWSER_ERROR.paused || error.message === BROWSER_ERROR.tabHidden)
+                )
+            )
+                this.#end(leaseId, 'Browser tab could not be opened', false);
             throw error;
         }
     }
 
-    action(
+    probe(owner: BrowserOwner, leaseId: string, signal: AbortSignal, title?: string): Promise<BrowserContext> {
+        return this.#probe({ ...owner }, leaseId, signal, title, false);
+    }
+
+    #probe(
         owner: BrowserOwner,
         leaseId: string,
-        action: BrowserAction,
-        signal: AbortSignal
-    ): Promise<{ actionId: string; result: unknown }> {
+        signal: AbortSignal,
+        title: string | undefined,
+        internal: boolean
+    ): Promise<BrowserContext> {
         const lease = this.#leases.get(leaseId);
         if (!lease || lease.runId !== owner.runId || lease.chatId !== owner.chatId || !this.#active(owner))
             return Promise.reject(new Error('Browser lease is unavailable'));
-        if (lease.pending) return Promise.reject(new Error('Browser tab is busy'));
+        if (lease.state !== 'active') return Promise.reject(new Error(BROWSER_ERROR.paused));
+        const action = { type: 'context' } as const;
+        if (!this.#speaks(lease.connection, action)) return Promise.reject(new Error(BROWSER_ERROR.updateRequired));
+        if (lease.pending || (lease.operation && !internal)) return Promise.reject(new Error('Browser tab is busy'));
+        let normalizedTitle: string | undefined;
+        try {
+            normalizedTitle = callTitle(title);
+        } catch (error) {
+            return Promise.reject(error);
+        }
         if (signal.aborted) {
-            this.#revoke(leaseId, 'Browser action was cancelled', true);
+            this.#end(leaseId, 'Browser action was cancelled');
             return Promise.reject(new Error('Browser action was cancelled'));
         }
         const actionId = randomUUID();
-        return new Promise<{ actionId: string; result: unknown }>((resolve, reject) => {
-            const cancel = () => this.#revoke(leaseId, 'Browser action was cancelled', true);
-            const timeout = setTimeout(() => this.#revoke(leaseId, 'Browser action timed out', true), this.timeoutMs);
+        return new Promise<BrowserContext>((resolve, reject) => {
+            const cancel = () => this.#end(leaseId, 'Browser action was cancelled');
+            const timeout = setTimeout(() => this.#end(leaseId, 'Browser action timed out'), this.timeoutMs);
+            signal.addEventListener('abort', cancel, { once: true });
+            lease.pending = {
+                actionId,
+                action,
+                resolve: () => undefined,
+                resolveContext: resolve,
+                reject,
+                cleanup: () => {
+                    clearTimeout(timeout);
+                    signal.removeEventListener('abort', cancel);
+                },
+            };
+            try {
+                lease.connection.send({
+                    type: 'action',
+                    ...owner,
+                    spaceId: lease.spaceId,
+                    actionId,
+                    leaseId,
+                    action,
+                    ...(normalizedTitle && { callTitle: normalizedTitle }),
+                });
+            } catch {
+                this.#end(leaseId, 'Browser desktop disconnected');
+            }
+        }).then(result => {
+            if (signal.aborted) {
+                this.#end(leaseId, 'Browser action was cancelled');
+                throw new Error('Browser action was cancelled');
+            }
+            if (this.#leases.get(leaseId) !== lease || lease.state !== 'active' || !this.#active(owner))
+                throw new Error('Browser lease is unavailable');
+            return immutableContext(result);
+        });
+    }
+
+    async action(
+        owner: BrowserOwner,
+        leaseId: string,
+        action: BrowserAction,
+        signal: AbortSignal,
+        permit?: BrowserContext,
+        title?: string
+    ): Promise<{ actionId: string; result: BrowserResult }> {
+        owner = { ...owner };
+        const lease = this.#leases.get(leaseId);
+        if (!lease || lease.runId !== owner.runId || lease.chatId !== owner.chatId || !this.#active(owner))
+            throw new Error('Browser lease is unavailable');
+        if (lease.operation) throw new Error('Browser tab is busy');
+        lease.operation = true;
+        let actionId: string | undefined;
+        try {
+            const response = await this.#dispatch(owner, leaseId, action, signal, permit, title);
+            actionId = response.actionId;
+            if (
+                signal.aborted ||
+                this.#leases.get(leaseId) !== lease ||
+                (lease.state !== 'active' && !(lease.state === 'handed_off' && action.type === 'handoff')) ||
+                !this.valid(owner, leaseId)
+            )
+                throw new Error('Browser lease is unavailable');
+            return response;
+        } catch (error) {
+            if (actionId) this.discardResult(owner, leaseId, actionId);
+            // Opening can retain a paused or hidden lease without returning its ID
+            // to the caller. Clear this operation's title before releasing the slot.
+            if (
+                action.type === 'open' &&
+                error instanceof Error &&
+                (error.message === BROWSER_ERROR.paused || error.message === BROWSER_ERROR.tabHidden)
+            )
+                this.clearCallTitle(owner, leaseId);
+            throw error;
+        } finally {
+            lease.operation = false;
+        }
+    }
+
+    #dispatch(
+        owner: BrowserOwner,
+        leaseId: string,
+        action: BrowserAction,
+        signal: AbortSignal,
+        _permit?: BrowserContext,
+        title?: string
+    ): Promise<{ actionId: string; result: BrowserResult }> {
+        const lease = this.#leases.get(leaseId);
+        if (!lease || lease.runId !== owner.runId || lease.chatId !== owner.chatId || !this.#active(owner))
+            return Promise.reject(new Error('Browser lease is unavailable'));
+        if (lease.state !== 'active') return Promise.reject(new Error(BROWSER_ERROR.paused));
+        if (!this.#speaks(lease.connection, action)) return Promise.reject(new Error(BROWSER_ERROR.updateRequired));
+        if (lease.pending) return Promise.reject(new Error('Browser tab is busy'));
+        let normalizedTitle: string | undefined;
+        try {
+            normalizedTitle = callTitle(title);
+        } catch (error) {
+            return Promise.reject(error);
+        }
+        if (lease.staged) this.discardResult(owner, leaseId, lease.staged.actionId);
+        if (signal.aborted) {
+            this.#end(leaseId, 'Browser action was cancelled');
+            return Promise.reject(new Error('Browser action was cancelled'));
+        }
+        const issuedAction = structuredClone(action);
+        const actionId = randomUUID();
+        return new Promise<{ actionId: string; result: BrowserResult }>((resolve, reject) => {
+            const cancel = () => this.#end(leaseId, 'Browser action was cancelled');
+            const timeout = setTimeout(() => this.#end(leaseId, 'Browser action timed out'), this.timeoutMs);
             signal.addEventListener('abort', cancel, { once: true });
             lease.pending = {
                 actionId,
@@ -184,17 +384,62 @@ export class BrowserBroker {
                     clearTimeout(timeout);
                     signal.removeEventListener('abort', cancel);
                 },
-                action,
+                action: issuedAction,
+            };
+            // Keep the signal for the approval interval after the reply.
+            const originalResolve = lease.pending.resolve;
+            lease.pending.resolve = value => {
+                const cancel = () => this.#end(leaseId, 'Browser action was cancelled');
+                lease.staged = {
+                    actionId,
+                    action: issuedAction,
+                    result: structuredClone(value.result),
+                    cleanup: () => signal.removeEventListener('abort', cancel),
+                };
+                signal.addEventListener('abort', cancel, { once: true });
+                if (signal.aborted) cancel();
+                originalResolve(value);
             };
             try {
-                lease.connection.send({ type: 'action', ...owner, actionId, leaseId, action });
+                lease.connection.send({
+                    type: 'action',
+                    ...owner,
+                    spaceId: lease.spaceId,
+                    actionId,
+                    leaseId,
+                    action: structuredClone(issuedAction),
+                    ...(normalizedTitle && { callTitle: normalizedTitle }),
+                });
             } catch {
-                this.#revoke(leaseId, 'Browser desktop disconnected', true);
+                this.#end(leaseId, 'Browser desktop disconnected');
             }
         }).then(result => {
+            if (signal.aborted) {
+                this.#end(leaseId, 'Browser action was cancelled');
+                throw new Error('Browser action was cancelled');
+            }
             if (this.#leases.get(leaseId) !== lease) throw new Error('Browser lease is unavailable');
             return result;
         });
+    }
+
+    state(connection: BrowserConnection, leaseId: string, state: 'active' | 'paused' | 'handed_off' | 'ended'): void {
+        const lease = this.#leases.get(leaseId);
+        if (!lease || lease.connection !== connection) return;
+        if (state === 'ended') {
+            this.#end(leaseId, 'Browser page is unavailable');
+            return;
+        }
+        lease.state = state;
+        if (state !== 'active' && lease.staged && !(state === 'handed_off' && lease.staged.action.type === 'handoff'))
+            this.discardResult(lease, leaseId, lease.staged.actionId);
+        if (state !== 'active' && lease.pending) {
+            const pending = lease.pending;
+            lease.pending = undefined;
+            pending.cleanup();
+            pending.reject(new Error(BROWSER_ERROR.paused));
+        }
+        if (state === 'paused') this.#notify(lease, BROWSER_ERROR.paused);
     }
 
     /** A late or foreign reply cannot complete another action. */
@@ -203,70 +448,79 @@ export class BrowserBroker {
         const pending = lease?.pending;
         if (!lease || lease.connection !== connection || !pending || pending.actionId !== actionId) return;
         if (!this.#active(lease)) {
-            this.#revoke(leaseId, 'Browser run ended', true);
+            this.#end(leaseId, 'Browser run ended');
             return;
         }
         lease.pending = undefined;
         pending.cleanup();
-        if (error) pending.reject(new Error(error));
-        else {
-            try {
-                const value = result as { url?: unknown; text?: unknown; image?: unknown };
-                if (
-                    !value ||
-                    typeof value !== 'object' ||
-                    typeof value.url !== 'string' ||
-                    value.url.length > 8192 ||
-                    (value.text !== undefined && (typeof value.text !== 'string' || value.text.length > 100_000))
-                )
-                    throw new Error('Invalid browser result');
-                const image = value.image as { mimeType?: unknown; data?: unknown } | undefined;
-                if (
-                    image &&
-                    (image.mimeType !== 'image/png' ||
-                        typeof image.data !== 'string' ||
-                        image.data.length > 4 * 1024 * 1024)
-                )
-                    throw new Error('Invalid browser screenshot');
-                if (this.store && ['open', 'navigate', 'screenshot'].includes(pending.action.type) && !image)
-                    throw new Error('Browser screenshot is unavailable');
-                if (image) withResultImage({}, { mimeType: 'image/png', data: image.data as string });
-                if (this.store)
-                    recordBrowserAction(this.store, {
-                        runId: lease.runId,
-                        actionId,
-                        name: pending.action.type === 'open' ? 'browser_open' : `browser_${pending.action.type}`,
-                        input: pending.action,
-                        ...(typeof value.text === 'string' && { output: value.text }),
-                        ...(image && { screenshot: { mimeType: 'image/png' as const, data: image.data as string } }),
-                    });
-                pending.resolve({ actionId, result });
-            } catch (failure) {
-                pending.reject(failure instanceof Error ? failure : new Error('Invalid browser result'));
+        if (error) {
+            // Desktop errors may contain page-controlled URLs or text.
+            const safeErrors: readonly string[] = [
+                BROWSER_ERROR.tabHidden,
+                BROWSER_ERROR.paused,
+                BROWSER_ERROR.updateRequired,
+                BROWSER_ERROR.remoteUnavailable,
+                BROWSER_ERROR.unsupported,
+                BROWSER_ERROR.invalidAction,
+                BROWSER_ERROR.revoked,
+            ];
+            const refs = [
+                'ref' in pending.action ? pending.action.ref : undefined,
+                'target' in pending.action && 'ref' in pending.action.target ? pending.action.target.ref : undefined,
+                'from' in pending.action && 'ref' in pending.action.from ? pending.action.from.ref : undefined,
+                'to' in pending.action && 'ref' in pending.action.to ? pending.action.to.ref : undefined,
+            ];
+            const safeRefErrors = refs.flatMap(ref =>
+                typeof ref === 'number'
+                    ? [
+                          BROWSER_ERROR.staleRef(ref),
+                          BROWSER_ERROR.missingRef(ref),
+                          BROWSER_ERROR.offscreenRef(ref),
+                          BROWSER_ERROR.disabledRef(ref),
+                          BROWSER_ERROR.hiddenRef(ref),
+                      ]
+                    : []
+            );
+            pending.reject(
+                new Error([...safeErrors, ...safeRefErrors].includes(error) ? error : 'Browser action failed')
+            );
+            return;
+        }
+        try {
+            if (pending.action.type === 'context') {
+                const context = browserContextSchema.safeParse(result);
+                if (!context.success || context.data.complete || !pending.resolveContext)
+                    throw new Error('Invalid browser context');
+                pending.resolveContext(context.data);
+                return;
             }
+            const parsed = browserResultSchema.safeParse(result);
+            if (!parsed.success) throw new Error('Invalid browser result');
+            const value = parsed.data;
+            pending.resolve({ actionId, result: value });
+        } catch (failure) {
+            pending.reject(failure instanceof Error ? failure : new Error('Invalid browser result'));
         }
     }
 
     closeRun(runId: string): void {
         for (const [id, lease] of this.#leases) {
-            if (lease.runId === runId) this.#revoke(id, 'Browser run ended', true);
+            if (lease.runId === runId) this.#end(id, 'Browser run ended');
         }
     }
 
-    #revoke(leaseId: string, reason: string, notify: boolean): void {
+    #end(leaseId: string, reason: string, notify = true): void {
         const lease = this.#leases.get(leaseId);
         if (!lease) return;
+        if (lease.staged) this.discardResult(lease, leaseId, lease.staged.actionId);
         this.#leases.delete(leaseId);
-        this.#releasing.set(leaseId, lease.connection);
         lease.pending?.cleanup();
         lease.pending?.reject(new Error(reason));
-        if (notify) {
-            try {
-                lease.connection.send({ type: 'revoke', leaseId });
-            } catch {
-                // The connection has already gone away.
-            }
+        if (notify) this.#notify(lease, reason);
+        try {
+            lease.connection.send({ type: 'end', leaseId });
+        } catch {
+            // A disconnected desktop has already lost its transport.
         }
-        this.#release(leaseId);
     }
 }

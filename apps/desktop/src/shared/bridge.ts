@@ -6,6 +6,7 @@ import type { RemoteBridge } from './remote';
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    communicationStatus: 'desktop:communication-status',
     askOverlayBounds: 'desktop:ask-overlay-bounds',
     askOverlayCursor: 'desktop:ask-overlay-cursor',
     browserCommand: 'desktop:browser-command',
@@ -32,6 +33,11 @@ export const IPC_CHANNELS = {
     getDaemon: 'desktop:get-daemon',
     /** Main to renderer: the daemon was replaced and listens elsewhere now. */
     daemonChanged: 'desktop:daemon-changed',
+    legacyWatchOpen: 'desktop:legacy-watch-open',
+    legacyWatchRead: 'desktop:legacy-watch-read',
+    legacyWatchClose: 'desktop:legacy-watch-close',
+    legacyWatchRequest: 'desktop:legacy-watch-request',
+    legacyWatchProgress: 'desktop:legacy-watch-progress',
     ready: 'desktop:ready',
     restartToUpdate: 'desktop:restart-to-update',
     /** Renderer to main: what is known about updates right now. */
@@ -194,11 +200,53 @@ export interface NotificationTarget {
     chatId: string;
 }
 
+/** Allowlisted operation details only; never include URLs, names or request contents. */
+export interface CommunicationDiagnostic {
+    kind: 'message' | 'attachment' | 'git' | 'files' | 'other';
+    method: string;
+    operation?:
+        | 'command'
+        | 'upload'
+        | 'download'
+        | 'git-status'
+        | 'git-operation'
+        | 'file-read'
+        | 'file-write'
+        | 'other';
+    phase?: 'headers' | 'body' | 'bridge';
+    elapsedMs?: number;
+    background?: boolean;
+}
+
 /**
  * What the preload exposes as `window.desktop`. Keep it minimal: the renderer is untrusted and
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
 export interface DesktopBridge {
+    /** Reports sanitized daemon communication state to the process that launched the app. */
+    reportCommunication?: (status: {
+        requests: readonly CommunicationDiagnostic[];
+        unavailableWatches: number;
+        resolved?: readonly (CommunicationDiagnostic & {
+            outcome: 'progress' | 'completed' | 'failed' | 'cancelled';
+        })[];
+    }) => void;
+    /** A pull-based legacy file watch in the main process, isolated from Chromium's HTTP connection pool. */
+    legacyWatch?: {
+        open: (input: { id: string; route: string; folderId: string; workspaceId?: string }) => Promise<void>;
+        read: (id: string) => Promise<string | null>;
+        close: (id: string) => Promise<void>;
+        request: (
+            input: {
+                id: string;
+                route: string;
+                folderId: string;
+                workspaceId?: string;
+                query: Record<string, string>;
+            },
+            onProgress?: () => void
+        ) => Promise<{ status: number; version: string | null; body: Uint8Array }>;
+    };
     askOverlay?: {
         setBounds: (bounds: import('./browser').BrowserBounds | null) => Promise<void>;
         cursorPosition?: () => { x: number; y: number; zoom: number } | null;

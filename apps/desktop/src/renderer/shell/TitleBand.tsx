@@ -1,6 +1,9 @@
 import { Button } from '@clowdy/components/Button';
+import { Separator } from '@clowdy/components/Separator';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/16';
 
+import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
+import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { RemoteIndicator } from '../features/remote';
 import { commandTooltip } from '../hotkeys';
@@ -11,10 +14,9 @@ import styles from './TitleBand.module.css';
 import { UsageStatus } from './UsageStatus';
 
 /**
- * The 44px band over the top edge of the window, as wide as the window is up to the side panel's rail, which is as tall as the window and has the panel's button at its top.
+ * The band over the top edge of the window, as wide as the window is up to the side panel's rail, which is as tall as the window and has the panel's button at its top.
  * On macOS the traffic lights sit at the left, then come back and forward; on Windows the caption buttons sit at the right, over the rail and a part of the band, and the
- * band leaves room for that part. The page draws neither. The middle holds the search button (the palette's entry, as long as a project's screen is in use), and the right edge
- * the usage status (a badge for each provider that can be used). While the window works on a remote environment, the history is followed by its indicator.
+ * band leaves room for that part. Search, optional space tabs and agent activity follow navigation; usage sits at the right edge.
  */
 export function TitleBand() {
     const root = useRootStore();
@@ -49,10 +51,16 @@ export function TitleBand() {
                         >
                             <ChevronRight />
                         </Button>
-                        {notificationPreferences.indicator === 'header' && <ActivityStatus />}
+                        {root.showsProjectScreen && <SearchButton />}
                         <RemoteIndicator />
                     </div>
-                    <div className={styles.center}>{root.showsProjectScreen && <SearchButton />}</div>
+                    {spaceSwitcher.mode === 'tabs' && (
+                        <>
+                            <Separator orientation="vertical" spacing="xs" className={styles.separator} />
+                            <SpaceSwitcher />
+                        </>
+                    )}
+                    {notificationPreferences.indicator === 'header' && <ActivityStatus />}
                     <div className={styles.end}>
                         <UsageStatus />
                     </div>

@@ -67,6 +67,94 @@ describe('worktree cache', () => {
         });
     });
 
+    it('keeps the folders, the snapshot and the repository when a read finds the same listing in new objects', async () => {
+        const daemon = {
+            getFolderGit: vi.fn(
+                async (): Promise<FolderGit> => ({
+                    isRepository: true,
+                    branch: 'main',
+                    defaultBranch: 'main',
+                    branches: [],
+                    worktrees: ['/wt', '/other'].map(path => ({ path, head: '1234567', main: false, dirty: false })),
+                })
+            ),
+            getProjectWorktrees: vi.fn(async () => groups([tree('/wt'), tree('/other')])),
+            getProjectSnapshot: vi.fn(async () => ({ cursor: 1 }) as unknown as ProjectSnapshot),
+        } as unknown as Transport;
+        const cache = new WorktreeCache(daemon);
+        const folders = vi.fn();
+        const repositories = vi.fn();
+
+        cache.wantSnapshot('p');
+        await cache.repository('p', 'f');
+        await cache.project('p');
+        cache.projects.subscribe('p', () => void folders(cache.projects.entry('p').value.folders));
+        cache.repositories.subscribe(repoKey, repositories);
+        const known = cache.projects.entry('p').value;
+        const repository = cache.repositories.entry(repoKey).value;
+
+        await cache.project('p');
+        await cache.repository('p', 'f');
+
+        const now = cache.projects.entry('p').value;
+
+        expect(now.folders).toBe(known.folders);
+        expect(now.snapshot).toBeDefined();
+        expect(now.snapshot).toBe(known.snapshot);
+        expect(now.refreshing).toBe(false);
+        expect(cache.repositories.entry(repoKey).value).toBe(repository);
+        expect(repositories).not.toHaveBeenCalled();
+        // The project subscribers hear of the read starting and ending, and see the very folders both times.
+        expect(new Set(folders.mock.calls.map(([value]) => value))).toEqual(new Set([known.folders]));
+    });
+
+    it('reads the snapshot only while a view uses it, and drops the one kept when no view does', async () => {
+        const daemon = {
+            getFolderGit: vi.fn(async () => git('/wt')),
+            getProjectWorktrees: vi.fn(async () => groups([tree('/wt')])),
+            getProjectSnapshot: vi.fn(async () => ({ cursor: 1 }) as unknown as ProjectSnapshot),
+        } as unknown as Transport;
+        const cache = new WorktreeCache(daemon);
+
+        // The sidebar asks at every focus and uses only the folders.
+        await cache.project('p');
+        expect(daemon.getProjectSnapshot).not.toHaveBeenCalled();
+        expect(cache.projects.entry('p').value).toMatchObject({ failed: false, snapshot: undefined });
+
+        // Manage worktrees is shown: its chats come with the listing.
+        const release = cache.wantSnapshot('p');
+        const second = cache.wantSnapshot('p');
+        await cache.project('p');
+        expect(daemon.getProjectSnapshot).toHaveBeenCalledTimes(1);
+        expect(cache.projects.entry('p').value.snapshot).toEqual({ cursor: 1 });
+
+        release();
+        await cache.project('p');
+        expect(daemon.getProjectSnapshot).toHaveBeenCalledTimes(2);
+
+        second();
+        await cache.project('p');
+        expect(daemon.getProjectSnapshot).toHaveBeenCalledTimes(2);
+        expect(cache.projects.entry('p').value.snapshot).toBeUndefined();
+    });
+
+    it('tells the views of a worktree that came', async () => {
+        const answers = [groups([tree('/wt')]), groups([tree('/wt'), tree('/new')])];
+        const daemon = {
+            getProjectWorktrees: vi.fn(async () => answers.shift()!),
+            getProjectSnapshot: vi.fn(async () => ({}) as ProjectSnapshot),
+        } as unknown as Transport;
+        const cache = new WorktreeCache(daemon);
+
+        await cache.project('p');
+        const [first] = cache.projects.entry('p').value.folders!;
+        await cache.project('p');
+        const [second] = cache.projects.entry('p').value.folders!;
+
+        expect(second!.worktrees.map(row => row.path)).toEqual(['/wt', '/new']);
+        expect(second!.worktrees[0]).toBe(first!.worktrees[0]);
+    });
+
     it('coalesces reads triggered together without suppressing a later refresh', async () => {
         const projectRead = deferred<FolderWorktrees[]>();
         const getProjectWorktrees = vi.fn(() => projectRead.promise);

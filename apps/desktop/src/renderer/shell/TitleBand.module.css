@@ -1,29 +1,22 @@
-/*
- * Three columns: the history, the middle, the usage badges. The middle is as wide as the search button is (up to a field's width) and the sides share what is left, each at least as
- * wide as what it holds, so the middle is in the middle of the band, under the middle of the plate below, and gives way only when a side needs the room. The insets that keep the
- * window's controls clear are the sides' own padding and not the band's, or they would move the middle off the band's center.
- */
+/* Navigation and scrollable space tabs yield to the status controls at the right. */
 .band {
-    display: grid;
+    display: flex;
     flex-shrink: 0;
-    grid-template-columns: minmax(max-content, 1fr) minmax(0, min(22rem, 30vw)) minmax(max-content, 1fr);
     align-items: center;
-    column-gap: var(--spacing-md);
     height: var(--title-band-height);
+    padding-top: 1px;
 }
 
 .history {
     display: flex;
-    grid-column: 1;
+    flex: none;
     align-items: center;
     padding-left: calc(var(--titlebar-inset) + var(--spacing-lg));
 }
 
-/* What sits in the middle: the search button, which fills it. The cell is there while a project's screen is not in use, so the badges stay where they are. */
-.center {
-    display: flex;
-    grid-column: 2;
-    min-width: 0;
+.separator {
+    flex: none;
+    height: var(--spacing-18);
 }
 
 /*
@@ -32,13 +25,14 @@
  */
 .end {
     display: flex;
-    grid-column: 3;
+    flex: none;
     align-items: center;
-    justify-self: end;
+    gap: var(--spacing-md);
+    margin-left: auto;
     min-width: 0;
     max-width: 100%;
     padding-right: max(
-        0px,
+        calc(52px - var(--side-rail-width)),
         calc(var(--titlebar-inset-end) - var(--side-rail-width) + var(--spacing-lg) * sign(var(--titlebar-inset-end)))
     );
 }

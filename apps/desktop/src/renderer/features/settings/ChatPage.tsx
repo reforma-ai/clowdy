@@ -18,6 +18,7 @@ import {
 } from '../chats/composerBannerPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { swipeToReply } from '../chats/swipeReplyPreference';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { modeOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { providerAgents } from './providers/providerView';
@@ -63,7 +64,7 @@ export function ChatPage() {
     return (
         <SettingsLayout.Page description="Choose how chats look and behave">
             <SettingsLayout.Section title="Messages">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     <SharedAgentSwitch
                         id="promptSuggestions"
                         title="Suggest next messages"
@@ -143,8 +144,24 @@ export function ChatPage() {
                 )}
             </NewChatChoices>
 
-            <SettingsLayout.Section title="Above the composer">
+            <SettingsLayout.Section title="Chat info">
                 <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Always show chat info"
+                        description="Show chat info when no other side panel is open"
+                    >
+                        <Switch
+                            aria-label="Always show chat info"
+                            size="sm"
+                            isSelected={alwaysShowInfo.enabled}
+                            onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+
+            <SettingsLayout.Section title="Above the composer">
+                <SettingsLayout.Card divided>
                     {SUMMARY_BLOCKS.map(block => (
                         <SettingsLayout.Row
                             key={block}
@@ -169,7 +186,7 @@ export function ChatPage() {
             </SettingsLayout.Section>
 
             <SettingsLayout.Section title="Agents list">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
                     {CHAT_LIST_OPTIONS.map(option => (
                         <SettingsLayout.Row key={option.id} title={option.title} description={option.description}>
                             <Switch size="sm" isSelected={option.isOn()} onChange={on => option.set(on)} />

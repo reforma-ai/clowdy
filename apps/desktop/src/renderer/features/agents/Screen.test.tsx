@@ -27,6 +27,7 @@ import { hotkeys, installDispatcher } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { BrowserWelcome } from '../browser/BrowserWelcome';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
@@ -36,6 +37,7 @@ import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { chatListPreferences } from './chatListPreferences';
 import { openNewChat } from './openNewChat';
 import { Screen } from './Screen';
+import { spaceSwitcher } from './spaceSwitcherPreference';
 import { starCardPreferences } from './starCardState';
 import { chatWorktreeKey, worktreeKey } from './worktreeCards';
 
@@ -3970,6 +3972,28 @@ describe('worktree cards', () => {
         expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toBe(ordered[0].name);
     });
 
+    it('keeps the space selector above bottom icon tabs and switches from the tabs', async () => {
+        try {
+            await draw(() => spaceSwitcher.setMode('tabs'));
+            const selector = buttonNamed('Space');
+            const navigation = container.querySelector<HTMLElement>('nav[aria-label="Switch space"]')!;
+            const personal = store.projects.find(candidate => candidate.id === FIXTURE_PERSONAL_PROJECT_ID)!;
+            const button = [...navigation.querySelectorAll('button')].find(item =>
+                item.getAttribute('aria-label')?.startsWith(personal.name)
+            )!;
+
+            expect(selector).not.toBeNull();
+            expect(navigation.closest('[data-project-sidebar]')).toBeNull();
+            await draw(() => button.click());
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+            expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toContain(
+                personal.name
+            );
+        } finally {
+            spaceSwitcher.setMode('selector');
+        }
+    });
+
     it('has no sidebar dots when there is only one space', async () => {
         expect(container.querySelector('nav[aria-label="Switch space"]')).not.toBeNull();
         await draw(() => {
@@ -4015,6 +4039,25 @@ describe('worktree cards', () => {
             await new Promise(resolve => setTimeout(resolve, 450));
         });
         expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+    });
+
+    it('allows space swipes while the browser import offer is open', async () => {
+        await store.prepareProject(FIXTURE_PERSONAL_PROJECT_ID)!.load();
+        const offer = document.createElement('div');
+        document.body.append(offer);
+        const offerRoot = createRoot(offer);
+        try {
+            await act(async () => offerRoot.render(<BrowserWelcome isOpen onLater={() => {}} onImport={() => {}} />));
+            const sidebar = container.querySelector<HTMLElement>('[data-project-sidebar]')!;
+            await act(async () => {
+                sidebar.dispatchEvent(new WheelEvent('wheel', { deltaX: -120, bubbles: true, cancelable: true }));
+                await new Promise(resolve => setTimeout(resolve, 450));
+            });
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
+        } finally {
+            await act(async () => offerRoot.unmount());
+            offer.remove();
+        }
     });
 
     describe('a native swipe', () => {
@@ -4093,8 +4136,19 @@ describe('worktree cards', () => {
             await draw();
         });
         afterEach(() => {
+            spaceSwitcher.setMode('selector');
             vi.unstubAllGlobals();
             vi.restoreAllMocks();
+        });
+
+        it.each(['selector', 'tabs', 'rail'] as const)('switches spaces by gesture in %s mode', async mode => {
+            await draw(() => {
+                spaceSwitcher.setMode(mode);
+                store.selectProject(FIXTURE_PROJECT_ID);
+            });
+            await act(async () => gesture(Array(7).fill(10), 100));
+            await settle();
+            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
         });
 
         it.each([

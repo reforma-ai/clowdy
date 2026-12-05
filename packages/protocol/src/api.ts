@@ -1,3 +1,4 @@
+import type { ArchiveRetention } from './archiveRetention';
 import type {
     ChatId,
     FolderId,
@@ -27,6 +28,13 @@ export interface RunPromptSuggestion {
  * GET  /v1/health                         -> Health
  * GET  /v1/power                          -> PowerSettings (computer-wide idle sleep preference, kept by the daemon)
  * POST /v1/power                          -> PowerSettings (body PowerSettings; changes the idle sleep preference immediately)
+ * GET  /v1/archive-retention              -> ArchiveRetentionSettings (when the daemon deletes archived chats for good; 30 days while the person chose nothing)
+ * POST /v1/archive-retention              -> ArchiveRetentionSettings (body ArchiveRetentionSettings: `never`, 3, 7, 10, 14 or 30, anything else is `invalid`; stores it and
+ *                                            starts a sweep soon unless it is `never`)
+ * GET  /v1/archive-retention/preview?value= -> ArchiveRetentionPreview (how many chats a sweep with that choice would delete now; nothing is deleted)
+ * GET  /v1/database                       -> DatabaseInfo (the size of the database and what a compaction needs; reads file sizes and page counts, never scans)
+ * POST /v1/database/compact               -> DatabaseCompactResult (no body; rewrites the database file once: the daemon answers nothing while it runs, about 5 s per GB in use.
+ *                                            409 with `DatabaseCompactRefusal` in `error.details` while a run is at work or when the free disk is below what it needs)
  * GET  /v1/snapshot                       -> RootSnapshot
  * GET  /v1/projects/:id/snapshot          -> ProjectSnapshot
  * GET  /v1/projects/info                  -> ProjectInfo[] (one per project, in the order of the snapshot: whether each of its folders exists, its
@@ -38,8 +46,10 @@ export interface RunPromptSuggestion {
  *                                            detached HEAD the short hash with `detached`, read as a folder's is; absent when the project has none)
  * GET  /v1/events?cursor=N                -> text/event-stream of ClowdyEvent (frame name `clowdy`, id = cursor); without a
  *                                            cursor the stream is live only; `Last-Event-ID` also resumes; `&projectId=ID`
- *                                            limits it to one project. 410 when the cursor is ahead of the log (the log is not pruned
- *                                            yet, so a cursor is never too old): fetch a snapshot and resume from its cursor.
+ *                                            limits it to one project. 410 when the cursor is ahead of the log or older than the
+ *                                            three days it keeps (`error.details.reason` is `ahead` or `pruned`): fetch a snapshot
+ *                                            and resume from its cursor. A stream the pruner passes while it replays ends with a
+ *                                            last `resync` frame (`SSE_RESYNC_EVENT`), after which the same 410 answers a reconnect.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
@@ -108,12 +118,14 @@ export interface RunPromptSuggestion {
  *                                            no change in the tree, no operation under way, no run working there). Body `GitSwitchRequest`. Both are described in `git.ts`
  * POST /v1/projects/:id/git/branch-create -> GitSwitchResult. Body `GitSwitchRequest` with `create`; makes a branch from the chosen start without switching a checkout.
  * POST /v1/projects/:id/git/merge         -> GitBranchMergeResult (preview, merge, push, or abort between branches). Body in `git.ts`
- * GET  /v1/projects/:id/worktrees        -> FolderWorktrees[] (one entry per folder of the project, in the project's order: whether it is the root of a repository and, if
+ * GET  /v1/projects/:id/worktrees?fresh= -> FolderWorktrees[] (one entry per folder of the project, in the project's order: whether it is the root of a repository and, if
  *                                            it is, its own checkout first and then every worktree git lists for it (one Clowdy made, one an agent or a person made, a locked one,
  *                                            one whose folder is gone): ours above the others (made by Clowdy or with a chat, or the repository's own working tree), one whose
  *                                            folder is gone last, git's order within each kind; each with the chats that work in it (archived ones too), the number of changed files, whether its work is
  *                                            in the base as last fetched, and why it cannot be removed. A folder that is not a repository, or is gone from the disk, has an entry
- *                                            with `isRepository: false` and no worktrees; `not_found` for no such project, `unavailable` for a git that does not answer)
+ *                                            with `isRepository: false` and no worktrees; `not_found` for no such project, `unavailable` for a git that does not answer).
+ *                                            The changed files and the submodules of a tree are kept for a few seconds for the lists; `fresh=1` reads every tree now,
+ *                                            for a read a removal acts on)
  * GET  /v1/projects/:id/files?query=&limit=&workspaceId= -> ProjectFileMatch[] (files of the project's folders whose path contains every word of `query`,
  *                                            the folder's name counting as part of the path when there are several; best match first,
  *                                            at most `limit` (default 40, most 100); git's tracked and unignored files, or a walk outside
@@ -148,7 +160,12 @@ export interface RunPromptSuggestion {
 export const ROUTES = {
     health: '/v1/health',
     power: '/v1/power',
+    database: '/v1/database',
+    databaseCompact: '/v1/database/compact',
+    browserSettings: '/v1/browser-settings',
     pullRequestAttribution: '/v1/pull-request-attribution',
+    archiveRetention: '/v1/archive-retention',
+    archiveRetentionPreview: (value: ArchiveRetention) => `/v1/archive-retention/preview?value=${value}`,
     snapshot: '/v1/snapshot',
     projectsInfo: '/v1/projects/info',
     projectSnapshot: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/snapshot`,

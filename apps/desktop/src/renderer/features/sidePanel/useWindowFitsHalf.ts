@@ -1,7 +1,15 @@
+import { autorun } from 'mobx';
 import { useLayoutEffect } from 'react';
 
 import { useRootStore } from '../../stores';
-import { HALF_MIN_WINDOW_WIDTH } from './panelWidth';
+import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
+import {
+    COMPACT_HALF_MIN_WINDOW_WIDTH,
+    COMPACT_SIDE_RAIL_WIDTH,
+    HALF_MIN_WINDOW_WIDTH,
+    SIDE_RAIL_WIDTH,
+} from './panelWidth';
+import { railLabels } from './railLabelsPreference';
 
 /**
  * Tells the window state whether the window is wide enough for the side panel with a list beside a view (Files, Docs, Changes) beside the chat, and follows the window as it is resized
@@ -15,11 +23,35 @@ export function useWindowFitsHalf(): void {
         if (typeof window.matchMedia !== 'function') return;
 
         const wide = window.matchMedia(`(min-width: ${HALF_MIN_WINDOW_WIDTH}px)`);
-        const sync = () => root.ui.setWindowFitsHalf(wide.matches);
+        const compact = window.matchMedia(`(min-width: ${COMPACT_HALF_MIN_WINDOW_WIDTH}px)`);
+        const wideWithRail = window.matchMedia(`(min-width: ${HALF_MIN_WINDOW_WIDTH + SIDE_RAIL_WIDTH}px)`);
+        const compactWithRail = window.matchMedia(
+            `(min-width: ${COMPACT_HALF_MIN_WINDOW_WIDTH + COMPACT_SIDE_RAIL_WIDTH}px)`
+        );
+        const sync = () =>
+            root.ui.setWindowFitsHalf(
+                (spaceSwitcher.mode === 'rail'
+                    ? railLabels.shown
+                        ? wideWithRail
+                        : compactWithRail
+                    : railLabels.shown
+                      ? wide
+                      : compact
+                ).matches
+            );
 
-        sync();
+        const stop = autorun(sync);
         wide.addEventListener('change', sync);
+        compact.addEventListener('change', sync);
+        wideWithRail.addEventListener('change', sync);
+        compactWithRail.addEventListener('change', sync);
 
-        return () => wide.removeEventListener('change', sync);
+        return () => {
+            stop();
+            wide.removeEventListener('change', sync);
+            compact.removeEventListener('change', sync);
+            wideWithRail.removeEventListener('change', sync);
+            compactWithRail.removeEventListener('change', sync);
+        };
     }, [root]);
 }

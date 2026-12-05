@@ -1,7 +1,10 @@
 .host {
     position: relative;
     flex-shrink: 0;
-    height: var(--title-band-height);
+    align-self: flex-end;
+    width: max(100%, 51px);
+    height: max(var(--title-band-height), 42px);
+    margin-bottom: calc(var(--title-band-height) - max(var(--title-band-height), 42px));
     overflow: hidden;
     pointer-events: none;
 }
@@ -52,16 +55,12 @@
     opacity: 0;
     transform: scale(0.8);
 }
-.openEyes {
-    animation: blink 6s infinite;
-}
 .host[data-expression='sleeping'] .openEyes,
 .host[data-expression='happy'] .openEyes,
 .host[data-expression='poked'] .openEyes,
 .host[data-expression='starting'] .openEyes {
     opacity: 0;
     transform: scaleY(0.2);
-    animation: none;
 }
 .host[data-expression='sleeping'] .closedEyes,
 .host[data-expression='happy'] .closedEyes,
@@ -169,17 +168,6 @@
     95% {
         opacity: 0;
         transform: translateY(0);
-    }
-}
-@keyframes blink {
-    0%,
-    46%,
-    50%,
-    100% {
-        transform: scaleY(1);
-    }
-    48% {
-        transform: scaleY(0.08);
     }
 }
 @media (prefers-reduced-motion: reduce) {

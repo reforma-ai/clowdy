@@ -599,3 +599,22 @@ describe('streamBlocks', () => {
         }).toEqual({ keptWhileStreaming: true, remadeOnEdit: false });
     });
 });
+
+it('keeps browser calls in a separate group from other consecutive tools', () => {
+    const browser = (at: number) =>
+        item(
+            {
+                kind: 'tool',
+                name: 'browser',
+                toolCallId: `b-${at}`,
+                state: 'done',
+                input: { title: 'Use site' },
+                images: [{ id: `image-${at}`, mimeType: 'image/jpeg' }],
+            },
+            at
+        );
+    const blocks = groupToolRuns(
+        foldFinishedWork([user(0), browser(1), browser(2), tool(3), tool(4), browser(5), browser(6)], true)
+    );
+    expect(shape(blocks)).toEqual(['user', 'tools(2)', 'tools(2)', 'tools(2)']);
+});

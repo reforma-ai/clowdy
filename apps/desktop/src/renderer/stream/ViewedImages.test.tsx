@@ -280,7 +280,7 @@ describe('viewed image calls', () => {
         expect(document.body.querySelectorAll('[data-slot="lightbox-thumb"]')[1]?.getAttribute('aria-current')).toBe(
             'true'
         );
-        expect(getAttachment).toHaveBeenCalledWith(file);
+        expect(getAttachment).toHaveBeenCalledWith(file, expect.any(AbortSignal));
         expect(container.textContent).not.toContain('Details');
         expect(container.textContent).not.toContain('/attachments/');
         expect(container.textContent).not.toContain('Reading file');

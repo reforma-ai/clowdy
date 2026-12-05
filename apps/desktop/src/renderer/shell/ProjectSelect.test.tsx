@@ -220,7 +220,7 @@ describe('ProjectSelect', () => {
 
         // Every project has its icon and its settings button; the open one is the one chosen of the list.
         expect(items()[1].querySelectorAll('svg, img')).toHaveLength(2);
-        expect(items()[2].querySelectorAll('svg, img')).toHaveLength(2);
+        expect(items()[2].querySelector('[data-initial="C"]')).not.toBeNull();
         expect(items().map(item => item.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false', null]);
         expect(items()[1].hasAttribute('data-selected')).toBe(true);
         expect(items()[2].hasAttribute('data-selected')).toBe(false);

@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
 
 import type { BrowserBounds } from '../../../shared/browser';
@@ -8,6 +11,8 @@ import type { BrowserBounds } from '../../../shared/browser';
 let callbacks: Map<number, FrameRequestCallback>;
 let frameId: number;
 let resize: (() => void) | undefined;
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
     return {
@@ -60,6 +65,51 @@ afterEach(() => {
 });
 
 describe('browser view bounds', () => {
+    it('keeps the native page hidden until the opening panel animation finishes', () => {
+        const panel = document.createElement('div');
+        panel.setAttribute('data-side-panel', '');
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        panel.append(host);
+        document.body.append(panel);
+        let running = true;
+        panel.getAnimations = () => (running ? [{ playState: 'running', pending: false } as Animation] : []);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        expect(states).toEqual([null]);
+        running = false;
+        flushFrame();
+        expect(states).toEqual([null, { x: 400, y: 100, width: 300, height: 400 }]);
+        stop();
+    });
+
+    it('hides the native page while the browser import offer covers it and restores it on dismissal', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const root = createRoot(host);
+        await act(async () =>
+            root.render(createElement(BrowserWelcome, { isOpen: true, onLater() {}, onImport() {} }))
+        );
+        const overlay = host.querySelector('section')!;
+        overlay.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        await Promise.resolve();
+        flushFrame();
+        await act(async () => root.unmount());
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 400, y: 100, width: 300, height: 400 },
+            null,
+            { x: 400, y: 100, width: 300, height: 400 },
+        ]);
+        stop();
+    });
+
     it('hides the native page for an app overlay and restores it after the overlay closes', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(400, 100, 300, 400);
@@ -80,6 +130,65 @@ describe('browser view bounds', () => {
             { x: 400, y: 100, width: 300, height: 400 },
             null,
             { x: 400, y: 100, width: 300, height: 400 },
+        ]);
+        stop();
+    });
+
+    it('keeps the page on show above a toast that lies over its lower part, and gives the room back when the toast goes', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(100, 100, 600, 600);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const toast = document.createElement('div');
+        toast.setAttribute('data-toast', '');
+        toast.setAttribute('role', 'alertdialog');
+        toast.getBoundingClientRect = () => rect(300, 620, 380, 70);
+        document.body.append(toast);
+        await Promise.resolve();
+        flushFrame();
+        toast.remove();
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 100, y: 100, width: 600, height: 600 },
+            { x: 100, y: 100, width: 600, height: 520 },
+            { x: 100, y: 100, width: 600, height: 600 },
+        ]);
+        stop();
+    });
+
+    it('hides the page when a toast leaves too little of it, and when a menu covers it beside a toast', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(100, 100, 600, 300);
+        document.body.append(host);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const toast = document.createElement('div');
+        toast.setAttribute('data-toast', '');
+        toast.setAttribute('role', 'alertdialog');
+        toast.getBoundingClientRect = () => rect(300, 180, 380, 70);
+        document.body.append(toast);
+        await Promise.resolve();
+        flushFrame();
+        // The toast moves down and leaves room, so the page is back, until a menu covers it.
+        toast.getBoundingClientRect = () => rect(300, 340, 380, 70);
+        toast.className = 'moved';
+        await Promise.resolve();
+        flushFrame();
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        menu.getBoundingClientRect = () => rect(150, 120, 100, 100);
+        document.body.append(menu);
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([
+            { x: 100, y: 100, width: 600, height: 300 },
+            null,
+            { x: 100, y: 100, width: 600, height: 240 },
+            null,
         ]);
         stop();
     });

@@ -1,52 +1,28 @@
-import variant from '@jitl/quickjs-singlefile-cjs-release-sync';
-import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core';
-
+import { BRIDGE_SOURCE } from '../sandbox/bridge';
+import {
+    checkScript,
+    createEngine,
+    messageOf,
+    narrow,
+    SANDBOX_LIMITS,
+    SandboxRun,
+    SandboxRuntimeError,
+} from '../sandbox/engine';
 import { assertJsonValue } from './key';
 import { parseAgentOptions } from './options';
 
-import type {
-    EmscriptenModuleCallbacks,
-    EmscriptenModuleLoaderOptions,
-    QuickJSContext,
-    QuickJSDeferredPromise,
-    QuickJSHandle,
-    QuickJSRuntime,
-    QuickJSWASMModule,
-} from 'quickjs-emscripten-core';
+import type { QuickJSHandle } from 'quickjs-emscripten-core';
+import type { DefineHost, Engine, SandboxLimits, SandboxWording, ScriptProblem } from '../sandbox/engine';
 import type { AgentOptions, JsonValue, WorkflowLimits } from './types';
 
-/** The resource limits of the sandbox (spec section 3.2). They are fixed; a test may pass smaller ones. */
-export interface SandboxLimits {
-    /** The memory limit QuickJS keeps itself. It cannot size a string or a buffer here, so it is only the first line of defence: see `heapBytes`. */
-    memoryBytes: number;
-    /** The whole heap of the run's WebAssembly instance: the wall nothing goes past, whatever it allocates. */
-    heapBytes: number;
-    stackBytes: number;
-    /** How long the script may run, in milliseconds, each time it is entered: at the start and after each settled call. */
-    deadlineMs: number;
-}
-
-/**
- * `stackBytes` is what QuickJS counts on its own stack, and the engine runs on the daemon's stack too, which QuickJS cannot see. A script that recurses
- * through built-ins (`map`, `JSON.stringify`, a getter, a promise executor) uses several times more of the daemon's stack per level than plain
- * recursion does, and where the daemon's stack runs out first the script gets no error it can catch: the engine is cut off and dropped. Measured on
- * Bun 1.4 on macOS, the daemon's stack ends at 230 to 260 KiB of QuickJS's count for the worst recursion through a built-in (an object whose `toString`
- * calls `String` on itself) and at about 510 KiB for plain recursion. With 512 KiB, 11 of 14 recursions measured ended that way, and plain endless
- * recursion, the likeliest mistake, stopped one call before the daemon's stack did; with 256 KiB, one did; with 192 KiB every one ended with QuickJS's own
- * error, with at least 30% to spare. A value 256 levels deep, the deepest the sandbox passes, needs about 96 KiB; plain recursion gets about 1,100 calls.
- */
-export const SANDBOX_LIMITS: Readonly<SandboxLimits> = {
-    memoryBytes: 32 * 1024 * 1024,
-    heapBytes: 64 * 1024 * 1024,
-    stackBytes: 192 * 1024,
-    deadlineMs: 1000,
-};
+// The engine moved to `sandbox/engine.ts`, which the browser's script tool shares; what other files and tests import from here stays here.
+export { SANDBOX_LIMITS, type SandboxLimits, sandboxStats } from '../sandbox/engine';
 
 /** The longest `log()` message handed to the host, in characters (spec section 3.2). */
 const MAX_LOG_CHARS = 2000;
 
-/** The longest text of an error the script threw that goes into the error of the run: a script can throw a message as long as its heap. */
-const MAX_ERROR_CHARS = 2000;
+/** What the engine's messages call the script and what it waits for: "The workflow ran for more than 1 s without waiting for an agent". */
+const WORDING: SandboxWording = { subject: 'workflow', waitsFor: 'an agent', calls: 'agent or workflow call' };
 
 /** The name the script is given, so its errors read `workflow.js:12`. */
 const SCRIPT_FILE = 'workflow.js';
@@ -111,112 +87,11 @@ export class WorkflowCancelledError extends Error {
 }
 
 /** The script failed: it threw, ran out of a resource, or asked for more than the run allows. `line` is the line of the script it failed on, when known. */
-export class WorkflowRuntimeError extends Error {
-    constructor(
-        message: string,
-        readonly line?: number
-    ) {
-        super(message);
+export class WorkflowRuntimeError extends SandboxRuntimeError {
+    constructor(message: string, line?: number) {
+        super(message, line);
         this.name = 'WorkflowRuntimeError';
     }
-}
-
-/** The size a WebAssembly page, and the least memory the engine's module asks for (16 MiB). */
-const PAGE_BYTES = 64 * 1024;
-const ENGINE_MIN_PAGES = 256;
-
-interface Engine {
-    module: QuickJSWASMModule;
-    /** The memory of this engine alone: its size shows how much of `heapBytes` the run has taken. */
-    memory: WebAssembly.Memory;
-}
-
-/**
- * A QuickJS engine of its own for one run. Its WebAssembly memory has a hard maximum of `heapBytes`, so a script that makes strings or buffers
- * (which QuickJS's own memory limit cannot count here) hits a wall at that size, fails with "out of memory", and leaves nothing behind: the memory
- * goes with the engine, and neither another run nor the daemon feels it. Making one takes about 10 ms on the daemon's own thread, and a child workflow
- * makes another; the WASM is a string inside the package.
- *
- * The engine prints nothing: the only thing it ever writes to stderr is the `Aborted(...)` line of an engine that cannot be closed (see
- * `Execution.finish`), which is counted in `sandboxStats` and is no news to whoever reads the daemon's log. The same text comes with the exception.
- */
-async function createEngine(heapBytes: number): Promise<Engine> {
-    const memory = new WebAssembly.Memory({
-        initial: ENGINE_MIN_PAGES,
-        maximum: Math.max(ENGINE_MIN_PAGES, Math.ceil(heapBytes / PAGE_BYTES)),
-    });
-    // `printErr` is an Emscripten option the package passes on but does not declare.
-    const emscriptenModule = { printErr: () => {} } as EmscriptenModuleLoaderOptions;
-
-    return {
-        module: await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmMemory: memory, emscriptenModule })),
-        memory,
-    };
-}
-
-/** The sandbox cut its engine off half-way through a call, because the script went on running after it was interrupted. */
-class SandboxHardStop extends Error {}
-
-/**
- * QuickJS reports an interrupt as an exception, and a script can swallow an exception without a `try`: an `async` function, a `Promise` executor, a
- * promise job and the closing of an iterator all turn it into a rejection or drop it, and the loop that called them goes on. A script that
- * does that in a loop (`for (;;) { (async () => { for (let i = 0; i < 1e5; i++); })(); }`) is never stopped by the interrupt handler, and the whole
- * daemon waits on it, since the engine runs on the daemon's own thread. So the first poll after the deadline lets the interrupt through (the usual
- * way out, which keeps the engine closable), and a second one throws from the host side of the poll: the exception passes through the engine's
- * frames, which nothing in the script can catch, and ends the call. The engine is half-way through that call and must never be touched again.
- *
- * The package catches what its own interrupt handler throws, so the hook is the callback the WebAssembly module imports, which is what `shouldInterrupt` is.
- */
-function hardenInterrupt(module: QuickJSWASMModule, hardStop: () => boolean): void {
-    const callbacks = (module as unknown as { module?: { callbacks?: Partial<EmscriptenModuleCallbacks> } }).module
-        ?.callbacks;
-    const shouldInterrupt = callbacks?.shouldInterrupt;
-
-    if (!callbacks || typeof shouldInterrupt !== 'function') {
-        throw new Error(
-            'The QuickJS package no longer has the interrupt callback the sandbox hardens: update hardenInterrupt'
-        );
-    }
-
-    callbacks.shouldInterrupt = (...args) => {
-        if (hardStop()) {
-            throw new SandboxHardStop('The script went on running after it was interrupted');
-        }
-
-        return shouldInterrupt.apply(callbacks, args);
-    };
-}
-
-const stats = { open: 0, abandoned: 0 };
-
-/**
- * How many sandboxes are open right now, and how many were dropped without a clean close since the daemon started: a script that overflowed the host's
- * stack or ran out of memory half-way through a call leaves QuickJS in a state it cannot close from. Nothing is lost by that, since the memory of an
- * engine is its own; the count tells a test that a run which should have ended cleanly did not.
- */
-export function sandboxStats(): { open: number; abandoned: number } {
-    return { ...stats };
-}
-
-/** The limits a caller asked for: each may be smaller than the sandbox allows, never larger, or a test could build an engine the other checks do not hold for. */
-function narrow(limits: Readonly<SandboxLimits>, asked: Partial<SandboxLimits> = {}): SandboxLimits {
-    const narrowed = { ...limits };
-
-    for (const name of Object.keys(limits) as (keyof SandboxLimits)[]) {
-        const value = asked[name];
-
-        if (value === undefined) {
-            continue;
-        }
-
-        if (!Number.isFinite(value) || value < 1 || value > limits[name]) {
-            throw new RangeError(`The sandbox limit ${name} must be a number from 1 to ${limits[name]}`);
-        }
-
-        narrowed[name] = value;
-    }
-
-    return narrowed;
 }
 
 /** The script as an async function whose first line is the first line of the body, so QuickJS reports the file's line numbers. */
@@ -224,96 +99,15 @@ export function wrapWorkflowBody(body: string): string {
     return `(async () => {${body}\n})`;
 }
 
-function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
-
-function clip(text: string, limit = MAX_ERROR_CHARS): string {
-    return text.length > limit ? `${text.slice(0, limit)}...` : text;
-}
-
-const TOO_DEEP = "The workflow nests code or calls deeper than the sandbox's stack allows (endless recursion?)";
-
-/**
- * The engine runs on the host's own stack as well as the stack QuickJS counts, and recursion through a built-in (`map`, a getter, `JSON.stringify`) or a
- * deeply nested source can overflow the host's first, as a `RangeError`. QuickJS is left half-way through a call then, and cannot be closed cleanly.
- */
-function isNativeOverflow(error: unknown): boolean {
-    return error instanceof RangeError && /call stack/i.test(error.message);
-}
-
-function lineOf(stack: unknown): number | undefined {
-    const match = typeof stack === 'string' ? new RegExp(`${SCRIPT_FILE}:(\\d+)`).exec(stack) : null;
-
-    return match ? Number(match[1]) : undefined;
-}
-
 /** What is wrong with a body, as the first line it fails to compile on. */
-export interface BodyProblem {
-    line: number;
-    message: string;
-}
+export type BodyProblem = ScriptProblem;
 
 /**
  * Compiles the body of a workflow without running it and returns the problems (at most one: the engine stops at the first), each with the line of the
  * file. An empty list means the syntax is valid. Used by `workflow_validate`.
  */
 export async function checkWorkflowBody(body: string): Promise<BodyProblem[]> {
-    const { module } = await createEngine(SANDBOX_LIMITS.heapBytes);
-    const runtime = module.newRuntime();
-    let poisoned = false;
-
-    try {
-        runtime.setMemoryLimit(SANDBOX_LIMITS.memoryBytes);
-        runtime.setMaxStackSize(SANDBOX_LIMITS.stackBytes);
-
-        const deadline = Date.now() + SANDBOX_LIMITS.deadlineMs;
-
-        runtime.setInterruptHandler(() => Date.now() > deadline);
-
-        const vm = runtime.newContext();
-
-        try {
-            let compiled: ReturnType<QuickJSContext['evalCode']>;
-
-            try {
-                compiled = vm.evalCode(wrapWorkflowBody(body), SCRIPT_FILE, { compileOnly: true });
-            } catch (error) {
-                if (isNativeOverflow(error)) {
-                    poisoned = true;
-
-                    return [{ line: 1, message: TOO_DEEP }];
-                }
-
-                throw error;
-            }
-
-            if (!('error' in compiled) || !compiled.error) {
-                compiled.value.dispose();
-
-                return [];
-            }
-
-            const thrown = vm.dump(compiled.error) as { name?: string; message?: string; stack?: string } | undefined;
-
-            compiled.error.dispose();
-
-            return [
-                {
-                    line: lineOf(thrown?.stack) ?? 1,
-                    message: `${thrown?.name ?? 'SyntaxError'}: ${thrown?.message ?? 'invalid script'}`,
-                },
-            ];
-        } finally {
-            if (!poisoned) {
-                vm.dispose();
-            }
-        }
-    } finally {
-        if (!poisoned) {
-            runtime.dispose();
-        }
-    }
+    return checkScript(wrapWorkflowBody(body), SCRIPT_FILE, WORDING);
 }
 
 interface QueuedCall {
@@ -477,76 +271,16 @@ export class WorkflowScheduler {
 /**
  * The code that runs inside the sandbox before the script. It is one function, `(host, argsText) => run`, and it holds everything the script is
  * given: the host functions are reachable only through the closures of the frozen globals it defines, never by name. It captures the built-ins it
- * relies on first, then removes what the script must not have, then defines the globals. It is written without template strings so it needs no escaping.
+ * relies on first (`BRIDGE_SOURCE` does, and defines how a value crosses out of the script), then removes what the script must not have, then
+ * defines the globals. It is written without template strings so it needs no escaping.
  */
 const RUNTIME_SOURCE = `
 (host, argsText) => {
-    'use strict';
-    const { parse, stringify } = JSON;
-    const { freeze, defineProperty, getPrototypeOf, keys } = Object;
-    const ObjectPrototype = Object.prototype;
-    const ArrayPrototype = Array.prototype;
-    const isArray = Array.isArray;
-    const isFinite = Number.isFinite;
+    'use strict';${BRIDGE_SOURCE}
     const map = ArrayPrototype.map;
     const then = Promise.prototype.then;
     const promiseAll = Promise.all.bind(Promise);
     const MAX_ITEMS = 4096;
-    const MAX_DEPTH = 256;
-
-    // A path through a deep value would fill the message; the end of it is the part that helps.
-    const shorten = (path) => (path.length > 80 ? '...' + path.slice(-60) : path);
-    const describe = (value) => {
-        const kind = typeof value;
-        return kind === 'function' ? 'a function' : kind === 'symbol' ? 'a symbol' : kind === 'bigint' ? 'a bigint' : 'undefined';
-    };
-
-    // The text of a value that is plain JSON, or a TypeError that names where it is not. A value that crosses out of the script goes through here.
-    const serialize = (value, path, depth, seen) => {
-        if (value === null) return 'null';
-        switch (typeof value) {
-            case 'string': return stringify(value);
-            case 'boolean': return value ? 'true' : 'false';
-            case 'number':
-                if (!isFinite(value)) throw new TypeError(shorten(path) + ' is not a finite number');
-                return stringify(value);
-            case 'object': break;
-            default: throw new TypeError(shorten(path) + ' is ' + describe(value) + ', which is not JSON');
-        }
-        if (depth >= MAX_DEPTH) throw new RangeError(shorten(path) + ' nests deeper than ' + MAX_DEPTH + ' levels');
-        if (seen.indexOf(value) !== -1) throw new TypeError(shorten(path) + ' contains a cycle');
-        seen.push(value);
-        const parts = [];
-        let text;
-        if (isArray(value)) {
-            if (getPrototypeOf(value) !== ArrayPrototype) throw new TypeError(shorten(path) + ' is not a plain array');
-            for (let index = 0; index < value.length; index += 1) {
-                const item = value[index];
-                parts.push(item === undefined ? 'null' : serialize(item, path + '[' + index + ']', depth + 1, seen));
-            }
-            text = '[' + parts.join(',') + ']';
-        } else {
-            const prototype = getPrototypeOf(value);
-            if (prototype !== ObjectPrototype && prototype !== null) throw new TypeError(shorten(path) + ' is not a plain object');
-            for (const key of keys(value)) {
-                if (key === '__proto__') throw new TypeError(shorten(path) + ' has the key "__proto__", which is not allowed');
-                const item = value[key];
-                if (item !== undefined) parts.push(stringify(key) + ':' + serialize(item, path + '.' + key, depth + 1, seen));
-            }
-            text = '{' + parts.join(',') + '}';
-        }
-        seen.pop();
-        return text;
-    };
-    const toText = (value, what) => (value === undefined ? 'null' : serialize(value, what, 0, []));
-
-    const deepFreeze = (value) => {
-        if (value !== null && typeof value === 'object') {
-            freeze(value);
-            for (const key of keys(value)) deepFreeze(value[key]);
-        }
-        return value;
-    };
 
     const agent = async (prompt, options) => {
         // What is wrong with the arguments is told to the host, not thrown here: a call that fails is still a call, and is numbered and counted.
@@ -644,11 +378,6 @@ const RUNTIME_SOURCE = `
 }
 `;
 
-interface HostCall {
-    deferred: QuickJSDeferredPromise;
-    controller: AbortController;
-}
-
 function parseReference(text: string): WorkflowReference {
     const value: unknown = JSON.parse(text);
 
@@ -675,255 +404,55 @@ function parseReference(text: string): WorkflowReference {
     );
 }
 
-/** One run of a script in its own QuickJS runtime, from the first line to the last handle freed. */
+/** One run of a workflow body: the globals a workflow is given and the calls it can make, over the engine that runs the script. */
 class Execution {
-    private readonly runtime: QuickJSRuntime;
-    private readonly vm: QuickJSContext;
-    private readonly calls = new Set<HostCall>();
-    private root: QuickJSHandle | undefined;
+    private readonly sandbox: SandboxRun;
     private phaseTitle: string | null = null;
-    private deadline = Number.POSITIVE_INFINITY;
-    /** The script was interrupted at the deadline at least once. It fails the run, whether or not the script let the interrupt through. */
-    private timedOut = false;
-    /** How many times the engine asked to stop since the script was last entered: a second one means the first was swallowed (`hardenInterrupt`). */
-    private interrupts = 0;
-    private interrupted = false;
-    private stopReason: Error | undefined;
-    private done = false;
-    /** The engine was cut off half-way through a call, by an overflow of the host's stack or by the hard stop: it is dropped, not closed. */
-    private poisoned = false;
-    private resolve: (value: JsonValue) => void = () => {};
-    private reject: (error: unknown) => void = () => {};
 
     constructor(
-        private readonly engine: Engine,
+        engine: Engine,
         private readonly input: ExecuteWorkflowInput,
         private readonly scheduler: WorkflowScheduler,
         private readonly depth: 0 | 1,
-        private readonly sandbox: SandboxLimits
+        limits: SandboxLimits
     ) {
-        this.runtime = engine.module.newRuntime();
-
-        try {
-            this.runtime.setMemoryLimit(this.sandbox.memoryBytes);
-            this.runtime.setMaxStackSize(this.sandbox.stackBytes);
-            this.runtime.setInterruptHandler(() => {
-                if (!this.mustStop()) {
-                    return false;
-                }
-
-                this.timedOut ||= Date.now() > this.deadline;
-                this.interrupts += 1;
-
-                return true;
-            });
-            hardenInterrupt(engine.module, () => {
-                this.poisoned ||= this.interrupts > 0 && this.mustStop();
-
-                return this.poisoned;
-            });
-            this.vm = this.runtime.newContext();
-        } catch (error) {
-            this.runtime.dispose();
-
-            throw error;
-        }
-
-        stats.open += 1;
-    }
-
-    run(): Promise<JsonValue> {
-        return new Promise((resolve, reject) => {
-            this.resolve = resolve;
-            this.reject = reject;
-            this.input.signal?.addEventListener('abort', this.onStop, { once: true });
-            this.scheduler.stopSignal.addEventListener('abort', this.onStop, { once: true });
-
-            try {
-                this.boot();
-            } catch (error) {
-                this.fail(error);
-            }
+        this.sandbox = new SandboxRun(engine, {
+            limits,
+            wording: WORDING,
+            error: WorkflowRuntimeError,
+            onEnd: () => {
+                this.input.signal?.removeEventListener('abort', this.onStop);
+                this.scheduler.stopSignal.removeEventListener('abort', this.onStop);
+            },
         });
     }
 
-    /** The run must stop: a script that is running is interrupted, and the run ends from a microtask, never from inside the script's own call. */
+    run(): Promise<JsonValue> {
+        this.input.signal?.addEventListener('abort', this.onStop, { once: true });
+        this.scheduler.stopSignal.addEventListener('abort', this.onStop, { once: true });
+
+        return this.sandbox.run({
+            runtime: { source: RUNTIME_SOURCE, file: 'workflow-runtime.js' },
+            argsText: JSON.stringify(this.input.args),
+            script: { source: wrapWorkflowBody(this.input.body), file: SCRIPT_FILE },
+            host: define => this.defineHost(define),
+        });
+    }
+
+    /** The run must stop: the engine interrupts a script that is running, and the run ends with the failure of the scheduler or with a cancellation. */
     private readonly onStop = (): void => {
-        if (this.stopReason || this.done) {
+        if (this.sandbox.stopped) {
             return;
         }
 
-        const reason = this.scheduler.failure ?? new WorkflowCancelledError();
-
-        this.stopReason = reason;
-        this.interrupted = true;
-        queueMicrotask(() => this.finish({ error: reason }));
+        this.sandbox.stop(this.scheduler.failure ?? new WorkflowCancelledError());
     };
 
-    /** Whether the script must stop now: the run was stopped, or the time it was given for this entry has run out. */
-    private mustStop(): boolean {
-        return this.interrupted || Date.now() > this.deadline;
-    }
-
-    private enter(ms = this.sandbox.deadlineMs): void {
-        this.deadline = Date.now() + ms;
-        this.interrupts = 0;
-    }
-
-    private timeoutError(line?: number): WorkflowRuntimeError {
-        return new WorkflowRuntimeError(
-            `The workflow ran for more than ${this.sandbox.deadlineMs / 1000} s without waiting for an agent (an endless loop?)`,
-            line
-        );
-    }
-
-    /** An interrupt that a promise swallowed, or one the script was past, still means it ran too long, unless the heap was what it ran out of. */
-    private checkDeadline(): void {
-        if (this.timedOut) {
-            throw this.heapFull() ? new WorkflowRuntimeError(this.outOfMemory()) : this.timeoutError();
-        }
-    }
-
-    /** What an error that came out of the engine itself means: the engine was cut off half-way through a call and is never touched again. */
-    private cut(error: unknown): WorkflowRuntimeError {
-        this.poisoned = true;
-
-        if (error instanceof SandboxHardStop) {
-            return this.timeoutError();
-        }
-
-        return new WorkflowRuntimeError(isNativeOverflow(error) ? TOO_DEEP : `The sandbox failed: ${messageOf(error)}`);
-    }
-
-    /** Opens the result of a call into the VM: a handle to free, or an error that carries what the script threw. */
-    private unwrap(result: { value: QuickJSHandle } | { error: QuickJSHandle }): QuickJSHandle {
-        if ('error' in result && result.error) {
-            throw this.thrown(result.error);
-        }
-
-        return (result as { value: QuickJSHandle }).value;
-    }
-
-    private thrown(handle: QuickJSHandle): WorkflowRuntimeError {
-        if (this.interrupted) {
-            handle.dispose();
-
-            return new WorkflowRuntimeError('The workflow was interrupted');
-        }
-
-        this.enter(100);
-
-        try {
-            return this.explain(this.vm.dump(handle));
-        } catch (error) {
-            if (error instanceof SandboxHardStop || isNativeOverflow(error)) {
-                return this.cut(error);
-            }
-
-            return new WorkflowRuntimeError('The workflow failed, and what it threw could not be read');
-        } finally {
-            if (!this.poisoned) {
-                handle.dispose();
-            }
-        }
-    }
-
-    private explain(value: unknown): WorkflowRuntimeError {
-        // With no memory left QuickJS cannot even make the error it throws, and throws null or undefined.
-        if ((value === null || value === undefined) && this.heapFull()) {
-            return new WorkflowRuntimeError(this.outOfMemory());
-        }
-
-        if (typeof value !== 'object' || value === null) {
-            return new WorkflowRuntimeError(`The workflow threw ${clip(JSON.stringify(value) ?? String(value))}`);
-        }
-
-        const { name, message, stack } = value as { name?: unknown; message?: unknown; stack?: unknown };
-
-        if (typeof message !== 'string') {
-            return new WorkflowRuntimeError(`The workflow threw ${clip(JSON.stringify(value), 200)}`);
-        }
-
-        const line = lineOf(stack);
-
-        if (name === 'InternalError') {
-            if (message === 'interrupted') {
-                return this.timedOut
-                    ? this.timeoutError(line)
-                    : new WorkflowRuntimeError('The workflow was interrupted', line);
-            }
-
-            if (message === 'out of memory') {
-                return new WorkflowRuntimeError(this.outOfMemory(), line);
-            }
-        }
-
-        // `JSON.parse` of a text that nests too deeply reports it as a `SyntaxError`, when QuickJS notices before the daemon's own stack gives out.
-        if (message === 'stack overflow' && (name === 'InternalError' || name === 'SyntaxError')) {
-            return new WorkflowRuntimeError(TOO_DEEP, line);
-        }
-
-        const prefix = typeof name === 'string' && name !== 'Error' ? `${name}: ` : '';
-
-        return new WorkflowRuntimeError(clip(`${prefix}${message}`) + (line ? ` (line ${line})` : ''), line);
-    }
-
-    private heapFull(): boolean {
-        return this.engine.memory.buffer.byteLength >= this.sandbox.heapBytes - 2 * 1024 * 1024;
-    }
-
-    private outOfMemory(): string {
-        return `The workflow ran out of memory (the sandbox allows ${this.sandbox.memoryBytes / 1024 / 1024} MiB)`;
-    }
-
-    private boot(): void {
-        const { vm } = this;
-        const host = vm.newObject();
-        const argsText = vm.newString(JSON.stringify(this.input.args));
-        let install: QuickJSHandle | undefined;
-        let run: QuickJSHandle | undefined;
-        let body: QuickJSHandle | undefined;
-
-        try {
-            this.defineHost(host);
-
-            this.enter();
-            install = this.unwrap(vm.evalCode(RUNTIME_SOURCE, 'workflow-runtime.js'));
-            this.enter();
-            run = this.unwrap(vm.callFunction(install, vm.undefined, host, argsText));
-            this.enter();
-            body = this.unwrap(vm.evalCode(wrapWorkflowBody(this.input.body), SCRIPT_FILE));
-            this.enter();
-            this.root = this.unwrap(vm.callFunction(run, vm.undefined, body));
-            this.checkDeadline();
-        } catch (error) {
-            throw error instanceof WorkflowRuntimeError ? error : this.cut(error);
-        } finally {
-            if (!this.poisoned) {
-                for (const handle of [body, run, install, argsText, host]) {
-                    handle?.dispose();
-                }
-            }
-        }
-
-        this.pump();
-    }
-
-    private defineHost(host: QuickJSHandle): void {
-        const { vm } = this;
-        const define = (
-            name: string,
-            implementation: (...args: QuickJSHandle[]) => QuickJSHandle | undefined
-        ): void => {
-            const handle = vm.newFunction(name, (...args) => implementation(...args) ?? undefined);
-
-            vm.setProp(host, name, handle);
-            handle.dispose();
-        };
-        const read = (handle: QuickJSHandle | undefined): string => (handle ? vm.getString(handle) : '');
+    private defineHost(define: DefineHost): void {
+        const read = (handle: QuickJSHandle | undefined): string => this.sandbox.read(handle);
 
         define('log', message => {
-            if (!this.stopReason && !this.done) {
+            if (!this.sandbox.stopped) {
                 this.input.capabilities.log(read(message).slice(0, MAX_LOG_CHARS));
             }
 
@@ -933,57 +462,23 @@ class Execution {
             const next = read(title);
 
             // Moving to the phase the script is in already changes nothing, and a loop of them would be a call to the host each.
-            if (!this.stopReason && !this.done && next !== this.phaseTitle) {
+            if (!this.sandbox.stopped && next !== this.phaseTitle) {
                 this.phaseTitle = next;
                 this.input.capabilities.phase(next);
             }
 
             return undefined;
         });
-        define('budget', () => vm.newString(JSON.stringify(this.scheduler.budget())));
+        define('budget', () => this.sandbox.string(JSON.stringify(this.scheduler.budget())));
         define('agent', (prompt, options, problem) => this.startAgent(read(prompt), read(options), read(problem)));
         define('workflow', (reference, args) => this.startWorkflow(read(reference), read(args)));
     }
 
-    private rejectedPromise(message: string): QuickJSHandle {
-        const { vm } = this;
-        const deferred = vm.newPromise();
-        const error = vm.newError(message);
-
-        deferred.reject(error);
-        error.dispose();
-
-        const handle = deferred.handle.dup();
-
-        deferred.dispose();
-
-        return handle;
-    }
-
-    private rejectCall(call: HostCall, message: string): void {
-        const error = this.vm.newError(message);
-
-        call.deferred.reject(error);
-        error.dispose();
-        call.deferred.dispose();
-    }
-
-    /** Starts a host call: the script gets a promise now, and settles it when `work` does. */
-    private launch(work: (signal: AbortSignal) => Promise<JsonValue>): QuickJSHandle {
-        const call: HostCall = { deferred: this.vm.newPromise(), controller: new AbortController() };
-
-        this.calls.add(call);
-        work(call.controller.signal).then(
-            value => this.settleCall(call, { value }),
-            error => this.settleCall(call, { error })
-        );
-
-        return call.deferred.handle;
-    }
-
     private startAgent(prompt: string, optionsText: string, problem: string): QuickJSHandle {
-        if (this.stopReason) {
-            return this.rejectedPromise(this.stopReason.message);
+        const { sandbox } = this;
+
+        if (sandbox.stopReason) {
+            return sandbox.rejectedPromise(sandbox.stopReason.message);
         }
 
         // Every invocation is numbered and counted, a call that is refused as well as one that goes to the host.
@@ -997,7 +492,7 @@ class Execution {
 
             this.scheduler.fail(error);
 
-            return this.rejectedPromise(error.message);
+            return sandbox.rejectedPromise(error.message);
         }
 
         let options: AgentOptions;
@@ -1009,25 +504,27 @@ class Execution {
 
             options = parseAgentOptions(optionsText === '' ? undefined : JSON.parse(optionsText));
         } catch (error) {
-            return this.rejectedPromise(messageOf(error));
+            return sandbox.rejectedPromise(messageOf(error));
         }
 
         if (options.phase === undefined && this.phaseTitle !== null) {
             options.phase = this.phaseTitle;
         }
 
-        return this.launch(signal =>
+        return sandbox.launch(signal =>
             this.scheduler.run(() => this.input.capabilities.agent({ index, prompt, options }, signal), signal)
         );
     }
 
     private startWorkflow(referenceText: string, argsText: string): QuickJSHandle {
-        if (this.stopReason) {
-            return this.rejectedPromise(this.stopReason.message);
+        const { sandbox } = this;
+
+        if (sandbox.stopReason) {
+            return sandbox.rejectedPromise(sandbox.stopReason.message);
         }
 
         if (this.depth >= 1) {
-            return this.rejectedPromise(
+            return sandbox.rejectedPromise(
                 'A child workflow cannot start another workflow: workflow() goes one level deep'
             );
         }
@@ -1041,10 +538,10 @@ class Execution {
             // The text was made by the script's own code, which may have changed the built-ins that code used: what the host gets is checked here.
             assertJsonValue(args, 'the workflow arguments');
         } catch (error) {
-            return this.rejectedPromise(messageOf(error));
+            return sandbox.rejectedPromise(messageOf(error));
         }
 
-        return this.launch(signal =>
+        return sandbox.launch(signal =>
             Promise.resolve().then(() =>
                 this.input.capabilities.workflow(reference, args, {
                     signal,
@@ -1054,160 +551,6 @@ class Execution {
                 })
             )
         );
-    }
-
-    /** A host call ended: give its outcome to the script and let the script run on. */
-    private settleCall(call: HostCall, outcome: { value: JsonValue } | { error: unknown }): void {
-        if (!this.calls.delete(call)) {
-            return;
-        }
-
-        try {
-            let text: string | undefined;
-            let problem = 'error' in outcome ? messageOf(outcome.error) : '';
-
-            if ('value' in outcome) {
-                try {
-                    assertJsonValue(outcome.value, 'the result of the call');
-                    text = JSON.stringify(outcome.value);
-                } catch (error) {
-                    problem = messageOf(error);
-                }
-            }
-
-            if (text === undefined) {
-                this.rejectCall(call, problem);
-            } else {
-                const handle = this.vm.newString(text);
-
-                call.deferred.resolve(handle);
-                handle.dispose();
-                call.deferred.dispose();
-            }
-
-            this.pump();
-        } catch (error) {
-            this.fail(error);
-        }
-    }
-
-    /** Runs the script's pending jobs, then looks at where the script stands. */
-    private pump(ms?: number): void {
-        if (this.done) {
-            return;
-        }
-
-        this.enter(ms);
-
-        const jobs = this.runtime.executePendingJobs();
-
-        if ('error' in jobs && jobs.error) {
-            throw this.thrown(jobs.error);
-        }
-
-        this.checkDeadline();
-        this.look();
-    }
-
-    private look(): void {
-        if (!this.root || this.stopReason) {
-            return;
-        }
-
-        const state = this.vm.getPromiseState(this.root);
-
-        if (state.type === 'pending') {
-            if (this.calls.size === 0) {
-                // A job that ran out of memory half-way leaves its promise pending: the heap being full is the better account.
-                this.fail(
-                    new WorkflowRuntimeError(
-                        this.heapFull()
-                            ? this.outOfMemory()
-                            : 'The workflow waits for something that can never happen: no agent or workflow call is running'
-                    )
-                );
-            }
-
-            return;
-        }
-
-        if (state.type === 'rejected') {
-            this.fail(this.thrown(state.error));
-
-            return;
-        }
-
-        const text = this.vm.getString(state.value);
-
-        state.value.dispose();
-
-        try {
-            const value: unknown = JSON.parse(text);
-
-            assertJsonValue(value, 'the result');
-            this.finish({ value });
-        } catch (error) {
-            this.fail(new WorkflowRuntimeError(messageOf(error)));
-        }
-    }
-
-    private fail(error: unknown): void {
-        const reason =
-            error instanceof WorkflowRuntimeError || error instanceof WorkflowCancelledError ? error : this.cut(error);
-
-        // A script that was stopped while it ran fails with the interruption; the reason it was stopped for is the better account.
-        this.finish({ error: this.stopReason ?? reason });
-    }
-
-    /** Ends the run once: stops what is in flight, frees every handle, then settles the promise of `executeWorkflow`. */
-    private finish(outcome: { value: JsonValue } | { error: Error }): void {
-        if (this.done) {
-            return;
-        }
-
-        this.done = true;
-        this.input.signal?.removeEventListener('abort', this.onStop);
-        this.scheduler.stopSignal.removeEventListener('abort', this.onStop);
-
-        for (const call of this.calls) {
-            call.controller.abort(this.stopReason);
-
-            if (this.poisoned) {
-                continue;
-            }
-
-            try {
-                call.deferred.dispose();
-            } catch {
-                this.poisoned = true;
-            }
-        }
-
-        this.calls.clear();
-
-        // An engine cut off by an overflow of the host's stack cannot close: QuickJS would abort. Its memory is its own, and goes with it.
-        if (!this.poisoned) {
-            try {
-                this.root?.dispose();
-                this.vm.dispose();
-                this.runtime.dispose();
-            } catch {
-                // A handle that was not freed, or an engine cut off by running out of memory, makes QuickJS refuse to close. The run's own outcome stands.
-                this.poisoned = true;
-            }
-        }
-
-        if (this.poisoned) {
-            stats.abandoned += 1;
-        }
-
-        stats.open -= 1;
-
-        if ('error' in outcome) {
-            this.reject(outcome.error);
-        } else {
-            this.resolve(outcome.value);
-        }
     }
 }
 

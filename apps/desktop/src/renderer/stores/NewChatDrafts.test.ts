@@ -1,6 +1,6 @@
 import { docToPlainText, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
 import { autorun } from 'mobx';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { setFiles } from '../features/chats/composerFiles';
 import { NewChatDrafts } from './NewChatDrafts';
@@ -317,5 +317,56 @@ describe('NewChatDrafts', () => {
         drafts.remove(draft.id);
         stop();
         expect(seen).toEqual(['', 'a:', 'a:Hello', 'b:Hello', '']);
+    });
+
+    describe('a letter typed in a draft that has words', () => {
+        afterEach(() => vi.useRealTimers());
+
+        it('is kept at once, and the lists that show the drafts are told when the words stop changing', () => {
+            vi.useFakeTimers();
+            const storage = memory();
+            const drafts = new NewChatDrafts('p', storage);
+            const draft = drafts.createOrOpen('a', null);
+            const seen: number[] = [];
+            const stop = autorun(() =>
+                seen.push(drafts.drafts.length * 1000 + docToPlainText(drafts.get(draft.id)!.doc).length)
+            );
+
+            drafts.updateDoc(draft.id, text('H'));
+            // The first words are news at once: the list marks the draft.
+            expect(seen).toHaveLength(2);
+
+            drafts.updateDoc(draft.id, text('He'));
+            vi.advanceTimersByTime(100);
+            drafts.updateDoc(draft.id, text('Hel'));
+            vi.advanceTimersByTime(300);
+            drafts.updateDoc(draft.id, text('Hell'));
+
+            // Nobody was told of the letters, and every read finds the last one, in memory and in the storage.
+            expect(seen).toHaveLength(2);
+            expect(docToPlainText(drafts.get(draft.id)!.doc)).toBe('Hell');
+            expect(new NewChatDrafts('p', storage).get(draft.id)?.doc).toEqual(text('Hell'));
+
+            vi.advanceTimersByTime(400);
+            expect(seen).toEqual([1000, 1001, 1004]);
+
+            // The last words going is news at once as well.
+            drafts.updateDoc(draft.id, emptyComposerDoc());
+            expect(seen).toHaveLength(4);
+            stop();
+        });
+
+        it('is told of each letter for the draft of a task, which the list compares with what Start wrote', () => {
+            vi.useFakeTimers();
+            const drafts = new NewChatDrafts('p', memory());
+            const draft = drafts.forTask('t-1', text('Complete task CAR-1'), { mode: 'new' });
+            const seen: string[] = [];
+            const stop = autorun(() => seen.push(docToPlainText(drafts.get(draft.id)!.doc)));
+
+            drafts.updateDoc(draft.id, text('Complete task CAR-1 now'));
+
+            expect(seen).toEqual(['Complete task CAR-1', 'Complete task CAR-1 now']);
+            stop();
+        });
     });
 });

@@ -106,6 +106,9 @@ const MOVE_TOOLS = ['move', 'movefile', 'rename', 'renamefile'];
 
 const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+/** The daemon's browser call, not unrelated tools that happen to mention a browser. */
+export const isBrowserCall = (name: string) => name.toLowerCase() === 'browser';
+
 /** ACP sometimes supplies only a display title instead of structured arguments. */
 function titledFile(name: string, input: unknown): { operation: 'read' | 'edit' | 'write'; path: string } | undefined {
     if (commandOf(input)) return undefined;
@@ -162,6 +165,7 @@ function commandTitle(input: unknown, command?: string): string {
  * makes the worktree on as its chip.
  */
 export function describeTool(name: string, input: unknown, output?: unknown, status?: ToolStatus): ToolView {
+    if (isBrowserCall(name)) return { icon: 'web', verb: firstString(input, ['title'])?.trim() || 'Using browser' };
     if (name === WORKSPACE_TOOL) {
         const verb =
             status?.state === 'running'

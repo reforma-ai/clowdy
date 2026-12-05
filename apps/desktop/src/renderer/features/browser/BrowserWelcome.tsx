@@ -16,9 +16,9 @@ export function BrowserWelcome({
 }) {
     if (!isOpen) return null;
     return (
-        <div
+        <section
             className={styles.overlay}
-            role="dialog"
+            data-browser-page-overlay
             aria-labelledby="browser-import-welcome-title"
             onKeyDown={event => {
                 if (event.key === 'Escape') {
@@ -46,10 +46,16 @@ export function BrowserWelcome({
                     <li>Some sites may still ask you to sign in</li>
                 </ul>
                 <div className={styles.actions}>
+                    <Button variant="filled" color="contrast" size="sm" onPress={onImport} autoFocus>
+                        Import browser data
+                    </Button>
+                    <Button variant="filled" color="secondary" size="sm" onPress={onLater}>
+                        Not now
+                    </Button>
                     <Button
                         variant="filling"
                         color="secondary"
-                        size="xs"
+                        size="sm"
                         className={styles.dismiss}
                         onPress={() => {
                             dismissBrowserImportOffer();
@@ -58,14 +64,8 @@ export function BrowserWelcome({
                     >
                         Don’t ask again
                     </Button>
-                    <Button variant="filled" color="secondary" size="sm" onPress={onLater}>
-                        Not now
-                    </Button>
-                    <Button variant="filled" color="primary" size="sm" onPress={onImport} autoFocus>
-                        Import browser data
-                    </Button>
                 </div>
             </div>
-        </div>
+        </section>
     );
 }

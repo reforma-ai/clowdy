@@ -1,5 +1,5 @@
 import { Image } from '@clowdy/components/Image';
-import { Folder, Home } from '@clowdy/icons/14';
+import { HomeFilled } from '@clowdy/icons/14';
 
 import { useProjectIcon } from '../stores';
 import styles from './ProjectIcon.module.css';
@@ -15,11 +15,29 @@ export interface ProjectIconProps {
     size?: number;
 }
 
-/** A project's icon: its picture (uploaded, or found in its main folder), else the folder icon, and the house for the personal space. */
+/** A project's picture, or a colored initial when it has none. */
 export function ProjectIcon({ project, size = 16 }: ProjectIconProps) {
     const src = useProjectIcon(project);
 
-    if (!src) return project.personal ? <Home /> : <Folder />;
+    if (!src) {
+        if (project.personal) return <HomeFilled />;
+        const name = project.name.trim();
+        let hash = 0;
+        for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0;
+        return (
+            <span
+                className={styles.initial}
+                aria-hidden="true"
+                data-initial={Array.from(name)[0]?.toLocaleUpperCase() || '?'}
+                style={{
+                    width: size,
+                    height: size,
+                    margin: (ICON_ROOM - size) / 2,
+                    backgroundColor: `hsl(${hash % 360} 52% 78%)`,
+                }}
+            />
+        );
+    }
 
     return (
         <Image

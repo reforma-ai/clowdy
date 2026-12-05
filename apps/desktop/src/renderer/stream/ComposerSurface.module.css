@@ -29,6 +29,9 @@
     --composer-border-coral: rgba(250, 136, 84, 0.16);
     --composer-border-blue: rgba(91, 141, 239, 0.28);
     --composer-border-pink: rgba(255, 161, 231, 0.26);
+    --composer-border-stops:
+        var(--composer-border-coral), var(--composer-border-blue) 50%, var(--composer-border-pink),
+        var(--composer-border-coral);
     background-color: var(--color-chat-composer);
     transition: box-shadow var(--transition-duration) var(--ease-in-out);
     line-height: var(--spacing-20);
@@ -54,13 +57,7 @@
     corner-shape: inherit;
     padding: 1px;
     pointer-events: none;
-    background-image: conic-gradient(
-        from var(--border-angle),
-        var(--composer-border-coral),
-        var(--composer-border-blue) 50%,
-        var(--composer-border-pink),
-        var(--composer-border-coral)
-    );
+    background-image: conic-gradient(from var(--border-angle), var(--composer-border-stops));
     animation: border-angle-spin 6s linear infinite;
     -webkit-mask:
         linear-gradient(#000 0 0) content-box,
@@ -70,6 +67,17 @@
         linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask-composite: exclude;
+}
+
+/*
+ * The animation above makes the page style and paint the card on every frame of the display. Where the browser reads an angle from an attribute,
+ * `composerRing.ts` turns the ring in small steps instead, 12 times a second, and the animation is not used.
+ */
+@supports (background-image: conic-gradient(from attr(data-ring-angle type(<angle>), 0deg), red, blue)) {
+    .surface::before {
+        background-image: conic-gradient(from attr(data-ring-angle type(<angle>), 0deg), var(--composer-border-stops));
+        animation: none;
+    }
 }
 
 /* The box of a sub-agent, which nobody can write to: the ring stands still and the glow of a focus is not drawn. */

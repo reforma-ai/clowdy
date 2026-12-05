@@ -3,6 +3,7 @@ import { runInAction, when } from 'mobx';
 
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { setReplyQuote } from '../chats/composerQuotes';
+import { panelTabBeforeAsk } from '../sidePanel/infoSelection';
 import { sideChatsOf } from './sideChatsStore';
 
 import type { Chat, Run } from '@clowdy/protocol';
@@ -70,7 +71,7 @@ async function createSideChat(
     const store = sideChatsOf(projectId);
     const selectionVersion = store.start();
     if (store.docked) {
-        store.rememberPanelTab(ui.sidePanelTab);
+        store.rememberPanelTab(panelTabBeforeAsk(currentProject, ui));
         ui.openSidePanelTab('sideChats');
     }
     try {

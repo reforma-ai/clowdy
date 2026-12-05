@@ -64,6 +64,19 @@ afterEach(() => {
 });
 
 describe('RemoteIndicator', () => {
+    it('keeps communication diagnostics out of the title band', async () => {
+        await draw(stateOf(null));
+        act(() => {
+            store.communication = { requests: [{ kind: 'message', method: 'POST' }], unavailableWatches: 1 };
+        });
+        expect(container.querySelector('[role="status"]')).toBeNull();
+        act(() => {
+            store.communication = { requests: [], unavailableWatches: 0 };
+            store.communicationRecovered = true;
+        });
+        expect(container.querySelector('[role="status"]')).toBeNull();
+    });
+
     it('is not there while the window works on this computer', async () => {
         await draw(stateOf(null));
 

@@ -39,6 +39,7 @@ import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { type ClowdyActivity, type ClowdyCommand, clowdyActivity, clowdyCommand } from './clowdyActivity';
 import { parseOutput } from './clowdyActivity/output';
 import { TaskKeyChip } from './markdown/TaskKeyChip';
+import { requestPreview } from './previewRequests';
 import { StreamLinksContext } from './StreamLinks';
 import styles from './ToolCard.module.css';
 import {
@@ -269,7 +270,10 @@ export function ToolImage({
             };
         }
 
-        void transport.getToolImage(item.runId, item.id, image.id).then(
+        const request = requestPreview(transport, `tool:${item.runId}:${item.id}:${image.id}`, signal =>
+            transport.getToolImage(item.runId, item.id, image.id, signal)
+        );
+        void request.promise.then(
             blob => {
                 if (cancelled) return;
                 if (blob.type !== image.mimeType || blob.size === 0 || blob.size > 4 * 1024 * 1024) {
@@ -286,6 +290,7 @@ export function ToolImage({
 
         return () => {
             cancelled = true;
+            request.cancel();
             if (url) URL.revokeObjectURL(url);
         };
     }, [transport, item.runId, item.id, image.id, image.mimeType, attempt]);

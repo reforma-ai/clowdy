@@ -9,6 +9,7 @@ import { AgentList } from './AgentList';
 import { resolveSelection, visibleChats } from './agentTree';
 import { ProjectDots } from './ProjectDots';
 import styles from './ProjectSidebar.module.css';
+import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useSidebarWorktrees } from './useSidebarWorktrees';
 
 import type { FolderWorktrees, ProjectInfo } from '@clowdy/protocol';
@@ -289,7 +290,7 @@ export function ProjectSidebar({
                     {panel(next, 1)}
                 </div>
             </div>
-            <ProjectDots />
+            {spaceSwitcher.mode === 'selector' && <ProjectDots />}
         </Panel>
     );
 }

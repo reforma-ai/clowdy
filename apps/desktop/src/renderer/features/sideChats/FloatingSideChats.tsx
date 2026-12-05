@@ -4,6 +4,7 @@ import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
 import { createPortal } from 'react-dom';
 
 import { useRootStore } from '../../stores';
+import { panelTabBeforeAsk } from '../sidePanel/infoSelection';
 import styles from './FloatingSideChats.module.css';
 import { SideChatsView } from './SideChatsView';
 import { sideChatsOf } from './sideChatsStore';
@@ -195,7 +196,7 @@ export function FloatingSideChats() {
             <SideChatsView
                 docked={false}
                 onDock={() => {
-                    store.rememberPanelTab(ui.sidePanelTab);
+                    store.rememberPanelTab(panelTabBeforeAsk(root.projectState(projectId), ui));
                     store.setDocked(true);
                     ui.openSidePanelTab('sideChats');
                 }}

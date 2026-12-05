@@ -205,6 +205,31 @@
             }
         },
         {
+            "includes": ["apps/daemon/src/sandbox/**"],
+            "linter": {
+                "rules": {
+                    "style": {
+                        "noRestrictedImports": {
+                            "level": "error",
+                            "options": {
+                                "paths": {
+                                    "@clowdy/lib": {
+                                        "message": "The root of @clowdy/lib pulls in React and DOM code, which the daemon never runs. Import the file you need by its subpath, such as @clowdy/lib/checklist."
+                                    }
+                                },
+                                "patterns": [
+                                    {
+                                        "group": ["**/workflows", "**/workflows/**"],
+                                        "message": "The sandbox engine is shared by more than workflows and must not import the workflow scheduler or its types. Workflows import the sandbox, never the other way."
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
             "includes": ["packages/file-manager/**"],
             "linter": {
                 "rules": {

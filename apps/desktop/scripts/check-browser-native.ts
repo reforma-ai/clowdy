@@ -6,7 +6,7 @@ import path from 'node:path';
 const directory = await mkdtemp(path.join(tmpdir(), 'clowdy-browser-check-'));
 try {
     const bundle = await Bun.build({
-        entrypoints: [path.resolve(import.meta.dir, '../src/main/browser.ts')],
+        entrypoints: [path.resolve(import.meta.dir, '../src/main/browser/browser.ts')],
         outdir: directory,
         naming: 'browser.cjs',
         target: 'node',

@@ -1,6 +1,7 @@
 import { screen } from 'electron';
 
 import { IPC_CHANNELS } from '../shared/bridge';
+import { attachContextMenu } from './contextMenu';
 import { APP_ORIGIN, isTrustedUrl } from './security';
 import { zoomBounds } from './zoomBounds';
 
@@ -82,6 +83,7 @@ export function attachAskOverlay(parent: BrowserWindow): void {
     parent.webContents.on('did-create-window', child => {
         entry.opening = false;
         entry.child = child;
+        attachContextMenu(child);
         let loaded = false;
         child.webContents.on('will-navigate', event => {
             if (!loaded && event.url === ASK_OVERLAY_URL) {

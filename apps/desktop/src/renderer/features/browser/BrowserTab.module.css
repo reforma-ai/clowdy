@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 .root {
     display: flex;
     flex: 1;
@@ -29,4 +31,51 @@
 .close {
     flex: none;
     margin-inline-end: var(--spacing-6);
+}
+
+.favicon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    object-fit: contain;
+}
+
+.address {
+    --clowdy-input-border-hover: transparent;
+    --clowdy-input-border-focus: transparent;
+}
+
+.addressContainer {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.addressPreview input {
+    color: transparent;
+}
+
+.addressText {
+    @ruleset typography-text-sm;
+
+    position: absolute;
+    inset: 0 var(--spacing-36) 0 var(--spacing-8);
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.addressText span {
+    flex: none;
+}
+
+.addressRemainder {
+    color: var(--color-text-secondary);
+}
+
+.address:hover,
+.address:focus-within {
+    --clowdy-input-bg: var(--color-secondary);
 }

@@ -14,9 +14,9 @@ async function setup(available = true) {
     const dir = await mkdtemp(path.join(tmpdir(), 'clowdy-secret-test-'));
     directories.push(dir);
     const secrets = new DirectSecrets(dir, {
-        isEncryptionAvailable: () => available,
-        encryptString: value => Buffer.from(value.split('').reverse().join('')),
-        decryptString: value => value.toString().split('').reverse().join(''),
+        isAsyncEncryptionAvailable: async () => available,
+        encryptStringAsync: async value => Buffer.from(value.split('').reverse().join('')),
+        decryptStringAsync: async value => ({ result: value.toString().split('').reverse().join('') }),
     });
     return { dir, secrets };
 }

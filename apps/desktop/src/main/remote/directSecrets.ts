@@ -5,9 +5,9 @@ import path from 'node:path';
 import { isRemoteId } from './validate';
 
 export interface SecureStorage {
-    isEncryptionAvailable(): boolean;
-    encryptString(value: string): Buffer;
-    decryptString(value: Buffer): string;
+    isAsyncEncryptionAvailable(): Promise<boolean>;
+    encryptStringAsync(value: string): Promise<Buffer>;
+    decryptStringAsync(value: Buffer): Promise<{ result: string }>;
 }
 
 /** Stores only OS-encrypted tokens in a private directory, separate from environment metadata. */
@@ -43,7 +43,7 @@ export class DirectSecrets {
     ): Promise<void> {
         const file = this.#file(id);
         if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Enter the server token');
-        if (!this.storage.isEncryptionAvailable()) {
+        if (!(await this.storage.isAsyncEncryptionAvailable())) {
             throw new Error('Secure storage is unavailable. Unlock your system keychain and try again');
         }
         let encrypted: Buffer;
@@ -54,7 +54,7 @@ export class DirectSecrets {
                 ? await this.#get(id, previousBinding, previousBound).catch(() => undefined)
                 : undefined;
         try {
-            encrypted = this.storage.encryptString(
+            encrypted = await this.storage.encryptStringAsync(
                 binding === undefined
                     ? token
                     : JSON.stringify({
@@ -87,11 +87,11 @@ export class DirectSecrets {
             throw error;
         });
         if (!encrypted) return undefined;
-        if (!this.storage.isEncryptionAvailable()) {
+        if (!(await this.storage.isAsyncEncryptionAvailable())) {
             throw new Error('Secure storage is unavailable. Unlock your system keychain and try again');
         }
         try {
-            const value = this.storage.decryptString(encrypted);
+            const { result: value } = await this.storage.decryptStringAsync(encrypted);
             let token = value;
             if (requireBound && !value.startsWith('{')) return undefined;
             if (value.startsWith('{')) {

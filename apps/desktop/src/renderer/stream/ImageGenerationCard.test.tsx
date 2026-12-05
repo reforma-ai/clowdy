@@ -168,10 +168,16 @@ describe('image generation', () => {
         const second = new Promise<Blob>(resolve => {
             resolveSecond = resolve;
         });
-        const third = new Promise<Blob>(() => {});
         const transport = new FixtureTransport();
-        vi.spyOn(transport, 'getToolImage').mockImplementation(async (_run, _item, id) =>
-            id === 'image' ? new Blob(['first'], { type: 'image/png' }) : id === 'image2' ? second : third
+        vi.spyOn(transport, 'getToolImage').mockImplementation(
+            async (_run: string, _item: string, id: string, signal?: AbortSignal) =>
+                id === 'image'
+                    ? new Blob(['first'], { type: 'image/png' })
+                    : id === 'image2'
+                      ? second
+                      : new Promise<Blob>((_resolve, reject) => {
+                            signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                        })
         );
         vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
         const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});

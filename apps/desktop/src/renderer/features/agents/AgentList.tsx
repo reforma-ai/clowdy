@@ -86,6 +86,7 @@ import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
 import { StarCard } from './StarCard';
 import { SubagentMenu } from './SubagentMenu';
+import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useChatListOrder } from './useChatListOrder';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
@@ -777,7 +778,7 @@ export function AgentList({
                                 />
                             </RowControls>
                         ) : null}
-                        {hasContent && <ChatStatus run={undefined} draft />}
+                        {hasContent && <ChatStatus run={undefined} draft className={styles.archiveStatus} />}
                     </>
                 }
             >
@@ -1055,7 +1056,10 @@ export function AgentList({
 
     return (
         <div className={styles.list}>
-            <SidebarHeading title={<ProjectSelect />} className={styles.heading}>
+            <SidebarHeading
+                title={spaceSwitcher.mode !== 'rail' ? <ProjectSelect /> : project.project.name}
+                className={styles.heading}
+            >
                 <ProjectMenu />
             </SidebarHeading>
 
