@@ -13,7 +13,7 @@ import type { GitHubCommands } from './useGitHubCommands';
 
 /**
  * The card of `gh`, which holds the GitHub login: Not installed with Install, Not signed in with Sign in, or `Signed in as @login` with Sign in again. A sign-in the daemon runs is the same plate a
- * provider shows (the one-time code, the link, Cancel). While Git is missing the card waits and its buttons are off.
+ * provider shows (the one-time code, the link). While Git is missing the card waits and its buttons are off.
  */
 export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: GitHubCommands }) {
     const { git, gh, signInSession } = setup;
@@ -58,14 +58,7 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
                     <AlertDescription>{failure}</AlertDescription>
                 </Alert>
             )}
-            {running && (
-                <SignInPlate
-                    session={signInSession}
-                    cancelling={commands.pending.has('cancelSignIn')}
-                    onCancel={() => void commands.cancelSignIn()}
-                    className={TOOL_NOTICE_CLASS}
-                />
-            )}
+            {running && <SignInPlate session={signInSession} className={TOOL_NOTICE_CLASS} />}
         </ToolCard>
     );
 }

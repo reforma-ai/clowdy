@@ -28,7 +28,7 @@ function updateHint(agent: AgentInfo, version: string): string {
 
 /**
  * One provider. Its first block is one row: the mark; the name over who is signed in; and at the end the button that reads the usage
- * again (not while a sign-in runs), the sign-in button and the switch. A running sign-in is a plate under that row, with Cancel.
+ * again (not while a sign-in runs), the sign-in button and the switch. A running sign-in is a plate under that row.
  * Then what is left of its plan, its permission presets, its settings, and Advanced, each in a block of its own. A provider that is off or not installed shows
  * less, because there is nothing to sign in to or to read.
  */
@@ -47,6 +47,8 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
     const running = !fresh || maintenance?.state === 'running';
     const installed = agent.status !== 'missing' && agent.status !== 'needs-runtime';
     const isOn = agent.enabled && installed;
+    // A provider that is turned off says nothing of updates: they would only be noise on a card nobody uses.
+    const showUpdates = agent.enabled;
     const usage = isOn ? agent.usage : undefined;
     const updating =
         (agent.maintenance?.state === 'running' && agent.maintenance.action === 'update') ||
@@ -54,6 +56,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
         commands.pending.has('maintain:update');
     // A CLI that updates itself is asked even when nothing says a newer version exists (no release list for it, or it could not be read): it knows.
     const updateUnchecked =
+        agent.enabled &&
         agent.canUpdate &&
         !!agent.updateCommand &&
         agent.maintenance?.state !== 'running' &&
@@ -78,7 +81,8 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         {agent.version && (
                             <Text variant="xs" color="secondary" className={styles.version}>{`v${agent.version}`}</Text>
                         )}
-                        {!updating &&
+                        {showUpdates &&
+                            !updating &&
                             (agent.release?.state === 'unknown' ||
                                 agent.release?.state === 'current' ||
                                 agent.release?.state === 'checking') && (
@@ -99,7 +103,8 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                                     Updating
                                 </Button>
                             </Text>
-                        ) : agent.canUpdate &&
+                        ) : showUpdates &&
+                          agent.canUpdate &&
                           agent.release?.state === 'available' &&
                           agent.maintenance?.state !== 'running' ? (
                             <Text as="span" variant="xs">
@@ -109,7 +114,7 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                                     </Button>
                                 </Tooltip>
                             </Text>
-                        ) : agent.release?.state === 'available' && !agent.canUpdate ? (
+                        ) : showUpdates && agent.release?.state === 'available' && !agent.canUpdate ? (
                             agent.updateGuide ? (
                                 <Text as="span" variant="xs">
                                     <Tooltip content={`Version ${agent.release.latestVersion}`}>
@@ -160,11 +165,20 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         onInstallGlobally={() => void maintain('install', 'global')}
                         onCheckAgain={() => void commands.rescan()}
                     />
-                    {agent.updateGuide && !agent.canUpdate && (!agent.release || agent.release.state === 'unknown') && (
-                        <Button variant="bordered" size="sm" href={agent.updateGuide} target="_blank" rel="noreferrer">
-                            Update instructions
-                        </Button>
-                    )}
+                    {showUpdates &&
+                        agent.updateGuide &&
+                        !agent.canUpdate &&
+                        (!agent.release || agent.release.state === 'unknown') && (
+                            <Button
+                                variant="bordered"
+                                size="sm"
+                                href={agent.updateGuide}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Update instructions
+                            </Button>
+                        )}
                     <SignInAction agent={agent} commands={commands} />
                     <Switch
                         size="sm"
@@ -219,12 +233,12 @@ export function ProviderCard({ agent }: { agent: AgentInfo }) {
                         )}
                     </Alert>
                 )}
-                {agent.release?.state === 'available' && !agent.canUpdate && !agent.updateGuide && (
+                {showUpdates && agent.release?.state === 'available' && !agent.canUpdate && !agent.updateGuide && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         Update using the method that installed this client
                     </Text>
                 )}
-                {agent.release?.state === 'unknown' && (
+                {showUpdates && agent.release?.state === 'unknown' && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         Could not check for updates in the selected environment
                     </Text>
