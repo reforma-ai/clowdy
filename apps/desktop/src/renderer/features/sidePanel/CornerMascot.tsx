@@ -5,6 +5,20 @@ import { useRootStore } from '../../stores';
 import styles from './CornerMascot.module.css';
 import { colors, shapes, useMascotAppearance } from './mascotAppearance';
 
+/** The height of the title band, which the main process answers for: `titlePointer` is `null` below it. */
+const TITLE_BAND_HEIGHT = 44;
+/** How many polls that found the pointer where it was before it takes to look for it less often, and then least often. */
+const STILL_FAST = 20;
+const STILL_SLOW = 60;
+/**
+ * How often the main process is asked while the page has seen the pointer over its content below the band. The page cannot tell when the pointer moves from there onto
+ * the band's drag region (no event comes), so a slow look keeps the face following it there.
+ */
+const SEEN_POLL_MS = 300;
+/** The eyes of an awake mascot blink for this long, this long after the expression began, and then again this long after each blink began. */
+const BLINK_MS = 240;
+const BLINK_AT_MS = 2760;
+const BLINK_EVERY_MS = 6000;
 const codingSymbols = ['<', '!', '/', '~', '$', '&', '*', '#', '(', ')', '>'];
 const randomSymbol = () => codingSymbols[Math.floor(Math.random() * codingSymbols.length)];
 
@@ -42,6 +56,7 @@ export const CornerMascot = observer(function CornerMascot() {
     const [celebrating, setCelebrating] = useState(false);
     const [poked, setPoked] = useState(false);
     const face = useRef<SVGGElement>(null);
+    const eyes = useRef<SVGGElement>(null);
     const host = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -170,6 +185,19 @@ export const CornerMascot = observer(function CornerMascot() {
     }, [root.transport]);
 
     useEffect(() => {
+        let faceTransform = '';
+        let svgTransform = '';
+        // Writes only what changed: an unchanged value still costs a parse and a style check.
+        const setTransforms = (look: string, tilt: string) => {
+            if (look !== faceTransform && face.current) {
+                faceTransform = look;
+                face.current.style.transform = look;
+            }
+            if (tilt !== svgTransform && svg.current) {
+                svgTransform = tilt;
+                svg.current.style.transform = tilt;
+            }
+        };
         const track = (x: number, y: number, overChrome: boolean) => {
             const rect = host.current?.getBoundingClientRect();
             if (!rect || !face.current) return;
@@ -178,17 +206,32 @@ export const CornerMascot = observer(function CornerMascot() {
             const distance = Math.hypot(dx, dy);
             setNear(overChrome);
             const scale = overChrome ? (Math.min(distance / 60, 1) * 2.5) / (distance || 1) : 0;
-            face.current.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
-            if (svg.current) {
-                const direction = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : Math.sign(dy);
-                const tilt = overChrome ? direction * Math.min(distance / 45, 16) : 0;
-                svg.current.style.transform = `rotate(${tilt}deg)`;
-            }
+            const direction = Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : Math.sign(dy);
+            const tilt = overChrome ? direction * Math.min(distance / 45, 16) : 0;
+            setTransforms(`translate(${dx * scale}px, ${dy * scale}px)`, `rotate(${tilt}deg)`);
+        };
+        const reset = () => {
+            setTransforms('', '');
+            setNear(false);
         };
         let pointer: { x: number; y: number; overChrome: boolean } | undefined;
         let focused: Element | null = null;
+        let watching = false;
         let windowFocused = document.hasFocus();
-        const update = () => {
+        let native = false;
+        let generation = 0;
+        // What the face follows while the composer holds the focus: the box of the editor and the box of the mascot.
+        const resizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => update());
+        let observed: Element | null = null;
+        const observe = (editor: Element | null) => {
+            if (editor === observed) return;
+            resizes?.disconnect();
+            observed = editor;
+            if (!editor) return;
+            resizes?.observe(editor);
+            if (host.current) resizes?.observe(host.current);
+        };
+        function update() {
             const editor = document.activeElement;
             focused =
                 windowFocused &&
@@ -197,7 +240,11 @@ export const CornerMascot = observer(function CornerMascot() {
                 editor.closest('[data-message-composer]')
                     ? editor
                     : null;
-            setWatchingComposer(!!focused);
+            if (watching !== !!focused) {
+                watching = !!focused;
+                setWatchingComposer(watching);
+            }
+            observe(focused);
             if (focused) {
                 const rect = focused.getBoundingClientRect();
                 track(rect.left + rect.width / 2, rect.top + rect.height / 2, true);
@@ -206,23 +253,73 @@ export const CornerMascot = observer(function CornerMascot() {
             } else {
                 reset();
             }
-        };
-        let native = false;
-        let generation = 0;
+            plan();
+        }
+        // The pointer over the drag region of the title band delivers no events to the page, so the main process is asked where it is. The face looks at
+        // the composer while it holds the focus, and then nothing is asked. A pointer seen moving over the page below the band says where it is, but not when
+        // it moves onto the band's drag region, so it is looked for at a slow pace in the meantime.
+        const pointerKnown = () => !!pointer && !native && pointer.y >= TITLE_BAND_HEIGHT;
+        const needsNative = () =>
+            windowFocused && !focused && document.visibilityState !== 'hidden' && !!window.desktop?.titlePointer;
+        let poll: number | undefined;
+        let pollDelay = 0;
+        let pending = false;
+        let still = 0;
+        let stopped = false;
+        function plan() {
+            if (stopped || pending) return;
+            if (!needsNative()) {
+                window.clearTimeout(poll);
+                poll = undefined;
+                return;
+            }
+            // A pointer that has not moved for a while is looked for less often.
+            const delay = pointerKnown() ? SEEN_POLL_MS : still < STILL_FAST ? 100 : still < STILL_SLOW ? 250 : 500;
+            if (poll !== undefined && pollDelay <= delay) return;
+            window.clearTimeout(poll);
+            pollDelay = delay;
+            poll = window.setTimeout(ask, delay);
+        }
+        function ask() {
+            poll = undefined;
+            const titlePointer = window.desktop?.titlePointer;
+            if (stopped || pending || !titlePointer || !needsNative()) return;
+            pending = true;
+            const requested = generation;
+            const before = pointer && native ? `${pointer.x},${pointer.y}` : '';
+            void titlePointer()
+                .then(point => {
+                    if (stopped || requested !== generation) return;
+                    if (point) {
+                        native = true;
+                        pointer = { x: point.x, y: point.y, overChrome: true };
+                        still = before === `${point.x},${point.y}` ? still + 1 : 0;
+                        update();
+                    } else if (native) {
+                        native = false;
+                        pointer = undefined;
+                        still = 0;
+                        update();
+                    } else {
+                        still++;
+                    }
+                })
+                .catch(() => {})
+                .finally(() => {
+                    pending = false;
+                    plan();
+                });
+        }
         const move = (event: PointerEvent) => {
             native = false;
             generation++;
+            still = 0;
             pointer = {
                 x: event.clientX,
                 y: event.clientY,
                 overChrome: event.target instanceof Element && !!event.target.closest('[data-mascot-chrome]'),
             };
             update();
-        };
-        const reset = () => {
-            if (face.current) face.current.style.transform = '';
-            if (svg.current) svg.current.style.transform = '';
-            setNear(false);
         };
         const blur = () => {
             windowFocused = false;
@@ -233,57 +330,84 @@ export const CornerMascot = observer(function CornerMascot() {
         };
         const focus = () => {
             windowFocused = true;
+            still = 0;
             update();
         };
         const leave = (event: PointerEvent) => {
             if (!event.relatedTarget) {
                 pointer = undefined;
+                still = 0;
                 update();
             }
         };
-        let stopped = false;
-        let pending = false;
-        const interval = window.setInterval(() => {
+        const visibility = () => {
+            still = 0;
             update();
-            if (!windowFocused || !window.desktop?.titlePointer || pending) return;
-            pending = true;
-            const requested = generation;
-            void window.desktop
-                .titlePointer()
-                .then(point => {
-                    if (stopped || requested !== generation) return;
-                    if (point) {
-                        native = true;
-                        pointer = { x: point.x, y: point.y, overChrome: true };
-                        update();
-                    } else if (native) {
-                        native = false;
-                        pointer = undefined;
-                        update();
-                    }
-                })
-                .catch(() => {})
-                .finally(() => {
-                    pending = false;
-                });
-        }, 100);
+        };
         document.addEventListener('focusin', update);
         document.addEventListener('focusout', update);
+        document.addEventListener('visibilitychange', visibility);
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerout', leave);
         window.addEventListener('blur', blur);
         window.addEventListener('focus', focus);
+        window.addEventListener('resize', update);
+        update();
         return () => {
             stopped = true;
-            window.clearInterval(interval);
+            window.clearTimeout(poll);
+            resizes?.disconnect();
             document.removeEventListener('focusin', update);
             document.removeEventListener('focusout', update);
+            document.removeEventListener('visibilitychange', visibility);
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerout', leave);
             window.removeEventListener('blur', blur);
             window.removeEventListener('focus', focus);
+            window.removeEventListener('resize', update);
         };
     }, []);
+
+    const expression = poked
+        ? 'poked'
+        : celebrating
+          ? 'happy'
+          : starting
+            ? 'starting'
+            : near || watchingComposer
+              ? 'curious'
+              : attention
+                ? 'waiting'
+                : working
+                  ? 'working'
+                  : 'sleeping';
+    const blinks = expression === 'curious' || expression === 'waiting';
+
+    // An animation that runs for ever draws the page on every frame of the display, so the blink is played when it comes.
+    useEffect(() => {
+        if (!blinks || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const group = eyes.current;
+        let timer: number;
+        let blinking: Animation | undefined;
+        const blink = () => {
+            blinking = group?.animate?.(
+                [
+                    { transform: 'scaleY(1)', easing: 'ease' },
+                    { transform: 'scaleY(0.08)', easing: 'ease' },
+                    { transform: 'scaleY(1)' },
+                ],
+                { duration: BLINK_MS }
+            );
+            timer = window.setTimeout(blink, BLINK_EVERY_MS);
+        };
+        timer = window.setTimeout(blink, BLINK_AT_MS);
+
+        return () => {
+            window.clearTimeout(timer);
+            // Only the blink: the eyes' own CSS transition and the reading of the working face start with the expression this cleanup runs for, and `getAnimations()` would cancel them too.
+            blinking?.cancel();
+        };
+    }, [blinks]);
 
     return (
         <div
@@ -292,29 +416,17 @@ export const CornerMascot = observer(function CornerMascot() {
             data-working={working || undefined}
             data-high-load={highLoad || undefined}
             data-default-color={appearance.color === 'Default' || undefined}
-            data-expression={
-                poked
-                    ? 'poked'
-                    : celebrating
-                      ? 'happy'
-                      : starting
-                        ? 'starting'
-                        : near || watchingComposer
-                          ? 'curious'
-                          : attention
-                            ? 'waiting'
-                            : working
-                              ? 'working'
-                              : 'sleeping'
-            }
+            data-expression={expression}
         >
             <div className={styles.sparks} aria-hidden="true">
                 {symbols.map((symbol, index) => (
                     <span
                         key={index}
-                        onAnimationIteration={() =>
-                            setSymbols(previous => previous.map((value, i) => (i === index ? randomSymbol() : value)))
-                        }
+                        onAnimationIteration={() => {
+                            // Asleep, only the z shows: a new symbol would draw the card again for nothing.
+                            if (host.current?.dataset.expression === 'sleeping') return;
+                            setSymbols(previous => previous.map((value, i) => (i === index ? randomSymbol() : value)));
+                        }}
                     >
                         <span className={styles.codingSymbol}>{symbol}</span>
                         <span className={styles.sleepSymbol}>{index === 1 ? 'Z' : 'z'}</span>
@@ -331,7 +443,7 @@ export const CornerMascot = observer(function CornerMascot() {
                         />
                         <g transform="translate(-4 4)">
                             <g ref={face} className={styles.face}>
-                                <g className={styles.openEyes}>
+                                <g ref={eyes} className={styles.openEyes}>
                                     <ellipse cx="40" cy="48" rx="3" ry="4" />
                                     <ellipse cx="60" cy="48" rx="3" ry="4" />
                                 </g>
