@@ -18,7 +18,7 @@ import Foundation
 // commands ride a Unix socket:
 //
 //     {"x": 400, "y": 260}              move (screen coordinates, top-left origin)
-//     {"x": 400, "y": 260, "press": true}  move (no click ring)
+//     {"x": 400, "y": 260, "press": true}  move, then animate a click
 //     {"hide": true}                    fade out until the next move
 //
 // Fade is driven by Computer Use tool activity (see noteDesktopTool*),
@@ -610,6 +610,7 @@ private final class OverlayController: NSObject, NSApplicationDelegate {
     private var pathActive = false
     private var arcSign: CGFloat = 1
     private var lastTickAt: CFTimeInterval?
+    private var clickStartsAt: CFTimeInterval?
     /// Bumped on each fadeOut / begin so a stale fade completion cannot orderOut
     /// a pointer that already reappeared.
     private var fadeGeneration: UInt64 = 0
@@ -724,7 +725,7 @@ private final class OverlayController: NSObject, NSApplicationDelegate {
         begin(CGPoint(x: x, y: y), popping: message["press"] as? Bool == true)
     }
 
-    private func begin(_ point: CGPoint, popping _: Bool) {
+    private func begin(_ point: CGPoint, popping: Bool) {
         let panel = ensurePanel()
         target = point
 
@@ -736,6 +737,7 @@ private final class OverlayController: NSObject, NSApplicationDelegate {
             pathActive = false
             view?.tilt = 0
             place(point)
+            if popping { clickStartsAt = CACurrentMediaTime() + 0.10 }
             // Fade in — never pop to full opacity.
             panel.alphaValue = 0
             panel.orderFrontRegardless()
@@ -761,6 +763,7 @@ private final class OverlayController: NSObject, NSApplicationDelegate {
             pathActive = false
             view?.tilt = 0
             place(point)
+            if popping { clickStartsAt = CACurrentMediaTime() + 0.06 }
             startAnimating()
             return
         }
@@ -794,6 +797,7 @@ private final class OverlayController: NSObject, NSApplicationDelegate {
         pathC2 = CGPoint(x: point.x, y: point.y + approach)
 
         pathDuration = min(0.45, max(0.12, 0.10 + Double(dist) / 1800.0))
+        if popping { clickStartsAt = CACurrentMediaTime() + pathDuration + 0.04 }
         pathElapsed = 0
         pathActive = true
         velocity = .zero
@@ -859,6 +863,21 @@ private final class OverlayController: NSObject, NSApplicationDelegate {
             }
             busy = true
             place(current ?? pathTo)
+        }
+
+        if let start = clickStartsAt {
+            let elapsed = now - start
+            if elapsed >= 0.18 {
+                clickStartsAt = nil
+                view.clickAmount = 0
+            } else if elapsed >= 0 {
+                // Ease into the press over 60 ms, then return over 120 ms.
+                let progress = elapsed < 0.06 ? elapsed / 0.06 : (0.18 - elapsed) / 0.12
+                view.clickAmount = CGFloat(progress * progress * (3 - 2 * progress))
+                busy = true
+            } else {
+                busy = true
+            }
         }
 
         if panel?.isVisible == true, (panel?.alphaValue ?? 0) > 0.05 {
@@ -935,6 +954,7 @@ private final class OverlayController: NSObject, NSApplicationDelegate {
 /// The synced black-and-white pointer, drawn as a vector at native backing scale.
 private final class BubbleView: NSView {
     var phase: CGFloat = 0
+    var clickAmount: CGFloat = 0
     /// Unused for drawing now (no squash); kept so motion code can still assign it.
     var velocity: CGVector = .zero
     /// Path heading in radians (2D spin only); upright (0) when landed.
@@ -948,6 +968,13 @@ private final class BubbleView: NSView {
         let artwork = NSRect(x: point.x - 2, y: point.y - 16, width: 16, height: 17)
         // AppKit ignores SVG filters; approximate the asset's shadow here.
         NSGraphicsContext.saveGraphicsState()
+        if let context = NSGraphicsContext.current?.cgContext {
+            context.translateBy(x: point.x, y: point.y)
+            context.rotate(by: clickAmount * .pi / 90)
+            let scale = 1 - 0.01 * clickAmount
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -point.x, y: -point.y)
+        }
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.15)
         shadow.shadowOffset = NSSize(width: -0.5, height: -1)
