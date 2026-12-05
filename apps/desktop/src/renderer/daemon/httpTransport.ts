@@ -201,6 +201,8 @@ export class HttpTransport implements Transport {
     readonly #slowRequests = new Map<symbol, CommunicationStatus['requests'][number]>();
     readonly #unavailableWatches = new Set<symbol>();
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
+    /** The bodies of the shared reads under way, by route (`#shared`). */
+    readonly #underWay = new Map<string, Promise<string>>();
 
     constructor({
         url,
@@ -217,6 +219,8 @@ export class HttpTransport implements Transport {
             const url = new URL(String(input));
             const accept = new Headers(init?.headers).get('accept');
             const method = init?.method ?? 'GET';
+            // A read asked after a change is made after it: it does not join one that started before (`#shared`).
+            if (method !== 'GET') this.#underWay.clear();
             // Event feeds and watches are expected to stay open. Their connection status has its own indicator.
             if (method === 'GET' && accept === 'text/event-stream') {
                 return fetchImpl(input, { ...init, redirect: 'error' });
@@ -390,7 +394,7 @@ export class HttpTransport implements Transport {
     }
 
     getProjectsInfo(projectId?: ProjectId): Promise<ProjectInfo[]> {
-        return this.#get(
+        return this.#shared(
             projectId === undefined
                 ? ROUTES.projectsInfo
                 : `${ROUTES.projectsInfo}?project=${encodeURIComponent(projectId)}`
@@ -399,11 +403,11 @@ export class HttpTransport implements Transport {
 
     getFolderGit(projectId: ProjectId, folderId: FolderId): Promise<FolderGit> {
         // The daemon says why it cannot read a folder (git is not there, the folder is gone) and the new-chat page tells the person.
-        return this.#read(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`);
+        return this.#shared(`${ROUTES.projectGit(projectId)}?folderId=${encodeURIComponent(folderId)}`, true);
     }
 
     getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
-        return this.#read(`${ROUTES.projectGitHead(projectId)}?${placeQuery(place)}`);
+        return this.#shared(`${ROUTES.projectGitHead(projectId)}?${placeQuery(place)}`, true);
     }
 
     getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
@@ -637,7 +641,10 @@ export class HttpTransport implements Transport {
     }
 
     getProjectWorktrees(projectId: ProjectId, options: { fresh?: boolean } = {}): Promise<FolderWorktrees[]> {
-        return this.#get(`${ROUTES.projectWorktrees(projectId)}${options.fresh ? '?fresh=1' : ''}`);
+        // A fresh read is one a removal acts on: never one that was under way before it was asked.
+        return options.fresh
+            ? this.#get(`${ROUTES.projectWorktrees(projectId)}?fresh=1`)
+            : this.#shared(ROUTES.projectWorktrees(projectId));
     }
 
     getGitPullRequest(projectId: ProjectId, place: PlaceRef): Promise<GitPullRequestInfo> {
@@ -660,7 +667,7 @@ export class HttpTransport implements Transport {
     }
 
     getProjectSnapshot(projectId: ProjectId): Promise<ProjectSnapshot> {
-        return this.#get(ROUTES.projectSnapshot(projectId));
+        return this.#shared(ROUTES.projectSnapshot(projectId));
     }
 
     getPromptSuggestion(runId: string): Promise<RunPromptSuggestion | null> {
@@ -944,6 +951,40 @@ export class HttpTransport implements Transport {
         if (!response.ok) throw await refusal(this.#body(response), route);
 
         return (await this.#body(response).json()) as T;
+    }
+
+    /**
+     * `#get` (`#read` with `refuse`) for a read several views ask for at the same focus or event: one asked while the same route is under way gets that request's answer, each its
+     * own parsed copy, so a burst of asks is one request and holds one of the window's few connections. Any write forgets the reads under way (`#fetch`).
+     */
+    #shared<T>(route: string, refuse = false): Promise<T> {
+        let body = this.#underWay.get(route);
+
+        if (!body) {
+            const read = (async () => {
+                const response = await this.#fetch(this.#base + route, { headers: this.#headers });
+
+                if (!response.ok) {
+                    if (refuse) throw await refusal(this.#body(response), route);
+                    throw new TransportError(`The daemon answered ${response.status} for ${route}`, response.status);
+                }
+
+                return this.#body(response).text();
+            })();
+
+            body = read;
+            this.#underWay.set(route, read);
+            read.then(
+                () => this.#forgetRead(route, read),
+                () => this.#forgetRead(route, read)
+            );
+        }
+
+        return body.then(text => JSON.parse(text) as T);
+    }
+
+    #forgetRead(route: string, read: Promise<string>): void {
+        if (this.#underWay.get(route) === read) this.#underWay.delete(route);
     }
 
     /** A write the daemon makes for a person (a commit, a fetch, a pull, a push) or a run it makes for one (a message), as JSON. Sent once, never retried: the daemon's reason is the error. */

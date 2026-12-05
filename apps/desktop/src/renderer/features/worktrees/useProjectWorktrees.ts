@@ -11,8 +11,11 @@ export interface ProjectWorktrees extends WorktreesRead {
     reload: () => Promise<void>;
 }
 
-/** Subscribes to a project's listing and reads it again on access, focus, a finished tidy and a Git change of the project. */
-function useWorktreeReads(projectId: ProjectId, enabled: boolean) {
+/**
+ * Subscribes to a project's listing and reads it again on access, focus, a finished tidy and a Git change of the project; `withSnapshot` for a view that uses the
+ * project's chats the listing reads with it.
+ */
+function useWorktreeReads(projectId: ProjectId, enabled: boolean, withSnapshot = false) {
     const root = useRootStore();
     const cache = worktreeCache(root.transport);
     const subscribe = useCallback(
@@ -23,6 +26,7 @@ function useWorktreeReads(projectId: ProjectId, enabled: boolean) {
 
     useEffect(() => {
         if (!enabled) return;
+        const release = withSnapshot ? cache.wantSnapshot(projectId) : undefined;
         const read = () => void reload();
         read();
         window.addEventListener('focus', read);
@@ -33,18 +37,19 @@ function useWorktreeReads(projectId: ProjectId, enabled: boolean) {
             if (id === projectId) read();
         });
         return () => {
+            release?.();
             stop();
             stopGit();
             window.removeEventListener('focus', read);
         };
-    }, [reload, root, projectId, enabled]);
+    }, [cache, reload, root, projectId, enabled, withSnapshot]);
 
     return { cache, subscribe, reload };
 }
 
 /** Share the last project listing across consumers, refreshing on access and changes. */
 export function useProjectWorktrees(projectId: ProjectId, enabled = true): ProjectWorktrees {
-    const { cache, subscribe, reload } = useWorktreeReads(projectId, enabled);
+    const { cache, subscribe, reload } = useWorktreeReads(projectId, enabled, true);
     const snapshot = useCallback(() => cache.projects.entry(projectId).value, [cache, projectId]);
     const current = useSyncExternalStore(subscribe, snapshot);
 
