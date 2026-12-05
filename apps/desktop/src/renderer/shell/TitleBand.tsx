@@ -16,7 +16,7 @@ import { UsageStatus } from './UsageStatus';
 /**
  * The band over the top edge of the window, as wide as the window is up to the side panel's rail, which is as tall as the window and has the panel's button at its top.
  * On macOS the traffic lights sit at the left, then come back and forward; on Windows the caption buttons sit at the right, over the rail and a part of the band, and the
- * band leaves room for that part. Search and optional space tabs follow navigation; usage and agent activity sit at the right edge.
+ * band leaves room for that part. Search, optional space tabs and agent activity follow navigation; usage sits at the right edge.
  */
 export function TitleBand() {
     const root = useRootStore();
@@ -60,9 +60,9 @@ export function TitleBand() {
                             <SpaceSwitcher />
                         </>
                     )}
+                    {notificationPreferences.indicator === 'header' && <ActivityStatus />}
                     <div className={styles.end}>
                         <UsageStatus />
-                        {notificationPreferences.indicator === 'header' && <ActivityStatus />}
                     </div>
                 </>
             )}
