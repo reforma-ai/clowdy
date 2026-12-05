@@ -195,7 +195,7 @@ export class BrowserAgent {
             ]).then(() => cursor?.dispose());
             const inventoryCleanup = lease.inventory?.dispose() ?? Promise.resolve(true);
             const cleanup = Promise.all([cursorCleanup, inventoryCleanup]).then(([, clean]) => {
-                if (!clean) throw new Error('Browser frame cleanup was uncertain');
+                if (!clean || lease.resourceCleanupFailed) throw new Error('Browser cleanup was uncertain');
             });
             void inputAcknowledgement(cleanup, undefined, RESOURCE_CLEANUP_TIMEOUT_MS).then(
                 () => {
@@ -222,16 +222,28 @@ export class BrowserAgent {
     }
     #finishDetach(lease: Lease): void {
         if (lease.detached) return;
-        lease.detached = true;
         if (lease.contents.isDestroyed() && lease.inventory) void lease.inventory.dispose();
+        let attached = true;
+        try {
+            if (!lease.contents.isDestroyed() && lease.contents.debugger.isAttached()) lease.contents.debugger.detach();
+            attached = !lease.contents.isDestroyed() && lease.contents.debugger.isAttached();
+        } catch {
+            try {
+                attached = !lease.contents.isDestroyed() && lease.contents.debugger.isAttached();
+            } catch {
+                // An unknown debugger state cannot be safely reused.
+            }
+        }
+        if (attached) {
+            lease.resourceCleanupFailed = true;
+            this.#quarantined.add(lease);
+            lease.view.agentChanged();
+            return;
+        }
+        lease.detached = true;
         this.#quarantined.delete(lease);
         lease.cleanup();
         lease.snapshot.detached();
-        try {
-            if (!lease.contents.isDestroyed() && lease.contents.debugger.isAttached()) lease.contents.debugger.detach();
-        } catch {
-            /* already detached */
-        }
         lease.view.agentChanged();
     }
     async #dismissOnEnd(lease: Lease): Promise<void> {

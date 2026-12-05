@@ -37,6 +37,7 @@ export class BrowserFrameInventory {
     // Track the debugger promises themselves: timing out our wait does not cancel CDP.
     private readonly operations = new Set<Promise<unknown>>();
     private readonly detached = new Set<string>();
+    private readonly worldName = 'clowdy-frame-origin';
     private treeGeneration = randomUUID();
     private revision = 0;
     private rootFrame?: string;
@@ -200,7 +201,7 @@ export class BrowserFrameInventory {
             const previous = key ? this.worlds.get(key) : undefined;
             if (
                 previous &&
-                (context.name !== 'clowdy-frame-origin' ||
+                (context.name !== this.worldName ||
                     previous.unique !== context.uniqueId ||
                     previous.frame !== context.auxData?.frameId)
             ) {
@@ -208,7 +209,7 @@ export class BrowserFrameInventory {
                 this.invalidate();
             }
             if (
-                context?.name === 'clowdy-frame-origin' &&
+                context?.name === this.worldName &&
                 Number.isInteger(context.id) &&
                 typeof context.uniqueId === 'string' &&
                 context.uniqueId.length > 0 &&
@@ -318,6 +319,7 @@ export class BrowserFrameInventory {
 
     /** The lease must call this when Electron reports renderer loss or debugger detachment. */
     processLost(): void {
+        this.uncertain = true;
         if (this.disposed || this.lost) return;
         this.lost = true;
         this.invalidate();
@@ -340,6 +342,9 @@ export class BrowserFrameInventory {
         // The disposal barrier owns all disables after it has drained this work.
         if (this.disposed) return;
         await this.command('Page.enable', {}, session);
+        // The lease may have enabled Runtime before this listener was installed.
+        // Replay existing isolated contexts, including one left by a previous lease.
+        await this.command('Runtime.disable', {}, session);
         await this.command('Runtime.enable', {}, session);
         const revision = this.revision;
         const result = await this.command('Page.getFrameTree', {}, session);
@@ -369,7 +374,7 @@ export class BrowserFrameInventory {
         try {
             const world = await this.command(
                 'Page.createIsolatedWorld',
-                { frameId: frame.id, worldName: 'clowdy-frame-origin' },
+                { frameId: frame.id, worldName: this.worldName },
                 frame.session
             );
             if (!Number.isInteger(world?.executionContextId)) return opaque();
@@ -475,6 +480,7 @@ export class BrowserFrameInventory {
     /** Drain known work and disable nested auto-attach before root, retaining quarantine. */
     dispose(): Promise<boolean> {
         if (this.cleanup) return this.cleanup;
+        if (this.inFlightEnables || this.operations.size || this.pending.size) this.uncertain = true;
         this.disposed = true;
         this.active = false;
         this.invalidate();
@@ -535,9 +541,9 @@ export class BrowserFrameInventory {
             this.frames.clear();
             this.worlds.clear();
             this.sessions.clear();
-            // No CDP ordering proof yet covers attachments delivered after the last ack.
-            // Even a seemingly clean barrier must remain quarantined until reviewed and proven.
-            return false;
+            // The alpha accepts CDP's disable acknowledgement as the cleanup boundary.
+            // Attachments observed during disposal, timeouts and errors remain unsafe.
+            return !this.uncertain;
         });
         return this.cleanup;
     }

@@ -120,7 +120,7 @@ it('probes only an incomplete origin context and rotates its token on navigation
             attached = false;
         },
         isAttached: () => attached,
-        sendCommand: async (method: string) => {
+        sendCommand: async (method: string, params?: { worldName?: string }) => {
             if (method === 'Page.getFrameTree')
                 return {
                     frameTree: {
@@ -132,7 +132,7 @@ it('probes only an incomplete origin context and rotates its token on navigation
                     context: {
                         id: 1,
                         uniqueId: 'unique-world',
-                        name: 'clowdy-frame-origin',
+                        name: params?.worldName,
                         auxData: { frameId: 'root' },
                     },
                 });
@@ -476,7 +476,10 @@ it('keeps a dialog isolated when pending resource cleanup becomes uncertain', as
         },
         isAttached: () => attached,
         sendCommand: async (method: string, params?: { autoAttach?: boolean }) => {
-            if (method === 'Target.setAutoAttach' && params?.autoAttach === false) await cleanup.promise;
+            if (method === 'Target.setAutoAttach' && params?.autoAttach === false) {
+                await cleanup.promise;
+                throw new Error('cleanup failed');
+            }
             if (method === 'Page.handleJavaScriptDialog') {
                 dismissals++;
                 throw new Error('dismissal failed');
@@ -638,6 +641,132 @@ it('keeps an unresolved dialog isolated until dismissal is retried successfully'
     expect(attached).toBe(false);
     await agent.execute(next, view);
     agent.end('next');
+});
+
+it('preserves the handed-off tab after frame inventory cleanup', async () => {
+    let attached = false;
+    let url = 'about:blank';
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) =>
+            method === 'Page.getFrameTree'
+                ? {
+                      frameTree: {
+                          frame: { id: 'root', url: 'https://example.test', securityOrigin: 'https://example.test' },
+                      },
+                  }
+                : {},
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: vi.fn(async (address: string) => {
+            url = address;
+        }),
+        getURL: () => url,
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => undefined,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'context' }), view);
+    await agent.execute(request({ type: 'handoff', reason: 'authentication' }), view);
+    agent.end('l');
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toEqual({ phase: 'handed_off' }));
+    const next = { ...request({ type: 'open', url: 'https://example.test' }), leaseId: 'next' };
+    await expect(agent.execute(next, view)).rejects.toThrow(BROWSER_ERROR.paused);
+    view.onAgentCommand?.('tab', 'done');
+    expect(await agent.execute(next, view)).toMatchObject({ text: 'The user completed the handoff' });
+    expect(contents.loadURL).toHaveBeenCalledTimes(1);
+    agent.end('next');
+});
+
+it('keeps a handed-off tab isolated when debugger detach fails', async () => {
+    let attached = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            throw new Error('detach failed');
+        },
+        isAttached: () => attached,
+        sendCommand: async () => ({}),
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'context' }), view);
+    await agent.execute(request({ type: 'handoff', reason: 'authentication' }), view);
+    agent.end('l');
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'cleanup' }));
+    const next = { ...request({ type: 'open', url: 'https://example.test' }), leaseId: 'next' };
+    await expect(agent.execute(next, view)).rejects.toThrow(BROWSER_ERROR.paused);
+});
+
+it('keeps a handed-off tab isolated when the renderer is lost during cleanup', async () => {
+    let attached = false;
+    const cleanup = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string, params?: { autoAttach?: boolean }) => {
+            if (method === 'Target.setAutoAttach' && params?.autoAttach === false) {
+                started.resolve();
+                await cleanup.promise;
+            }
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'context' }), view);
+    await agent.execute(request({ type: 'handoff', reason: 'authentication' }), view);
+    agent.end('l');
+    await started.promise;
+    contents.emit('render-process-gone');
+    cleanup.resolve();
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'cleanup' }));
+    expect(attached).toBe(true);
 });
 
 it('ignores duplicate retries while a dialog dismissal is pending', async () => {

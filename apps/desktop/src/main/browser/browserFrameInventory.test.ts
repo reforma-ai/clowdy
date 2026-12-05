@@ -9,6 +9,8 @@ function fixture() {
     let listener: Listener | undefined;
     const commands: { method: string; params: Record<string, unknown>; session?: string }[] = [];
     const worlds = new Map<string, string>();
+    const createdWorlds = new Map<string, number>();
+    const runtimeEnabled = new Set<string>(['root']);
     let omitWorldIdentity = false;
     let destroyWorldImmediately = false;
     const origins: Record<string, string> = {
@@ -55,6 +57,23 @@ function fixture() {
         },
         async sendCommand(method, params = {}, session) {
             commands.push({ method, params, session });
+            const runtimeSession = session ?? 'root';
+            if (method === 'Runtime.disable') runtimeEnabled.delete(runtimeSession);
+            if (method === 'Runtime.enable' && !runtimeEnabled.has(runtimeSession)) {
+                runtimeEnabled.add(runtimeSession);
+                for (const [key, id] of createdWorlds) {
+                    const [owner, frame, name] = JSON.parse(key) as [string | null, string, string];
+                    if (owner !== (session ?? null)) continue;
+                    listener?.(
+                        undefined,
+                        'Runtime.executionContextCreated',
+                        {
+                            context: { id, uniqueId: `world-${id}`, name, auxData: { frameId: frame } },
+                        },
+                        session
+                    );
+                }
+            }
             if (method === 'Target.setAutoAttach' && params.autoAttach === true && enableHeld)
                 await new Promise<void>(resolve => {
                     releaseEnable = resolve;
@@ -77,7 +96,11 @@ function fixture() {
                 return { frameTree: trees[session ?? 'root'] };
             }
             if (method === 'Page.createIsolatedWorld') {
+                const key = JSON.stringify([session, params.frameId, params.worldName]);
+                const existing = createdWorlds.get(key);
+                if (existing !== undefined) return { executionContextId: existing };
                 const id = ++worldId;
+                createdWorlds.set(key, id);
                 const unique = `world-${id}`;
                 worlds.set(unique, String(params.frameId));
                 if (!omitWorldIdentity)
@@ -88,7 +111,7 @@ function fixture() {
                             context: {
                                 id,
                                 uniqueId: unique,
-                                name: 'clowdy-frame-origin',
+                                name: params.worldName,
                                 auxData: { frameId: params.frameId },
                             },
                         },
@@ -110,6 +133,7 @@ function fixture() {
     };
     return {
         inventory: new BrowserFrameInventory(client),
+        newInventory: () => new BrowserFrameInventory(client),
         commands,
         origins,
         omitWorldIdentity() {
@@ -184,6 +208,16 @@ function fixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('frame inventory', () => {
+    it('observes the same document after a clean detach and new inventory', async () => {
+        const f = fixture();
+        await f.inventory.start();
+        expect((await f.inventory.snapshot()).top).toMatchObject({ kind: 'site', origin: 'https://a.test' });
+        expect(await f.inventory.dispose()).toBe(true);
+        const next = f.newInventory();
+        await next.start();
+        expect((await next.snapshot()).top).toMatchObject({ kind: 'site', origin: 'https://a.test' });
+        expect(await next.dispose()).toBe(true);
+    });
     it('tracks same-process frames and recursively attached iframe targets without claiming completeness', async () => {
         const f = fixture();
         await f.inventory.start();
@@ -212,7 +246,7 @@ describe('frame inventory', () => {
             'b',
             'c',
         ]);
-        expect(await f.inventory.dispose()).toBe(false);
+        expect(await f.inventory.dispose()).toBe(true);
         expect(f.listening()).toBe(false);
     });
 
@@ -293,7 +327,22 @@ describe('frame inventory', () => {
         const after = await f.inventory.snapshot();
         expect(after).toMatchObject({ top: { kind: 'opaque' }, frames: [], complete: false });
         expect(after.generation).not.toBe(before.generation);
-        await f.inventory.dispose();
+        expect(await f.inventory.dispose()).toBe(false);
+    });
+
+    it('quarantines if the renderer is lost while cleanup is pending', async () => {
+        const f = fixture();
+        await f.inventory.start();
+        f.holdCleanup();
+        const cleanup = f.inventory.dispose();
+        await vi.waitFor(() =>
+            expect(f.commands.some(c => c.method === 'Target.setAutoAttach' && c.params.autoAttach === false)).toBe(
+                true
+            )
+        );
+        f.inventory.processLost();
+        f.releaseCleanup();
+        expect(await cleanup).toBe(false);
     });
 
     it('stops issuing inventory requests after a frame query times out', async () => {
@@ -429,7 +478,7 @@ describe('frame inventory', () => {
         expect(f.listening()).toBe(false);
     });
 
-    it('disables nested sessions before their parent while keeping the tab quarantined', async () => {
+    it('disables nested sessions before their parent on clean disposal', async () => {
         const f = fixture();
         await f.inventory.start();
         f.emit('Target.attachedToTarget', { sessionId: 'b', targetInfo: { type: 'iframe' } });
@@ -440,7 +489,7 @@ describe('frame inventory', () => {
         await vi.waitFor(() =>
             expect(f.commands.some(c => c.method === 'Page.getFrameTree' && c.session === 'c')).toBe(true)
         );
-        expect(await f.inventory.dispose()).toBe(false);
+        expect(await f.inventory.dispose()).toBe(true);
         expect(
             f.commands
                 .filter(c => c.method === 'Target.setAutoAttach' && c.params.autoAttach === false)
@@ -479,7 +528,7 @@ describe('frame inventory', () => {
         expect(different.top.kind).toBe('opaque');
         f.replaceRootWithoutLoader('file:///private/selected.html');
         expect((await f.inventory.snapshot('file:///private/selected.html')).top.kind).toBe('opaque');
-        expect(await f.inventory.dispose()).toBe(false);
+        expect(await f.inventory.dispose()).toBe(true);
     });
 
     it('leaves origins opaque when a unique execution context is unavailable', async () => {
@@ -490,7 +539,7 @@ describe('frame inventory', () => {
         expect(context.top.kind).toBe('opaque');
         expect(context.frames.every(frame => frame.kind === 'opaque')).toBe(true);
         expect(f.commands.some(c => c.method === 'Runtime.evaluate')).toBe(false);
-        expect(await f.inventory.dispose()).toBe(false);
+        expect(await f.inventory.dispose()).toBe(true);
     });
 
     it('does not evaluate a world destroyed before its creation reply', async () => {
@@ -500,7 +549,7 @@ describe('frame inventory', () => {
         const context = await f.inventory.snapshot();
         expect(context.top.kind).toBe('opaque');
         expect(f.commands.some(c => c.method === 'Runtime.evaluate')).toBe(false);
-        expect(await f.inventory.dispose()).toBe(false);
+        expect(await f.inventory.dispose()).toBe(true);
     });
 
     it('discards a pending origin when its execution context is destroyed', async () => {

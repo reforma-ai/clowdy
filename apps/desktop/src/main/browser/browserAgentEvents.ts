@@ -93,6 +93,7 @@ export function observeLeaseEvents(
     const gone = () => {
         current.inventory?.processLost();
         if (current.ended) {
+            if (!current.contents.isDestroyed()) current.resourceCleanupFailed = true;
             callbacks.detach();
             return;
         }
