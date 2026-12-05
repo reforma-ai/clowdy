@@ -1,0 +1,18 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The fields, one under another, with room for the hint a name gets. */
+.fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    min-width: 0;
+}
+
+/* The line that says the account is being read, where the fields will be. */
+.status {
+    display: flex;
+    min-height: var(--spacing-64);
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}

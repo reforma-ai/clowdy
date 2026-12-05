@@ -544,7 +544,6 @@ describe('the sync button in the sidebar', () => {
     it.each([
         ['detached', 'blocked', 'HEAD is detached'],
         ['unborn', 'blocked', 'No commits yet'],
-        ['no_origin', 'no_origin', 'Nothing to sync with'],
     ] as const)('holds Sync where it cannot run (%s) with an accessible reason', async (script, kind, line) => {
         await start({ gitWrites: { remote: script } });
 
@@ -553,9 +552,23 @@ describe('the sync button in the sidebar', () => {
         expect(syncCopy()).toContain(line);
         const stand = syncButton().closest('[role="button"][aria-disabled="true"]');
         expect(stand?.getAttribute('tabindex')).toBe('0');
-        expect(stand?.getAttribute('aria-label')).toBe(script === 'no_origin' ? 'No origin' : 'Sync');
+        expect(stand?.getAttribute('aria-label')).toBe('Sync');
         await openMenu();
-        expect(isOff('Fetch origin')).toBe(script === 'no_origin');
+        expect(isOff('Fetch origin')).toBe(false);
+    });
+
+    it('offers Publish repository where there is no origin, with the menu actions that need one held', async () => {
+        await start({ gitWrites: { remote: 'no_origin' } });
+
+        expect(syncKind()).toBe('publish_repository');
+        expect(syncButton().disabled).toBe(false);
+        expect(syncCopy()).toBe('Publish repositoryPublish this repository to GitHub');
+        expect(syncButton().getAttribute('aria-label')).toBe('Publish repository');
+        expect(syncDetail()).toBe('Create a repository on GitHub and publish this branch');
+        await openMenu();
+        expect(isOff('Fetch origin')).toBe(true);
+        expect(isOff('Pull origin')).toBe(true);
+        expect(isOff('Push origin')).toBe(true);
     });
 
     it("shows git's own line and hint when Sync fails", async () => {
@@ -2823,5 +2836,354 @@ describe('Create PR in the sidebar', () => {
 
         expect(createPRButton()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
+    });
+});
+
+describe('publishing a repository from the sync button', () => {
+    const dialog = () => document.querySelector<HTMLElement>('[data-modal-window][role="dialog"]');
+    const heading = () => dialog()?.querySelector('h2')?.textContent;
+    const buttons = () => [...(dialog()?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+    const buttonIn = (name: string) => buttons().find(candidate => candidate.textContent?.trim() === name);
+    const publish = () => buttonIn('Publish Repository')!;
+    const cancel = () => buttonIn('Cancel')!;
+    const closeButton = () => dialog()?.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
+    /** The text field the label names. */
+    const input = (name: string) => {
+        const label = [...dialog()!.querySelectorAll('label')].find(candidate => candidate.textContent === name);
+
+        return document.getElementById(label!.htmlFor) as HTMLInputElement;
+    };
+    const checkbox = () => dialog()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const select = () => dialog()!.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]');
+    const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    const failure = () => dialog()?.querySelector('[role="alert"]:not([data-slot="error"])');
+    const hint = () => dialog()?.querySelector('[data-slot="error"]')?.textContent;
+    const fill = (field: HTMLInputElement, value: string) =>
+        act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    const open = async (gitWrites: FixtureGitWritesOptions = {}, key: GitPlaceKey = CHECKOUT) => {
+        await start({ gitWrites: { remote: 'no_origin', ...gitWrites }, key });
+        await press(syncButton());
+        await settle();
+        await settle();
+    };
+
+    it('opens "Publish Repository" from the button, with GitHub Desktop’s fields filled in', async () => {
+        await open();
+
+        expect(heading()).toBe('Publish Repository');
+        expect(input('Account').value).toBe('@dev - GitHub.com');
+        expect(input('Account').readOnly).toBe(true);
+        expect(input('Name').value).toBe('car-rental');
+        expect(input('Description').value).toBe('');
+        expect(checkbox().checked).toBe(true);
+        expect(dialog()!.textContent).toContain('Keep this code private');
+        expect(select()?.textContent).toContain('None');
+        expect(buttons().map(candidate => candidate.textContent?.trim())).toEqual(
+            expect.arrayContaining(['Cancel', 'Publish Repository'])
+        );
+        expect(publish().disabled).toBe(false);
+        expect(publish().type).toBe('submit');
+    });
+
+    it('offers None first, then the account’s organizations', async () => {
+        await open();
+        await press(select()!);
+        await settle();
+
+        expect(options().map(candidate => candidate.textContent?.trim())).toEqual(['None', 'acme', 'reforma']);
+    });
+
+    it('closes on Cancel without asking the daemon to publish', async () => {
+        await open();
+        const publishGit = vi.spyOn(transport, 'publishGit');
+
+        await press(cancel());
+        await settle();
+
+        expect(dialog()).toBeNull();
+        expect(publishGit).not.toHaveBeenCalled();
+        expect(syncKind()).toBe('publish_repository');
+    });
+
+    it('holds the button while a name is empty or one GitHub would not take, and says why', async () => {
+        await open();
+
+        for (const [name, words] of [
+            ['', 'Enter a name'],
+            ['   ', 'Enter a name'],
+            ['car rental', 'Use letters, digits, dots, dashes and underscores'],
+            ['car/rental', 'Use letters, digits, dots, dashes and underscores'],
+            ['..', 'Use a name other than . or ..'],
+        ] as const) {
+            await fill(input('Name'), name);
+            expect(publish().disabled).toBe(true);
+            expect(hint()).toBe(words);
+        }
+
+        await fill(input('Name'), 'car-rental.v2');
+        expect(publish().disabled).toBe(false);
+        expect(hint()).toBeUndefined();
+    });
+
+    it('limits the name to 100 characters and the description to 350', async () => {
+        await open();
+
+        expect(input('Name').maxLength).toBe(100);
+        expect(input('Description').maxLength).toBe(350);
+    });
+
+    it('publishes with what was typed, closes without a toast and shows the normal sync state', async () => {
+        await open();
+        const success = vi.spyOn(toast, 'success');
+        const error = vi.spyOn(toast, 'error');
+        const publishGit = vi.spyOn(transport, 'publishGit');
+
+        await fill(input('Name'), 'rental-site');
+        await fill(input('Description'), 'Booking for cars');
+        await press(checkbox());
+        await press(select()!);
+        await settle();
+        await press(options().find(candidate => candidate.textContent?.trim() === 'acme')!);
+        await settle();
+        await press(publish());
+        await settle();
+        await settle();
+
+        expect(publishGit).toHaveBeenCalledTimes(1);
+        expect(publishGit).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: 'fld_car_rental' },
+            {
+                name: 'rental-site',
+                description: 'Booking for cars',
+                private: false,
+                organization: 'acme',
+            }
+        );
+        expect(dialog()).toBeNull();
+        expect(success).not.toHaveBeenCalled();
+        expect(error).not.toHaveBeenCalled();
+        // The place's facts were read again: the repository has an origin and the branch is on it.
+        expect(syncKind()).toBe('fetch');
+        expect(syncCopy()).toContain('Fetch origin');
+    });
+
+    it('sends only what was filled in: the folder’s name, private, no description and no organization', async () => {
+        await open();
+        const publishGit = vi.spyOn(transport, 'publishGit');
+
+        await press(publish());
+        await settle();
+        await settle();
+
+        expect(publishGit.mock.calls[0]?.[2]).toEqual({ name: 'car-rental', private: true });
+        expect(dialog()).toBeNull();
+    });
+
+    it('publishes the repository of a worktree, so every place of the folder then has an origin', async () => {
+        await open({}, WORKTREE);
+        await press(publish());
+        await settle();
+        await settle();
+
+        expect(dialog()).toBeNull();
+        expect(syncKind()).not.toBe('publish_repository');
+        const checkout = await transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: CHECKOUT.folderId });
+        expect(checkout).toMatchObject({ origin: true });
+    });
+
+    it('keeps the dialog, its fields and Cancel held while the daemon works, and cannot be dismissed', async () => {
+        await open({ publish: 'slow' });
+        const reply = Promise.withResolvers<Awaited<ReturnType<typeof transport.publishGit>>>();
+        vi.spyOn(transport, 'publishGit').mockReturnValue(reply.promise);
+
+        await press(publish());
+        await settle();
+
+        expect(publish().hasAttribute('data-pending')).toBe(true);
+        expect(input('Name').disabled).toBe(true);
+        expect(input('Description').disabled).toBe(true);
+        expect(checkbox().disabled).toBe(true);
+        expect(select()?.disabled).toBe(true);
+        expect(cancel().disabled).toBe(true);
+        // Escape and the close button wait for the answer: the repository may be half made.
+        await act(async () => {
+            dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+        await press(closeButton()!);
+        await settle();
+        expect(dialog()).not.toBeNull();
+
+        await act(async () => reply.resolve({ url: 'https://github.com/dev/car-rental', remote: '', branch: 'main' }));
+        await settle();
+        expect(dialog()).toBeNull();
+    });
+
+    it('asks once when the button is pressed twice', async () => {
+        await open();
+        const reply = Promise.withResolvers<Awaited<ReturnType<typeof transport.publishGit>>>();
+        const publishGit = vi.spyOn(transport, 'publishGit').mockReturnValue(reply.promise);
+
+        await press(publish());
+        await press(publish());
+        await settle();
+
+        expect(publishGit).toHaveBeenCalledTimes(1);
+        await act(async () => reply.resolve({ url: 'https://github.com/dev/car-rental', remote: '', branch: 'main' }));
+        await settle();
+    });
+
+    it('shows the daemon’s reason under the form when the name is taken, keeping what was typed', async () => {
+        await open({ publish: 'taken' });
+        await fill(input('Description'), 'Booking for cars');
+        await press(publish());
+        await settle();
+        await settle();
+
+        expect(dialog()).not.toBeNull();
+        expect(failure()?.textContent).toContain('A repository named car-rental already exists');
+        expect(input('Name').value).toBe('car-rental');
+        expect(input('Description').value).toBe('Booking for cars');
+        expect(publish().disabled).toBe(false);
+        expect(publish().hasAttribute('data-pending')).toBe(false);
+        expect(input('Name').disabled).toBe(false);
+        expect(cancel().disabled).toBe(false);
+        expect(closeButton()).not.toBeNull();
+        // Nothing was made: the sidebar still offers the same button.
+        expect(syncKind()).toBe('publish_repository');
+
+        // Another name goes through, and the reason leaves with the edit.
+        await fill(input('Name'), 'car-rental-site');
+        expect(failure()).toBeNull();
+        await press(publish());
+        await settle();
+        await settle();
+
+        expect(dialog()).toBeNull();
+        expect(syncKind()).toBe('fetch');
+    });
+
+    it('says so when the repository was made and the push failed, and offers Publish branch behind the dialog', async () => {
+        await open({ publish: 'failed' });
+        await press(publish());
+        await settle();
+        await settle();
+
+        expect(dialog()).not.toBeNull();
+        expect(failure()?.textContent).toContain('Created dev/car-rental on GitHub, but publishing the branch failed');
+        expect(failure()?.textContent).toContain('Use Publish branch in the sidebar to send this branch to it');
+        // `origin` is set, so another Publish Repository could only be refused: it is held, and the sidebar read the facts again.
+        expect(publish().disabled).toBe(true);
+        expect(cancel().disabled).toBe(false);
+        expect(syncKind()).toBe('publish');
+        expect(syncCopy()).toContain('Publish branch');
+
+        // A new name does not undo the repository that was made.
+        await fill(input('Name'), 'car-rental-site');
+        expect(failure()?.textContent).toContain('Created dev/car-rental on GitHub');
+        expect(publish().disabled).toBe(true);
+
+        await press(cancel());
+        await settle();
+        expect(dialog()).toBeNull();
+    });
+
+    it('shows a daemon refusal of another kind inline too, with its hint', async () => {
+        await open();
+        vi.spyOn(transport, 'publishGit').mockRejectedValue(
+            new TransportError('The repository already has an origin', 409, 'Reload the sidebar')
+        );
+        await press(publish());
+        await settle();
+        await settle();
+
+        expect(failure()?.textContent).toContain('The repository already has an origin');
+        expect(failure()?.textContent).toContain('Reload the sidebar');
+        expect(publish().disabled).toBe(false);
+    });
+
+    it('shows a quiet line while the account is read, and the fields after', async () => {
+        await open({ github: 'slow' });
+
+        expect(dialog()!.querySelector('[role="status"]')?.textContent).toBe('Loading your GitHub account…');
+        expect(dialog()!.querySelector('input')).toBeNull();
+        expect(publish().disabled).toBe(true);
+
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 2600));
+        });
+        await settle();
+
+        expect(dialog()!.querySelector('[role="status"]')).toBeNull();
+        expect(input('Name').value).toBe('car-rental');
+        expect(publish().disabled).toBe(false);
+    });
+
+    it('says GitHub CLI is not installed, leaving Cancel and a held button', async () => {
+        await open({ github: 'no_gh' });
+
+        expect(dialog()!.textContent).toContain('GitHub CLI is not installed');
+        expect(dialog()!.textContent).toContain('Install it on the machine running the daemon');
+        expect(dialog()!.querySelector('input')).toBeNull();
+        expect(publish().disabled).toBe(true);
+        expect(cancel().disabled).toBe(false);
+    });
+
+    it('says GitHub CLI is not signed in, leaving Cancel and a held button', async () => {
+        await open({ github: 'not_signed_in' });
+
+        expect(dialog()!.textContent).toContain('GitHub CLI is not signed in');
+        expect(dialog()!.textContent).toContain('Run gh auth login in a terminal on the machine running the daemon');
+        expect(dialog()!.querySelector('input')).toBeNull();
+        expect(publish().disabled).toBe(true);
+        expect(cancel().disabled).toBe(false);
+    });
+
+    it('says the account could not be read, and reads it again on Try again', async () => {
+        await open({ github: 'failed' });
+
+        expect(dialog()!.textContent).toContain("Couldn't read your GitHub account");
+        expect(dialog()!.textContent).toContain('GitHub CLI did not answer in time');
+        expect(publish().disabled).toBe(true);
+        const read = vi.spyOn(transport, 'getGitHubAccount').mockResolvedValue({
+            state: 'ready',
+            host: 'github.com',
+            login: 'dev',
+            organizations: [],
+        });
+
+        await press(buttonIn('Try again')!);
+        await settle();
+
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(input('Name').value).toBe('car-rental');
+        expect(publish().disabled).toBe(false);
+        // An account with no organization has nothing to choose there.
+        expect(select()).toBeNull();
+    });
+
+    it('is held while a pull request is being created, as the other actions are', async () => {
+        await start({ gitWrites: { remote: 'no_origin' }, key: CHECKOUT });
+        act(() =>
+            runInAction(() => {
+                model.facts.creatingPullRequest = true;
+            })
+        );
+
+        expect(syncButton().disabled).toBe(true);
+        await press(syncButton());
+        await settle();
+        expect(dialog()).toBeNull();
+    });
+
+    it('does not open a second dialog for a second press', async () => {
+        await open();
+        await press(syncButton());
+        await settle();
+
+        expect(document.querySelectorAll('[data-modal-window][role="dialog"]')).toHaveLength(1);
     });
 });

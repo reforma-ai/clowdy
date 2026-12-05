@@ -32,8 +32,11 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitHubAccountResult,
     GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPushRequest,
@@ -243,6 +246,23 @@ export interface Transport {
      * worktree, 400 for a path that is not a folder, 503 for a folder gone from the disk or for a git that failed (the repository may be there, with no commit, when it was the commit). Not retried.
      */
     initGit: (projectId: ProjectId, place: PlaceRef) => Promise<GitInitResult>;
+    /**
+     * Who is signed in to github.com through the person's own `gh` (`GET git/github/account`), and the organizations that account belongs to, for the dialog that publishes a repository. `no_gh` and
+     * `not_signed_in` are answers, not failures: the dialog says what to do. Rejects with a `TransportError` when `gh` cannot be asked in time (503). Asked each time the dialog opens.
+     */
+    getGitHubAccount: () => Promise<GitHubAccountResult>;
+    /**
+     * Publishes the repository of a place that has no `origin` to github.com (`POST git/publish`): creates the repository for the signed-in account, or in `organization`, adds it as `origin` and
+     * publishes the checked-out branch. Answers the repository's page, the address `origin` was given and the branch. Rejects with a `TransportError` carrying the daemon's reason: 409 for a place that
+     * has an `origin`, a HEAD that is no branch or has no commit, a merge or rebase in progress and a name the owner already has; 400 for a name or description GitHub would not take; 503 for `gh` missing, not
+     * signed in or GitHub not answering. A push that fails after the repository was made leaves `origin` set and says so (`Created <owner>/<name> on GitHub, but publishing the branch failed: <reason>`).
+     * Not retried: the repository may be half made.
+     */
+    publishGit: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ) => Promise<GitPublishResult>;
     /**
      * `git fetch origin` in a place (`POST git/fetch`, without the submodules' remotes): brings in what origin has, moves no branch and prunes nothing. Answers the branch's upstream as it stands, with how far apart the two are.
      * Rejects with a `TransportError` carrying git's own line (`conflict`, 409: no network, no permission, a hook) and `hint` when the line names the signing agent, 400 for a place that is no repository or

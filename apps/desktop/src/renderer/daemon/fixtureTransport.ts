@@ -48,6 +48,7 @@ import { fixtureFileContents } from './fixtureFiles';
 import { applyFolderSettings } from './fixtureFolderSettings';
 import { type FixtureBranchPlace, type FixtureBranchScript, FixtureGitBranches } from './fixtureGitBranches';
 import { type FixtureCloneScript, FixtureGitClone } from './fixtureGitClone';
+import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
 import { fail, type Outcome, ok } from './fixtureOutcome';
@@ -104,8 +105,11 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitHubAccountResult,
     GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPullRequestSummary,
@@ -324,6 +328,8 @@ export class FixtureTransport implements Transport {
     readonly #gitWrites: FixtureGitWrites;
     /** Where each place's branch stands against its upstream, which a fetch, a pull, a push and a commit move. */
     readonly #gitRemote: FixtureGitRemote;
+    /** The account `gh` is signed in to, and what publishing a repository to GitHub does (`fixtureGitPublish.ts`). */
+    readonly #gitPublish: FixtureGitPublish;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
@@ -342,6 +348,7 @@ export class FixtureTransport implements Transport {
         this.#timeline = timeline;
         this.#gitWrites = new FixtureGitWrites(gitWrites);
         this.#gitRemote = new FixtureGitRemote(gitWrites?.remote);
+        this.#gitPublish = new FixtureGitPublish(gitWrites);
         this.#branches = new FixtureGitBranches(branches);
         this.#gitClone = new FixtureGitClone(clone);
 
@@ -1098,6 +1105,49 @@ export class FixtureTransport implements Transport {
 
         // The fixtures keep no files: the folder now has a branch, as a repository has, and what the fixtures say of a checkout is what it shows.
         this.#data.git[folder.path] = { branch: result.branch };
+
+        return structuredClone(result);
+    }
+
+    async getGitHubAccount(): Promise<GitHubAccountResult> {
+        return structuredClone(await this.#gitPublish.account());
+    }
+
+    async publishGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ): Promise<GitPublishResult> {
+        const status = await this.getGitStatus(projectId, place);
+
+        if (!status.isRepository) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        if (status.origin) throw new TransportError('The repository already has an origin', 409);
+
+        const { head: position, merging, rebasing } = status;
+
+        if (position.kind === 'detached') throw new TransportError('HEAD is detached, switch to a branch first', 409);
+
+        if (position.kind === 'unborn') throw new TransportError('The branch has no commits yet', 409);
+
+        if (rebasing) throw new TransportError('A rebase is in progress', 409);
+
+        if (merging) throw new TransportError('A merge is in progress', 409);
+
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const remotePlace = this.#remotePlace(head, workspace, place);
+
+        const result = await this.#gitPublish.publish(request, {
+            folderPath: folder.path,
+            branch: position.name,
+            // The repository is on GitHub: the folder has `origin` from here on, whether the push goes through or not.
+            onCreated: remote => {
+                this.#data.git[folder.path] = { ...this.#data.git[folder.path], remoteUrl: remote };
+                this.#gitRemote.originAdded();
+            },
+        });
+
+        this.#gitRemote.published(remotePlace);
 
         return structuredClone(result);
     }

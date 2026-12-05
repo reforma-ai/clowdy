@@ -54,6 +54,8 @@ const unconfigured: Transport = {
     commitGit: noDaemon,
     discardGit: noDaemon,
     initGit: noDaemon,
+    getGitHubAccount: noDaemon,
+    publishGit: noDaemon,
     generateGitMessage: noDaemon,
     createGitPullRequest: noDaemon,
     fetchGit: noDaemon,

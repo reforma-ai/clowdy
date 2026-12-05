@@ -51,9 +51,12 @@ import type {
     GitDiscardResult,
     GitErrorDetails,
     GitFileSides,
+    GitHubAccountResult,
     GitInitRequest,
     GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPushRequest,
@@ -519,6 +522,18 @@ export class HttpTransport implements Transport {
 
     initGit(projectId: ProjectId, place: PlaceRef): Promise<GitInitResult> {
         return this.#write(ROUTES.projectGitInit(projectId), { ...place } satisfies GitInitRequest);
+    }
+
+    getGitHubAccount(): Promise<GitHubAccountResult> {
+        return this.#read(ROUTES.gitHubAccount);
+    }
+
+    publishGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ): Promise<GitPublishResult> {
+        return this.#write(ROUTES.projectGitPublish(projectId), { ...place, ...request } satisfies GitPublishRequest);
     }
 
     fetchGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {

@@ -16,7 +16,7 @@ import type { GitRemoteAction, GitRemoteResult, GitSyncProgress, GitSyncResult, 
  * - `offline`: published with 1 commit to push, and every action fails as git does with no network;
  * - `renamed`: the branch tracks `origin/main`, as one made with `git switch -c feat origin/main` does, with 2 commits of its own and origin's 1 more: it is not published under its own
  *   name, so Pull is refused and Push publishes it as `origin/<branch>`;
- * - `no_origin`: the repository has no remote called `origin`, so there is nothing to sync with;
+ * - `no_origin`: the repository has no remote called `origin`, so there is nothing to sync with: the sync button offers Publish repository, and a publish (`FixtureGitPublish`) adds one;
  * - `detached`: HEAD is on no branch;
  * - `unborn`: the branch has no commit yet.
  */
@@ -74,6 +74,9 @@ export interface FixtureRemotePlace {
     worktree: boolean;
 }
 
+/** A branch that is not on `origin`: what a place says once a publish has added the remote and not yet pushed to it. */
+const UNPUBLISHED = { published: false, ahead: 0, behind: 0 } as const;
+
 interface RemoteState {
     published: boolean;
     ahead: number;
@@ -93,6 +96,8 @@ export class FixtureGitRemote {
     readonly #states = new Map<string, RemoteState>();
     readonly #script: FixtureRemoteScript | undefined;
     readonly #now: () => number;
+    /** A publish gave the repository an `origin`: from then on the script that says it has none no longer holds. */
+    #originAdded = false;
     /** When the repository last fetched: the fixture has one repository, so its places share the time, as the daemon's places of one repository do. */
     #fetchedAt: number | undefined;
 
@@ -107,9 +112,9 @@ export class FixtureGitRemote {
         return this.#fetchedAt;
     }
 
-    /** The script has no `origin` in the repository. */
+    /** The repository has an `origin`: the script leaves it out, until a publish adds it. */
     get hasOrigin(): boolean {
-        return this.#script !== 'no_origin';
+        return this.#script !== 'no_origin' || this.#originAdded;
     }
 
     /** The script takes HEAD off its branch (`detached`), or leaves the branch with no commit (`unborn`). */
@@ -117,9 +122,9 @@ export class FixtureGitRemote {
         return this.#script === 'detached' || this.#script === 'unborn' ? this.#script : undefined;
     }
 
-    /** The upstream the place has now, nothing for a branch that is not published yet and for a HEAD on no branch. */
+    /** The upstream the place has now, nothing for a branch that is not published yet, for a HEAD on no branch and for a repository with no `origin`. */
     upstreamOf(place: FixtureRemotePlace): GitUpstream | undefined {
-        if (place.branch === undefined) return undefined;
+        if (place.branch === undefined || !this.hasOrigin) return undefined;
 
         const state = this.#stateOf(place);
 
@@ -131,6 +136,27 @@ export class FixtureGitRemote {
     updatedHeadOf(place: FixtureRemotePlace): RemoteState['updatedBase'] {
         const updated = this.#stateOf(place).updatedBase;
         return updated?.branch === place.branch ? updated : undefined;
+    }
+
+    /**
+     * A publish made the repository on GitHub and added it as `origin`. The fixture has one repository, which its places (the checkout and the worktrees) share, so none of their branches is on the
+     * new remote until `published` says so.
+     */
+    originAdded(): void {
+        this.#originAdded = true;
+
+        for (const state of this.#states.values()) {
+            Object.assign(state, UNPUBLISHED);
+            delete state.tracks;
+        }
+    }
+
+    /** The place's branch was pushed to the new `origin` under its own name: it is level with it. */
+    published(place: FixtureRemotePlace): void {
+        const state = this.#stateOf(place);
+
+        Object.assign(state, { published: true, ahead: 0, behind: 0 });
+        delete state.tracks;
     }
 
     /** A commit was made in the place: a published branch is one ahead further. */
@@ -264,23 +290,28 @@ export class FixtureGitRemote {
         let state = this.#states.get(place.key);
 
         if (!state) {
-            const script = this.#script;
-            const scripted = script !== undefined && script !== 'slow';
-
-            state = {
-                published: !place.worktree || scripted,
-                ahead:
-                    script === 'ahead' || script === 'renamed'
-                        ? 2
-                        : script === 'diverged' || script === 'rejected' || script === 'signing' || script === 'offline'
-                          ? 1
-                          : 0,
-                behind: script === 'behind' || script === 'diverged' ? 2 : script === 'renamed' ? 1 : 0,
-                ...(script === 'renamed' && { tracks: 'main' }),
-            };
+            // A repository whose `origin` a publish added has no branch on it yet.
+            state = this.#originAdded ? { ...UNPUBLISHED } : this.#scripted(place);
             this.#states.set(place.key, state);
         }
 
         return state;
+    }
+
+    #scripted(place: FixtureRemotePlace): RemoteState {
+        const script = this.#script;
+        const scripted = script !== undefined && script !== 'slow';
+
+        return {
+            published: !place.worktree || scripted,
+            ahead:
+                script === 'ahead' || script === 'renamed'
+                    ? 2
+                    : script === 'diverged' || script === 'rejected' || script === 'signing' || script === 'offline'
+                      ? 1
+                      : 0,
+            behind: script === 'behind' || script === 'diverged' ? 2 : script === 'renamed' ? 1 : 0,
+            ...(script === 'renamed' && { tracks: 'main' }),
+        };
     }
 }

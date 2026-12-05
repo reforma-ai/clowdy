@@ -126,6 +126,7 @@ export function lastFetchedWords(at: number | undefined, now: number): string {
 export type SyncKind =
     | 'running'
     | 'init'
+    | 'publish_repository'
     | 'no_origin'
     | 'blocked'
     | 'publish'
@@ -142,7 +143,7 @@ export interface SyncView {
     line?: string;
     ahead?: number;
     behind?: number;
-    action?: 'sync' | 'update' | 'fetch' | 'init';
+    action?: 'sync' | 'update' | 'fetch' | 'init' | 'publish_repository';
     reason?: string;
     tone?: 'warning';
     /** Extra detail for a tooltip, when the button's words alone do not explain the action or its counts. */
@@ -156,6 +157,13 @@ export const CREATE_REPOSITORY_TEXT = {
     line: 'On main, with a first commit',
     title: 'Make this folder a git repository',
     failed: "Couldn't create the repository",
+} as const;
+
+/** The words of the state where the sync button publishes a repository that has no origin to GitHub (GitHub Desktop's own), in one place so the view and its tests say the same words. */
+export const PUBLISH_REPOSITORY_TEXT = {
+    action: 'Publish repository',
+    line: 'Publish this repository to GitHub',
+    title: 'Create a repository on GitHub and publish this branch',
 } as const;
 
 /**
@@ -195,7 +203,17 @@ export function syncButton(
         return { kind: 'running', label, reason: 'An action is running' };
     }
 
-    if (!status.origin)
+    if (!status.origin) {
+        // A branch with a commit, with no merge or rebase half done, is what Publish repository can send; anything else has nothing to publish yet.
+        if (status.head.kind === 'branch' && !status.merging && !status.rebasing)
+            return {
+                kind: 'publish_repository',
+                label: PUBLISH_REPOSITORY_TEXT.action,
+                line: PUBLISH_REPOSITORY_TEXT.line,
+                action: 'publish_repository',
+                title: PUBLISH_REPOSITORY_TEXT.title,
+            };
+
         return {
             kind: 'no_origin',
             label: 'No origin',
@@ -203,6 +221,7 @@ export function syncButton(
             reason: 'No origin',
             title: 'Add an origin remote to sync this repository',
         };
+    }
 
     const { head, merging, rebasing } = status;
     const blocked =
