@@ -16,6 +16,7 @@ import styles from './ChangesSidebar.module.css';
 import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
 import { CreatePullRequest } from './CreatePullRequest';
+import { createRepositoryButton } from './changesActions';
 import { GitHubSetup } from './GitHubSetup';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
@@ -86,6 +87,8 @@ export function ChangesSidebar({
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, facts.pullRequest.stale);
     const hasOpen = rows.some(row => row.state === 'open' || row.state === 'draft');
     const hint = accessHint(facts.access, facts.repo);
+    // A folder that is no repository gets the sync button too, in its state that makes one.
+    const offersRepository = !git?.gone && createRepositoryButton(status, workspaceId, false) !== undefined;
     const repository = repositoryLink(git);
     const host = repository && new URL(repository).hostname;
     const provider = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : undefined;
@@ -147,10 +150,10 @@ export function ChangesSidebar({
             </PanelHeader>
 
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
-                {(rows.length > 0 || hint || status?.isRepository === true) && (
+                {(rows.length > 0 || hint || status?.isRepository === true || offersRepository) && (
                     <div className={styles.facts}>
                         {!git?.gone && <RemoteMenu facts={facts} checkoutBranch={git?.checkoutBranch} model={model} />}
-                        {!git?.gone && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
+                        {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
                         {hint && !git?.gone && <GitHubSetup facts={facts} />}
                     </div>

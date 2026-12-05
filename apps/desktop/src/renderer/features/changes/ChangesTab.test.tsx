@@ -1419,10 +1419,12 @@ describe('the states instead of the cards', () => {
     });
 
     describe('Create repository', () => {
+        /** The sync button of the sidebar, in the state that makes the folder a repository. */
         const createButton = () =>
-            [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-                candidate => candidate.textContent?.trim() === 'Create repository'
-            );
+            container.querySelector<HTMLButtonElement>(
+                '[aria-label="Changes sidebar"] button[aria-label="Create repository"]'
+            ) ?? undefined;
+        const menuButton = () => container.querySelector('button[aria-label="More source control actions"]');
 
         /** The Changes tab of the personal space, whose fixture folder is no repository, with `initGit` and the status reads of the transport counted. */
         async function openPersonal(initGit?: (base: FixtureTransport) => Transport['initGit']) {
@@ -1451,17 +1453,20 @@ describe('the states instead of the cards', () => {
             return asked;
         }
 
-        it('is offered under the words, makes the folder a repository on a press, and then the tab is the one of a repository', async () => {
+        it('is the state of the sync button, without its menu, makes the folder a repository on a press, and then the tab is the one of a repository', async () => {
             const asked = await openPersonal();
 
             expect(container.textContent).toContain('Not a git repository');
             expect(createButton()).toBeDefined();
-            // The offer sits under the text, as the action of the state.
-            const title = [...container.querySelectorAll('*')].find(
-                element => element.children.length === 0 && element.textContent === 'Not a git repository'
-            )!;
-
-            expect(title.compareDocumentPosition(createButton()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            expect(createButton()!.textContent).toContain('On main, with a first commit');
+            // The words of the list offer nothing of their own, and a folder that is no repository has no menu of source control actions, nor Generate PR.
+            expect(
+                [...container.querySelectorAll('button')].filter(candidate =>
+                    candidate.textContent?.includes('Create repository')
+                )
+            ).toHaveLength(1);
+            expect(menuButton()).toBeNull();
+            expect(container.textContent).not.toContain('Generate PR');
 
             const statusReads = asked.status;
 
@@ -1474,6 +1479,7 @@ describe('the states instead of the cards', () => {
             expect(asked.status).toBeGreaterThan(statusReads);
             expect(container.textContent).not.toContain('Not a git repository');
             expect(createButton()).toBeUndefined();
+            expect(menuButton()).not.toBeNull();
             expect(container.textContent).toContain('No changes');
             expect(
                 (await transport.getGitStatus(FIXTURE_PERSONAL_PROJECT_ID, { folderId: 'fld_personal' })).isRepository
