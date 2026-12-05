@@ -14,6 +14,15 @@ const SWEEP_INTERVAL_MS = 60 * 60_000;
 const CHUNK_ROWS = 1_000;
 /** The wait between two chunks and each checkpoint, so requests and streams are served while a large backlog is worked off. */
 const PAUSE_MS = 5;
+/**
+ * Pages one `incremental_vacuum` step returns to the disk (256 KB at 4 KB a page). Measured on the real database after a prune of 860 k events (1.4 GB returned): a step takes about 1 ms
+ * at the median and 25 ms at the 99th percentile, 16 of 8181 over 50 ms; 128 pages passed 50 ms at the 99th, 256 at the 90th.
+ */
+const RECLAIM_STEP_PAGES = 64;
+/** Free pages the file keeps for the log to reuse: what is deleted hourly is about what is written in an hour, so the file need not shrink and grow again each time. */
+const KEEP_FREE_PAGES = 8_192;
+
+const pragma = (db: Store['db'], name: string): number => Object.values(db.query(`PRAGMA ${name}`).get() as object)[0];
 
 export interface EventLogPrunerOptions {
     retentionMs?: number;
@@ -23,14 +32,19 @@ export interface EventLogPrunerOptions {
     pauseMs?: number;
     /** The clock; tests move it. */
     now?: () => number;
-    /** Called after each chunk and each checkpoint with what it did; tests and measurements read the loop block from it. */
-    onChunk?: (chunk: { deleted: number; ms: number; checkpoint?: boolean }) => void;
+    /** Pages one reclaim step returns, and the free pages it leaves in the file. */
+    reclaimStepPages?: number;
+    keepFreePages?: number;
+    /** Called after each chunk, reclaim step and checkpoint with what it did; tests and measurements read the loop block from it. */
+    onChunk?: (chunk: { deleted: number; ms: number; checkpoint?: boolean; reclaimed?: number }) => void;
 }
 
 export interface PruneResult {
     /** Events removed by this sweep. */
     deleted: number;
     chunks: number;
+    /** Free pages returned to the disk by `incremental_vacuum`: only in a database that was made with it, or compacted. */
+    reclaimedPages: number;
     /** A chunk failed: the sweep ended there, and the next one starts over. */
     failed: boolean;
 }
@@ -49,6 +63,8 @@ export class EventLogPruner {
     readonly #intervalMs: number;
     readonly #chunkRows: number;
     readonly #pauseMs: number;
+    readonly #reclaimStepPages: number;
+    readonly #keepFreePages: number;
     readonly #now: () => number;
     readonly #onChunk: EventLogPrunerOptions['onChunk'];
     #timer: ReturnType<typeof setTimeout> | undefined;
@@ -63,6 +79,8 @@ export class EventLogPruner {
         this.#intervalMs = options.intervalMs ?? SWEEP_INTERVAL_MS;
         this.#chunkRows = Math.max(1, options.chunkRows ?? CHUNK_ROWS);
         this.#pauseMs = options.pauseMs ?? PAUSE_MS;
+        this.#reclaimStepPages = Math.max(1, options.reclaimStepPages ?? RECLAIM_STEP_PAGES);
+        this.#keepFreePages = Math.max(0, options.keepFreePages ?? KEEP_FREE_PAGES);
         this.#now = options.now ?? Date.now;
         this.#onChunk = options.onChunk;
     }
@@ -105,7 +123,7 @@ export class EventLogPruner {
     }
 
     async #run(): Promise<PruneResult> {
-        const result: PruneResult = { deleted: 0, chunks: 0, failed: false };
+        const result: PruneResult = { deleted: 0, chunks: 0, reclaimedPages: 0, failed: false };
         const { db } = this.#store;
         let autoCheckpoint: number | undefined;
 
@@ -113,33 +131,12 @@ export class EventLogPruner {
             autoCheckpoint = (db.query('PRAGMA wal_autocheckpoint').get() as { wal_autocheckpoint: number })
                 .wal_autocheckpoint;
 
-            const upTo = this.#lastPrunable();
+            // SQLite checkpoints inside the commit that fills the log of the WAL, so a delete and the copy of the WAL into the file would block the loop together. The sweep
+            // takes the checkpoints over: one after each chunk and each reclaim step, in a turn of its own.
+            db.run('PRAGMA wal_autocheckpoint = 0');
 
-            // SQLite checkpoints inside the commit that fills the log of the WAL, so the delete and the copy of the WAL into the file would block the loop together. The sweep
-            // takes the checkpoints over: one after each chunk, in a turn of its own.
-            if (upTo !== undefined) db.run('PRAGMA wal_autocheckpoint = 0');
-
-            while (!this.#stopped && upTo !== undefined) {
-                const started = performance.now();
-                const deleted = this.#deleteChunk(upTo);
-
-                if (deleted === 0) break;
-
-                result.deleted += deleted;
-                result.chunks++;
-                this.#onChunk?.({ deleted, ms: performance.now() - started });
-
-                await this.#wait();
-
-                if (this.#stopped) break;
-
-                const checkpointed = performance.now();
-
-                db.run('PRAGMA wal_checkpoint(PASSIVE)');
-                this.#onChunk?.({ deleted: 0, ms: performance.now() - checkpointed, checkpoint: true });
-
-                await this.#wait();
-            }
+            await this.#prune(result);
+            await this.#reclaim(result);
         } catch (error) {
             // The message is SQLite's own; it never holds the text of an event.
             console.error(`[clowdy] pruning the event log failed: ${errorMessage(error)}`);
@@ -152,11 +149,70 @@ export class EventLogPruner {
             // The database was closed under the sweep: nothing is left to restore.
         }
 
-        if (result.deleted > 0) {
-            console.info(`[clowdy] pruned ${result.deleted} events from the log in ${result.chunks} chunks`);
+        if (result.deleted > 0 || result.reclaimedPages > 0) {
+            console.info(
+                `[clowdy] pruned ${result.deleted} events from the log in ${result.chunks} chunks, returned ${result.reclaimedPages} free pages to the disk`
+            );
         }
 
         return result;
+    }
+
+    async #prune(result: PruneResult): Promise<void> {
+        const upTo = this.#lastPrunable();
+
+        while (!this.#stopped && upTo !== undefined) {
+            const started = performance.now();
+            const deleted = this.#deleteChunk(upTo);
+
+            if (deleted === 0) break;
+
+            result.deleted += deleted;
+            result.chunks++;
+            this.#onChunk?.({ deleted, ms: performance.now() - started });
+
+            await this.#wait();
+            await this.#checkpoint();
+        }
+    }
+
+    /**
+     * Gives free pages back to the disk, `RECLAIM_STEP_PAGES` at a time, down to `KEEP_FREE_PAGES`. A database made without incremental vacuum has no use for it and keeps its
+     * free pages for the log to reuse until the person compacts it (`maintenance/database.ts`), which converts it.
+     */
+    async #reclaim(result: PruneResult): Promise<void> {
+        const { db } = this.#store;
+
+        if (pragma(db, 'auto_vacuum') === 0) return;
+
+        while (!this.#stopped) {
+            const excess = pragma(db, 'freelist_count') - this.#keepFreePages;
+
+            if (excess <= 0) return;
+
+            const pages = Math.min(this.#reclaimStepPages, excess);
+            const started = performance.now();
+
+            db.run(`PRAGMA incremental_vacuum(${pages})`);
+
+            result.reclaimedPages += pages;
+            this.#onChunk?.({ deleted: 0, ms: performance.now() - started, reclaimed: pages });
+
+            await this.#wait();
+            await this.#checkpoint();
+        }
+    }
+
+    /** The WAL into the file, in a turn of its own: the pages a step moved are in the file, and the file is cut short, only after it. */
+    async #checkpoint(): Promise<void> {
+        if (this.#stopped) return;
+
+        const started = performance.now();
+
+        this.#store.db.run('PRAGMA wal_checkpoint(PASSIVE)');
+        this.#onChunk?.({ deleted: 0, ms: performance.now() - started, checkpoint: true });
+
+        await this.#wait();
     }
 
     /**

@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
+import { DatabaseMaintenanceRow } from './DatabaseMaintenanceRow';
 
 import type { ReactNode } from 'react';
 import type { UpdateStatus } from '../../../shared/bridge';
@@ -58,6 +59,7 @@ export function AboutPage() {
             <SettingsLayout.Section title="Maintenance" description="Keeping what Clowdy stores on this computer small">
                 <SettingsLayout.Card divided>
                     <ArchiveRetentionRow />
+                    <DatabaseMaintenanceRow />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 

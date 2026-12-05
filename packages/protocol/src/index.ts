@@ -3,6 +3,7 @@ export * from './api';
 export * from './archiveRetention';
 export * from './browser';
 export * from './commands';
+export * from './database';
 export * from './docSources';
 export * from './domain';
 export * from './events';

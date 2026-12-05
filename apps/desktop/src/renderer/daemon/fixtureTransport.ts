@@ -1,5 +1,6 @@
 import { MemoryFileSystem } from '@clowdy/file-manager/memory';
 import {
+    ACTIVE_RUN_STATUSES,
     branchNameProblem,
     branchPrefixOf,
     branchPrefixProblem,
@@ -80,6 +81,8 @@ import type {
     ChatWorkspaceRemoval,
     ClowdyEvent,
     CommandResult,
+    DatabaseCompactResult,
+    DatabaseInfo,
     DocsTree,
     EventData,
     FolderGit,
@@ -1841,6 +1844,51 @@ export class FixtureTransport implements Transport {
     async setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {
         this.#sleepMode = sleepMode;
         return this.getPowerSettings();
+    }
+
+    /** A database the way the real one is before it is compacted: mostly free pages, which a compaction returns. */
+    #database: DatabaseInfo = {
+        fileBytes: 3_500_000_000,
+        walBytes: 3_000_000,
+        freeBytes: 2_100_000_000,
+        usedBytes: 1_400_000_000,
+        reclaims: false,
+        activeRuns: 0,
+        diskFreeBytes: 80_000_000_000,
+        compactNeedsBytes: 3_214_000_000,
+    };
+
+    async getDatabaseInfo(): Promise<DatabaseInfo> {
+        return {
+            ...this.#database,
+            activeRuns: this.#data.runs.filter(run => ACTIVE_RUN_STATUSES.includes(run.status)).length,
+        };
+    }
+
+    /** Like the daemon: refused while a run is at work, else the free pages are gone and the file is what is in use. */
+    async compactDatabase(): Promise<DatabaseCompactResult> {
+        const before = await this.getDatabaseInfo();
+
+        if (before.activeRuns > 0) {
+            throw new TransportError("Agents are still at work, so the database can't be compacted yet", 409);
+        }
+
+        const sizeOf = ({ fileBytes, walBytes, freeBytes, usedBytes }: DatabaseInfo) => ({
+            fileBytes,
+            walBytes,
+            freeBytes,
+            usedBytes,
+        });
+
+        this.#database = {
+            ...this.#database,
+            fileBytes: this.#database.usedBytes,
+            walBytes: 0,
+            freeBytes: 0,
+            reclaims: true,
+        };
+
+        return { before: sizeOf(before), after: sizeOf(await this.getDatabaseInfo()), durationMs: 7_000 };
     }
 
     #archiveRetention: ArchiveRetention = DEFAULT_ARCHIVE_RETENTION;

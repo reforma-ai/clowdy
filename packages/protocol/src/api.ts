@@ -32,6 +32,9 @@ export interface RunPromptSuggestion {
  * POST /v1/archive-retention              -> ArchiveRetentionSettings (body ArchiveRetentionSettings: `never`, 3, 7, 10, 14 or 30, anything else is `invalid`; stores it and
  *                                            starts a sweep soon unless it is `never`)
  * GET  /v1/archive-retention/preview?value= -> ArchiveRetentionPreview (how many chats a sweep with that choice would delete now; nothing is deleted)
+ * GET  /v1/database                       -> DatabaseInfo (the size of the database and what a compaction needs; reads file sizes and page counts, never scans)
+ * POST /v1/database/compact               -> DatabaseCompactResult (no body; rewrites the database file once: the daemon answers nothing while it runs, about 5 s per GB in use.
+ *                                            409 with `DatabaseCompactRefusal` in `error.details` while a run is at work or when the free disk is below what it needs)
  * GET  /v1/snapshot                       -> RootSnapshot
  * GET  /v1/projects/:id/snapshot          -> ProjectSnapshot
  * GET  /v1/projects/info                  -> ProjectInfo[] (one per project, in the order of the snapshot: whether each of its folders exists, its
@@ -157,6 +160,8 @@ export interface RunPromptSuggestion {
 export const ROUTES = {
     health: '/v1/health',
     power: '/v1/power',
+    database: '/v1/database',
+    databaseCompact: '/v1/database/compact',
     pullRequestAttribution: '/v1/pull-request-attribution',
     archiveRetention: '/v1/archive-retention',
     archiveRetentionPreview: (value: ArchiveRetention) => `/v1/archive-retention/preview?value=${value}`,

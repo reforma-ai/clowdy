@@ -62,21 +62,21 @@ describe('the retention', () => {
 
         // The cutoff itself is kept: only events older than the retention go.
         expect(cursors(store)).toEqual([3, 4, 5, 6]);
-        expect(result).toEqual({ deleted: 2, chunks: 1, failed: false });
+        expect(result).toEqual({ deleted: 2, chunks: 1, reclaimedPages: 0, failed: false });
     });
 
     test('a log with nothing old is left alone', async () => {
         const store = logOf(50, NOW);
         const result = await pruner(store).sweep();
 
-        expect(result).toEqual({ deleted: 0, chunks: 0, failed: false });
+        expect(result).toEqual({ deleted: 0, chunks: 0, reclaimedPages: 0, failed: false });
         expect(cursors(store)).toHaveLength(50);
     });
 
     test('an empty log is left alone', async () => {
         const store = new Store(openDatabase(':memory:'));
 
-        expect(await pruner(store).sweep()).toEqual({ deleted: 0, chunks: 0, failed: false });
+        expect(await pruner(store).sweep()).toEqual({ deleted: 0, chunks: 0, reclaimedPages: 0, failed: false });
         expect(store.headCursor()).toBe(0);
         expect(store.floorCursor()).toBe(0);
     });
@@ -143,7 +143,7 @@ describe('a backlog', () => {
 
         clearInterval(timer);
 
-        expect(result).toEqual({ deleted: 5500, chunks: 6, failed: false });
+        expect(result).toEqual({ deleted: 5500, chunks: 6, reclaimedPages: 0, failed: false });
         expect(chunks.filter(chunk => !chunk.checkpoint).map(chunk => chunk.deleted)).toEqual([
             1000, 1000, 1000, 1000, 1000, 500,
         ]);
@@ -151,6 +151,24 @@ describe('a backlog', () => {
         expect(chunks.map(chunk => chunk.checkpoint === true)).toEqual(chunks.map((_, index) => index % 2 === 1));
         expect(ticks).toBeGreaterThan(0);
         expect(cursors(store)).toHaveLength(10);
+    });
+
+    test('a log with holes in it (another pass deleted rows from the middle, the oldest ones too) is no obstacle', async () => {
+        const store = logOf(3000, NOW - 5 * DAY, 1);
+
+        insertEvents(store, 5, NOW);
+        // The way the purge of the events of deleted chats leaves it: the oldest rows gone, and every third row after them.
+        store.db.run('DELETE FROM events WHERE cursor <= 40 OR cursor % 3 = 0');
+
+        const before = cursors(store).length;
+        const result = await pruner(store, { chunkRows: 500 }).sweep();
+
+        // What is left is what is recent: the five events of now, less the one the pass took (cursor 3003).
+        expect(result.failed).toBe(false);
+        expect(cursors(store)).toEqual([3001, 3002, 3004, 3005]);
+        expect(result.deleted).toBe(before - 4);
+        expect(store.headCursor()).toBe(3005);
+        expect(store.floorCursor()).toBe(3000);
     });
 
     test('puts back the checkpoint setting it took over', async () => {
@@ -178,7 +196,7 @@ describe('a backlog', () => {
         const failing = pruner(store, { chunkRows: 1000 });
         const first = await failing.sweep();
 
-        expect(first).toEqual({ deleted: 1000, chunks: 1, failed: true });
+        expect(first).toEqual({ deleted: 1000, chunks: 1, reclaimedPages: 0, failed: true });
         expect(cursors(store)[0]).toBe(1001);
         expect(error).toHaveBeenCalledTimes(1);
         // The log says what failed, never what an event held.
@@ -187,7 +205,7 @@ describe('a backlog', () => {
         // The same pruner, a later sweep, the cause gone.
         store.db.run('DROP TRIGGER block');
 
-        expect(await failing.sweep()).toEqual({ deleted: 2500, chunks: 3, failed: false });
+        expect(await failing.sweep()).toEqual({ deleted: 2500, chunks: 3, reclaimedPages: 0, failed: false });
         expect(cursors(store)).toHaveLength(10);
 
         error.mockRestore();
@@ -199,7 +217,7 @@ describe('a backlog', () => {
 
         store.db.close();
 
-        expect(await pruner(store).sweep()).toEqual({ deleted: 0, chunks: 0, failed: true });
+        expect(await pruner(store).sweep()).toEqual({ deleted: 0, chunks: 0, reclaimedPages: 0, failed: true });
         error.mockRestore();
     });
 

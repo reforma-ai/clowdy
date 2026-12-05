@@ -105,6 +105,23 @@ describe('AboutPage', () => {
         await vi.waitFor(() => expect(archive().textContent).toContain('After 7 days'));
     });
 
+    it('shows the size of the database in Maintenance after the archived chats, with the button that compacts it off while the fixture has agents at work', async () => {
+        await draw();
+
+        const maintenance = [...container.querySelectorAll('section')].find(item => nameOf(item) === 'Maintenance')!;
+        const compact = () =>
+            [...maintenance.querySelectorAll('button')].find(item => item.textContent === 'Compact database');
+
+        await vi.waitFor(() => expect(maintenance.textContent).toContain('Takes 3.5 GB on disk, 2.1 GB of it unused'));
+        // The archive row comes first; the database is the second row of the same card.
+        expect(maintenance.textContent?.indexOf('Delete archived chats')).toBeLessThan(
+            maintenance.textContent?.indexOf('Compact database') ?? -1
+        );
+        // The fixture has runs at work, as the daemon counts them: compacting waits.
+        expect(maintenance.textContent).toContain('Compacting waits until the agents have finished');
+        expect(compact()?.disabled).toBe(true);
+    });
+
     it('opens the repository, the releases, the license and the licenses file in the browser', async () => {
         await draw();
 
