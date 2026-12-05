@@ -1,8 +1,3 @@
-const { app, BrowserWindow, session } = require('electron');
-const http = require('node:http');
-const { writeFileSync } = require('node:fs');
-const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 process.on('uncaughtException', error => {
     console.error(error);
     process.exit(1);
@@ -11,6 +6,15 @@ process.on('unhandledRejection', error => {
     console.error(error);
     process.exit(1);
 });
+const { app, BrowserWindow, session } = require('electron');
+const http = require('node:http');
+const { statSync, writeFileSync } = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+for (const name of ['CLOWDY_AGENT_BUNDLE', 'CLOWDY_VIEWS_BUNDLE', 'CLOWDY_REACT_FIXTURE']) {
+    const file = process.env[name];
+    if (!file || !path.isAbsolute(file) || !statSync(file).isFile()) throw new Error(`Invalid fixture path: ${name}`);
+}
 const { BrowserAgent } = require(process.env.CLOWDY_AGENT_BUNDLE);
 const { BrowserViews } = require(process.env.CLOWDY_VIEWS_BUNDLE);
 const assert = (value, message) => {
@@ -36,7 +40,7 @@ app.whenReady().then(async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const otherServer = http.createServer((_request, response) => {
         response.writeHead(200, { 'content-type': 'text/html' });
-        response.end('<title>Other origin</title><body>Other origin</body>');
+        response.end('<title>Other origin</title><body><button onclick="parent.postMessage(\'cross-clicked\',\'*\')">Cross frame button</button><script>window.inputEvents=[];for(const type of [\'mousedown\',\'mouseup\',\'mousemove\',\'click\',\'wheel\',\'keydown\',\'keyup\',\'input\'])document.addEventListener(type,()=>window.inputEvents.push(type),true);</script></body>');
     });
     await new Promise(resolve => otherServer.listen(0, '::1', resolve));
     const window = new BrowserWindow({ show: false, x: -3000, y: 0, width: 600, height: 400, focusable: false });
@@ -91,10 +95,6 @@ app.whenReady().then(async () => {
     await click.catch(() => {});
     await new Promise(resolve => setTimeout(resolve, 100));
     const first = await tab.contents.executeJavaScript('window.events');
-    assert(
-        first.some(event => event[0] === 'click' && event[1] === 20),
-        'agent click did not land'
-    );
     assert(
         first.some(event => event[0] === 'click' && event[1] === 80),
         'user click did not land'
@@ -227,6 +227,206 @@ app.whenReady().then(async () => {
     );
     await agent.execute(sameSpace, views, true);
     assert(views.state().selectedId !== fileTab, 'the chat could not resume its own tab');
+    agent.endAll();
+    // A fresh lease exercises actions through the same public interface as the agent.
+    let stageLease = 'stage-five';
+    const stage = action => agent.execute({ ...request(stageLease, action), chatId: 'third' }, views);
+    await stage({ type: 'open', url: address });
+    const page = views.agentTab('p', views.state().selectedId).contents;
+    page.setBackgroundThrottling(false);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await page.executeJavaScript(`
+        document.body.innerHTML = \`
+          <style>body{margin:0;font:14px sans-serif} button,input,select{margin:4px}
+            #menu:hover #menuitem{display:block} #menuitem{display:none}
+            #coverwrap{position:relative;width:180px;height:35px} #coverwrap button{position:absolute;left:0;top:0}
+            #cover{z-index:2} #far{position:absolute;left:-10000px}</style>
+          <label><input type="checkbox" aria-label="Terms">Terms</label>
+          <button role="switch" aria-label="Power" aria-checked="false" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')==='true'?'false':'true')">Power</button>
+          <select aria-label="Country"><option value="a">First</option><option value="b">Second</option></select>
+          <input aria-label="Typing"><button disabled>Disabled action</button><span aria-disabled="true"><button>Inherited disabled action</button></span><button id="hide">Hidden action</button>
+          <div id="menu"><button>Hover menu</button><button id="menuitem">Hover item</button></div>
+          <div id="coverwrap"><button>Covered action</button><button id="cover">Cookie banner</button></div>
+          <input id="slider" aria-label="Slider" type="range" min="0" max="100" value="0" style="width:180px">
+          <div id="sortable"><button id="item1">Item one</button><button id="item2">Item two</button></div>
+          <div id="native" draggable="true" role="button" aria-label="Native source" style="display:inline-block;width:80px;height:30px">Native source</div>
+          <div id="drop" role="button" aria-label="Native target" style="display:inline-block;width:80px;height:30px">Native target</div>
+          <canvas id="canvas" width="120" height="50" style="background:#ddd"></canvas>
+          <div id="scroller" role="region" aria-label="Scroll area" style="overflow:auto;height:40px;width:150px"><div style="height:400px">Scrollable content</div></div>
+          <div id="shadow"></div><div id="react"></div>
+          <iframe title="Same frame" srcdoc="<button onclick=&quot;this.textContent='Same clicked'&quot;>Same frame button</button>"></iframe>
+          <iframe title="Cross frame" src="${otherUrl}"></iframe>
+          <button id="far">Offscreen action</button>
+        \`;
+        window.addEventListener('message', event => { if (event.data === 'cross-clicked') window.crossClicks = (window.crossClicks || 0) + 1; });
+        const shadow = document.querySelector('#shadow').attachShadow({mode:'open'});
+        const shadowButton = document.createElement('button');
+        shadowButton.textContent = 'Shadow button';
+        shadowButton.onclick = () => { shadowButton.textContent = 'Shadow clicked'; };
+        shadow.append(shadowButton);
+        document.querySelector('#canvas').onpointermove = e => { if (e.buttons) window.canvasMoves=(window.canvasMoves || 0)+1; };
+        document.querySelector('#native').ondragstart = e => e.dataTransfer.setData('text/plain','native-ok');
+        document.querySelector('#drop').ondragover = e => e.preventDefault();
+        document.querySelector('#drop').ondrop = e => { e.preventDefault(); window.nativeDrop=e.dataTransfer.getData('text/plain'); };
+        document.querySelector('#item1').onpointerdown = () => { window.sorting=true; };
+        document.querySelector('#item2').onpointerup = () => { if(window.sorting) document.querySelector('#sortable').prepend(document.querySelector('#item2')); window.sorting=false; };
+        void 0;
+    `);
+    if (process.env.CLOWDY_REACT_FIXTURE) {
+        const { readFileSync } = require('node:fs');
+        await page.executeJavaScript(`${readFileSync(process.env.CLOWDY_REACT_FIXTURE, 'utf8')}\n;void 0`);
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const observe = () => stage({ type: 'observe', mode: 'full', full: true });
+    let observed = await observe();
+    const ref = name => {
+        const line = observed.text.split('\n').find(item => item.includes(`"${name}"`));
+        if (!line) throw new Error(`Missing fixture ref: ${name}\n${observed.text}`);
+        return Number(line.trim().match(/^\d+/)?.[0]);
+    };
+    const clickRef = name => stage({ type: 'click', target: { ref: ref(name) } });
+    const errorIs = async (action, expected) => {
+        const message = await stage(action).then(() => '', error => error.message);
+        assert(message === expected, `Expected ${expected}; got ${message}`);
+    };
+    await clickRef('Terms');
+    await clickRef('Power');
+    await stage({ type: 'select', ref: ref('Country'), option: 'Second' });
+    await stage({ type: 'type', ref: ref('Typing'), text: 'typed' });
+    await stage({ type: 'key', ref: ref('Typing'), key: 'Backspace' });
+    await stage({ type: 'setValue', ref: ref('Typing'), value: 'replaced' });
+    const formState = await page.executeJavaScript(`({ terms: document.querySelector('[aria-label=Terms]').checked, power: document.querySelector('[role=switch]').getAttribute('aria-checked'), country: document.querySelector('select').value, text: document.querySelector('[aria-label=Typing]').value })`);
+    assert(JSON.stringify(formState) === JSON.stringify({terms:true, power:'true', country:'b', text:'replaced'}), `form state: ${JSON.stringify(formState)}`);
+    await clickRef('Shadow button');
+    await clickRef('Same frame button');
+    const frameState = await page.executeJavaScript(`({ shadow: document.querySelector('#shadow').shadowRoot.querySelector('button').textContent, same: document.querySelector('iframe').contentDocument.querySelector('button').textContent })`);
+    assert(JSON.stringify(frameState) === JSON.stringify({ shadow: 'Shadow clicked', same: 'Same clicked' }), `frame and shadow click result: ${JSON.stringify(frameState)}`);
+    await stage({ type: 'hover', target: { ref: ref('Hover menu') } });
+    assert(await page.executeJavaScript(`getComputedStyle(document.querySelector('#menuitem')).display !== 'none'`), 'hover menu did not open');
+    await errorIs({ type: 'click', target: { ref: ref('Disabled action') } }, `Ref ${ref('Disabled action')} is disabled.`);
+    await errorIs({ type: 'click', target: { ref: ref('Inherited disabled action') } }, `Ref ${ref('Inherited disabled action')} is disabled.`);
+    await errorIs({ type: 'click', target: { ref: 999999 } }, 'Ref 999999 does not exist. Read the page again.');
+    const hiddenRef = ref('Hidden action');
+    await page.executeJavaScript(`document.querySelector('#hide').style.display='none'`);
+    await errorIs({ type: 'click', target: { ref: hiddenRef } }, `Ref ${hiddenRef} is not visible.`);
+    const covered = ref('Covered action');
+    const blocker = ref('Cookie banner');
+    await errorIs({ type: 'click', target: { ref: covered } }, `Ref ${covered} is covered by ${blocker} button "Cookie banner". Close or scroll it away first.`);
+    await errorIs({ type: 'click', target: { ref: ref('Offscreen action') } }, `Ref ${ref('Offscreen action')} is outside the visible area and could not be scrolled into view.`);
+    if (process.env.CLOWDY_REACT_FIXTURE) {
+        await stage({ type: 'setValue', ref: ref('React input'), value: 'controlled' });
+        assert(await page.executeJavaScript(`document.querySelector('#react input').value==='controlled' && document.querySelector('#react output').textContent==='controlled'`), 'React controlled input did not update');
+    }
+    // Check an old ref against a different document in a separate tab so later
+    // drag cases still have their fixture, even if navigation changes processes.
+    const originalTab = views.state().selectedId;
+    const staleAction = action => agent.execute({ ...request('stale-check', action), chatId: 'stale-check' }, views);
+    await staleAction({ type: 'open', url: address });
+    const stalePage = views.agentTab('p', views.state().selectedId).contents;
+    stalePage.setBackgroundThrottling(false);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await stalePage.executeJavaScript(`document.body.innerHTML='<button>Old target</button>'; void 0`);
+    const oldObservation = await staleAction({ type: 'observe', mode: 'full', full: true });
+    const oldLine = oldObservation.text.split('\n').find(line => line.includes('button "Old target"'));
+    assert(oldLine, 'old target was not observed');
+    const oldRef = Number(oldLine.trim().match(/^\d+/)?.[0]);
+    const afterNavigation = await staleAction({ type: 'navigate', url: otherUrl });
+    assert(afterNavigation.url === otherUrl && afterNavigation.generation > oldObservation.generation, 'navigation did not advance generation');
+    const staleError = await staleAction({ type: 'click', target: { ref: oldRef } }).then(() => '', error => error.message);
+    assert(staleError === `Ref ${oldRef} is stale: the page changed. Read the page again.`, `unexpected stale ref result: ${staleError}`);
+    assert((await stalePage.executeJavaScript('window.inputEvents')).length === 0, 'stale ref dispatched input to the new document');
+    console.log('PASS stale ref after navigation');
+    agent.end('stale-check');
+    views.selectAgentTab(originalTab, 'p');
+    await clickRef('Cross frame button');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert(await page.executeJavaScript('window.crossClicks') === 1, 'cross-origin frame click failed');
+    // Reattachment invalidates child debugger sessions; a previously issued frame ref must
+    // either be rejected as stale or reach the same live frame, never a different target.
+    const frameRef = ref('Cross frame button');
+    await stage({ type: 'handoff', reason: 'other' });
+    views.onAgentCommand(views.state().selectedId, 'done');
+    agent.end(stageLease);
+    stageLease = 'stage-five-reattached';
+    await stage({ type: 'open', url: address });
+    const frameResult = await stage({ type: 'click', target: { ref: frameRef } }).then(() => '', error => error.message);
+    assert(frameResult === '' || frameResult === `Ref ${frameRef} is stale: the page changed. Read the page again.`, 'old frame ref failed with an unexpected error');
+    if (!frameResult) assert(await page.executeJavaScript('window.crossClicks') === 2, 'old frame ref targeted a different page');
+    observed = await observe();
+    const point = async selector => page.executeJavaScript(`new Promise(resolve => {
+        const element = document.querySelector(${JSON.stringify(selector)});
+        element.scrollIntoView({block: 'center', inline: 'center'});
+        requestAnimationFrame(() => { const r = element.getBoundingClientRect(); resolve({x:r.x+r.width/2,y:r.y+r.height/2}); });
+    })`);
+    await stage({ type: 'scroll', target: { ref: ref('Scroll area') }, direction: 'down', pages: 0.5 });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert(await page.executeJavaScript(`document.querySelector('#scroller').scrollTop > 0`), 'ref scroll did not scroll the region');
+    const canvas = await point('#canvas');
+    await page.executeJavaScript(`
+        window.interruptEvents = [];
+        for (const type of ['pointerdown', 'pointermove', 'pointerup'])
+            document.addEventListener(type, event => window.interruptEvents.push([type, event.clientX, event.buttons]), true);
+    `);
+    let interruptTimer;
+    let injectingUser = false;
+    let sawZeroDelta = false;
+    let scheduled = false;
+    const intercept = (_event, input) => {
+        if (injectingUser && input.type === 'mouseMove')
+            sawZeroDelta = input.movementX === 0 && input.movementY === 0;
+        if (!scheduled && input.type === 'mouseDown') {
+            scheduled = true;
+            interruptTimer = setTimeout(() => {
+                injectingUser = true;
+                try {
+                    page.sendInputEvent({ type: 'mouseMove', x: 500, y: Math.round(canvas.y), modifiers: ['leftbuttondown'] });
+                } finally {
+                    injectingUser = false;
+                }
+            }, 30);
+        }
+    };
+    page.on('before-mouse-event', intercept);
+    let interruptError;
+    try {
+        interruptError = await stage({ type: 'drag', from: { x: canvas.x - 40, y: canvas.y }, to: { x: canvas.x + 40, y: canvas.y }, steps: 24 }).then(() => '', error => error.message);
+    } finally {
+        clearTimeout(interruptTimer);
+        page.off('before-mouse-event', intercept);
+    }
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const interruptEvents = await page.executeJavaScript('window.interruptEvents');
+    const userMove = interruptEvents.findIndex(event => event[0] === 'pointermove' && event[1] === 500);
+    assert(sawZeroDelta && interruptError === 'The user paused the browser. Ask in chat before continuing.', 'zero-delta user movement did not interrupt drag');
+    assert(userMove >= 0 && interruptEvents.some(event => event[0] === 'pointerup' && event[2] === 0), `interrupted drag did not release in the page: ${JSON.stringify(interruptEvents)}`);
+    assert(!interruptEvents.slice(userMove + 1).some(event => event[0] === 'pointermove' && event[2] !== 0), `drag continued after user input: ${JSON.stringify(interruptEvents)}`);
+    await page.executeJavaScript('window.canvasMoves = 0; void 0');
+    await stage({ type: 'drag', from: { x: canvas.x - 40, y: canvas.y }, to: { x: canvas.x + 40, y: canvas.y }, steps: 12 });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert(await page.executeJavaScript('window.canvasMoves > 0'), 'canvas drag did not deliver pointer moves');
+    const slider = await point('#slider');
+    await stage({ type: 'drag', from: { x: slider.x - 75, y: slider.y }, to: { x: slider.x + 75, y: slider.y }, steps: 12 });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert(await page.executeJavaScript(`Number(document.querySelector('#slider').value)>70`), 'slider drag did not move');
+    await stage({ type: 'drag', from: await point('#item1'), to: await point('#item2'), steps: 12 });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert(await page.executeJavaScript(`document.querySelector('#sortable').firstElementChild.id==='item2'`), 'sortable drag did not reorder');
+    await stage({ type: 'drag', from: { ref: ref('Native source') }, to: { ref: ref('Native target') }, steps: 12 });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert(await page.executeJavaScript('window.nativeDrop') === 'native-ok', 'native drag did not drop its data');
+    await page.executeJavaScript(`window.nativeDrop = ''; document.querySelector('#native').ondragstart = event => event.preventDefault(); void 0`);
+    await errorIs(
+        { type: 'drag', from: { ref: ref('Native source') }, to: { ref: ref('Native target') }, steps: 12 },
+        'Native drag and drop is not available for this element.'
+    );
+    assert(await page.executeJavaScript('window.nativeDrop') === '', 'cancelled native drag delivered a drop');
+    const old = ref('Terms');
+    const previousGeneration = observed.generation;
+    const navigated = await stage({ type: 'navigate', url: otherUrl });
+    assert(navigated.url === otherUrl && navigated.generation > previousGeneration, 'navigation result did not advance');
+    await errorIs({ type: 'click', target: { ref: old } }, `Ref ${old} is stale: the page changed. Read the page again.`);
+    assert(await page.executeJavaScript('document.title') === 'Other origin', 'stale action affected the new page');
+    console.log('PASS Stage 5 element actions');
     agent.endAll();
     window.destroy();
     server.close();

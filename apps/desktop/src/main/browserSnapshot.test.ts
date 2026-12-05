@@ -30,6 +30,52 @@ it('reads the recorded page, changes the menu, and invalidates refs after naviga
     expect(after).not.toMatch(/(?:^|\n)1 button \(collapsed\)/);
 });
 
+it('requires a fresh observation before reusing a frame ref after debugger reattachment', async () => {
+    const snapshot = new BrowserSnapshot();
+    const first = await snapshot.observe(replay(recorded.initialRecording), 'Fixture', 'http://127.0.0.1/');
+    const frameRefs = [...first.matchAll(/(\d+) button "Frame action"/g)].map(match => Number(match[1]));
+    const frameRef = frameRefs.find(ref => snapshot.resolve(ref)?.session)!;
+    const before = snapshot.resolve(frameRef)!;
+    expect(before.session).toBeTruthy();
+    expect(snapshot.describe(before.backendNodeId, before.session)).toBe(`${frameRef} button "Frame action"`);
+    snapshot.detached();
+    expect(snapshot.resolve(frameRef)?.generation).not.toBe(snapshot.generation);
+    expect(snapshot.describe(before.backendNodeId, before.session)).toBeUndefined();
+
+    const reattached = structuredClone(recorded.initialRecording);
+    const attach = reattached.find(entry => entry.method === 'Target.attachToTarget');
+    if (!attach || !('result' in attach)) throw new Error('Missing recorded frame session');
+    (attach.result as { sessionId: string }).sessionId = 'new-session';
+    await snapshot.observe(replay(reattached), 'Fixture', 'http://127.0.0.1/');
+    expect(snapshot.resolve(frameRef)).toEqual({
+        generation: snapshot.generation,
+        backendNodeId: before.backendNodeId,
+        session: 'new-session',
+    });
+    expect(snapshot.describe(before.backendNodeId, 'new-session')).toBe(`${frameRef} button "Frame action"`);
+});
+
+it('rejects an observation interrupted by debugger detachment', async () => {
+    const snapshot = new BrowserSnapshot();
+    let release!: (value: unknown) => void;
+    const pending = new Promise(resolve => {
+        release = resolve;
+    });
+    const send = async (method: string) => {
+        if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 1000, clientHeight: 800 } };
+        if (method === 'Runtime.evaluate') return { result: { value: { dpr: 1 } } };
+        if (method === 'DOMSnapshot.captureSnapshot') return { documents: [], strings: [] };
+        return pending;
+    };
+    const read = snapshot.observe(send, '', 'https://example.com', 'full');
+    await Promise.resolve();
+    await Promise.resolve();
+    snapshot.detached();
+    release({ nodes: [{ nodeId: '1', backendDOMNodeId: 1, role: { value: 'button' }, name: { value: 'Old' } }] });
+    await expect(read).rejects.toThrow('Page changed while reading');
+    expect(snapshot.resolve(1)).toBeUndefined();
+});
+
 it('finds controls and reports no changes for an unchanged observation', async () => {
     const snapshot = new BrowserSnapshot();
     await snapshot.observe(replay(recorded.initialRecording), 'Fixture', 'http://127.0.0.1/');

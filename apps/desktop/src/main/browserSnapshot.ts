@@ -94,6 +94,7 @@ export class BrowserSnapshot {
     #lines: Line[] = [];
     #sessions = new Map<string, string>();
     #sessionTargets = new Map<string, string>();
+    #attachment = 0;
 
     navigation(): void {
         this.generation++;
@@ -104,7 +105,11 @@ export class BrowserSnapshot {
     }
 
     detached(): void {
+        this.#attachment++;
         this.#sessions.clear();
+        for (const issued of this.#issued.values()) {
+            if (issued.session && issued.generation === this.generation) issued.generation = -1;
+        }
     }
 
     resetBaseline(): void {
@@ -115,8 +120,22 @@ export class BrowserSnapshot {
         return this.#issued.get(ref);
     }
 
-    #ref(backendNodeId: number, session: string | undefined, generation: number): number {
-        if (generation !== this.generation) throw new Error('Page changed while reading');
+    frameForSession(session: string): string | undefined {
+        return this.#sessionTargets.get(session);
+    }
+
+    describe(backendNodeId: number, session?: string): string | undefined {
+        const key = `${session ? (this.#sessionTargets.get(session) ?? session) : 'main'}:${backendNodeId}`;
+        const ref = this.#refs.get(key);
+        const issued = ref === undefined ? undefined : this.#issued.get(ref);
+        if (!issued || issued.generation !== this.generation || issued.session !== session) return undefined;
+        const line = this.#lines.find(item => item.ref === ref);
+        return line ? `${line.ref} ${line.role}${line.name ? ` ${quote(line.name)}` : ''}` : undefined;
+    }
+
+    #ref(backendNodeId: number, session: string | undefined, generation: number, attachment: number): number {
+        if (generation !== this.generation || attachment !== this.#attachment)
+            throw new Error('Page changed while reading');
         const key = `${session ? (this.#sessionTargets.get(session) ?? session) : 'main'}:${backendNodeId}`;
         let ref = this.#refs.get(key);
         if (ref === undefined) {
@@ -130,6 +149,7 @@ export class BrowserSnapshot {
 
     async observe(send: Command, title: string, url: string, mode: Mode = 'viewport', full = false): Promise<string> {
         const generation = this.generation;
+        const attachment = this.#attachment;
         const metrics = await send('Page.getLayoutMetrics');
         const viewport = metrics.cssVisualViewport ?? metrics.visualViewport;
         const size = await send('Runtime.evaluate', {
@@ -157,14 +177,16 @@ export class BrowserSnapshot {
                 send('Accessibility.getFullAXTree', frame ? { frameId: frame } : {}, session),
                 send('DOMSnapshot.captureSnapshot', { computedStyles: [], includeDOMRects: true }, session),
             ]);
-            if (generation !== this.generation) throw new Error('Page changed while reading');
+            if (generation !== this.generation || attachment !== this.#attachment)
+                throw new Error('Page changed while reading');
             if (treeResult.status === 'rejected') {
                 if (!frame) throw treeResult.reason;
                 await send('Target.getTargets');
                 let childSession = this.#sessions.get(frame);
                 if (!childSession) {
                     childSession = (await send('Target.attachToTarget', { targetId: frame, flatten: true })).sessionId;
-                    if (generation !== this.generation) throw new Error('Page changed while reading');
+                    if (generation !== this.generation || attachment !== this.#attachment)
+                        throw new Error('Page changed while reading');
                     this.#sessions.set(frame, childSession!);
                     this.#sessionTargets.set(childSession!, frame);
                 }
@@ -257,7 +279,7 @@ export class BrowserSnapshot {
                         )
                             return false;
                         if (itemRole === 'link' && item.backendDOMNodeId) {
-                            const ref = this.#ref(item.backendDOMNodeId, session, generation);
+                            const ref = this.#ref(item.backendDOMNodeId, session, generation, attachment);
                             const name = item.name?.value ?? '';
                             const destination = item.properties?.find(property => property.name === 'url')?.value
                                 ?.value;
@@ -329,7 +351,7 @@ export class BrowserSnapshot {
                         });
                     };
                     if (collect(node) && pieces.length) {
-                        const ref = this.#ref(node.backendDOMNodeId, session, generation);
+                        const ref = this.#ref(node.backendDOMNodeId, session, generation, attachment);
                         const fullText = pieces.join('').replace(/\s+/g, ' ').trim();
                         const text = (mode === 'viewport' ? visiblePieces : pieces)
                             .join('')
@@ -381,7 +403,7 @@ export class BrowserSnapshot {
                 let nextDepth = depth;
                 if (emit) {
                     total++;
-                    const ref = this.#ref(node.backendDOMNodeId!, session, generation);
+                    const ref = this.#ref(node.backendDOMNodeId!, session, generation, attachment);
                     const states: string[] = [];
                     if (properties.has('level')) states.push(`h${properties.get('level')}`);
                     for (const state of [
@@ -474,7 +496,8 @@ export class BrowserSnapshot {
             for (const node of nodes) if (!children.has(node.nodeId)) await walk(node, parentDepth, false);
         };
         await load();
-        if (generation !== this.generation) throw new Error('Page changed while reading');
+        if (generation !== this.generation || attachment !== this.#attachment)
+            throw new Error('Page changed while reading');
         this.#lines = searchable;
         const rendered = (line: Line) => `${'\t'.repeat(line.depth)}${line.text}`;
         let body: string[];
