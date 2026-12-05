@@ -148,7 +148,7 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
                 CLOWDY_REACT_FIXTURE: join(dir, 'react-fixture.js'),
             };
             delete env.ELECTRON_RUN_AS_NODE;
-            child = Bun.spawn(
+            const fixture = Bun.spawn(
                 [
                     electron,
                     join(desktop, 'scripts/check-browser-agent-main.cjs'),
@@ -160,10 +160,11 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
                     stderr: 'pipe',
                 }
             );
+            child = fixture;
             const [stdout, stderr, exit] = await Promise.all([
-                new Response(child.stdout).text(),
-                new Response(child.stderr).text(),
-                child.exited,
+                new Response(fixture.stdout).text(),
+                new Response(fixture.stderr).text(),
+                fixture.exited,
             ]);
             if (exit !== 0) throw new Error(`Isolated Electron exited ${exit}: ${stdout}\n${stderr}`);
             expect(stdout).toContain('PASS Stage 5 element actions');
