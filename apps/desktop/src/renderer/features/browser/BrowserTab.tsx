@@ -211,15 +211,7 @@ export default function BrowserTab() {
                         }}
                     >
                         {selected?.control?.phase === 'active' && (
-                            <Chip
-                                slot="suffix"
-                                aria-label="Pause agent control"
-                                tone="neutral"
-                                icon={<CursorClick />}
-                                className={styles.controlBadge}
-                                title="Pause agent control"
-                                onPress={() => send({ type: 'agentPause' })}
-                            >
+                            <Chip slot="suffix" tone="neutral" icon={<CursorClick />} className={styles.controlBadge}>
                                 <span role="status" aria-live="polite">
                                     Agent controls this tab
                                 </span>
