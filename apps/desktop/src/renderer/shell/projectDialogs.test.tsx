@@ -74,8 +74,13 @@ function desktop(...answers: string[][]) {
     return chooseDirectories;
 }
 
-async function open(overrides: Partial<Transport> = {}) {
-    store = new RootStore(overrideTransport(new FixtureTransport(), overrides), { storage: memoryStorage() });
+/** `overrides` may be made from the daemon they are laid over, for a test that lets some commands through. */
+async function open(overrides: Partial<Transport> | ((base: Transport) => Partial<Transport>) = {}) {
+    const base = new FixtureTransport();
+
+    store = new RootStore(overrideTransport(base, typeof overrides === 'function' ? overrides(base) : overrides), {
+        storage: memoryStorage(),
+    });
     await store.load();
     act(() => openAddProject(store));
     await settle();
@@ -453,6 +458,40 @@ describe('the Add space form', () => {
                 name: 'booking-api',
                 folders: [{ path: '/Users/dev/Clowdy/Projects/booking-api' }],
             });
+        });
+
+        it('does not keep a clone as a row when it ended while the space was being refused', async () => {
+            const clone = pendingClone();
+            let refuse!: () => void;
+            let refused = false;
+            desktop(['/Users/dev/web']);
+            await open(base => ({
+                cloneGit: clone.cloneGit,
+                // The first command, the form's own, waits to be refused; the one a clone's end sends goes through.
+                command: command =>
+                    refused
+                        ? base.command(command)
+                        : new Promise(resolve => {
+                              refused = true;
+                              refuse = () =>
+                                  resolve({
+                                      ok: false,
+                                      requestId: 'r',
+                                      error: { code: 'invalid', message: 'The space was refused' },
+                                  });
+                          }),
+            }));
+            await press(button('Add folders…'));
+            await startClone();
+            await act(async () => button('Add space')!.click());
+            await clone.finish('/Users/dev/Clowdy/Projects/booking-api');
+            await act(async () => refuse());
+            await settle();
+
+            expect(alert()).toBe('The space was refused');
+            // The folder the clone made went to a space of its own; it is not a ready folder of the form that was refused.
+            expect(paths()).toEqual(['/Users/dev/web']);
+            expect(spaceWith('/Users/dev/Clowdy/Projects/booking-api')).toBeDefined();
         });
 
         it('makes that space even when the form was dismissed before the clone ended', async () => {

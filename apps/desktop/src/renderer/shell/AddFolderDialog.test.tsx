@@ -222,6 +222,39 @@ describe('Add to space', () => {
             expect(rows()).toEqual([]);
         });
 
+        it('keeps the row of a new clone when the clone it replaced ends late', async () => {
+            const calls: Array<{ resolve: (path: string) => void; reject: (error: unknown) => void }> = [];
+            const cloneGit = vi.fn(
+                () =>
+                    new Promise<string>((resolve, reject) => {
+                        calls.push({ resolve, reject });
+                    })
+            ) as unknown as Transport['cloneGit'];
+            const onAdd = vi.fn();
+            await open(onAdd, { cloneGit });
+            await startClone();
+            await act(async () =>
+                document.body.querySelector<HTMLButtonElement>('button[aria-label="Remove booking-api"]')!.click()
+            );
+            await startClone();
+
+            expect(calls).toHaveLength(2);
+            expect(rows()).toEqual([TARGET]);
+
+            // The daemon is slow to clean up after the first one: it ends once the second has taken its place.
+            await act(async () => calls[0]!.reject(new DOMException('Aborted', 'AbortError')));
+            await settle();
+
+            expect(rows()).toEqual([TARGET]);
+            expect(document.body.textContent).toContain('Starting the clone');
+
+            await act(async () => calls[1]!.resolve(TARGET));
+            await settle();
+            await press('Add to space');
+
+            expect(onAdd).toHaveBeenCalledExactlyOnceWith([TARGET]);
+        });
+
         it('sends the folders that are there and lets the clone join the space when it is made', async () => {
             const clone = pendingClone();
             const onAdd = vi.fn();

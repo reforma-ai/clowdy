@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { type FolderEntry, folderEntries, withFolders } from './folderPaths';
 
@@ -24,30 +24,42 @@ export interface DraftFoldersOptions {
 export function useDraftFolders({ isOpen, onLate, onEdit }: DraftFoldersOptions) {
     const [folders, setFolders] = useState<string[]>([]);
     const [jobs, setJobs] = useState<CloneJob[]>([]);
+    // The clones this list is waiting for. One the person took out is not: it ends later, by itself, and must not touch a row that has taken its place.
+    const waiting = useRef(new Set<CloneJob>());
     const edit = (change: (current: string[]) => string[]) => {
         setFolders(change);
         onEdit?.();
     };
 
     const startClone = (job: CloneJob) => {
-        if (isOpen()) {
-            edit(current => withFolders(current, [job.path]));
-            setJobs(current => [...current, job]);
+        if (!isOpen()) {
+            void job.result.then(made => made !== undefined && onLate(made));
+
+            return;
         }
 
+        waiting.current.add(job);
+        edit(current => withFolders(current, [job.path]));
+        setJobs(current => [...current, job]);
+
         void job.result.then(made => {
+            if (!waiting.current.delete(job)) return;
+
             setJobs(current => current.filter(item => item !== job));
 
+            // Not the person's edit: a refusal the window shows stays until they change the list themselves.
             if (made === undefined) {
-                edit(current => current.filter(path => path !== job.path));
+                setFolders(current => current.filter(path => path !== job.path));
             } else if (isOpen()) {
-                edit(current =>
+                setFolders(current =>
                     withFolders(
                         current.map(path => (path === job.path ? made : path)),
                         []
                     )
                 );
             } else {
+                // The window was sent or dismissed meanwhile: the folder is the space's now, and no longer a row of a list that may still be on show.
+                setFolders(current => current.filter(path => path !== job.path));
                 onLate(made);
             }
         });
@@ -65,7 +77,12 @@ export function useDraftFolders({ isOpen, onLate, onEdit }: DraftFoldersOptions)
         },
         /** Takes a folder out; one that is still being cloned is cancelled, and what it made is taken away. */
         remove: (entry: FolderEntry) => {
-            entry.job?.cancel();
+            if (entry.job) {
+                waiting.current.delete(entry.job);
+                entry.job.cancel();
+                setJobs(current => current.filter(item => item !== entry.job));
+            }
+
             edit(current => current.filter(path => path !== entry.path));
         },
         reorder: (paths: string[]) => edit(() => paths),
