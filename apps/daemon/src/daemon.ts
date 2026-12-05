@@ -32,6 +32,7 @@ import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
 import { PullRequestDescriptions } from './providers/prDescription';
 import { ProvidersService } from './providers/service';
+import { type ArchiveRetentionOptions, ArchiveRetentionService } from './retention';
 import { Autopilot } from './runs/autopilot';
 import { ChatTitles } from './runs/chatTitles';
 import { ChatCompletions } from './runs/completion';
@@ -90,6 +91,8 @@ export interface DaemonOptions {
     heartbeatMs?: number;
     /** Replaces the wait between the attempts of a workflow call and between the tries of a notice; tests use it to retry at once. */
     workflowDelay?: Delay;
+    /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
+    archiveRetention?: ArchiveRetentionOptions | false;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
     onShutdown?: () => void;
 }
@@ -203,12 +206,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const files = new FilesService();
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
+        const archiveRetention = new ArchiveRetentionService(
+            store,
+            () => services,
+            options.archiveRetention === false ? undefined : options.archiveRetention
+        );
         const services: Services = {
             browser,
             config,
             store,
             runs,
             power,
+            archiveRetention,
             driver,
             queue,
             autopilot,
@@ -265,6 +274,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 completions.stop();
                 unsubscribePower?.();
                 power.stop();
+                // Before the store closes: a sweep in the middle of its deletes ends at the next tree.
+                await archiveRetention.stop();
                 await directServer?.stop(true);
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
@@ -345,6 +356,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 power.refresh();
         });
         power.start();
+        if (options.archiveRetention !== false) archiveRetention.start();
 
         return { info, services, stop };
     } catch (error) {

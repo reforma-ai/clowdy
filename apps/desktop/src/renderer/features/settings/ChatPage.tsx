@@ -19,6 +19,7 @@ import {
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
+import { ArchiveSettings } from './ArchiveSettings';
 import { modeOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { providerAgents } from './providers/providerView';
@@ -53,7 +54,7 @@ const VISIBILITY: { id: BannerVisibility; label: string }[] = [
 
 /**
  * Settings > Chat: how the message box sends, whether a swipe over a message replies to it, what a new chat starts with where its project follows the app,
- * how sleep behaves during agent work, which status blocks of a chat stand above the message box (the summary holds them all), and how the Agents list looks, on this computer.
+ * when archived chats are deleted for good, how sleep behaves during agent work, which status blocks of a chat stand above the message box (the summary holds them all), and how the Agents list looks, on this computer.
  */
 export function ChatPage() {
     const { agents, status, error, refresh } = useAgents();
@@ -194,6 +195,7 @@ export function ChatPage() {
                     ))}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            <ArchiveSettings />
             <SleepSettings />
         </SettingsLayout.Page>
     );
