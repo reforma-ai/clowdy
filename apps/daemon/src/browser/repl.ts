@@ -47,14 +47,121 @@ const tab = {
  requestUserTakeover: (reason,message) => call({type:'handoff',reason,message})
 };
 const log = value => host.log(typeof value === 'string' ? value : toText(value,'log'));
+let selectedApp;
+const native = (name, args={}) => call({type:'native',name,args});
+const cua = {
+ getTab: async () => tab,
+ listApps: () => native('list_apps'),
+ getApp: async app => ({
+   getState: async (options={}) => { const value = await native('get_app_state',{...options,app}); selectedApp=app; return value; },
+   click: element_id => { if(selectedApp!==app) throw new Error('Read this app before acting'); return native('click',{element_id}); },
+   typeText: (element_id,text) => { if(selectedApp!==app) throw new Error('Read this app before acting'); return native('type_text',{element_id,text}); },
+   pressKey: (element_id,key,modifiers=[]) => { if(selectedApp!==app) throw new Error('Read this app before acting'); return native('press_key',{element_id,key,modifiers}); },
+   scroll: (direction,amount=5,element_id) => { if(selectedApp!==app) throw new Error('Read this app before acting'); return native('scroll',{direction,amount,...(element_id ? {element_id}: {})}); },
+   screenshot: (options={}) => { if(selectedApp!==app) throw new Error('Read this app before capture'); if(Object.keys(options).some(key=>key!=='window')) throw new Error('Screenshot accepts only a window index'); return native('screenshot',{app,...(options.window === undefined ? {} : {window:options.window})}); }
+ })
+};
 const refuse = name => defineProperty(globalThis,name,{get:()=>{throw new Error(name+' is unavailable')},set:()=>{throw new Error(name+' is unavailable')},configurable:false});
 refuse('eval'); refuse('Function');
 const construct = function(){throw new Error('Dynamic code is unavailable')};
 for (const prototype of [getPrototypeOf(function(){}),getPrototypeOf(async function(){}),getPrototypeOf(function*(){}),getPrototypeOf(async function*(){})]) defineProperty(prototype,'constructor',{value:construct,writable:false,configurable:false});
 freeze(Math); freeze(JSON); deepFreeze(tab);
-for (const [name,value] of [['tab',tab],['log',freeze(log)]]) defineProperty(globalThis,name,{get:()=>value,configurable:false});
+for (const [name,value] of [['tab',tab],['cua',deepFreeze(cua)],['log',freeze(log)]]) defineProperty(globalThis,name,{get:()=>value,configurable:false});
 return body => then.call(body(), value => toText(value,'result'));
 }`;
+
+interface ComputerSession {
+    sandbox: Promise<SandboxRun>;
+    localAttachment?: { url: string; generation: number };
+    busy: boolean;
+    idle?: ReturnType<typeof setTimeout>;
+    closing?: boolean;
+}
+
+const sessions = new WeakMap<BrowserBroker, Map<string, ComputerSession>>();
+const COMPUTER_IDLE_MS = 30 * 60 * 1000;
+const COMPUTER_MAX_SESSIONS = 8;
+
+function computerSession(
+    broker: BrowserBroker,
+    chatId: string,
+    idleMs: number,
+    maxSessions: number
+): { entry: ComputerSession; release: () => void } {
+    let chats = sessions.get(broker);
+    if (!chats) {
+        sessions.set(broker, (chats = new Map()));
+        const table = chats;
+        broker.onStop(() => {
+            sessions.delete(broker);
+            for (const entry of table.values()) {
+                clearTimeout(entry.idle);
+                entry.closing = true;
+                void entry.sandbox.then(
+                    sandbox => {
+                        if (sandbox.disposed) return;
+                        if (entry.busy) sandbox.stop(new Error('Computer daemon stopped'));
+                        else sandbox.dispose();
+                    },
+                    () => {}
+                );
+            }
+            table.clear();
+        });
+    }
+    let entry = chats.get(chatId);
+    if (entry?.busy) throw new Error('Computer call is already running');
+    if (!entry) {
+        if (chats.size >= maxSessions) {
+            throw new Error('Too many computer sessions are active; try again after a session expires');
+        }
+        entry = {
+            busy: false,
+            sandbox: createEngine(SANDBOX_LIMITS.heapBytes).then(
+                engine =>
+                    new SandboxRun(engine, {
+                        limits: SANDBOX_LIMITS,
+                        wording: { subject: 'computer script', waitsFor: 'the computer', calls: 'computer action' },
+                        persistent: true,
+                    })
+            ),
+        };
+        chats.set(chatId, entry);
+    }
+    entry.busy = true;
+    clearTimeout(entry.idle);
+    const current = entry;
+    const table = chats;
+    return {
+        entry: current,
+        release: () => {
+            current.busy = false;
+            void current.sandbox.then(
+                sandbox => {
+                    if (current.closing) {
+                        if (!sandbox.disposed) sandbox.dispose();
+                        return;
+                    }
+                    if (current.busy || table.get(chatId) !== current) return;
+                    if (sandbox.disposed) {
+                        if (table.get(chatId) === current) table.delete(chatId);
+                        return;
+                    }
+                    current.idle = setTimeout(() => {
+                        if (!current.busy && table.get(chatId) === current) {
+                            table.delete(chatId);
+                            sandbox.dispose();
+                        }
+                    }, idleMs);
+                    current.idle.unref();
+                },
+                () => {
+                    if (table.get(chatId) === current) table.delete(chatId);
+                }
+            );
+        },
+    };
+}
 
 function output(parts: string[], preserveLast = false): string {
     const text = parts.filter(Boolean).join('\n');
@@ -103,30 +210,51 @@ export class BrowserRepl {
     constructor(
         private readonly broker: BrowserBroker,
         private readonly owner: BrowserOwner,
-        private readonly approveSite: (origin: string, signal: AbortSignal) => Promise<boolean> = async () => false
+        private readonly approveSite: (origin: string, signal: AbortSignal) => Promise<boolean> = async () => false,
+        private readonly computerIdleMs = COMPUTER_IDLE_MS,
+        private readonly computerMaxSessions = COMPUTER_MAX_SESSIONS
     ) {}
 
-    async execute(code: string, signal: AbortSignal, callTitle?: string): Promise<BrowserReplResult> {
+    async execute(
+        code: string,
+        signal: AbortSignal,
+        callTitle?: string,
+        persistent = false
+    ): Promise<BrowserReplResult> {
         if (Buffer.byteLength(code, 'utf8') > 32 * 1024) throw new Error('Browser script exceeds 32 KiB');
         if (signal.aborted) throw new Error('Browser call was cancelled');
         if (this.busy) throw new Error('Browser call is already running');
         this.busy = true;
         const started = Date.now();
-        let engine;
+        let session: ReturnType<typeof computerSession> | undefined;
+        let sandbox: SandboxRun;
         try {
-            engine = await createEngine(SANDBOX_LIMITS.heapBytes);
+            session = persistent
+                ? computerSession(this.broker, this.owner.chatId, this.computerIdleMs, this.computerMaxSessions)
+                : undefined;
+            sandbox = session
+                ? await session.entry.sandbox
+                : new SandboxRun(await createEngine(SANDBOX_LIMITS.heapBytes), {
+                      limits: SANDBOX_LIMITS,
+                      wording: { subject: 'browser script', waitsFor: 'the browser', calls: 'browser action' },
+                  });
         } catch (error) {
+            session?.release();
             this.busy = false;
             throw error;
         }
+        if (session?.entry.closing) {
+            if (!sandbox.disposed) sandbox.dispose();
+            session.release();
+            this.busy = false;
+            throw new Error('Computer daemon stopped');
+        }
         if (signal.aborted) {
+            if (!session) sandbox.dispose();
+            session?.release();
             this.busy = false;
             throw new Error('Browser call was cancelled');
         }
-        const sandbox = new SandboxRun(engine, {
-            limits: SANDBOX_LIMITS,
-            wording: { subject: 'browser script', waitsFor: 'the browser', calls: 'browser action' },
-        });
         let count = 0;
         let acted = false;
         let observed = false;
@@ -134,7 +262,25 @@ export class BrowserRepl {
         let handoffText = '';
         let timedOut = false;
         let leaseStop: string | undefined;
-        const manual = this.manual ? '' : MANUAL;
+        const manual = this.manual
+            ? ''
+            : persistent
+              ? `Computer JavaScript on macOS:
+Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder') and await app.getState(). With element IDs from that state use app.click(id), app.typeText(id, text), app.pressKey(id, key, modifiers), or app.scroll(direction, amount, id). Capture an observed window with app.screenshot({window: 0}). Read again after a stale-reference error. Event-based input requires the target window to be frontmost; verify unconfirmed input before retrying.
+
+The embedded browser facade is available as await cua.getTab() and uses the same site approvals as the browser tool.
+
+${MANUAL.replace(
+    'Each call runs in a fresh sandbox: variables do not persist.',
+    'Bindings persist across calls in this chat until 30 minutes idle or a failed call resets the context.'
+)
+    .replaceAll('return await ', 'await ')
+    .replace('return a value or use log(value)', 'leave a final expression or use log(value)')
+    .replace(
+        ' A successful navigation or input normally gets an automatic accessibility diff if no later observation was made.',
+        ''
+    )}`
+              : MANUAL;
         this.manual = true;
         let image: BrowserImage | undefined;
         let uiImage: BrowserImage | undefined;
@@ -202,6 +348,64 @@ export class BrowserRepl {
             historyOnly = false
         ): Promise<string> => {
             if (handedOff) throw new Error('Browser control was handed to the user');
+            if (raw.type === 'native') {
+                if (!persistent) throw new Error('Native computer actions require the computer CLI');
+                const names = [
+                    'list_apps',
+                    'get_app_state',
+                    'click',
+                    'type_text',
+                    'press_key',
+                    'scroll',
+                    'screenshot',
+                ] as const;
+                if (
+                    typeof raw.name !== 'string' ||
+                    !names.some(name => name === raw.name) ||
+                    typeof raw.args !== 'object' ||
+                    raw.args === null
+                )
+                    throw new Error('Invalid native computer action');
+                if (raw.name === 'screenshot') {
+                    const args = raw.args as Record<string, unknown>;
+                    if (
+                        Object.keys(args).some(key => key !== 'app' && key !== 'window') ||
+                        typeof args.app !== 'string' ||
+                        (args.window !== undefined && (!Number.isInteger(args.window) || (args.window as number) < 0))
+                    )
+                        throw new Error('Invalid screenshot target');
+                }
+                if (raw.name === 'get_app_state') {
+                    const args = raw.args as Record<string, unknown>;
+                    if (args.window !== undefined && (!Number.isInteger(args.window) || (args.window as number) < 0))
+                        throw new Error('Window must be a nonnegative index');
+                }
+                const response = await this.broker.native(
+                    this.owner,
+                    raw.name as (typeof names)[number],
+                    JSON.stringify(raw.args),
+                    actionSignal
+                );
+                const result = JSON.parse(response) as {
+                    isError?: boolean;
+                    content?: { type: string; text?: string; mimeType?: string; data?: string }[];
+                };
+                const text = (result.content ?? [])
+                    .filter(item => item.type === 'text')
+                    .map(item => item.text ?? '')
+                    .join('\n');
+                if (result.isError) throw new Error(text || 'Native computer action failed');
+                const capture = result.content?.find(item => item.type === 'image');
+                if (
+                    capture &&
+                    (capture.mimeType === 'image/png' || capture.mimeType === 'image/jpeg') &&
+                    capture.data
+                ) {
+                    if (image) throw new Error('Only one screenshot is allowed per call');
+                    image = { mimeType: capture.mimeType, data: capture.data };
+                }
+                return text;
+            }
             if (raw.type === 'wait') {
                 if (typeof raw.ms !== 'number' || !Number.isFinite(raw.ms) || raw.ms < 0 || raw.ms > 10_000)
                     throw new Error('wait takes milliseconds from 0 to 10000');
@@ -222,6 +426,9 @@ export class BrowserRepl {
             if (this.leaseId && !this.broker.valid(this.owner, this.leaseId)) this.leaseId = undefined;
             const attach = raw.type === 'attachSelected';
             const goto = raw.type === 'goto';
+            const resume = raw.type === 'resume';
+            if (persistent && !this.leaseId && !attach && !goto && !resume)
+                await action({ type: 'resume' }, actionSignal);
             if (this.locationUnknown && !goto && !attach) throw new Error('Open a page before continuing');
             // The probe is best effort: it does not bind later input to this document.
             if (this.leaseId && !goto && !attach) {
@@ -236,15 +443,20 @@ export class BrowserRepl {
                 else if (context.top.kind !== 'local-file' || !this.localAttachment)
                     throw new Error('Open a page before continuing');
             }
-            const candidate = attach
-                ? { type: 'open', url: 'https://example.com/', attachSelected: true }
-                : goto
-                  ? { type: this.leaseId ? 'navigate' : 'open', url: raw.url }
-                  : raw;
+            const candidate = resume
+                ? { type: 'open', url: 'https://example.com/', resume: true }
+                : attach
+                  ? { type: 'open', url: 'https://example.com/', attachSelected: true }
+                  : goto
+                    ? { type: this.leaseId ? 'navigate' : 'open', url: raw.url }
+                    : raw;
             const parsed = browserActionSchema.safeParse(candidate);
             if (!parsed.success) throw new Error('Invalid browser action');
             const request: BrowserAction = parsed.data;
-            if ((request.type === 'open' && !attach) || (request.type === 'navigate' && request.url !== undefined)) {
+            if (
+                (request.type === 'open' && !attach && !resume) ||
+                (request.type === 'navigate' && request.url !== undefined)
+            ) {
                 let url: URL;
                 try {
                     url = new URL(request.url as string);
@@ -264,6 +476,7 @@ export class BrowserRepl {
                 if (request.type === 'open') {
                     response = await this.broker.open(this.owner, request.url, actionSignal, {
                         ...(attach && { attachSelected: true }),
+                        ...(resume && { resume: true }),
                         ...(callTitle && { callTitle }),
                     });
                     this.leaseId = response.leaseId;
@@ -314,9 +527,24 @@ export class BrowserRepl {
             try {
                 if (attach && result.url.startsWith('file:'))
                     this.localAttachment = { url: result.url, generation: result.generation, leaseId: this.leaseId! };
+                if (resume && result.url.startsWith('file:') && session?.entry.localAttachment) {
+                    const saved = session.entry.localAttachment;
+                    if (saved.url !== result.url || saved.generation !== result.generation)
+                        throw new Error('Selected file has changed');
+                    const context = await this.broker.probe(this.owner, this.leaseId!, actionSignal, callTitle);
+                    if (context.top.kind !== 'local-file') throw new Error('Selected file identity is unavailable');
+                    this.localAttachment = { ...saved, leaseId: this.leaseId! };
+                }
                 await approve(result.url, actionSignal, result.generation);
                 if (!this.broker.publishApproved(this.owner, this.leaseId!, response.actionId))
                     throw new Error('Browser lease is unavailable');
+                if (session && attach && this.localAttachment)
+                    session.entry.localAttachment = {
+                        url: this.localAttachment.url,
+                        generation: this.localAttachment.generation,
+                    };
+                else if (session && (goto || result.url !== session.entry.localAttachment?.url))
+                    session.entry.localAttachment = undefined;
             } catch (error) {
                 this.locationUnknown = true;
                 this.broker.discardResult(this.owner, this.leaseId!, response.actionId);
@@ -353,9 +581,17 @@ export class BrowserRepl {
         };
         try {
             const result = await sandbox.run({
-                runtime: { source: RUNTIME, file: 'browser-runtime.js' },
+                runtime: {
+                    source: persistent
+                        ? RUNTIME.replace(
+                              "return body => then.call(body(), value => toText(value,'result'));",
+                              "return promise => then.call(promise, result => toText(result.value,'result'));"
+                          )
+                        : RUNTIME,
+                    file: 'browser-runtime.js',
+                },
                 argsText: 'null',
-                script: { source: `(async () => {${code}\n})`, file: 'browser.js' },
+                script: { source: persistent ? code : `(async () => {${code}\n})`, file: 'browser.js' },
                 host: define => {
                     define('log', value => {
                         if (logs.length < 24_001) logs += `${sandbox.read(value).slice(0, 24_001)}\n`;
@@ -443,6 +679,7 @@ export class BrowserRepl {
             controller.abort();
             signal.removeEventListener('abort', stop);
             if (this.leaseId) this.broker.clearCallTitle(this.owner, this.leaseId);
+            session?.release();
             this.busy = false;
         }
     }

@@ -77,7 +77,14 @@ export const BROWSER_HANDOFF_REASONS = ['authentication', 'captcha', 'user_reque
 
 /** The actions of one tab. `open` makes the tab a lease holds; every other action names that lease in its request. */
 export const browserActionSchema = z.discriminatedUnion('type', [
-    z.object({ type: z.literal('open'), url, attachSelected: z.boolean().optional() }).strict(),
+    z
+        .object({
+            type: z.literal('open'),
+            url,
+            attachSelected: z.boolean().optional(),
+            resume: z.boolean().optional(),
+        })
+        .strict(),
     /** Origin and document identities only; never page content. */
     z.object({ type: z.literal('context') }).strict(),
     // Either an address to go to or a step in the page's history, never both.
@@ -245,10 +252,25 @@ export const browserEndRequestSchema = z.object({ type: z.literal('end'), leaseI
 export const browserActivityRequestSchema = z
     .object({ type: z.literal('activity'), leaseId: id, callTitle: browserCallTitleSchema.optional() })
     .strict();
+export const nativeComputerRequestSchema = z
+    .object({
+        type: z.literal('native-computer'),
+        actionId: id,
+        runId: id,
+        chatId: id,
+        name: z.enum(['list_apps', 'get_app_state', 'click', 'type_text', 'press_key', 'scroll', 'screenshot']),
+        arguments: z.string().max(32000),
+    })
+    .strict();
+export const nativeComputerCancelSchema = z
+    .object({ type: z.literal('native-computer-cancel'), actionId: id })
+    .strict();
 export const browserRequestSchema = z.discriminatedUnion('type', [
     browserActionRequestSchema,
     browserEndRequestSchema,
     browserActivityRequestSchema,
+    nativeComputerRequestSchema,
+    nativeComputerCancelSchema,
 ]);
 export type BrowserRequest = z.infer<typeof browserRequestSchema>;
 
@@ -279,11 +301,23 @@ export type BrowserResultMessage = z.infer<typeof browserResultMessageSchema>;
 export const browserStateMessageSchema = z
     .object({ type: z.literal('state'), leaseId: id, state: z.enum(['active', 'paused', 'handed_off', 'ended']) })
     .strict();
+export const nativeComputerResultSchema = z
+    .object({
+        type: z.literal('native-computer-result'),
+        actionId: id,
+        result: z
+            .string()
+            .max(4 * 1024 * 1024)
+            .optional(),
+        error: z.string().max(2048).optional(),
+    })
+    .strict();
 
 export const browserDesktopMessageSchema = z.discriminatedUnion('type', [
     browserStateMessageSchema,
     browserHelloSchema,
     browserResultMessageSchema,
+    nativeComputerResultSchema,
 ]);
 export type BrowserDesktopMessage = z.infer<typeof browserDesktopMessageSchema>;
 

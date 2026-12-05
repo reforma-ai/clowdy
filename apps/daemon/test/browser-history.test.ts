@@ -83,6 +83,20 @@ test('a browser script that needs no page settles its one call row', async () =>
     expect(browser[0]!.body).not.toHaveProperty('output');
 });
 
+test('a computer call records its title, code and result', async () => {
+    const { h, runId } = await setupActive();
+    const broker = new BrowserBroker();
+    const tool = browserTools(broker, h.run(runId), h.daemon.services.runs, h.store)[1]!;
+    await tool.execute({ title: 'Compute', code: '6 * 7' }, new AbortController().signal);
+    const row = listItems(h.store.db, runId, 0).find(item => item.body.kind === 'tool' && item.body.name === 'browser');
+    expect(row?.body).toMatchObject({
+        state: 'done',
+        input: { title: 'Compute', code: '6 * 7' },
+        output: expect.stringContaining('42'),
+    });
+    broker.stop();
+});
+
 test.each([true, false])('a browser call records a thumbnail with requested screenshot: %s', async requested => {
     const { h, runId } = await setupActive();
     const broker = new BrowserBroker(30_000, h.store);

@@ -50,7 +50,14 @@ export class BrowserAgent {
     readonly #snapshots = new WeakMap<WebContents, BrowserSnapshot>();
     readonly #tabs = new Map<
         string,
-        { view: BrowserViews; tab: string; space: string; cleanup: () => void; handoff?: 'pending' | 'done' }
+        {
+            view: BrowserViews;
+            tab: string;
+            space: string;
+            cleanup: () => void;
+            handoff?: 'pending' | 'done';
+            local?: { url: string; frame: string; generation: number };
+        }
     >();
     constructor(private readonly state: (id: string, phase: Notification) => void) {}
 
@@ -138,6 +145,27 @@ export class BrowserAgent {
     end(id: string): void {
         const lease = this.#leases.get(id);
         if (!lease) return;
+        const previous = this.#tabs.get(lease.chat);
+        if (previous?.view === lease.view && previous.tab === lease.tab) {
+            previous.local = undefined;
+            if (
+                !lease.running &&
+                !lease.dialog &&
+                !lease.answering &&
+                lease.localAttached &&
+                lease.selectedFileUrl &&
+                lease.selectedFrameIdentity &&
+                lease.selectedSnapshotGeneration === lease.snapshot.generation &&
+                !lease.contents.isDestroyed() &&
+                lease.contents.getURL() === lease.selectedFileUrl &&
+                selectedFrameIdentity(lease.contents) === lease.selectedFrameIdentity
+            )
+                previous.local = {
+                    url: lease.selectedFileUrl,
+                    frame: lease.selectedFrameIdentity,
+                    generation: lease.snapshot.generation,
+                };
+        }
         lease.ended = true;
         lease.epoch++;
         lease.controlEpoch++;
@@ -624,6 +652,8 @@ export class BrowserAgent {
     async #execute(request: BrowserActionRequest, view: BrowserViews, activate = true): Promise<BrowserResult> {
         let lease = this.#leases.get(request.leaseId);
         let completedHandoff = false;
+        if (request.action.type === 'open' && request.action.resume && request.action.attachSelected)
+            throw new Error('A resumed tab cannot attach a selected page');
         if (lease && request.action.type === 'open' && request.action.attachSelected)
             throw new Error('A browser tab is already controlled');
         if (lease && request.action.type === 'open' && activate) view.selectAgentTab(lease.tab, lease.space);
@@ -633,12 +663,15 @@ export class BrowserAgent {
                 throw new Error('Too many browser tabs are controlled or waiting to finish');
             const previous = this.#tabs.get(request.chatId);
             if (previous?.handoff === 'pending') throw new Error(BROWSER_ERROR.paused);
+            if (request.action.resume && (!previous || previous.view !== view || previous.space !== request.spaceId))
+                throw new Error('The previous browser page is unavailable');
             completedHandoff = previous?.handoff === 'done';
             const tab = view.agentTab(
                 request.spaceId,
                 previous?.view === view && previous.space === request.spaceId ? previous.tab : undefined,
                 request.action.attachSelected,
-                activate
+                activate,
+                request.action.resume
             );
             if ([...this.#quarantined].some(item => item.contents === tab.contents))
                 throw new Error('Browser debugger is unavailable');
@@ -660,6 +693,14 @@ export class BrowserAgent {
                 });
                 tab.contents.on('render-process-gone', () => currentSnapshot.navigation());
             }
+            const resumedLocal =
+                request.action.resume &&
+                previous?.local &&
+                tab.contents.getURL() === previous.local.url &&
+                selectedFrameIdentity(tab.contents) === previous.local.frame &&
+                snapshot.generation === previous.local.generation
+                    ? previous.local
+                    : undefined;
             const requestedTitle =
                 request.callTitle === undefined ? undefined : browserCallTitleSchema.safeParse(request.callTitle);
             lease = {
@@ -690,11 +731,20 @@ export class BrowserAgent {
                 dismissing: false,
                 answering: false,
                 contextGeneration: randomUUID(),
-                localAttached: !!request.action.attachSelected,
-                ...(request.action.attachSelected && {
-                    selectedFileUrl: tab.contents.getURL(),
-                    selectedFrameIdentity: selectedFrameIdentity(tab.contents),
-                }),
+                localAttached: !!request.action.attachSelected || !!resumedLocal,
+                ...(request.action.attachSelected
+                    ? {
+                          selectedFileUrl: tab.contents.getURL(),
+                          selectedFrameIdentity: selectedFrameIdentity(tab.contents),
+                          selectedSnapshotGeneration: snapshot.generation,
+                      }
+                    : resumedLocal
+                      ? {
+                            selectedFileUrl: resumedLocal.url,
+                            selectedFrameIdentity: resumedLocal.frame,
+                            selectedSnapshotGeneration: resumedLocal.generation,
+                        }
+                      : {}),
                 ...(requestedTitle?.success && { callTitle: requestedTitle.data }),
                 cursorFault: false,
                 resourceCleanupFailed: false,

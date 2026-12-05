@@ -11,6 +11,7 @@ import { constants } from 'node:os';
 import { isatty } from 'node:tty';
 
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
+import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
 
 import type { CliTool } from './args';
 
@@ -351,7 +352,18 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         throw error;
     }
 
-    let answer: { isError: boolean; text: string };
+    if (tool.name === 'computer_cleanup') {
+        try {
+            await discardComputerCapture(String(input.path));
+            await io.stdout(json ? JSON.stringify({ ok: true, result: 'Capture removed' }) : 'Capture removed');
+            return EXIT.done;
+        } catch (error) {
+            return fail('refused', error instanceof Error ? error.message : 'Cannot remove capture');
+        }
+    }
+    if (tool.name === 'computer_js') await pruneComputerCaptures().catch(() => {});
+
+    let answer: { isError: boolean; text: string; content?: { type: string; mimeType?: string; data?: string }[] };
 
     try {
         // A call may be silent for as long as the tool takes (`thread wait`, up to 10 minutes), longer than Bun's idle limit of a request (5 minutes). The
@@ -374,7 +386,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             );
         }
 
-        answer = (await response.json()) as { isError: boolean; text: string };
+        answer = (await response.json()) as typeof answer;
     } catch (error) {
         return fail('unreachable', unreachable(error));
     }
@@ -383,7 +395,22 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return fail('refused', answer.text);
     }
 
-    await io.stdout(json ? JSON.stringify({ ok: true, result: parseResult(answer.text) }) : answer.text);
+    let imagePath: string | undefined;
+    if (tool.name === 'computer_js') {
+        const image = answer.content?.find(item => item.type === 'image');
+        if (
+            image &&
+            (image.mimeType === 'image/png' || image.mimeType === 'image/jpeg') &&
+            typeof image.data === 'string'
+        ) {
+            imagePath = await saveComputerCapture({ mimeType: image.mimeType, data: image.data });
+        }
+    }
+    await io.stdout(
+        json
+            ? JSON.stringify({ ok: true, result: parseResult(answer.text), ...(imagePath && { imagePath }) })
+            : `${answer.text}${imagePath ? `\nScreenshot saved to ${imagePath}; read it with an image tool and run clowdy computer cleanup --path <path> when finished` : ''}`
+    );
 
     return EXIT.done;
 }

@@ -254,7 +254,7 @@ export class ToolBridge {
             );
 
             const text = resultText(result);
-            const blocks = await resultContent(text, result, registration.imageCapable);
+            const blocks = await resultContent(text, result, registration.imageCapable || tool.name === 'computer_js');
             if (registration.signal.aborted || request.signal.aborted) return new Response(null, { status: 499 });
             return Response.json({ isError: false, text, ...(blocks.length > 1 && { content: blocks }) });
         } catch (error) {

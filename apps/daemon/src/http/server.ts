@@ -259,6 +259,8 @@ export function startServer({
                     const data = browserDesktopMessageSchema.safeParse(JSON.parse(message));
                     if (!data.success) return socket.close(1008, 'Invalid browser message');
                     if (data.data.type === 'hello') services.browser.hello(connection, data.data);
+                    else if (data.data.type === 'native-computer-result')
+                        services.browser.nativeReply(connection, data.data.actionId, data.data.result, data.data.error);
                     else if (data.data.type === 'state')
                         services.browser.state(connection, data.data.leaseId, data.data.state);
                     else {

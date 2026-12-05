@@ -10,7 +10,7 @@ import type { StreamItem, ToolImageData } from '@clowdy/protocol';
 import type { Store } from '../store';
 
 /** Start with only the model's title; page content is supplied later by the approved-result path. */
-export function beginBrowserCall(store: Store, runId: string, title: string): StreamItem {
+export function beginBrowserCall(store: Store, runId: string, title: string, code?: string): StreamItem {
     return store.tx(() => {
         const run = getRun(store.db, runId);
         if (!run || isTerminalRunStatus(run.status)) throw new Error('Browser run is no longer active');
@@ -18,7 +18,7 @@ export function beginBrowserCall(store: Store, runId: string, title: string): St
             kind: 'tool',
             toolCallId: randomUUID(),
             name: 'browser',
-            input: { title },
+            input: { title, ...(code !== undefined && { code }) },
             state: 'running',
         });
     });
@@ -60,12 +60,13 @@ export function finishBrowserCall(
             current.body.state !== 'running'
         )
             throw new Error('Browser call is no longer running');
-        const input = current.body.input as { title: string };
+        const input = current.body.input as { title: string; code?: string };
         if (images) replaceToolImages(store.db, current.id, images);
         return updateItem(store, current.runId, current.seq, {
             ...current.body,
             input: {
                 title: input.title,
+                ...(input.code !== undefined && { code: input.code }),
                 ...(result.state === 'done' && result.navigationUrl && { url: result.navigationUrl }),
             },
             state: result.state,
