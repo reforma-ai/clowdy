@@ -17,3 +17,5 @@ Investigated 2026-12-05 for `CLO-592`. This covers the provider-owned integratio
 - `apps/daemon/src/providers/pi.ts` declares `pi-acp@0.0.35` and the provider executable.
 
 No signed-in model, visible browser, actual provider tool inventory, Windows host, or running Clowdy app was tested. The SDK fixture proves argument construction, not enforcement, and the session/resume behavior above is source inspection rather than an end-to-end run.
+
+Clowdy resolves settings when starting a new agent session and sends its metadata on both new and resumed ACP sessions (`apps/daemon/src/engine/acp/session.ts` and `v2.ts`). Messages delivered to a session still open for background work retain that session's earlier settings; changing the switch does not reconfigure it. A retained idle Claude session is closed before the next turn resumes in a new process. This describes Clowdy's transport, not verified Chrome tool removal by the adapter.

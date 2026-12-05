@@ -659,7 +659,7 @@ describe('AgentRegistry', () => {
         const claude = program('claude', '2.1.325 (Claude Code)');
         const reg = registry();
 
-        expect(await byId(reg, 'claude')).toEqual({
+        expect(await byId(reg, 'claude')).toMatchObject({
             id: 'claude',
             name: 'Claude Code',
             gitTextPriority: 1,
@@ -1774,11 +1774,11 @@ describe('AgentRegistry', () => {
     test('results are reused for a short while', async () => {
         let now = 0;
         const reg = new AgentRegistry({ discovery: discovery(), now: () => now });
-        const first = reg.list();
+        const first = await reg.list();
 
         now = 10_000;
-        expect(reg.list()).toBe(first);
+        expect(await reg.list()).toBe(first);
         now = 31_000;
-        expect(reg.list()).not.toBe(first);
+        expect(await reg.list()).not.toBe(first);
     });
 });

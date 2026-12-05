@@ -124,7 +124,7 @@ export const claude: Provider = {
                 id: 'chrome',
                 label: 'Claude Code Chrome integration',
                 description:
-                    'Allow Claude Code to use its Chrome integration when enabled in Claude Code. Changes apply to the next run.',
+                    'Allow Claude Code to use its Chrome integration when enabled in Claude Code. Changes apply when a new session starts.',
                 default: true,
                 effect: on => (on ? {} : { providerData: { extraArgs: { 'no-chrome': null } } }),
             },
