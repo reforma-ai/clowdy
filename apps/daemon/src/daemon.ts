@@ -18,6 +18,7 @@ import { GitWrites } from './git/commit';
 import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
+import { GitInit } from './git/init';
 import { CommitMessages } from './git/message';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
@@ -255,6 +256,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             }),
             gitSwitch: new GitSwitch({ store, environment: gitEnvironment }),
             gitDiscard: new GitDiscard({ store, environment: gitEnvironment }),
+            gitInit: new GitInit({ store }),
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),
         };
 
@@ -295,6 +297,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.gitBranchMerge.stop();
                 services.gitSwitch.stop();
                 services.gitDiscard.stop();
+                services.gitInit.stop();
                 chatTitles.stop();
                 services.commitMessages.stop();
                 await pruning;

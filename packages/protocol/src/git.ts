@@ -67,6 +67,11 @@
  *                                         A path that is not a changed file or that escapes the place (`..`, an absolute path, a symbolic link in the way) or a submodule is `invalid`; a file with merge
  *                                         conflicts is `conflict` (`Resolve the conflict first`); git's own refusal is `conflict` with its first `fatal:` or `error:` line. One request at a time per place.
  *
+ * POST /v1/projects/:id/git/init     -> GitInitResult. Body `GitInitRequest` (`folderId`, `workspaceId?`). Makes the project's folder a repository: `git init -b main` and an empty first commit
+ *                                         (`Initial commit`), as a new space's folder is made one, with `Clowdy <clowdy@localhost>` as the identity of that commit when the person has none and
+ *                                         without signing it. What is in the folder stays as it is, untracked. Only a plain folder can be one: a worktree is always a repository, so a `workspaceId` is `conflict`, as is a
+ *                                         folder that already is a repository or is inside one (`git rev-parse` says so; an existing `.git` is never touched). A folder that is gone from the disk is `unavailable`
+ *                                         and one that is not a directory is `invalid`. A commit that fails after `git init` went through leaves the repository there, with no commit yet. One request at a time per place.
  * POST /v1/projects/:id/git/fetch    -> GitRemoteResult. Body `GitRemoteRequest` (`folderId`, `workspaceId?`). `git fetch --no-recurse-submodules origin` and nothing else: no `--prune` of its own, no other
  *                                         remote, no submodule's. The answer carries the branch's upstream as it stands after the fetch (`upstream`, with `ahead` and `behind`), when it has one.
  * POST /v1/projects/:id/git/pull     -> GitRemoteResult. Same body. Fetches `origin`, then takes what the upstream has with `git merge --no-edit @{upstream}` (only for a branch whose upstream is the
@@ -821,6 +826,23 @@ export interface GitCommitResult {
     shortSha: string;
     /** The first line of the message. */
     subject: string;
+}
+
+/** The body of `POST /v1/projects/:id/git/init`: the folder to make a repository, named as the other git writes name their place. */
+export interface GitInitRequest {
+    folderId: string;
+    /** A worktree is always a repository, so the daemon refuses a request that names one (`conflict`). */
+    workspaceId?: string;
+}
+
+/** What `POST /v1/projects/:id/git/init` answers once the folder is a repository: the branch it starts on and the empty first commit. */
+export interface GitInitResult {
+    /** `main`. */
+    branch: string;
+    /** The empty first commit, in full. */
+    sha: string;
+    /** The first 7 characters. */
+    shortSha: string;
 }
 
 /**
