@@ -189,6 +189,9 @@ export class GitHubSetupService {
 
         if (!plan || !this.#operationRunner) throw invalid(`Clowdy has no installer for ${name} on this machine`);
 
+        // The reads above took time: a second press that came in meanwhile has started its install already, and no await stands between this check and the job it guards.
+        if (this.#jobs.get(tool)?.state === 'running') throw conflict(`${name} is being installed already`);
+
         const job: Job = { state: 'running', output: '', announcedAt: 0 };
 
         this.#jobs.set(tool, job);

@@ -99,6 +99,7 @@ export const ToolCard = observer(function ToolCard({
                             isChecking={checking}
                             isDisabled={isWaiting}
                             fallbackTooltip={`Installs ${tool.name}`}
+                            commandTooltip={command => `Runs ${command}`}
                             onInstall={() => void operation.start('install', () => commands.install(tool.id))}
                             onCheckAgain={() => void commands.check()}
                         />

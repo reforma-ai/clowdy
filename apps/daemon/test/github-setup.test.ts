@@ -495,6 +495,28 @@ withStandIns('GitHubSetupService install', () => {
         });
     });
 
+    test('two presses at once start one installer, not two', async () => {
+        const machine = new Machine();
+
+        machine.install('git');
+        machine.manager('brew');
+        machine.set('hold');
+
+        const { setup } = start(machine);
+        const presses = await Promise.allSettled([setup.install('gh'), setup.install('gh')]);
+
+        expect(presses.map(press => press.status).sort()).toEqual(['fulfilled', 'rejected']);
+        expect((presses.find(press => press.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({
+            code: 'conflict',
+        });
+
+        await waitUntil(() => (machine.has('installs.log') ? true : undefined));
+        machine.unset('hold');
+        await installIn(setup, 'gh', ['done']);
+
+        expect(machine.read('installs.log').trim().split('\n')).toHaveLength(1);
+    });
+
     test('has no installer where the daemon cannot give the person a terminal', async () => {
         const machine = new Machine();
 
@@ -656,11 +678,12 @@ withStandIns('GitHubSetupService sign-in', () => {
 
         machine.set('approve');
 
+        // Well inside the seconds the daemon keeps "not signed in" for: only a forgotten answer shows the account this soon.
         const read = await waitUntil(async () => {
             const current = await setup.read();
 
             return current.signIn?.status === 'signed-in' ? current : undefined;
-        });
+        }, 3000);
 
         expect(read.signIn).toMatchObject({ status: 'signed-in', login: 'octo' });
         expect(read.signInSession?.step).toBe('done');

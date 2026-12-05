@@ -22,6 +22,8 @@ export interface InstallActionsProps {
     isDisabled?: boolean;
     /** What the tooltip says when the daemon gives no command: Clowdy's own copy is made. */
     fallbackTooltip?: string;
+    /** What the tooltip says of the command the daemon runs. A provider's is the vendor's own installer; a package manager's is not. */
+    commandTooltip?: (command: string) => string;
     onInstall: () => void;
     onInstallGlobally?: () => void;
     onCheckAgain: () => void;
@@ -41,6 +43,7 @@ export function InstallActions({
     isChecking,
     isDisabled,
     fallbackTooltip = 'Installs a copy for Clowdy',
+    commandTooltip = command => `Downloads and runs the vendor's installer, ${command}`,
     onInstall,
     onInstallGlobally,
     onCheckAgain,
@@ -57,9 +60,7 @@ export function InstallActions({
                 isPending={isPending}
                 spinnerPlacement="start"
                 onPress={onInstall}
-                tooltip={
-                    installCommand ? `Downloads and runs the vendor's installer, ${installCommand}` : fallbackTooltip
-                }
+                tooltip={installCommand ? commandTooltip(installCommand) : fallbackTooltip}
                 menuLabel="More installation actions"
                 menuIcon={isChecking ? <Spinner size="inherit" aria-hidden="true" /> : undefined}
                 menu={
