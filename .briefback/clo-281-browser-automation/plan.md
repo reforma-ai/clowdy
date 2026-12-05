@@ -58,7 +58,7 @@ Umbrella `CLO-551` (inside `CLO-281`). Each stage is a task inside it with its c
 | 10 Page events | `CLO-561` |
 | 11 Cutover, docs and real-agent checks | `CLO-562` |
 
-Order that avoids edit conflicts: stages 1 and 2 are independent and can start together. Stages 3, 4, 5, 8 and 10 all edit the new `apps/desktop/src/main/browserAgent.ts` (stage 10 also the view hooks in `browser.ts`), so they run one at a time in that order, never together. Stage 1 can run beside any of them. Between Stage 2 and Stage 6 agents have no browser tool; the user accepted that because the feature is in alpha, so merges to `next` are not held back.
+Order that avoids edit conflicts: stages 1 and 2 are independent and can start together. Stages 3, 4, 5, 10 and 8 edit `apps/desktop/src/main/browserAgent.ts`, so they run one at a time. Stage 10 was brought forward to supply page events to Stage 6; Stage 8 follows it and adds recovery for isolated tabs. Stage 1 can run beside any of them. Between Stage 2 and Stage 6 agents have no browser tool; the user accepted that because the feature is in alpha, so merges to `next` are not held back.
 
 ## Contract (shared by every stage)
 
@@ -275,6 +275,8 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 **Done when:** An isolated Electron check drives the fixture form entirely by ref, hovers a menu open, drags a slider and a sortable list item, and every failure case returns its exact sentence.
 **Verify:** Focused desktop tests, then the isolated Electron check under the check rules.
 **Checks:** At `65e1d50d` on macOS Electron 45, the isolated Electron fixture passed with form, React, same- and cross-origin frames, stale refs, hover, scroll, slider, sortable list, canvas, native drag and injected interruption/release. Focused tests passed (43); desktop typecheck and Biome passed. Independent reviews fixed resource cleanup, navigation and interruption races. A stalled action after Stop is detached after a bounded wait; its page remains open and the next run uses a new tab. Electron documents that `sendInputEvent` needs a focused window. Visible-but-unfocused behavior, physical interruption, release after renderer failure, coordinate drags in out-of-process frames and Windows remain unverified; Stage 11 must check them.
+**Integration fix:** A same-origin iframe covering a parent target reproduced `Argument should belong to the same JavaScript world as target object`. The agent now reports the covered ref and sends no input. The complete Electron fixture passed three consecutive checks after this fix; the cause of every earlier intermittent failure is not established.
+
 **Commits:** `65e1d50d` — ref actions, drag, and focused checks.
 
 ## Stage 6 — The `browser` tool: a JavaScript REPL
@@ -283,13 +285,13 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** Add the one `browser` tool whose script runs in the shared sandbox (Stage 2 left no browser tool registered). Each `tab` method becomes a broker action; a script's actions run in order under the per-call limits. The result is text only, with the diff appended when the script acted and did not observe. The manual (the `tab` API, rules for refs and diffs, the confirmation policy for passwords, payments and irreversible actions) is returned with the first call of a run. Errors are written for a model in the middle of a task.
 
-- [ ] Complete
-  - [ ] `browser({ title, code })` with the Contract's globals, limits and result shape, registered for runs with a connected desktop
-  - [ ] A script that spins, allocates without bound or calls too many actions is stopped without freezing the daemon, and the lease survives
-  - [ ] Cancellation and Stop reject the script's pending action and end it
-  - [ ] First call of a run returns the manual; later calls do not
-  - [ ] An image reaches the model only from `tab.screenshot()`; every other result is text
-  - [ ] Text results and the one image of `tab.screenshot()` pass through the MCP bridge unchanged
+- [x] Complete
+  - [x] `browser({ title, code })` with the Contract's globals, limits and result shape, registered for runs with a connected desktop
+  - [x] A script that spins, allocates without bound or calls too many actions is stopped without freezing the daemon, and the lease survives
+  - [x] Cancellation and Stop reject the script's pending action and end it
+  - [x] First call of a run returns the manual; later calls do not
+  - [x] An image reaches the model only from `tab.screenshot()`; every other result is text
+  - [x] Text results and the one image of `tab.screenshot()` pass through the MCP bridge unchanged
 
 **Files**
 
@@ -303,7 +305,9 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** A scripted engine run executes a script that opens a page, clicks by ref and returns the diff, a runaway script is stopped, and the model never receives an image it did not request.
 **Verify:** `clowdy with-lock tests -- bun test test/browser-repl.test.ts test/browser-control.test.ts test/acp-bridge.test.ts --timeout 20000` in `apps/daemon`.
-**Commits:** None yet.
+**Checks:** At `084358fa` after `b4757018`, the daemon/desktop integration ran in an isolated Electron profile. The real authenticated socket carried a fresh REPL navigation, click with observed page effect, AX read and requested full-page JPEG. The combined daemon suite passed 60 tests; the focused desktop suite passed 46. Independent reviews fixed result handling and frame safety. Desktop typecheck and Biome passed; daemon typecheck still fails on three previously recorded `git-branches.test.ts` errors. The fixture uses a test routing callback rather than production window routing. Real providers and the visible app remain unchecked.
+
+**Commits:** `084358fa` — browser REPL and tool; `b4757018` — desktop event handling.
 
 ## Stage 7 — Chat timeline: titles, one row per call, "Used the browser", thumbnails
 
@@ -334,7 +338,7 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 ## Stage 8 — Agent cursor and live status
 
-**Depends on:** Stage 3, Stage 5.
+**Depends on:** Stage 3, Stage 5, Stage 10.
 
 **This stage:** Show the agent working. Inject the cursor overlay into the page's isolated world, move it before each dispatch (120 to 250 ms scaled by distance), re-promote it above page dialogs, dim it on pause and remove it at lease end. Hide it for the model's screenshot and keep it for the chat's. The pane shows the current call's title and the Stop control.
 
@@ -342,6 +346,7 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
   - [ ] The cursor follows the agent's clicks, survives navigation and disappears with the lease
   - [ ] The model's screenshot has no cursor, the chat's does
   - [ ] The pane shows `Agent is working` with the call's title, and Paused and Handed off states from Stage 3
+  - [ ] A tab isolated after failed dialog dismissal explains its state and offers safe recovery without giving another agent the unresolved page
 
 **Files**
 
@@ -385,11 +390,11 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **This stage:** JS dialogs block the page's main thread, so every action races a dialog event and the script is told. The current `beforeunload` handler (`showMessageBoxSync`) and the download save dialog would freeze the app on a leased tab: handle them through the lease. Popups are denied and reported, downloads are cancelled and reported, console and failed requests are buffered and read with `tab.logs()`, with a one-line notice in results when errors are waiting.
 
-- [ ] Complete
-  - [ ] `alert` and `confirm` surface in `notices` and `tab.dialog`, and the script can accept or dismiss them; `prompt` is reported as unsupported
-  - [ ] `beforeunload` and downloads never open a blocking native dialog on a leased tab
-  - [ ] Popups and downloads are denied with a notice to the script
-  - [ ] `tab.logs()` returns buffered console, exception and failed-request lines, and results mention waiting errors
+- [x] Complete
+  - [x] `alert` and `confirm` surface in `notices` and `tab.dialog`, and the script can accept or dismiss them; `prompt` is reported as unsupported
+  - [x] `beforeunload` and downloads never open a blocking native dialog on a leased tab
+  - [x] Popups and downloads are denied with a notice to the script
+  - [x] `tab.logs()` returns buffered console, exception and failed-request lines, and results mention waiting errors
 
 **Files**
 
@@ -400,7 +405,9 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** In an isolated Electron check a page that opens `confirm()` and then `window.open` does not freeze the app, and the script sees both events.
 **Verify:** Focused desktop tests, then the isolated Electron check.
-**Commits:** None yet.
+**Checks:** On macOS Electron 45, the isolated fixture passed confirm/answer, popup, logs, download, beforeunload, full-page capture and handoff navigation. A focused test confirms navigation is refused if the Page domain cannot be enabled. The fixture independently enables Page as a safety watchdog, so it does not prove the actual enabling call on its own. Caught prompt attempts cannot be observed individually; unsupported prompts are announced when control starts. A tab isolated after a failed dismissal needs the recovery UI in Stage 8. Windows and visible-app behavior remain unchecked.
+
+**Commits:** `b4757018` — page events, capture and frame safety.
 
 ## Stage 11 — Cutover, documentation and real-agent checks
 
