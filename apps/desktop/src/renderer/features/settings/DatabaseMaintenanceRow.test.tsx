@@ -120,11 +120,28 @@ describe('Settings > About > Maintenance > Database', () => {
         expect(button().disabled).toBe(true);
     });
 
-    it('says when the size could not be read, and offers nothing', async () => {
+    it('says when the size could not be read, and a press reads it again instead of leaving the button off for good', async () => {
         await open(new TransportError('down', 500));
 
         expect(container!.textContent).toContain("Couldn't read the size of the database");
-        expect(button().disabled).toBe(true);
+        expect(button().disabled).toBe(false);
+
+        // Still down: the person is told, and no dialog opens on a size nobody read.
+        await press(button());
+        await settle();
+
+        expect(toasts.error).toHaveBeenCalledWith(
+            expect.objectContaining({ title: "Couldn't read the size of the database" })
+        );
+        expect(openConfirmModal).not.toHaveBeenCalled();
+
+        // The daemon is back: the same press now asks.
+        transport.getDatabaseInfo.mockResolvedValue(BEFORE);
+        await press(button());
+        await settle();
+
+        expect(openConfirmModal).toHaveBeenCalledOnce();
+        expect(container!.textContent).toContain('Takes 3.5 GB on disk');
     });
 
     it('asks first, in plain words: the app stops for about so many seconds, and agents must be idle', async () => {

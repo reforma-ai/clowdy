@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { openDatabase } from '../src/db/connection';
@@ -199,6 +199,93 @@ describe('a compaction', () => {
 
         expect(compactDatabase(store, 0).after.freeBytes).toBe(0);
         expect(pragma(store, 'auto_vacuum')).toBe(2);
+        store.db.close();
+    });
+
+    test('a failing rewrite is reported without content, and leaves the folder and the temp directory of SQLite as they were', () => {
+        const dir = tempDir('compact-fail');
+        const store = oldDatabase(dir);
+        const mine = join(dir, 'mine');
+
+        mkdirSync(mine);
+        store.db.run(`PRAGMA temp_store_directory = '${mine}'`);
+        fill(store, 1000);
+        store.db.run('DELETE FROM events WHERE cursor < 900');
+
+        const real = store.db;
+        const head = store.headCursor();
+        // `VACUUM` fails the way a full disk makes it fail; everything else goes through.
+        const failing = {
+            db: new Proxy(real, {
+                get(target, property) {
+                    if (property === 'run') {
+                        return (sql: string) => {
+                            if (sql === 'VACUUM') throw new Error('database or disk is full');
+
+                            return target.run(sql);
+                        };
+                    }
+
+                    const value = Reflect.get(target, property, target);
+
+                    return typeof value === 'function' ? value.bind(target) : value;
+                },
+            }),
+        } as unknown as Store;
+
+        try {
+            compactDatabase(failing, 0);
+            throw new Error('did not fail');
+        } catch (error) {
+            expect(error).toMatchObject({ code: 'unavailable' });
+            expect((error as Error).message).toBe("Couldn't compact the database: database or disk is full");
+        }
+
+        // What the person had set for SQLite's temp files is what it is again, not nothing, and the folder of the copy is gone.
+        expect(real.query('PRAGMA temp_store_directory').get()).toEqual({ temp_store_directory: mine });
+        expect(existsSync(join(dir, 'compact-tmp'))).toBe(false);
+        expect(store.headCursor()).toBe(head);
+        expect(
+            (real.query('PRAGMA integrity_check').all() as { integrity_check: string }[]).map(r => r.integrity_check)
+        ).toEqual(['ok']);
+        // The next compaction works as if nothing had happened.
+        expect(compactDatabase(store, 0).after.freeBytes).toBe(0);
+        expect(real.query('PRAGMA temp_store_directory').get()).toEqual({ temp_store_directory: mine });
+        real.close();
+    });
+
+    test('in the middle of a sweep it converts the database, the sweep goes on and puts the checkpointing back as it was', async () => {
+        const store = oldDatabase(tempDir('compact-sweep'));
+
+        fill(store, 3000);
+
+        const autoCheckpoint = pragma(store, 'wal_autocheckpoint');
+        const head = store.headCursor();
+        let compacted: DatabaseCompactResult | undefined;
+        const result = await new EventLogPruner(store, {
+            retentionMs: 0,
+            now: () => Date.now() + 60_000,
+            pauseMs: 0,
+            chunkRows: 500,
+            keepFreePages: 0,
+            onChunk: chunk => {
+                if (!compacted && chunk.deleted > 0) compacted = compactDatabase(store, 0);
+            },
+        }).sweep();
+
+        expect(compacted).toBeDefined();
+        expect(result.failed).toBe(false);
+        // The rest of the sweep saw a database that reclaims, and returned what the later chunks freed.
+        expect(pragma(store, 'auto_vacuum')).toBe(2);
+        expect(result.reclaimedPages).toBeGreaterThan(0);
+        expect(pragma(store, 'wal_autocheckpoint')).toBe(autoCheckpoint);
+        expect(store.headCursor()).toBe(head);
+        expect((store.db.query('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n).toBe(1);
+        expect(
+            (store.db.query('PRAGMA integrity_check').all() as { integrity_check: string }[]).map(
+                r => r.integrity_check
+            )
+        ).toEqual(['ok']);
         store.db.close();
     });
 });

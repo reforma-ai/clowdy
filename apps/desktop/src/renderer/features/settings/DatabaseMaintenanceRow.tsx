@@ -148,7 +148,7 @@ export function DatabaseMaintenanceRow() {
                 variant="filling"
                 color="secondary"
                 size="sm"
-                isDisabled={!info || busy || info.activeRuns > 0}
+                isDisabled={(!info && !failed) || busy || (info?.activeRuns ?? 0) > 0}
                 aria-busy={busy || undefined}
                 onPress={() => void ask()}
             >

@@ -116,6 +116,8 @@ export function compactDatabase(
     }
 
     const tempDir = db.filename === MEMORY ? undefined : join(dirname(db.filename), COMPACT_TEMP_DIR);
+    const sqlString = (text: string) => `'${text.replaceAll("'", "''")}'`;
+    let previousTempDir = '';
     let moved = false;
     const started = performance.now();
 
@@ -125,7 +127,10 @@ export function compactDatabase(
             mkdirSync(tempDir, { recursive: true });
 
             try {
-                db.run(`PRAGMA temp_store_directory = '${tempDir.replaceAll("'", "''")}'`);
+                previousTempDir =
+                    (db.query('PRAGMA temp_store_directory').get() as { temp_store_directory: string | null } | null)
+                        ?.temp_store_directory ?? '';
+                db.run(`PRAGMA temp_store_directory = ${sqlString(tempDir)}`);
                 moved = true;
             } catch {
                 // A SQLite built without the pragma puts the copy in the system's temp folder, as it always does: the disk check above is then for the database's disk only.
@@ -142,7 +147,8 @@ export function compactDatabase(
         throw unavailable(`Couldn't compact the database: ${errorMessage(error)}`);
     } finally {
         try {
-            if (moved) db.run("PRAGMA temp_store_directory = ''");
+            // The pragma is the process's, not the connection's: it goes back to what it was, not to nothing.
+            if (moved) db.run(`PRAGMA temp_store_directory = ${sqlString(previousTempDir)}`);
         } catch {
             // Closed under us: nothing to put back.
         }
