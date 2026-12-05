@@ -4,6 +4,7 @@ import { MAX_GIT_BRANCHES } from '@clowdy/protocol';
 
 import { gitAnswer, gitLine, gitOutput, gitRead, gitRecords } from '../domain/git';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
+import { TtlCache } from '../lib/cache';
 
 import type { FolderGit, GitBranch, GitWorktree, Project, ProjectFolder, ProjectFolderInfo } from '@clowdy/protocol';
 
@@ -250,16 +251,51 @@ export async function countChanges(path: string): Promise<number | undefined> {
     return output?.split('\n').filter(line => line !== '').length;
 }
 
-/** `countChanges`, where a `status` git could not give counts as one: the answer is a reason to keep a tree, so it errs toward "changed" and never says clean on a guess. */
-export async function changedFiles(path: string): Promise<number> {
-    return (await countChanges(path)) ?? 1;
+/**
+ * How long what the lists of worktrees read of a tree (`changedFiles`, `isDirty`, `keptCheckedOutSubmodules`) is kept. The lists ask for every worktree of a repository (a hundred of them
+ * are a hundred `git status`), each time a window is focused or a chat opens, and several views ask at once: kept, a burst of asks is one read, so a repository with many worktrees does not
+ * hold the daemon, and through it every other request of the app, for seconds. A change made through the daemon (any request that is not a read) forgets what is kept (`forgetTreeReads`);
+ * one made outside shows after this time. Nothing that removes, discards, switches or merges reads from here: those ask git themselves.
+ */
+const TREE_KEEP_MS = 10_000;
+
+const changeReads = new TtlCache<number>({ limit: 2048 });
+const dirtyReads = new TtlCache<boolean>({ limit: 2048 });
+const submoduleReads = new TtlCache<boolean | undefined>({ limit: 2048 });
+
+/** Forgets what the lists of worktrees kept of the trees, and the reads still under way: what is read next is read after the change that called for this. */
+export function forgetTreeReads(): void {
+    changeReads.clear();
+    dirtyReads.clear();
+    submoduleReads.clear();
 }
 
-/** Whether a worktree has anything uncommitted, as `changedFiles` counts it: the first changed file is enough, and a `status` git could not give is "changed". */
-async function isDirty(path: string): Promise<boolean> {
-    const read = await gitRecords(path, [...CHANGES_STATUS, '-z'], { maxRecords: 1, timeoutMs: STATUS_TIMEOUT_MS });
+/**
+ * `countChanges`, where a `status` git could not give counts as one: the answer is a reason to keep a tree, so it errs toward "changed" and never says clean on a guess. Kept for
+ * `TREE_KEEP_MS` (a count git could not give is not kept), so it is for a list of worktrees: a caller that acts on the answer asks `countChanges`.
+ */
+export function changedFiles(path: string): Promise<number> {
+    return changeReads.get(path, async () => {
+        const count = await countChanges(path);
 
-    return !read.ok || read.records.length > 0;
+        return { value: count ?? 1, keepMs: count === undefined ? 0 : TREE_KEEP_MS };
+    });
+}
+
+/**
+ * Whether a worktree has anything uncommitted, as `changedFiles` counts it: the first changed file is enough, and a `status` git could not give is "changed". Kept for `TREE_KEEP_MS`
+ * as `changedFiles` is, and it takes the count when that is already kept.
+ */
+function isDirty(path: string): Promise<boolean> {
+    return dirtyReads.get(path, async () => {
+        const counted = changeReads.peek(path);
+
+        if (counted !== undefined) return { value: counted > 0, keepMs: TREE_KEEP_MS };
+
+        const read = await gitRecords(path, [...CHANGES_STATUS, '-z'], { maxRecords: 1, timeoutMs: STATUS_TIMEOUT_MS });
+
+        return { value: !read.ok || read.records.length > 0, keepMs: read.ok ? TREE_KEEP_MS : 0 };
+    });
 }
 
 /**
@@ -270,6 +306,15 @@ export async function hasCheckedOutSubmodules(path: string): Promise<boolean | u
     const output = await gitOutput(path, ['submodule', 'status']);
 
     return output === undefined ? undefined : output.split('\n').some(line => line !== '' && !line.startsWith('-'));
+}
+
+/** `hasCheckedOutSubmodules`, kept for `TREE_KEEP_MS` (an answer git did not give is not kept), for a list of worktrees: a caller that acts on the answer asks `hasCheckedOutSubmodules`. */
+export function keptCheckedOutSubmodules(path: string): Promise<boolean | undefined> {
+    return submoduleReads.get(path, async () => {
+        const value = await hasCheckedOutSubmodules(path);
+
+        return { value, keepMs: value === undefined ? 0 : TREE_KEEP_MS };
+    });
 }
 
 /** The commit a ref names: `null` when the repository has no such ref, `undefined` when git could not be asked (a caller that would remove too much on a guess refuses on it). */

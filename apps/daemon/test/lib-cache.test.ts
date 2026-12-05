@@ -24,6 +24,29 @@ describe('TtlCache', () => {
 
         expect([whileKept, loads]).toEqual([1, 2]);
     });
+    test('clearing forgets what is kept and does not keep a read that was under way', async () => {
+        const cache = new TtlCache<string>();
+        let finish!: (value: { value: string; keepMs: number }) => void;
+
+        await cache.get('kept', async () => ({ value: 'old', keepMs: 1000 }));
+
+        const underWay = cache.get(
+            'slow',
+            () =>
+                new Promise(resolve => {
+                    finish = resolve;
+                })
+        );
+
+        cache.clear();
+        finish({ value: 'before the change', keepMs: 1000 });
+        await underWay;
+
+        expect([cache.peek('kept'), cache.peek('slow')]).toEqual([undefined, undefined]);
+        expect(await cache.get('slow', async () => ({ value: 'after the change', keepMs: 1000 }))).toBe(
+            'after the change'
+        );
+    });
     test('invalidating an in-flight read prevents it replacing a newer answer', async () => {
         const cache = new TtlCache<string>();
         let finish!: (value: { value: string; keepMs: number }) => void;
