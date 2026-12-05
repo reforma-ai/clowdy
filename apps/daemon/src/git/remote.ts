@@ -401,46 +401,56 @@ export class GitRemote {
 
     /** `POST .../git/push`: the branch to its upstream, or published to `origin` with an upstream when it has none. */
     push(place: Place, expectedHead?: GitPushRequest['expectedHead']): Promise<GitRemoteResult> {
-        return this.#alone(place, async () => {
-            const { branch, tracking } = await this.#branchOf(place, 'push');
+        return this.#alone(place, () => this.#push(place, expectedHead));
+    }
 
-            if (expectedHead && branch !== expectedHead.branch)
-                throw conflict(`The checkout switched from ${expectedHead.branch} to ${branch}`);
+    /**
+     * `push` for a caller that already holds the place's line of writes (`writeLine`), which a second `push` would wait on for ever: publishing a new repository adds `origin` and sends
+     * the branch in one go on that line, so nothing else writes in between. The push is the same one, with the same refusals and errors; whoever calls this has taken the line.
+     */
+    pushOnLine(place: Place): Promise<GitRemoteResult> {
+        return this.#push(place);
+    }
 
-            const own = `${HEADS}${branch}`;
-            // A branch is sent only to the branch of its own name. What it tracks is its own only under that name: a branch made from another one (`git switch -c feat origin/main` tracks `origin/main`)
-            // would be sent to `main` itself, which git's own `push.default=simple` refuses and a refspec to the upstream's ref would not. Such a branch, and one that tracks nothing or whose
-            // upstream is gone from origin, is published under its own name instead, with `-u`, so its upstream is the new branch. The source is spelled as a full ref (never `HEAD`, which is
-            // whatever is checked out when git runs, not the branch that was judged), so a tag of the branch's name is not meant, and git names the ref as the branch in what it says of a refusal.
-            const published =
-                tracking !== undefined &&
-                ownName(branch, tracking) &&
-                (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', '@{upstream}'])) !== undefined;
+    async #push(place: Place, expectedHead?: GitPushRequest['expectedHead']): Promise<GitRemoteResult> {
+        const { branch, tracking } = await this.#branchOf(place, 'push');
 
-            if (
-                expectedHead &&
-                (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', own])) !== expectedHead.commit
-            )
-                throw conflict(`${branch} changed after the commit`);
+        if (expectedHead && branch !== expectedHead.branch)
+            throw conflict(`The checkout switched from ${expectedHead.branch} to ${branch}`);
 
-            await this.#run(place, 'push', [
-                'push',
-                '--no-follow-tags',
-                '--no-recurse-submodules',
-                ...(published ? [] : ['-u']),
-                ORIGIN,
-                `${own}:${own}`,
-            ]);
+        const own = `${HEADS}${branch}`;
+        // A branch is sent only to the branch of its own name. What it tracks is its own only under that name: a branch made from another one (`git switch -c feat origin/main` tracks `origin/main`)
+        // would be sent to `main` itself, which git's own `push.default=simple` refuses and a refspec to the upstream's ref would not. Such a branch, and one that tracks nothing or whose
+        // upstream is gone from origin, is published under its own name instead, with `-u`, so its upstream is the new branch. The source is spelled as a full ref (never `HEAD`, which is
+        // whatever is checked out when git runs, not the branch that was judged), so a tag of the branch's name is not meant, and git names the ref as the branch in what it says of a refusal.
+        const published =
+            tracking !== undefined &&
+            ownName(branch, tracking) &&
+            (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', '@{upstream}'])) !== undefined;
 
-            const upstream = await this.#upstream(place);
+        if (
+            expectedHead &&
+            (await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', own])) !== expectedHead.commit
+        )
+            throw conflict(`${branch} changed after the commit`);
 
-            return {
-                state: 'done',
-                action: 'push',
-                ...(!published && { published: true as const }),
-                ...(upstream && { upstream }),
-            };
-        });
+        await this.#run(place, 'push', [
+            'push',
+            '--no-follow-tags',
+            '--no-recurse-submodules',
+            ...(published ? [] : ['-u']),
+            ORIGIN,
+            `${own}:${own}`,
+        ]);
+
+        const upstream = await this.#upstream(place);
+
+        return {
+            state: 'done',
+            action: 'push',
+            ...(!published && { published: true as const }),
+            ...(upstream && { upstream }),
+        };
     }
 
     /** Sync holds the same checkout's write lock from the first read through the final push. */

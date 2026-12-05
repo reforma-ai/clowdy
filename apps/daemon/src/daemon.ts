@@ -20,6 +20,7 @@ import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
 import { GitInit } from './git/init';
 import { CommitMessages } from './git/message';
+import { GitPublish } from './git/publish';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
 import { treeReadsAfterRest } from './git/state';
@@ -212,6 +213,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const files = new FilesService();
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
+        // The one `gh` of the daemon: the pull request reads and the publishing of a repository find it and ask for its login once, and the first-publish push is the sidebar's own.
+        const pullRequests = options.pullRequests ?? new PullRequests();
+        const gitRemote = new GitRemote({ store, environment: gitEnvironment });
         const archiveRetention = new ArchiveRetentionService(
             store,
             () => services,
@@ -237,7 +241,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             providers,
             models: options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() }),
             terminals,
-            pullRequests: options.pullRequests ?? new PullRequests(),
+            pullRequests,
             createPullRequests: new CreatePullRequests(
                 agents,
                 providers,
@@ -247,7 +251,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 })
             ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
-            gitRemote: new GitRemote({ store, environment: gitEnvironment }),
+            gitRemote,
             gitClone: new GitClone({ projectsDir: config.projectsDir, environment: gitEnvironment }),
             gitBranchMerge: new GitBranchMerge({
                 store,
@@ -257,6 +261,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             gitSwitch: new GitSwitch({ store, environment: gitEnvironment }),
             gitDiscard: new GitDiscard({ store, environment: gitEnvironment }),
             gitInit: new GitInit({ store }),
+            gitPublish: new GitPublish({ store, pullRequests, remote: gitRemote }),
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),
         };
 
@@ -298,6 +303,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.gitSwitch.stop();
                 services.gitDiscard.stop();
                 services.gitInit.stop();
+                services.gitPublish.stop();
                 chatTitles.stop();
                 services.commitMessages.stop();
                 await pruning;

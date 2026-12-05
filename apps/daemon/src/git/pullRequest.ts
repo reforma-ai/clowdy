@@ -98,7 +98,7 @@ const RATE_LIMIT = "GitHub's rate limit is reached";
 const NOT_VISIBLE = "GitHub doesn't show this repository to the signed-in account";
 const UNREADABLE = "GitHub's answer couldn't be read";
 
-const RATE_LIMITED = /rate limit|abuse detection|secondary rate|HTTP 429/i;
+export const RATE_LIMITED = /rate limit|abuse detection|secondary rate|HTTP 429/i;
 const NOT_SIGNED_IN =
     /gh auth login|not logged in|authentication required|HTTP 401|bad credentials|requires authentication/i;
 const NOT_FOUND = /HTTP 404|could not resolve to a repository/i;
@@ -108,8 +108,11 @@ const NO_ANSWER =
 /** What a failed `gh` run came to: that its login is no good, or why the pull request could not be read. */
 type Failure = { signedIn: false } | { signedIn: true; message: string };
 
-/** Why `gh` failed, from its exit code and what it said, in words of our own: its text is not passed on. */
-function failureOf(result: Pick<RunResult, 'code' | 'stderr'>): Failure {
+/** Why `gh` failed, from its exit code and what it said, in words of our own: its text is not passed on. `fallback` is what it comes to when it said nothing that is known. */
+export function failureOf(
+    result: Pick<RunResult, 'code' | 'stderr'>,
+    fallback = "Couldn't read the pull request"
+): Failure {
     const said = result.stderr;
 
     if (RATE_LIMITED.test(said)) return { signedIn: true, message: RATE_LIMIT };
@@ -122,7 +125,7 @@ function failureOf(result: Pick<RunResult, 'code' | 'stderr'>): Failure {
 
     if (/HTTP 403/i.test(said)) return { signedIn: true, message: 'GitHub refused the request' };
 
-    return { signedIn: true, message: "Couldn't read the pull request" };
+    return { signedIn: true, message: fallback };
 }
 
 /** `gh`'s answer to the read as the JSON GitHub sent, which it prints also when it exits with a failure for the errors in it. */
@@ -154,7 +157,7 @@ type Found = { signedIn: false } | { signedIn: true; defaultBranch?: string; pul
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** What is known about reaching a host: `gh` and its path, or why not. */
-type Access = { kind: 'ready'; gh: string } | { kind: Exclude<GitHubAccess, 'ready' | 'no_remote'> };
+export type Access = { kind: 'ready'; gh: string } | { kind: Exclude<GitHubAccess, 'ready' | 'no_remote'> };
 
 export interface PullRequestsOptions {
     /** The environment `gh` runs in, and the `PATH` it is looked for on: the daemon's own, which already has the login shell's `PATH`. Read at each call. */
@@ -184,7 +187,7 @@ function isFile(path: string): boolean {
 }
 
 /** Why a run of `gh` gave nothing to go on, when it did not: it did not answer in time, the daemon was stopping, or it could not be started. */
-function unanswered(run: RunResult, subject: string): CommandError | undefined {
+export function unanswered(run: RunResult, subject: string): CommandError | undefined {
     if (run.timedOut) return unavailable(`${subject} didn't answer in time`);
 
     if (run.error === 'stopped') return unavailable('The daemon is stopping');
@@ -610,6 +613,24 @@ export class PullRequests {
         }
 
         return info;
+    }
+
+    /**
+     * Whether `gh` is there and signed in for the host (`ready`, with where it is), as the pull request reads ask it, with the same kept answers. For the other services that reach
+     * GitHub through the person's own `gh` (publishing a repository), which are not to find `gh` and ask for its login a second time.
+     */
+    access(host: string): Promise<Access> {
+        return this.#accessTo(host);
+    }
+
+    /** Forgets that `gh` was signed in for the host: a read that found its login no good says so, and the next `access` asks again. */
+    forgetLogin(host: string): void {
+        this.#logins.delete(host);
+    }
+
+    /** `gh`, run with the daemon's environment and nothing more, away from any repository, until the daemon stops. */
+    runGh(gh: string, args: string[], timeoutMs: number, maxChars?: number): Promise<RunResult> {
+        return this.#run(gh, args, timeoutMs, maxChars);
     }
 
     /** `gh`, run with the daemon's environment and nothing more, away from any repository. */

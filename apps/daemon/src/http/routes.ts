@@ -161,6 +161,16 @@ const gitCloneBody = z.object({ url: z.string().max(4096), path: z.string().max(
 const gitRemoteBody = z.object({ folderId: z.string(), workspaceId: z.string().optional() });
 /** The body of `POST .../git/init` (`GitInitRequest`): the place, which the service judges (a worktree is always a repository, so one is refused). */
 const gitInitBody = gitRemoteBody;
+/**
+ * The body of `POST .../git/publish` (`GitPublishRequest`): the place, and what GitHub is told of the new repository. The limits here only keep a request from being absurd: the service judges
+ * the name, the description and the organization (`invalid` with the reason the dialog shows).
+ */
+const gitPublishBody = gitRemoteBody.extend({
+    name: z.string().max(1000),
+    description: z.string().max(10_000).optional(),
+    private: z.boolean(),
+    organization: z.string().max(1000).optional(),
+});
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
@@ -875,6 +885,31 @@ export function createRoutes(context: RouteContext): Route[] {
 
                 return gitOperation(async () => json(await services.gitInit.init(place)));
             },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/publish$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitPublishBody);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+
+                // Making the repository on GitHub and sending the branch over SSH may wait for GitHub or for a fingerprint, longer than the connection's idle timeout.
+                context.keepOpen(request);
+
+                return gitOperation(async () => {
+                    try {
+                        return json(await services.gitPublish.publish(place, body));
+                    } finally {
+                        // What GitHub says of the branch moves with what was sent: the next read of it asks again, now that the place has an origin.
+                        await services.pullRequests.forget(place).catch(() => undefined);
+                    }
+                });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git\/github\/account$/,
+            handle: async () => json(await services.gitPublish.account()),
         },
         {
             method: 'GET',

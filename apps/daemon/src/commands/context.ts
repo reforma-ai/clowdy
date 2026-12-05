@@ -12,6 +12,7 @@ import type { CreatePullRequests } from '../git/createPullRequest';
 import type { GitDiscard } from '../git/discard';
 import type { GitInit } from '../git/init';
 import type { CommitMessages } from '../git/message';
+import type { GitPublish } from '../git/publish';
 import type { PullRequests } from '../git/pullRequest';
 import type { GitRemote } from '../git/remote';
 import type { GitSwitch } from '../git/switch';
@@ -74,6 +75,8 @@ export interface Services {
     gitDiscard: GitDiscard;
     /** Makes a folder that is no repository one: `git init -b main` and an empty first commit. */
     gitInit: GitInit;
+    /** Publishes a repository that has no origin to github.com through the person's own gh: the account to make it for, and the creation, `origin` and the first push. */
+    gitPublish: GitPublish;
     /** The commit message an agent the person chose writes for the files they ticked. */
     commitMessages: CommitMessages;
 }
