@@ -3953,6 +3953,8 @@ describe('worktree cards', () => {
     });
 
     it('switches projects through the sidebar dots in menu order', async () => {
+        // The dots belong to the selector layout, which is not the one the app starts with.
+        await draw(() => spaceSwitcher.setMode('selector'));
         const navigation = container.querySelector<HTMLElement>('nav[aria-label="Switch space"]')!;
         const buttons = [...navigation.querySelectorAll('button')];
         // Outside the sliding lists, so they stay put under a swipe.

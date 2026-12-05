@@ -20,6 +20,8 @@ export const colors = {
 } as const;
 type Shape = keyof typeof shapes;
 type Color = keyof typeof colors;
+const defaultShape: Shape = 'Tilted square';
+const defaultColor: Color = 'Bright primary';
 const legacyColors: Record<string, Color> = {
     Orange: 'Bright primary',
     Yellow: 'Bright primary',
@@ -27,7 +29,7 @@ const legacyColors: Record<string, Color> = {
     Purple: 'Muted accent',
 };
 const key = 'clowdy:mascot-appearance';
-const fallback = JSON.stringify({ shape: 'Star', color: 'Default' });
+const fallback = JSON.stringify({ shape: defaultShape, color: defaultColor });
 const event = 'clowdy:mascot-appearance-change';
 function snapshot() {
     return localStorage.getItem(key) ?? fallback;
@@ -51,15 +53,15 @@ export function useMascotAppearance() {
                   ? 'Tilted square'
                   : Object.hasOwn(shapes, parsed.shape)
                     ? parsed.shape
-                    : 'Star') as Shape,
+                    : defaultShape) as Shape,
             color: (typeof parsed.color === 'string' && Object.hasOwn(colors, parsed.color)
                 ? parsed.color
                 : typeof parsed.color === 'string' && Object.hasOwn(legacyColors, parsed.color)
                   ? legacyColors[parsed.color]
-                  : 'Default') as Color,
+                  : defaultColor) as Color,
         };
     } catch {
-        return { shape: 'Star' as Shape, color: 'Default' as Color };
+        return { shape: defaultShape, color: defaultColor };
     }
 }
 export function setMascotAppearance(value: Partial<{ shape: Shape; color: Color }>) {
