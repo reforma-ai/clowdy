@@ -149,6 +149,17 @@ afterEach(async () => {
 });
 
 describe('DiffView', () => {
+    it('toggles line wrapping without replacing the editor or its selection', async () => {
+        await render();
+        const editor = view();
+        act(() => editor.dispatch({ selection: { anchor: 1 } }));
+        await render({ wrap: true });
+        expect(view()).toBe(editor);
+        expect(editor.state.selection.main.anchor).toBe(1);
+        expect(editor.contentDOM.classList.contains('cm-lineWrapping')).toBe(true);
+        await render({ wrap: false });
+        expect(editor.contentDOM.classList.contains('cm-lineWrapping')).toBe(false);
+    });
     it('should show the changed line and the line it replaces', async () => {
         await render();
 

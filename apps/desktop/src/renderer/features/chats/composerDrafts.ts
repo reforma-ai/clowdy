@@ -1,5 +1,5 @@
 import { type ComposerDoc, docToPlainText, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
-import { useSyncExternalStore } from 'react';
+import { startTransition, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { serializeMention } from './composerMentions';
 import { existingState, updateExisting } from './existingChatJournal';
@@ -77,8 +77,32 @@ export function subscribeDrafts(listener: () => void) {
     return () => void listeners.delete(listener);
 }
 
+/**
+ * Draws the component again when any draft gains its first words or loses its last, as a transition: what lists drafts (the Agents list) is a long page,
+ * and drawing it inside the key that made the first word would hold that key back by the whole list. The key is drawn first, the list follows in slices
+ * that a next key interrupts.
+ */
 export function useDraftRevision() {
-    return useSyncExternalStore(subscribeDrafts, () => revision);
+    const [seen, setSeen] = useState(revision);
+
+    useEffect(() => {
+        const update = () => startTransition(() => setSeen(revision));
+
+        // A change between the first draw and this subscription.
+        update();
+
+        return subscribeDrafts(update);
+    }, []);
+
+    return seen;
+}
+
+/**
+ * Whether the draft under `key` has words, for what shows only that: it draws itself again when this draft gains its first words or loses its last, and not
+ * for the transitions of other drafts (`useDraftRevision` is every draft's), which a page of chat messages has no use for.
+ */
+export function useDraftHasWords(key: string): boolean {
+    return useSyncExternalStore(subscribeDrafts, () => hasDraftWords(draftOf(key)));
 }
 
 export function draftOf(key: string): ComposerDoc {
@@ -93,12 +117,13 @@ export function draftOf(key: string): ComposerDoc {
 }
 
 export function saveDraft(key: string, doc: ComposerDoc): void {
-    const wasDirty = messageOf(draftOf(key)) !== '';
+    const wasDirty = hasDraftWords(draftOf(key));
     drafts.set(key, doc);
     if (persistent(key)) {
         updateExisting(key, { doc });
     }
-    if (wasDirty !== (messageOf(doc) !== '')) changed();
+    // Only a draft that gains its first words or loses its last is news to the rest of the window: a letter in between is not.
+    if (wasDirty !== hasDraftWords(doc)) changed();
 }
 
 export function syncDraft(key: string, doc: ComposerDoc): void {
@@ -108,7 +133,7 @@ export function syncDraft(key: string, doc: ComposerDoc): void {
 
 /** Forgets a draft: an edit session that has ended leaves nothing behind. */
 export function dropDraft(key: string): void {
-    const wasDirty = messageOf(draftOf(key)) !== '';
+    const wasDirty = hasDraftWords(draftOf(key));
     drafts.set(key, emptyComposerDoc());
     if (persistent(key)) updateExisting(key, { doc: emptyComposerDoc() });
     if (wasDirty) changed();
@@ -117,6 +142,23 @@ export function dropDraft(key: string): void {
 /** The words a draft sends: the document as markdown with its mentions written out, as the `engine` that will read them takes them, trimmed. Empty when there is nothing to send. */
 export function messageOf(doc: ComposerDoc, engine?: string): string {
     return docToPlainText(doc, mention => serializeMention(mention, engine)).trim();
+}
+
+const withWords = new WeakMap<ComposerDoc, boolean>();
+
+/**
+ * Whether a draft has words to send (`messageOf(doc) !== ''`). A document is never changed once it is made (an edit makes another), so the answer is
+ * kept with it: the send button, the draft's own save and the chat list each ask it for every letter, and it is worked out once.
+ */
+export function hasDraftWords(doc: ComposerDoc): boolean {
+    let known = withWords.get(doc);
+
+    if (known === undefined) {
+        known = messageOf(doc) !== '';
+        withWords.set(doc, known);
+    }
+
+    return known;
 }
 
 /**

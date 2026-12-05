@@ -8,6 +8,7 @@ import {
 } from '@clowdy/protocol';
 
 import { CommandError, invalid, TooLargeError } from '../errors';
+import { forgetTreeReads } from '../git/state';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
 import { fsRoutes } from './fs-routes';
 import { followFsWatchSocket, isFsWatchSocket, openFsWatchSocket } from './fs-watch-socket';
@@ -91,6 +92,11 @@ export function startServer({
             return unauthorized();
         }
 
+        // What the lists of worktrees kept of the trees (`forgetTreeReads`) is not good after a request that changes something: the list the person asks for next shows the change.
+        const changes = match.method !== 'GET';
+
+        if (changes) forgetTreeReads();
+
         try {
             const params = (match.pattern.exec(url.pathname) ?? []).slice(1).map(decode);
 
@@ -111,6 +117,8 @@ export function startServer({
             console.error(`[clowdy] ${request.method} ${url.pathname} failed:`, error);
 
             return failure('internal', 'The daemon failed to handle the request');
+        } finally {
+            if (changes) forgetTreeReads();
         }
     }
 

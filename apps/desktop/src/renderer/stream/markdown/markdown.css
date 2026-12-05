@@ -259,6 +259,16 @@
     }
 
     /* Tables — horizontal scroll */
+    [data-streamdown='table-container'] {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    [data-table-actions] {
+        display: flex;
+        justify-content: flex-end;
+    }
+
     [data-streamdown='table-wrapper'] {
         max-width: 100%;
         min-width: 0;
@@ -280,6 +290,17 @@
         @ruleset typography-text-md;
         font-size: calc(var(--text-md) * var(--streamdown-font-factor, 1));
         line-height: inherit;
+    }
+
+    [data-streamdown='table'][data-wrap='true'] {
+        width: 100%;
+        table-layout: fixed;
+        overflow-wrap: anywhere;
+    }
+
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='inline-code-chip'] > * {
+        white-space: normal;
+        box-decoration-break: clone;
     }
 
     [data-streamdown='table-header'] {

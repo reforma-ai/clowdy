@@ -1,11 +1,20 @@
 import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { MAX_GIT_BRANCHES } from '@clowdy/protocol';
+import { isBusyRunStatus, MAX_GIT_BRANCHES } from '@clowdy/protocol';
 
-import { gitAnswer, gitLine, gitOutput, gitRead, gitRecords } from '../domain/git';
+import { gitAnswer, gitLine, gitOutput, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
+import { TtlCache } from '../lib/cache';
 
-import type { FolderGit, GitBranch, GitWorktree, Project, ProjectFolder, ProjectFolderInfo } from '@clowdy/protocol';
+import type {
+    ClowdyEvent,
+    FolderGit,
+    GitBranch,
+    GitWorktree,
+    Project,
+    ProjectFolder,
+    ProjectFolderInfo,
+} from '@clowdy/protocol';
 
 /** How much of a commit's hash a worktree's `head` keeps. */
 const SHORT_HASH_LENGTH = 7;
@@ -250,16 +259,62 @@ export async function countChanges(path: string): Promise<number | undefined> {
     return output?.split('\n').filter(line => line !== '').length;
 }
 
-/** `countChanges`, where a `status` git could not give counts as one: the answer is a reason to keep a tree, so it errs toward "changed" and never says clean on a guess. */
-export async function changedFiles(path: string): Promise<number> {
-    return (await countChanges(path)) ?? 1;
+/**
+ * How long what the lists of worktrees read of a tree (`changedFiles`, which `isDirty` reads too, and `keptCheckedOutSubmodules`) is kept. The lists ask for every worktree of a repository (a hundred of them
+ * are a hundred `git status`), each time a window is focused or a chat opens, and several views ask at once: kept, a burst of asks is one read, so a repository with many worktrees does not
+ * hold the daemon, and through it every other request of the app, for seconds. A change made through the daemon (any request that is not a read, a git write when it ends, a chat's turn that
+ * ends) forgets what is kept (`forgetTreeReads`); one made outside shows after this time. Nothing that removes, discards, switches or merges reads from here: those ask git themselves.
+ */
+const TREE_KEEP_MS = 10_000;
+
+const changeReads = new TtlCache<number>({ limit: 2048 });
+const submoduleReads = new TtlCache<boolean | undefined>({ limit: 2048 });
+
+/** Forgets what the lists of worktrees kept of the trees, and the reads still under way: what is read next is read after the change that called for this. */
+export function forgetTreeReads(): void {
+    changeReads.clear();
+    submoduleReads.clear();
 }
 
-/** Whether a worktree has anything uncommitted, as `changedFiles` counts it: the first changed file is enough, and a `status` git could not give is "changed". */
-async function isDirty(path: string): Promise<boolean> {
-    const read = await gitRecords(path, [...CHANGES_STATUS, '-z'], { maxRecords: 1, timeoutMs: STATUS_TIMEOUT_MS });
+/**
+ * Forgets what the lists of worktrees kept when a run comes to rest: an agent changes its tree with its own tools, through no request of the daemon's, and the window reads the
+ * lists again when a chat's turn ends, so it is shown the tree as the turn left it. `atRest` holds the runs already seen at rest, so a run that stays at rest (archived, renamed)
+ * forgets nothing; a run that works again leaves it.
+ */
+export function treeReadsAfterRest(events: readonly ClowdyEvent[], atRest: Set<string>): void {
+    let rested = false;
 
-    return !read.ok || read.records.length > 0;
+    for (const { data } of events) {
+        if (data.type !== 'run.upserted') continue;
+
+        if (isBusyRunStatus(data.run.status)) atRest.delete(data.run.id);
+        else if (!atRest.has(data.run.id)) {
+            atRest.add(data.run.id);
+            rested = true;
+        }
+    }
+
+    if (rested) forgetTreeReads();
+}
+
+/**
+ * `countChanges`, where a `status` git could not give counts as one: the answer is a reason to keep a tree, so it errs toward "changed" and never says clean on a guess. Kept for
+ * `TREE_KEEP_MS` (a count git could not give is not kept), so it is for a list of worktrees: a caller that acts on the answer asks `countChanges`.
+ */
+export function changedFiles(path: string): Promise<number> {
+    return changeReads.get(path, async () => {
+        const count = await countChanges(path);
+
+        return { value: count ?? 1, keepMs: count === undefined ? 0 : TREE_KEEP_MS };
+    });
+}
+
+/**
+ * Whether a worktree has anything uncommitted: what `changedFiles` counts, the same read, so the two lists of worktrees asked at one focus run one `status` per tree, not two
+ * (git walks the whole tree before it prints the first change, so stopping at the first one saves nothing).
+ */
+async function isDirty(path: string): Promise<boolean> {
+    return (await changedFiles(path)) > 0;
 }
 
 /**
@@ -270,6 +325,36 @@ export async function hasCheckedOutSubmodules(path: string): Promise<boolean | u
     const output = await gitOutput(path, ['submodule', 'status']);
 
     return output === undefined ? undefined : output.split('\n').some(line => line !== '' && !line.startsWith('-'));
+}
+
+/**
+ * `hasCheckedOutSubmodules`, kept for `TREE_KEEP_MS` (an answer git did not give is not kept), for a list of worktrees: a caller that acts on the answer asks `hasCheckedOutSubmodules`.
+ * A tree with no `.gitmodules` has no submodule to check out, and git is not asked: `git submodule status` is a shell script that starts several processes, the dearest read of a
+ * worktree (about 100 ms each, a list of a hundred worktrees spent most of its processes on it).
+ */
+export function keptCheckedOutSubmodules(path: string): Promise<boolean | undefined> {
+    return submoduleReads.get(path, async () => {
+        const value = (await isOnDisk(join(path, '.gitmodules'))) ? await hasCheckedOutSubmodules(path) : false;
+
+        return { value, keepMs: value === undefined ? 0 : TREE_KEEP_MS };
+    });
+}
+
+/** How long whether one commit holds another is kept: it never changes for the same two commits, so only memory bounds it. */
+const MERGED_KEEP_MS = 10 * 60_000;
+
+const mergedReads = new TtlCache<boolean>({ limit: 4096 });
+
+/**
+ * `isMerged` for two commits named by their full hashes, for a list of worktrees: the answer stays what it is as long as the commits do, so it is kept (`MERGED_KEEP_MS`) and a list
+ * asked again does not ask git again for every worktree whose branch and base have not moved. An answer git did not give is not kept.
+ */
+export function keptIsMerged(cwd: string, commit: string, base: string): Promise<boolean> {
+    return mergedReads.get(`${cwd}\0${commit}\0${base}`, async () => {
+        const read = await gitRead(cwd, ['merge-base', '--is-ancestor', commit, base]);
+
+        return { value: read.ok, keepMs: read.ok || read.reason === 'failed' ? MERGED_KEEP_MS : 0 };
+    });
 }
 
 /** The commit a ref names: `null` when the repository has no such ref, `undefined` when git could not be asked (a caller that would remove too much on a guess refuses on it). */

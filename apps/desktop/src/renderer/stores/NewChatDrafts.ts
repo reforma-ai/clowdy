@@ -3,6 +3,7 @@ import { commandSchema } from '@clowdy/protocol';
 import { makeAutoObservable, observableRef } from 'mobx';
 
 import { samePath } from '../features/agents/workspaceChoice';
+import { hasDraftWords } from '../features/chats/composerDrafts';
 import { saveDraftStorage } from '../features/chats/draftStorage';
 import { registerNewChatFiles } from '../features/chats/newChatFileStore';
 import { browserStorage, type KeyValueStorage, readStored } from './storage';
@@ -183,10 +184,14 @@ function restore(value: unknown): NewChatDraft[] {
         );
 }
 
+/** How long the lists that show the drafts wait, once the words of a draft stop changing, to be told of a letter (see `NewChatDrafts.updateDoc`). */
+const DOC_NEWS_DELAY = 400;
+
 export class NewChatDrafts {
     drafts: readonly NewChatDraft[];
     readonly #storage: KeyValueStorage | undefined;
     readonly #key: string;
+    #news: ReturnType<typeof setTimeout> | undefined;
 
     constructor(projectId: ProjectId, storage: KeyValueStorage | undefined = browserStorage()) {
         this.#storage = storage;
@@ -246,9 +251,35 @@ export class NewChatDrafts {
         this.persist();
     }
 
+    /**
+     * The words of a draft, kept for every letter. A page of drafts (the Agents list, the activity) draws itself again when `drafts` changes, which a letter
+     * typed on the new-chat page did on every key: the whole list, with its rows, buttons and tooltips. So the words are put in the draft itself, where
+     * every read finds the last letter and the storage has it at once, and the lists are told when the draft gains its first words or loses its last, and
+     * once the words stop changing for a moment. A draft of a task is told of each letter: its list shows whether its words are still the ones Start wrote.
+     */
     updateDoc(id: string, doc: ComposerDoc): void {
-        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, doc } : draft));
+        const draft = this.drafts.find(item => item.id === id);
+
+        if (draft) {
+            const flips = hasDraftWords(draft.doc) !== hasDraftWords(doc);
+
+            (draft as { doc: ComposerDoc }).doc = doc;
+
+            if (flips || draft.taskId) this.publish();
+            else {
+                clearTimeout(this.#news);
+                this.#news = setTimeout(() => this.publish(), DOC_NEWS_DELAY);
+            }
+        }
+
         this.persist();
+    }
+
+    /** Tells the lists that show the drafts that the words of one changed. */
+    private publish(): void {
+        clearTimeout(this.#news);
+        this.#news = undefined;
+        this.drafts = [...this.drafts];
     }
 
     updateOperation(

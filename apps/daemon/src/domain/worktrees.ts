@@ -10,10 +10,9 @@ import { isBelow } from '../fs/paths';
 import {
     baseOf,
     changedFiles,
-    commitOf,
-    hasCheckedOutSubmodules,
-    isMerged,
     isOnDisk,
+    keptCheckedOutSubmodules,
+    keptIsMerged,
     parseWorktrees,
     placeOf,
     shortHash,
@@ -47,6 +46,8 @@ export interface WorktreeContext {
     defaultBase?: string;
     /** The commit a base ref names as last fetched (`refs/heads/<name>`, then `refs/remotes/<name>`, no network); nothing when the repository has no such branch or git did not say. */
     commitOfBase: (name: string) => Promise<string | undefined | null>;
+    /** The commit a local branch names (`refs/heads/<name>`): `null` when the repository has no such branch, nothing when git did not say. */
+    commitOfBranch: (name: string) => Promise<string | undefined | null>;
 }
 
 /** The worktree's own facts that the database and the folder give: whether it is the folder's checkout, the record Clowdy keeps of it, and the chats that work in it. */
@@ -100,16 +101,47 @@ function baseCommits(folder: string): WorktreeContext['commitOfBase'] {
 }
 
 /**
+ * The commit of every local branch, read once for a whole list with one `for-each-ref` (one `show-ref` per worktree was a hundred gits for a hundred worktrees each time the list
+ * was asked): `null` for a branch the repository does not have, nothing for any when git could not be asked.
+ */
+function branchCommits(folder: string): WorktreeContext['commitOfBranch'] {
+    let tips: Promise<Map<string, string> | undefined> | undefined;
+
+    return async name => {
+        tips ??= gitRead(folder, ['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads']).then(read =>
+            read.ok
+                ? new Map(
+                      read.stdout
+                          .split('\n')
+                          .filter(line => line !== '')
+                          .map(line => {
+                              const [ref = '', commit = ''] = line.split('\0');
+
+                              return [ref.slice('refs/heads/'.length), commit] as const;
+                          })
+                  )
+                : undefined
+        );
+
+        const known = await tips;
+
+        return known === undefined ? undefined : (known.get(name) ?? null);
+    };
+}
+
+/**
  * Whether what the worktree has is in the base: the commit it is on, and its branch when it has one that the repository still names (a detached HEAD has none). Nothing when
  * git cannot say: no commit to look at (a branch with none yet), or a ref that could not be asked. The checks run in the folder's checkout, which shares the refs and the objects
  * with every worktree, so a worktree whose folder is gone is checked the same.
  */
-async function isInBase(folder: string, entry: ListedWorktree, base: string): Promise<boolean | undefined> {
+async function isInBase(context: WorktreeContext, entry: ListedWorktree, base: string): Promise<boolean | undefined> {
+    const { folder } = context;
+
     if (/^0*$/.test(entry.head)) {
         return undefined;
     }
 
-    if (!(await isMerged(folder, entry.head, base))) {
+    if (!(await keptIsMerged(folder, entry.head, base))) {
         return false;
     }
 
@@ -117,13 +149,13 @@ async function isInBase(folder: string, entry: ListedWorktree, base: string): Pr
         return true;
     }
 
-    const branch = await commitOf(folder, `refs/heads/${entry.branch}`);
+    const branch = await context.commitOfBranch(entry.branch);
 
     if (branch === undefined) {
         return undefined;
     }
 
-    return branch === null || branch === entry.head || (await isMerged(folder, branch, base));
+    return branch === null || branch === entry.head || (await keptIsMerged(folder, branch, base));
 }
 
 /**
@@ -157,8 +189,8 @@ export async function inspectWorktree(
     const counts =
         present === undefined
             ? ([0, undefined] as const)
-            : await Promise.all([changedFiles(present), hasCheckedOutSubmodules(present)]);
-    const merged = base === undefined ? undefined : await isInBase(context.folder, entry, base.commit);
+            : await Promise.all([changedFiles(present), keptCheckedOutSubmodules(present)]);
+    const merged = base === undefined ? undefined : await isInBase(context, entry, base.commit);
     const chats = owner.chats ?? [];
     const blocked = blockOf(owner, entry.locked !== undefined, chats);
 
@@ -288,6 +320,7 @@ async function folderWorktrees(
         folder: folder.path,
         ...(defaultBase !== undefined && { defaultBase }),
         commitOfBase: baseCommits(folder.path),
+        commitOfBranch: branchCommits(folder.path),
     };
     const recordKeys = await Promise.all(
         records

@@ -3,12 +3,34 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_GIT_BRANCHES } from '@clowdy/protocol';
 
+import { getChat } from '../src/db/chats';
 import { gitRead } from '../src/domain/git';
 import { CommandError } from '../src/errors';
-import { baseOf, defaultBranchOf, folderGit, parseWorktrees, projectFolderGit } from '../src/git/state';
-import { cleanTempDirs, git, Harness, makeRepo, startHarness, tempDir } from './helpers';
+import {
+    baseOf,
+    changedFiles,
+    defaultBranchOf,
+    folderGit,
+    forgetTreeReads,
+    keptCheckedOutSubmodules,
+    parseWorktrees,
+    projectFolderGit,
+    treeReadsAfterRest,
+} from '../src/git/state';
+import {
+    cleanTempDirs,
+    git,
+    Harness,
+    latch,
+    makeRepo,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    tempDir,
+    waitFor,
+} from './helpers';
 
-import type { FolderGit, FolderSettings, Project, ProjectFolder } from '@clowdy/protocol';
+import type { ClowdyEvent, FolderGit, FolderSettings, Project, ProjectFolder, Run, RunStatus } from '@clowdy/protocol';
 
 afterAll(cleanTempDirs);
 
@@ -103,6 +125,8 @@ describe('folderGit', () => {
         ]);
 
         writeFileSync(join(linked, 'README.md'), 'changed');
+        // What the first read found is kept for a few seconds, and this change was made outside the daemon.
+        forgetTreeReads();
 
         expect((await repository(work)).worktrees.map(entry => entry.dirty)).toEqual([true, true]);
 
@@ -205,6 +229,123 @@ describe('folderGit', () => {
         expect(answer.branches).toHaveLength(MAX_GIT_BRANCHES);
         expect(answer.truncated).toBe(true);
         expect(answer.branches.every(branch => !branch.remote)).toBe(true);
+    });
+});
+
+describe('what the lists of worktrees keep of a tree', () => {
+    test('a repeated read is the one that was made, until what is kept is forgotten', async () => {
+        const { work } = clone();
+        const dirtyOf = async () => (await repository(work)).worktrees[0]?.dirty;
+
+        forgetTreeReads();
+        expect(await dirtyOf()).toBe(false);
+
+        writeFileSync(join(work, 'new.txt'), 'x');
+
+        // Several views ask in one moment, and the window asks again at each focus: the tree is not read again for each.
+        expect(await dirtyOf()).toBe(false);
+
+        forgetTreeReads();
+
+        expect(await dirtyOf()).toBe(true);
+    });
+
+    test('counts the changes of a tree once for everyone who asks, and again once they are forgotten', async () => {
+        const repo = makeRepo(tempDir('git-state'), 'app');
+
+        forgetTreeReads();
+        expect(await changedFiles(repo)).toBe(0);
+
+        writeFileSync(join(repo, 'a.txt'), 'x');
+        writeFileSync(join(repo, 'b.txt'), 'x');
+
+        expect(await changedFiles(repo)).toBe(0);
+
+        forgetTreeReads();
+
+        expect(await changedFiles(repo)).toBe(2);
+    });
+
+    test('takes the dirty flag from the count a list of worktrees already read, with no second status', async () => {
+        // Both lists key a tree by its real path, as git lists it (`/private/var` for `/var` on a Mac).
+        const work = realpathSync(clone().work);
+
+        forgetTreeReads();
+        expect(await changedFiles(work)).toBe(0);
+
+        writeFileSync(join(work, 'new.txt'), 'x');
+
+        // The other list asked at the same focus reads the same answer, not a second `status` of its own.
+        expect((await repository(work)).worktrees[0]?.dirty).toBe(false);
+
+        forgetTreeReads();
+
+        expect((await repository(work)).worktrees[0]?.dirty).toBe(true);
+        expect(await changedFiles(work)).toBe(1);
+    });
+
+    test('says a tree with no .gitmodules has no submodule without asking git, and asks git when it has one', async () => {
+        const repo = makeRepo(tempDir('git-state'), 'app');
+
+        forgetTreeReads();
+        expect(await keptCheckedOutSubmodules(repo)).toBe(false);
+
+        // A `.gitmodules` that names nothing checked out: git is asked, and lists nothing initialised.
+        writeFileSync(join(repo, '.gitmodules'), '');
+        forgetTreeReads();
+        expect(await keptCheckedOutSubmodules(repo)).toBe(false);
+
+        const library = makeRepo(tempDir('git-state'), 'library');
+
+        git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', library, 'vendor/library');
+        forgetTreeReads();
+        expect(await keptCheckedOutSubmodules(repo)).toBe(true);
+    });
+
+    test('forgets what is kept when a run comes to rest, once, and not while it works', async () => {
+        const repo = makeRepo(tempDir('git-state'), 'app');
+        const atRest = new Set<string>();
+        const upserted = (status: RunStatus): ClowdyEvent[] => [
+            {
+                cursor: 1,
+                at: 0,
+                projectId: 'prj_x',
+                data: { type: 'run.upserted', run: { id: 'run_x', status } as Run },
+            },
+        ];
+
+        forgetTreeReads();
+        expect(await changedFiles(repo)).toBe(0);
+        writeFileSync(join(repo, 'a.txt'), 'x');
+
+        treeReadsAfterRest(upserted('running'), atRest);
+        expect(await changedFiles(repo)).toBe(0);
+
+        treeReadsAfterRest(upserted('succeeded'), atRest);
+        expect(await changedFiles(repo)).toBe(1);
+
+        // The same run seen at rest again (archived, renamed) changed nothing in the tree.
+        writeFileSync(join(repo, 'b.txt'), 'x');
+        treeReadsAfterRest(upserted('succeeded'), atRest);
+        expect(await changedFiles(repo)).toBe(1);
+
+        // It worked again and came to rest again: what it did shows.
+        treeReadsAfterRest(upserted('running'), atRest);
+        treeReadsAfterRest(upserted('succeeded'), atRest);
+        expect(await changedFiles(repo)).toBe(2);
+    });
+
+    test('does not keep a read git could not give, and errs toward changed', async () => {
+        const gone = join(tempDir('git-state'), 'gone');
+
+        forgetTreeReads();
+        expect(await changedFiles(gone)).toBe(1);
+
+        mkdirSync(gone);
+        git(gone, 'init', '-q', '-b', 'main');
+
+        // Nothing was kept of the failed read: the folder that is a repository now says it has no change.
+        expect(await changedFiles(gone)).toBe(0);
     });
 });
 
@@ -495,6 +636,72 @@ describe('GET /v1/projects/:id/git', () => {
         expect((await h.fetch(`${route}?folderId=${second.id}`)).status).toBe(503);
         expect((await fetch(`${h.url}${route}?folderId=${first.id}`)).status).toBe(401);
         expect((await h.fetch(`/v1/projects/prj_unknown/git?folderId=${first.id}`)).status).toBe(404);
+    });
+
+    test('shows a change made in a tree once a request that changes something has gone by, not before', async () => {
+        const repo = realpathSync(makeRepo(tempDir('git-state'), 'app'));
+        const { project } = h.ok('project.add', { folders: [repo] });
+        const folderId = project.folders[0].id as string;
+        const dirtyOf = async () =>
+            ((await (await h.fetch(`/v1/projects/${project.id}/git?folderId=${folderId}`)).json()) as Repository)
+                .worktrees[0]?.dirty;
+
+        forgetTreeReads();
+        expect(await dirtyOf()).toBe(false);
+
+        writeFileSync(join(repo, 'new.txt'), 'x');
+        expect(await dirtyOf()).toBe(false);
+
+        const change = await h.fetch('/v1/pull-request-attribution', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ enabled: false }),
+        });
+
+        expect(change.status).toBe(200);
+        expect(await dirtyOf()).toBe(true);
+    });
+
+    test('shows what an agent changed in its tree once its turn ends, though the change came through no request', async () => {
+        const repo = realpathSync(makeRepo(tempDir('git-state'), 'app'));
+        const proceed = latch();
+        const engine = new ScriptEngine(async function* (turn) {
+            yield { type: 'session', sessionId: `s${turn.number}` };
+            await turn.hold(proceed);
+            writeFileSync(join(repo, 'agent.txt'), 'x');
+            yield { type: 'text', delta: 'Done', done: true, messageId: `m${turn.number}` };
+            yield { type: 'done', result: 'Done' };
+        });
+        const agents = await startHarness({}, { engines: scriptEngines(engine) });
+
+        try {
+            const { project } = agents.ok('project.add', { folders: [repo] });
+            const folderId = project.folders[0].id as string;
+            const dirtyOf = async () =>
+                (
+                    (await (
+                        await agents.fetch(`/v1/projects/${project.id}/git?folderId=${folderId}`)
+                    ).json()) as Repository
+                ).worktrees[0]?.dirty;
+            const { chat } = agents.ok('chat.create', { projectId: project.id });
+
+            agents.ok('chat.send', { chatId: chat.id, text: 'Write a file' });
+            await waitFor(() => engine.turns.length === 1, 'the turn to start');
+
+            // Read while the agent works: kept, and the agent's write reaches the daemon through no request.
+            expect(await dirtyOf()).toBe(false);
+
+            proceed.release();
+            await waitFor(() => {
+                const runId = getChat(agents.store.db, chat.id)?.orchestratorRunId;
+
+                return runId !== undefined && agents.run(runId).status === 'succeeded';
+            }, 'the turn to end');
+
+            expect(await dirtyOf()).toBe(true);
+        } finally {
+            await agents.stop();
+        }
     });
 
     test("answers the folder's base branch as its default once the person sets one, and the repository's own again once it is cleared or gone", async () => {

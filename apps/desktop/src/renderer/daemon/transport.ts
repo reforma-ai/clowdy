@@ -2,6 +2,9 @@ import type { FileSystemProvider, SearchService } from '@clowdy/file-manager/pro
 import type {
     AgentInfo,
     AgentModels,
+    ArchiveRetention,
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
     Attachment,
     BrowserSettings,
     BrowserSiteAccess,
@@ -324,9 +327,10 @@ export interface Transport {
     /**
      * Every worktree of every folder of a project, with the chats that work in each, how many files are changed and whether its work is in the base: what the Manage worktrees
      * dialog lists. One entry per folder in the project's order, a folder that is no repository (or is gone) with no worktrees. Read when asked, never pushed: worktrees change
-     * in a terminal or by an agent. Rejects with a `TransportError` of status 404 for a project the daemon does not have.
+     * in a terminal or by an agent. The daemon keeps what it read of each tree for a few seconds; `fresh` reads every tree now, for a read a removal acts on. Rejects with a
+     * `TransportError` of status 404 for a project the daemon does not have.
      */
-    getProjectWorktrees: (projectId: ProjectId) => Promise<FolderWorktrees[]>;
+    getProjectWorktrees: (projectId: ProjectId, options?: { fresh?: boolean }) => Promise<FolderWorktrees[]>;
     /**
      * Whether GitHub can be asked about a place (the person's `gh` found and signed in for the host of the place's `origin`: `access`) and the pull request of its branch with the
      * state of its checks, or none. Read when asked, never pushed: the daemon asks `gh` once per branch and keeps the answer for a few seconds, so several windows cost one call.
@@ -418,6 +422,12 @@ export interface Transport {
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
+    /** When the daemon deletes archived chats for good: the choice in force, 30 days while the person chose nothing. */
+    getArchiveRetention: () => Promise<ArchiveRetentionSettings>;
+    /** Stores the choice. Answers the one in force. */
+    setArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionSettings>;
+    /** How many chats, threads included, the daemon would delete now with that choice. Nothing is deleted. */
+    previewArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionPreview>;
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */

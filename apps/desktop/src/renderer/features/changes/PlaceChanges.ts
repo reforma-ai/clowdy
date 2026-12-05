@@ -41,6 +41,8 @@ export class PlaceChanges {
     filter = '';
     /** Viewed files are omitted from the diff list while this is on. */
     hideViewed = false;
+    /** Wrap long lines in the diff cards of this place. */
+    wrapLines = false;
     /** The explicit fold choices for this view, by path. */
     readonly #folds = observable.map<string, boolean>();
     /** The scope of the open chat's latest run (`turnScope`), which the tab is told (`setRun`) and the scope menu offers as `Last run`; none while the chat has no run that changed files. */
@@ -166,6 +168,10 @@ export class PlaceChanges {
     /** Hides the viewed files from the list, or shows them again. */
     setHideViewed(hide: boolean): void {
         this.hideViewed = hide;
+    }
+
+    setWrapLines(wrap: boolean): void {
+        this.wrapLines = wrap;
     }
 
     /**

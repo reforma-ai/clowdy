@@ -1,3 +1,4 @@
+import { autorun } from 'mobx';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
@@ -33,6 +34,50 @@ describe('RootStore agents', () => {
         await vi.waitFor(() => expect(root.agentsStatus).toBe('ready'));
 
         expect(root.agents.map(agent => agent.id)).toEqual(['claude', 'codex', 'cursor']);
+    });
+
+    it('keeps the list and wakes nobody when the daemon answers with the same agents in new objects', async () => {
+        const { root } = make();
+
+        await root.load();
+        await vi.waitFor(() => expect(root.agentsStatus).toBe('ready'));
+
+        const known = root.agents;
+        const first = known[0]!;
+        const reads = vi.fn();
+        const stop = autorun(() => reads(root.agents.map(agent => agent.id).join(), root.agents[0]?.enabled));
+
+        reads.mockClear();
+        await root.refreshAgents();
+        await root.refreshAgents();
+        stop();
+
+        expect(root.agents).toBe(known);
+        expect(root.agents[0]).toBe(first);
+        expect(reads).not.toHaveBeenCalled();
+    });
+
+    it('keeps the agents that did not change when one does', async () => {
+        const base = new FixtureTransport();
+        const answer = vi.fn(async () => {
+            const agents = await base.getAgents();
+
+            return agents;
+        });
+        const { root } = make({ getAgents: answer });
+
+        await root.refreshAgents();
+
+        const [first, second] = root.agents;
+        const changed = await base.getAgents();
+
+        changed[1] = { ...changed[1]!, enabled: !changed[1]!.enabled };
+        answer.mockResolvedValueOnce(changed);
+        await root.refreshAgents();
+
+        expect(root.agents[0]).toBe(first);
+        expect(root.agents[1]).not.toBe(second);
+        expect(root.agents[1]!.enabled).toBe(!second!.enabled);
     });
 
     it('fetches again once when the daemon announces a change for every project', async () => {

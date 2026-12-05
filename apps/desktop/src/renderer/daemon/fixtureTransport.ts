@@ -5,6 +5,7 @@ import {
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
     commitMessageAgent,
+    DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_SLEEP_MODE,
     folderNames,
     isBusyRunStatus,
@@ -69,6 +70,9 @@ import type {
     AgentModels,
     AgentOverrides,
     ApprovalDecision,
+    ArchiveRetention,
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
     Attachment,
     BrowserSettings,
     BrowserSiteAccess,
@@ -179,6 +183,7 @@ const FIXTURE_SIGN_IN_LINKS: Record<string, string> = {
 };
 const SIGN_IN_LINK_MS = 400;
 const SIGN_IN_DONE_MS = 4000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long a turn the fixture starts lasts, and how long its agent takes to take a steer. */
 const TURN_MS = 1400;
 const STEER_MS = 800;
@@ -1851,6 +1856,32 @@ export class FixtureTransport implements Transport {
     async setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {
         this.#sleepMode = sleepMode;
         return this.getPowerSettings();
+    }
+
+    #archiveRetention: ArchiveRetention = DEFAULT_ARCHIVE_RETENTION;
+
+    async getArchiveRetention(): Promise<ArchiveRetentionSettings> {
+        return { value: this.#archiveRetention };
+    }
+
+    async setArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionSettings> {
+        this.#archiveRetention = value;
+        return this.getArchiveRetention();
+    }
+
+    /** Like the daemon: a chat counts with its threads when the whole branch of the tree has been archived for longer than `value` days. Nothing is deleted. */
+    async previewArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionPreview> {
+        if (value === 'never') return { value, chats: 0 };
+
+        const cutoff = Date.now() - value * DAY_MS;
+        const old = (chat: Chat) => chat.archivedAt !== undefined && chat.archivedAt < cutoff;
+        const chats = this.#data.chats
+            .filter(chat => chat.parentChatId === undefined)
+            .map(root => [root, ...this.#threadsBelow(root)])
+            .filter(subtree => subtree.every(old))
+            .reduce((total, subtree) => total + subtree.length, 0);
+
+        return { value, chats };
     }
 
     async getHealth(): Promise<Health> {

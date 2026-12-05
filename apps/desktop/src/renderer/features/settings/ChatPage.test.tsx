@@ -242,6 +242,29 @@ describe('ChatPage', () => {
         expect(newChatDefaults.engine).toBeUndefined();
     });
 
+    it('offers when archived chats are deleted, 30 days while nothing was chosen, in a line with no period after it', async () => {
+        const archive = () => named<HTMLElement>(container, 'button', 'Delete archived chats')!;
+        const line = 'Archived chats and their files are deleted for good, but worktrees and branches stay';
+
+        await vi.waitFor(() => expect(archive().textContent).toContain('After 30 days'));
+        expect(container.textContent).toContain(line);
+        expect(container.textContent).not.toContain(`${line}.`);
+
+        await act(async () => {
+            await store.transport.setArchiveRetention(7);
+        });
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Page />
+                </RootStoreProvider>
+            )
+        );
+        await vi.waitFor(() => expect(archive().textContent).toContain('After 7 days'));
+    });
+
     it('places sleep after all other sections', () => {
         const sections = [...container.querySelectorAll('section h2')].map(heading => heading.textContent);
         expect(sections.at(-1)).toBe('Sleep');

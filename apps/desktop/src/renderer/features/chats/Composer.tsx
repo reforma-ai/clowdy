@@ -4,7 +4,6 @@ import {
     type ComposerDoc,
     docMentions,
     emptyComposerDoc,
-    RichInput,
     type RichInputHandle,
     removeMentionsByIds,
 } from '@clowdy/components/RichInput';
@@ -39,13 +38,15 @@ import { branchPrefix } from './branchPrefix';
 import { busyEnter, sendMode } from './busyEnter';
 import { ChatControls } from './ChatControls';
 import styles from './Composer.module.css';
+import { ComposerField } from './ComposerField';
 import { ComposerQueue } from './ComposerQueue';
-import { ComposerSend } from './ComposerSend';
+import { ComposerSendSlot } from './ComposerSendSlot';
 import { ContextRing } from './ContextRing';
 import { readRememberedMode, startingMode, writeRememberedMode } from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
 import { perform } from './commands';
 import { useRegisterComposer } from './composerBridge';
+import { createDocBox, shownDoc } from './composerDocBox';
 import {
     draftOf,
     dropDraft,
@@ -81,7 +82,6 @@ import { ReplyCard } from './ReplyCard';
 import { useComposerFiles } from './useComposerFiles';
 import { useMentionTriggers } from './useMentionTriggers';
 import { NO_PROVIDER_HINT, useModelChoice } from './useModelChoice';
-import { usePromptSuggestion } from './usePromptSuggestion';
 import { useStopRun } from './useStopRun';
 
 import type {
@@ -292,14 +292,21 @@ export function Composer({
             const editor = container.querySelector<HTMLElement>('[contenteditable="true"]');
             if (!editor || !container.getClientRects().length) return;
             const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || LINE_HEIGHT;
-            // The editor's inline minimum may itself be taller than four lines. Measure the content without it.
+            const longFrom = lineHeight * 8 - 1;
             const minimum = editor.style.getPropertyValue('min-height');
-            const priority = editor.style.getPropertyPriority('min-height');
-            editor.style.setProperty('min-height', '0px');
-            const contentHeight = editor.scrollHeight;
-            if (minimum) editor.style.setProperty('min-height', minimum, priority);
-            else editor.style.removeProperty('min-height');
-            const long = contentHeight >= lineHeight * 8 - 1;
+            let contentHeight: number;
+            if (Number.parseFloat(minimum) >= longFrom) {
+                // The editor's inline minimum is itself as tall as eight lines: measure the content without it.
+                const priority = editor.style.getPropertyPriority('min-height');
+                editor.style.setProperty('min-height', '0px');
+                contentHeight = editor.scrollHeight;
+                editor.style.setProperty('min-height', minimum, priority);
+            } else {
+                // A minimum under that never decides the answer, so the height is read as it stands: writing the style and putting it back would
+                // make the browser lay the field out twice more for each letter.
+                contentHeight = editor.scrollHeight;
+            }
+            const long = contentHeight >= longFrom;
             setCanCollapse(long);
             if (!long) setCollapsed(false);
         };
@@ -324,10 +331,13 @@ export function Composer({
             if (activeKey.current === key) activeKey.current = undefined;
         };
     }, [key]);
-    // The new-chat page of another project is this same composer drawn again, with words of its own: the state holds the draft last
-    // edited, with its key, and any other key is read from the store (which every edit writes first).
-    const [shown, setShown] = useState({ key, doc: start?.draftDoc ?? draftOf(key) });
-    const doc = shown.key === key ? shown.doc : (start?.draftDoc ?? draftOf(key));
+    // The new-chat page of another project is this same composer drawn again, with words of its own: the box holds the draft last
+    // edited, with its key, and any other key is read from the store (which every edit writes first). The words are not state of this component:
+    // a letter draws the field and the send button, which read them, and not the rest of the card.
+    const [docBox] = useState(() => createDocBox({ key, doc: start?.draftDoc ?? draftOf(key) }));
+    const setShown = docBox.set;
+    const currentDoc = () => shownDoc(docBox.get(), key, start?.draftDoc);
+    const dismissSuggestion = useRef<() => void>(undefined);
     const { stop, isStopping } = useStopRun(run);
     const inFlight = useDraftSending(start?.draftKey ?? (chat && !editMode ? key : undefined));
     const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
@@ -415,28 +425,23 @@ export function Composer({
         !target && agents.find(agent => agent.id === model.choice?.engine)?.signIn?.status === 'signed-out';
     const provider = agents.find(agent => agent.id === run?.engine);
     const predictionEnabled = provider?.settings?.find(setting => setting.id === 'promptSuggestions')?.value !== false;
-    const empty = doc.content?.length === 1 && doc.content[0]?.type === 'paragraph' && !doc.content[0].content?.length;
-    const { suggestion, dismiss: dismissSuggestion } = usePromptSuggestion(
-        root.transport,
-        run,
-        Boolean(
-            chat &&
-                !editMode &&
-                !suppressSuggestions &&
-                !hidden &&
-                predictionEnabled &&
-                empty &&
-                !replyTo &&
-                attach.files.length === 0 &&
-                !chat.queue?.length &&
-                !busy &&
-                !running
-        )
+    const suggestionAllowed = Boolean(
+        chat &&
+            !editMode &&
+            !suppressSuggestions &&
+            !hidden &&
+            predictionEnabled &&
+            !replyTo &&
+            attach.files.length === 0 &&
+            !chat.queue?.length &&
+            !busy &&
+            !running
     );
     const picker = useRef<HTMLInputElement>(null);
     const validating = useRef(false);
     const existingPending = chat && !editMode ? existingState(key).pending : undefined;
-    const hasMessage = Boolean(existingPending) || messageOf(doc) !== '' || attach.files.length > 0 || unresolved;
+    // What can be sent besides words; `ComposerSendSlot` adds the words, which are the only part that changes with a letter.
+    const hasOther = Boolean(existingPending) || attach.files.length > 0 || unresolved;
     // A file still going up, or one that failed, holds the message back until the person has dealt with it.
     const uploadHint = attach.uploading
         ? 'Wait until the files are uploaded'
@@ -456,7 +461,7 @@ export function Composer({
             : (uploadHint ?? (target ? undefined : start?.waiting));
 
     const edit = (next: ComposerDoc) => {
-        dismissSuggestion();
+        dismissSuggestion.current?.();
         saveDraft(key, next);
         start?.onDraftChange?.(next);
         setShown({ key, doc: next });
@@ -1162,7 +1167,7 @@ export function Composer({
                                                 ? undefined
                                                 : () => {
                                                       edit(
-                                                          removeMentionsByIds(field.current?.getDoc() ?? doc, [
+                                                          removeMentionsByIds(field.current?.getDoc() ?? currentDoc(), [
                                                               file.key,
                                                           ])
                                                       );
@@ -1179,10 +1184,15 @@ export function Composer({
                             </Attachments>
                         )}
                         <div ref={fieldBox} className={styles.fieldBox} data-collapsed={collapsed || undefined}>
-                            <RichInput
+                            <ComposerField
                                 ref={field}
+                                docBox={docBox}
+                                docKey={key}
+                                pageDoc={start?.draftDoc}
+                                run={run}
+                                suggestionAllowed={suggestionAllowed}
+                                dismissRef={dismissSuggestion}
                                 disabled={draftLocked}
-                                value={doc}
                                 onChange={edit}
                                 triggers={triggers}
                                 renderMention={MentionChip}
@@ -1194,7 +1204,6 @@ export function Composer({
                                 placeholder={
                                     editMode ? 'Edit message' : busy ? 'Queue another message…' : 'Write a message…'
                                 }
-                                suggestion={suggestion}
                                 submitOnEnter
                                 onSubmit={(next, origin) =>
                                     editMode ? submitEdit(next) : void send(next, origin?.mod === true)
@@ -1279,32 +1288,33 @@ export function Composer({
                                     </>
                                 )}
 
-                                <Unavailable
-                                    label={editMode ? 'Submit edit' : 'Send'}
-                                    hint={hasMessage ? blocked : undefined}
-                                >
-                                    <ComposerSend
-                                        label={editMode ? 'Submit edit' : undefined}
-                                        canSend={hasMessage}
-                                        blocked={blocked !== undefined || inFlight}
-                                        isPending={editMode?.isPending || inFlight}
-                                        running={running && !editMode}
-                                        waits={busy && !editMode ? busyEnter.mode : undefined}
-                                        isStopping={isStopping}
-                                        onSend={() => {
-                                            if (editMode) {
-                                                submitEdit(doc);
+                                <ComposerSendSlot
+                                    docBox={docBox}
+                                    docKey={key}
+                                    pageDoc={start?.draftDoc}
+                                    hasOther={hasOther}
+                                    blockedHint={blocked}
+                                    inFlight={inFlight}
+                                    label={editMode ? 'Submit edit' : undefined}
+                                    isPending={editMode?.isPending || inFlight}
+                                    running={running && !editMode}
+                                    waits={busy && !editMode ? busyEnter.mode : undefined}
+                                    isStopping={isStopping}
+                                    onSend={() => {
+                                        const words = currentDoc();
 
-                                                return;
-                                            }
+                                        if (editMode) {
+                                            submitEdit(words);
 
-                                            void send(doc);
-                                            // The button is off once the text is gone; the caret goes back to the field.
-                                            field.current?.focus();
-                                        }}
-                                        onStop={() => void stop()}
-                                    />
-                                </Unavailable>
+                                            return;
+                                        }
+
+                                        void send(words);
+                                        // The button is off once the text is gone; the caret goes back to the field.
+                                        field.current?.focus();
+                                    }}
+                                    onStop={() => void stop()}
+                                />
                             </div>
                         </div>
                     </div>
