@@ -1104,7 +1104,7 @@ describe('Prepare workspace', () => {
         );
 
         // It is published as it runs, and the chat is published once it is ready.
-        const events = h.events(cursor);
+        const events = h.published(cursor);
         const steps = events.flatMap(event =>
             event.data.type === 'stream.item' &&
             event.data.item.body.kind === 'tool' &&

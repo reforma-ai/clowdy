@@ -133,10 +133,15 @@ export function toolDeps({ store, runs, threads, workflows, config }: Daemon['se
 }
 
 export class Harness {
+    /** Every event the daemon committed since the harness began, in order. */
+    private readonly feed: ClowdyEvent[] = [];
+
     constructor(
         readonly daemon: Daemon,
         readonly config: Config
-    ) {}
+    ) {
+        daemon.services.store.subscribe(events => this.feed.push(...events));
+    }
 
     get url(): string {
         return `http://127.0.0.1:${this.daemon.info.port}`;
@@ -196,6 +201,14 @@ export class Harness {
 
     events(after = 0): ClowdyEvent[] {
         return this.store.eventsAfter(after, undefined, 100_000);
+    }
+
+    /**
+     * The events a client that stays connected gets, after `after`: every write, where `events` is the log, which keeps the newest event of a stream item (`Store.emit`). A message that
+     * streamed in ten pieces is ten of them here and one there.
+     */
+    published(after = 0): ClowdyEvent[] {
+        return this.feed.filter(event => event.cursor > after);
     }
 
     run(runId: string): Run {

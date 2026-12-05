@@ -13,6 +13,8 @@ import type {
     ClowdyEvent,
     Command,
     CommandResult,
+    DatabaseCompactResult,
+    DatabaseInfo,
     DocsTree,
     FolderGit,
     FolderId,
@@ -428,6 +430,10 @@ export interface Transport {
     setArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionSettings>;
     /** How many chats, threads included, the daemon would delete now with that choice. Nothing is deleted. */
     previewArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionPreview>;
+    /** The size of the daemon's database (file, WAL, free pages) and what a compaction needs. Read from file sizes and page counts, never by a scan. */
+    getDatabaseInfo: () => Promise<DatabaseInfo>;
+    /** Rewrites the daemon's database once. The daemon answers nothing while it runs and replies when it is over; refused (`TransportError` 409) while agents are at work or the disk is too full. */
+    compactDatabase: () => Promise<DatabaseCompactResult>;
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */

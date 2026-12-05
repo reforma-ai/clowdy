@@ -24,12 +24,15 @@ function deletionNotice(chats: number, days: number): string {
 }
 
 /**
- * Settings > Chat > Archive: when the daemon deletes archived chats for good. The daemon owns the choice and sweeps by it, so the select shows what it reports.
- * Never saves at once. Any other choice first asks the daemon how many chats it would delete now: none saves at once, some ask the person first.
+ * Settings > About > Maintenance, the row "Delete archived chats": when the daemon deletes archived chats for good. The daemon owns the choice and sweeps by it, so the select
+ * shows what it reports. Never saves at once. Any other choice first asks the daemon how many chats it would delete now: none saves at once, some ask the person first.
+ * It is a row only: `AboutPage` puts it in the Maintenance card.
  */
-export function ArchiveSettings() {
+export function ArchiveRetentionRow() {
     const { transport } = useRootStore();
     const [value, setValue] = useState<ArchiveRetention>();
+    /** What the daemon stored is no choice it knows: it deletes nothing, shows Never, and the next choice replaces it. */
+    const [unreadable, setUnreadable] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(false);
 
@@ -37,7 +40,9 @@ export function ArchiveSettings() {
         let cancelled = false;
         void transport.getArchiveRetention().then(
             settings => {
-                if (!cancelled) setValue(settings.value);
+                if (cancelled) return;
+                setValue(settings.value);
+                setUnreadable(settings.unreadable === true);
             },
             () => {
                 if (!cancelled) setError(true);
@@ -53,6 +58,7 @@ export function ArchiveSettings() {
         setBusy(true);
         try {
             setValue((await transport.setArchiveRetention(next)).value);
+            setUnreadable(false);
         } finally {
             setBusy(false);
         }
@@ -95,30 +101,28 @@ export function ArchiveSettings() {
     }
 
     return (
-        <SettingsLayout.Section title="Archive">
-            <SettingsLayout.Card>
-                <SettingsLayout.Row
-                    title="Delete archived chats"
-                    description={
-                        error
-                            ? "Couldn't load this setting"
-                            : 'Archived chats and their files are deleted for good, but worktrees and branches stay'
-                    }
-                >
-                    <Select
-                        size="sm"
-                        isDisabled={value === undefined || busy}
-                        items={CHOICES}
-                        selectedKey={value === undefined ? null : String(value)}
-                        onSelectionChange={(key: unknown) => {
-                            const choice = CHOICES.find(option => option.id === key);
-                            if (choice) void choose(choice.value);
-                        }}
-                    >
-                        {option => <ListBoxItem id={option.id} text={option.label} />}
-                    </Select>
-                </SettingsLayout.Row>
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
+        <SettingsLayout.Row
+            title="Delete archived chats"
+            description={
+                error
+                    ? "Couldn't load this setting"
+                    : unreadable
+                      ? 'The saved choice could not be read, so no chat is deleted. Pick a choice to replace it.'
+                      : 'Archived chats and their files are deleted for good, but worktrees and branches stay'
+            }
+        >
+            <Select
+                size="sm"
+                isDisabled={value === undefined || busy}
+                items={CHOICES}
+                selectedKey={value === undefined ? null : String(value)}
+                onSelectionChange={(key: unknown) => {
+                    const choice = CHOICES.find(option => option.id === key);
+                    if (choice) void choose(choice.value);
+                }}
+            >
+                {option => <ListBoxItem id={option.id} text={option.label} />}
+            </Select>
+        </SettingsLayout.Row>
     );
 }

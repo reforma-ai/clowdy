@@ -60,7 +60,11 @@ export type EventData =
     | { type: 'workflow.run.upserted'; run: WorkflowRun }
     /** A call of a workflow run was made or changed (its state, attempts, worker chats or result). */
     | { type: 'workflow.call.upserted'; runId: WorkflowRunId; call: WorkflowCall }
-    /** A stream item was appended or updated in place (streaming text, a tool changing state, an answered question). */
+    /**
+     * A stream item was appended or updated in place (streaming text, a tool changing state, an answered question). It carries the whole item, and the log keeps only the newest
+     * event of an item, so a client that was away, or reads slower than the daemon writes, may get the last write of an item without the ones before it: apply it by `item.id`, and
+     * never wait for a write that is not the last.
+     */
     | { type: 'stream.item'; item: StreamItem }
     /**
      * The stream of `runId` lost every item from `fromSeq` on (an edit of a message rewrote the chat from there), and the sub-agent runs `removedRunIds` that
@@ -84,6 +88,13 @@ export type EventType = EventData['type'];
 
 /** `GET /v1/events` frame names. */
 export const SSE_EVENT = 'clowdy';
+
+/**
+ * The last frame of a stream that cannot go on: the log no longer holds the events after the stream's position (the pruner removed them). Its data is the
+ * details of the 410 that a request for that position now gets (`reason`, `cursor`, `oldest`, `head`), and the stream ends after it. A client that reconnects
+ * from the cursor it has reads that 410 and takes a new snapshot.
+ */
+export const SSE_RESYNC_EVENT = 'resync';
 
 /** Events for a project plus the docs tree: what `GET /v1/projects/:id/snapshot` returns, as of `cursor`. `tasks` leaves out the archived ones (`TaskArchivePage`). */
 export interface ProjectSnapshot {

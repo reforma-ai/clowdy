@@ -192,3 +192,84 @@ export function setEventsNeedPurge(db: Database, needed: boolean): void {
         db.query("DELETE FROM app_settings WHERE key = 'archiveRetentionEventsDirty'").run();
     }
 }
+
+/* ------------------------- Archived chats being emptied ------------------------ */
+
+const EMPTYING_KEY = 'archiveRetentionEmptying';
+
+/** An archived chat with the threads below it, whose deletion the sweep has begun: `rootId` first, then every chat of the tree. */
+export interface EmptyingTree {
+    rootId: string;
+    chatIds: string[];
+}
+
+function readEmptying(db: Database): Record<string, string[]> {
+    const raw = db
+        .query<{ value: string }, [string]>('SELECT value FROM app_settings WHERE key = ?')
+        .get(EMPTYING_KEY)?.value;
+    if (raw === undefined) return {};
+
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        const trees: Record<string, string[]> = {};
+
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+            for (const [rootId, chatIds] of Object.entries(parsed)) {
+                if (Array.isArray(chatIds) && chatIds.every(id => typeof id === 'string')) trees[rootId] = chatIds;
+            }
+        }
+
+        return trees;
+    } catch {
+        return {};
+    }
+}
+
+function writeEmptying(db: Database, trees: Record<string, string[]>): void {
+    if (Object.keys(trees).length === 0) {
+        db.query('DELETE FROM app_settings WHERE key = ?').run(EMPTYING_KEY);
+    } else {
+        db.query(
+            'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+        ).run(EMPTYING_KEY, JSON.stringify(trees));
+    }
+}
+
+/**
+ * The trees whose deletion the sweep has begun and not ended. A tree with a very large stream is emptied in pieces, and a restart or a crash between two pieces would leave
+ * the chat archived, half empty and open to a restore: the mark, stored before the first piece, says it is being deleted. It is no migration, one row of `app_settings`.
+ */
+export function emptyingTrees(db: Database): EmptyingTree[] {
+    return Object.entries(readEmptying(db)).map(([rootId, chatIds]) => ({ rootId, chatIds }));
+}
+
+/** Whether the chat is in a tree whose deletion has begun. The common answer, none, is one read of one row. */
+export function chatIsBeingEmptied(db: Database, chatId: string): boolean {
+    return Object.values(readEmptying(db)).some(chatIds => chatIds.includes(chatId));
+}
+
+export function markEmptying(db: Database, rootId: string, chatIds: readonly string[]): void {
+    writeEmptying(db, { ...readEmptying(db), [rootId]: [...chatIds] });
+}
+
+export function clearEmptying(db: Database, rootId: string): void {
+    const { [rootId]: _gone, ...rest } = readEmptying(db);
+
+    writeEmptying(db, rest);
+}
+
+/** When the last sweep that was allowed to delete ended (`archiveRetentionSweptAt`, milliseconds): what the clock is compared with besides the newest event. */
+export function readSweptAt(db: Database): number | undefined {
+    const raw = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'archiveRetentionSweptAt'")
+        .get()?.value;
+    const at = raw === undefined ? Number.NaN : Number(raw);
+
+    return Number.isFinite(at) ? at : undefined;
+}
+
+export function writeSweptAt(db: Database, at: number): void {
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(String(at));
+}

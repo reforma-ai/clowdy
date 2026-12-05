@@ -1,5 +1,5 @@
 import { Scrollable } from '@clowdy/components/Scrollable';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useOverlayPosition } from 'react-aria';
 import { createPortal } from 'react-dom';
 
@@ -12,21 +12,26 @@ export function TaskPreview({
     title,
     description,
     children,
+    row = false,
+    placement = 'top',
 }: {
     title: string;
     description?: string;
     children: (id: string | undefined) => ReactNode;
+    row?: boolean;
+    placement?: 'top' | 'left';
 }) {
     const anchor = useRef<HTMLSpanElement>(null);
+    const target = useRef<HTMLElement>(null);
     const card = useRef<HTMLDivElement>(null);
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const hovered = useRef(false);
     const [open, setOpen] = useState(false);
     const id = useId();
     const { overlayProps } = useOverlayPosition({
-        targetRef: anchor,
+        targetRef: target,
         overlayRef: card,
-        placement: 'top',
+        placement,
         offset: 6,
         isOpen: open,
     });
@@ -43,27 +48,79 @@ export function TaskPreview({
         cancel();
         timer.current = setTimeout(() => {
             const focused = document.activeElement;
-            if (!hovered.current && !anchor.current?.contains(focused) && !card.current?.contains(focused)) {
+            if (!hovered.current && !target.current?.contains(focused) && !card.current?.contains(focused)) {
                 setOpen(false);
             }
         }, 200);
     };
     useEffect(() => () => cancel(), []);
+    useLayoutEffect(() => {
+        target.current = row ? (anchor.current?.closest<HTMLElement>('[data-reference-task]') ?? null) : anchor.current;
+    }, [row]);
+    useEffect(() => {
+        if (!row || !target.current) return;
+        const element = target.current;
+        const enter = () => {
+            hovered.current = true;
+            scheduleShow();
+        };
+        const leave = () => {
+            hovered.current = false;
+            hide();
+        };
+        const keydown = (event: KeyboardEvent) => {
+            if (event.key === 'Tab' && !event.shiftKey && event.target === element) {
+                const description = card.current?.querySelector<HTMLElement>('[data-description]');
+                if (description) {
+                    event.preventDefault();
+                    description.focus();
+                }
+            }
+            if (event.key === 'Escape' && open) {
+                event.stopPropagation();
+                cancel();
+                setOpen(false);
+            }
+        };
+        element.addEventListener('pointerenter', enter);
+        element.addEventListener('pointerleave', leave);
+        element.addEventListener('focusin', show);
+        element.addEventListener('focusout', hide);
+        element.addEventListener('keydown', keydown);
+        if (open) element.setAttribute('aria-describedby', id);
+        else element.removeAttribute('aria-describedby');
+        return () => {
+            element.removeEventListener('pointerenter', enter);
+            element.removeEventListener('pointerleave', leave);
+            element.removeEventListener('focusin', show);
+            element.removeEventListener('focusout', hide);
+            element.removeEventListener('keydown', keydown);
+            element.removeAttribute('aria-describedby');
+        };
+    });
 
     return (
         <span
             ref={anchor}
             className={styles.anchor}
-            onPointerEnter={() => {
-                hovered.current = true;
-                scheduleShow();
-            }}
-            onPointerLeave={() => {
-                hovered.current = false;
-                hide();
-            }}
-            onFocus={show}
-            onBlur={hide}
+            onPointerEnter={
+                row
+                    ? undefined
+                    : () => {
+                          hovered.current = true;
+                          scheduleShow();
+                      }
+            }
+            onPointerLeave={
+                row
+                    ? undefined
+                    : () => {
+                          hovered.current = false;
+                          hide();
+                      }
+            }
+            onFocus={row ? undefined : show}
+            onBlur={row ? undefined : hide}
             onKeyDown={event => {
                 if (
                     event.key === 'Tab' &&
@@ -104,13 +161,13 @@ export function TaskPreview({
                             if (event.key === 'Tab') {
                                 // Resume normal tab order from the chip, not from the portal at the end of the document.
                                 if (event.shiftKey) event.preventDefault();
-                                anchor.current?.querySelector<HTMLElement>('button')?.focus();
+                                (row ? target.current : anchor.current?.querySelector<HTMLElement>('button'))?.focus();
                                 setOpen(false);
                             }
                             if (event.key === 'Escape') {
                                 event.stopPropagation();
                                 cancel();
-                                anchor.current?.querySelector<HTMLElement>('button')?.focus();
+                                (row ? target.current : anchor.current?.querySelector<HTMLElement>('button'))?.focus();
                                 setOpen(false);
                             }
                         }}

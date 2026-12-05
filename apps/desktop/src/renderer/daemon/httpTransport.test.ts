@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION, SSE_RESYNC_EVENT } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -1061,6 +1061,35 @@ describe('HttpTransport event feed', () => {
 
         expect(statuses).toEqual(['resync']);
         expect(calls).toHaveLength(1);
+    });
+
+    it('turns a stream the daemon ends with a resync frame into a resync: the reconnect from the last cursor gets 410', async () => {
+        // The pruner passed the stream while it replayed: the daemon sends what was read, a `resync` frame, and ends the stream. The cursor the client has is
+        // then older than the log, so the request that follows is the 410 above.
+        const gone = `event: ${SSE_RESYNC_EVENT}\ndata: {"reason":"pruned","cursor":12,"head":900,"oldest":500}\n\n`;
+        const { fetchImpl, calls } = scriptedFetch([
+            sseResponse([eventFrame(11), eventFrame(12), gone]),
+            new Response(null, { status: 410 }),
+        ]);
+        const events: number[] = [];
+        const statuses: FeedStatus[] = [];
+        const transport = new HttpTransport({
+            url: 'http://d',
+            token: 't',
+            fetch: fetchImpl,
+            sleep: async () => undefined,
+        });
+
+        transport.subscribe(
+            10,
+            event => events.push(event.cursor),
+            status => statuses.push(status)
+        );
+        await vi.waitFor(() => expect(statuses.at(-1)).toBe('resync'));
+
+        expect(events).toEqual([11, 12]);
+        expect(statuses).toEqual(['connected', 'reconnecting', 'resync']);
+        expect(calls.map(call => call.url)).toEqual(['http://d/v1/events?cursor=10', 'http://d/v1/events?cursor=12']);
     });
 
     it('stops without a further request once unsubscribed', async () => {

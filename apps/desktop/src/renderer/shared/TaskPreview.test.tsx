@@ -90,3 +90,37 @@ it('keeps a focused preview available and returns focus after Escape', async () 
     expect([document.activeElement, document.body.contains(description)]).toEqual([button, false]);
     await act(async () => root.unmount());
 });
+
+it('opens from anywhere on a task row and supports keyboard access', async () => {
+    vi.useFakeTimers();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () =>
+        root.render(
+            <button type="button" data-reference-task="1">
+                <TaskPreview title="Task title" description="Task description" row placement="left">
+                    {() => 'CLO-1'}
+                </TaskPreview>
+                <span>Done</span>
+            </button>
+        )
+    );
+    const row = host.querySelector<HTMLElement>('[data-reference-task]')!;
+    await act(async () => row.dispatchEvent(new PointerEvent('pointerenter')));
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(document.querySelector('[role="region"]')?.textContent).toBe('Task description');
+    expect(row.getAttribute('aria-describedby')).toBeTruthy();
+    await act(async () => {
+        row.dispatchEvent(new PointerEvent('pointerleave'));
+        vi.advanceTimersByTime(200);
+        row.focus();
+    });
+    await act(async () => row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', cancelable: true })));
+    const description = document.querySelector<HTMLElement>('[role="region"]')!;
+    expect(document.activeElement).toBe(description);
+    await act(async () => description.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.activeElement).toBe(row);
+    expect(document.querySelector('[role="region"]')).toBeNull();
+    await act(async () => root.unmount());
+});

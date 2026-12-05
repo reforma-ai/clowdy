@@ -1,9 +1,21 @@
 import { join } from 'node:path';
 
 import { cancelWorkflowsOfTrees } from './commands/chat';
-import { eventsNeedPurge, readArchiveRetention, setEventsNeedPurge, writeArchiveRetention } from './db/appSettings';
+import {
+    clearEmptying,
+    emptyingTrees,
+    eventsNeedPurge,
+    markEmptying,
+    readArchiveRetention,
+    readSweptAt,
+    setEventsNeedPurge,
+    writeArchiveRetention,
+    writeSweptAt,
+} from './db/appSettings';
 import { getChat } from './db/chats';
 import {
+    chatIdsOfTree,
+    clockIsBelieved,
     countExpiredChats,
     cutoffOf,
     deleteStreamRows,
@@ -17,7 +29,7 @@ import { deleteChat } from './domain/chats';
 import { reserveRemoval } from './domain/workspaces';
 import { CommandError } from './errors';
 
-import type { ArchiveRetention } from '@clowdy/protocol';
+import type { ArchiveRetention, ArchiveRetentionSettings } from '@clowdy/protocol';
 import type { Services } from './commands/context';
 import type { Store } from './store';
 
@@ -137,6 +149,15 @@ export class ArchiveRetentionService {
         return readArchiveRetention(this.#store.db);
     }
 
+    /** The choice a sweep works by, and whether the stored text is no choice (a sweep then does nothing, as for `never`): what a person is shown, so they can replace it. */
+    settings(): ArchiveRetentionSettings {
+        try {
+            return { value: readArchiveRetention(this.#store.db) };
+        } catch {
+            return { value: 'never', unreadable: true };
+        }
+    }
+
     /** Stores the person's choice and, unless it is `never`, starts a sweep soon. */
     set(value: unknown): ArchiveRetention {
         const stored = writeArchiveRetention(this.#store.db, value);
@@ -216,10 +237,29 @@ export class ArchiveRetentionService {
 
     async #sweep(): Promise<SweepResult> {
         const result: SweepResult = { chats: 0, failed: 0, more: false };
+
+        // What a sweep began is ended first, whatever the choice is now.
+        await this.#finishBegun(result);
+
         const days = this.#days();
+
+        // A clock far ahead of everything the daemon did is a jump, and every archived chat would be old by it: nothing is swept until the log shows the clock is in use.
+        if (!clockIsBelieved(this.#store.db, this.#clock.now(), readSweptAt(this.#store.db))) {
+            if (days !== 'never') {
+                this.#log(
+                    '[clowdy] archived chats were not swept: the clock is more than 3 days ahead of the last activity'
+                );
+            }
+
+            this.#record(result);
+
+            return result;
+        }
 
         if (days === 'never') {
             this.#failed.clear();
+            this.#record(result);
+            writeSweptAt(this.#store.db, this.#clock.now());
 
             return result;
         }
@@ -266,10 +306,9 @@ export class ArchiveRetentionService {
             this.#failed.clear();
         }
 
-        if (result.chats > 0) {
-            setEventsNeedPurge(this.#store.db, true);
-            this.#log(`[clowdy] deleted ${result.chats} archived chats${result.more ? ', more to go' : ''}`);
-        }
+        this.#record(result);
+
+        writeSweptAt(this.#store.db, this.#clock.now());
 
         // Once the backlog is gone, one pass over the event log takes what the deleted chats left in it.
         if (!result.more && !this.#stopped && this.#days() !== 'never') {
@@ -292,8 +331,9 @@ export class ArchiveRetentionService {
 
     /**
      * Deletes a tree. One with many stream rows is emptied in pieces first, the event loop let in after each, since one delete of it would hold the loop for hundreds
-     * of milliseconds. While that goes on the tree is reserved as a removal is (`reserveRemoval`), so a person who brings the chat back or writes to it is told it is being
-     * removed, and never finds it with half of its stream gone. Returns how many chats went.
+     * of milliseconds. Before the first piece the tree is marked in `app_settings` (`markEmptying`): from then on a person who brings the chat back or writes to it is told
+     * it is being deleted, and a restart between two pieces does not leave a chat archived, half empty and open to a restore, since the next sweep ends what this one began.
+     * Returns how many chats went.
      */
     async #delete(tree: ExpiredTree): Promise<number> {
         const store = this.#store;
@@ -307,7 +347,7 @@ export class ArchiveRetentionService {
         const runIds = runIdsOfChats(store.db, current.chatIds);
 
         if (runIds.length === 0 || streamRowsOf(store.db, runIds) <= this.#heavyRows) {
-            return this.#deleteTree(tree.rootId);
+            return this.#deleteTree(tree.rootId, false);
         }
 
         const projectId = getChat(store.db, tree.rootId)?.projectId;
@@ -316,41 +356,91 @@ export class ArchiveRetentionService {
             return 0;
         }
 
-        const reserved = join(this.#services().config.dataDir, 'archive-retention', tree.rootId);
-        const release = reserveRemoval(store, projectId, reserved, new Set(current.chatIds));
+        // The reservation refuses a chat that is being forked, edited or removed at this moment; the mark that follows takes its place.
+        const release = reserveRemoval(
+            store,
+            projectId,
+            join(this.#services().config.dataDir, 'archive-retention', tree.rootId),
+            new Set(current.chatIds)
+        );
 
         try {
-            for (;;) {
-                if (this.#stopped) {
-                    return 0;
+            const begun = store.tx(() => {
+                const fresh = this.#eligible(tree.rootId);
+
+                if (!fresh) {
+                    return false;
                 }
 
-                const began = performance.now();
-                // The runs are those of the tree at this very moment, read in the transaction that deletes their rows: only what the tree holds now is emptied.
-                const gone = store.tx(() => {
-                    const fresh = this.#eligible(tree.rootId);
+                markEmptying(store.db, tree.rootId, fresh.chatIds);
 
-                    return fresh
-                        ? deleteStreamRows(store.db, runIdsOfChats(store.db, fresh.chatIds), this.#chunkRows)
-                        : -1;
-                });
+                return true;
+            });
 
-                if (gone < 0) {
-                    return 0;
-                }
-
-                if (gone === 0) {
-                    break;
-                }
-
-                await this.#yield(performance.now() - began);
+            if (!begun) {
+                return 0;
             }
         } finally {
-            // In the same tick as the delete below: nothing may ask for the chat between the two.
             release();
         }
 
-        return this.#deleteTree(tree.rootId);
+        return this.#finish(tree.rootId);
+    }
+
+    /** Ends the deletion of a tree that is marked: empties what is left of its streams in pieces, then deletes it. A sweep that is stopped leaves the mark, and the next one goes on. */
+    async #finish(rootId: string): Promise<number> {
+        const store = this.#store;
+
+        for (;;) {
+            if (this.#stopped) {
+                return 0;
+            }
+
+            const began = performance.now();
+            // The runs are those of the tree at this very moment, read in the transaction that deletes their rows.
+            const gone = store.tx(() => {
+                const chatIds = chatIdsOfTree(store.db, rootId);
+
+                return chatIds.length === 0
+                    ? -1
+                    : deleteStreamRows(store.db, runIdsOfChats(store.db, chatIds), this.#chunkRows);
+            });
+
+            if (gone < 0) {
+                clearEmptying(store.db, rootId);
+
+                return 0;
+            }
+
+            if (gone === 0) {
+                break;
+            }
+
+            await this.#yield(performance.now() - began);
+        }
+
+        return this.#deleteTree(rootId, true);
+    }
+
+    /** Ends what an earlier sweep began, and a daemon that stopped in the middle of: the choice in force is not asked. A tree that fails stays marked and waits for the next series. */
+    async #finishBegun(result: SweepResult): Promise<void> {
+        for (const { rootId } of emptyingTrees(this.#store.db)) {
+            if (this.#stopped) {
+                return;
+            }
+
+            if (this.#failed.has(rootId)) {
+                continue;
+            }
+
+            try {
+                result.chats += await this.#finish(rootId);
+            } catch (error) {
+                this.#failed.add(rootId);
+                result.failed += 1;
+                this.#log(`[clowdy] archived chat ${rootId} was not deleted: ${reasonOf(error)}`);
+            }
+        }
     }
 
     /** Whether the tree is eligible at this moment, by the choice in force now. */
@@ -362,22 +452,38 @@ export class ArchiveRetentionService {
             : expiredArchivedTrees(this.#store.db, cutoffOf(this.#clock.now(), days), { only: rootId })[0];
     }
 
-    /** Deletes the tree if it is still eligible at this moment: nothing runs between the check and the delete. Returns how many chats went. */
-    #deleteTree(rootId: string): number {
+    /**
+     * Deletes the tree in one transaction. A tree not begun is deleted only if it still is eligible at this moment: nothing runs between the check and the delete. A tree
+     * whose deletion has begun is deleted whatever the choice is, and its mark goes first, in the same transaction, since `deleteChat` refuses a marked chat and a delete that
+     * fails keeps the mark. Returns how many chats went.
+     */
+    #deleteTree(rootId: string, begun: boolean): number {
         const services = this.#services();
 
         return this.#store.tx(() => {
-            const fresh = this.#eligible(rootId);
+            if (begun) {
+                clearEmptying(this.#store.db, rootId);
+            }
 
-            if (!fresh) {
+            const chatIds = begun ? chatIdsOfTree(this.#store.db, rootId) : this.#eligible(rootId)?.chatIds;
+
+            if (!chatIds || chatIds.length === 0) {
                 return 0;
             }
 
             cancelWorkflowsOfTrees(services, [rootId], 'The chat that started the workflow was deleted');
             deleteChat(this.#store, rootId, services.attachments);
 
-            return fresh.chatIds.length;
+            return chatIds.length;
         });
+    }
+
+    /** What a sweep did, for the next one and for the log: the event log is purged once chats were deleted. */
+    #record(result: SweepResult): void {
+        if (result.chats > 0) {
+            setEventsNeedPurge(this.#store.db, true);
+            this.#log(`[clowdy] deleted ${result.chats} archived chats${result.more ? ', more to go' : ''}`);
+        }
     }
 
     /** Walks the event log in windows and deletes the events of chats and runs that are gone. A restart in the middle leaves the mark, and the first sweep after it goes on. */

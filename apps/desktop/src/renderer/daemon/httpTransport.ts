@@ -30,6 +30,8 @@ import type {
     ChatWorkspaceRemoval,
     ClowdyEvent,
     CommandResult,
+    DatabaseCompactResult,
+    DatabaseInfo,
     DocsTree,
     FolderGit,
     FolderId,
@@ -859,6 +861,14 @@ export class HttpTransport implements Transport {
 
     previewArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionPreview> {
         return this.#get(ROUTES.archiveRetentionPreview(value));
+    }
+
+    getDatabaseInfo(): Promise<DatabaseInfo> {
+        return this.#get(ROUTES.database);
+    }
+
+    compactDatabase(): Promise<DatabaseCompactResult> {
+        return this.#write(ROUTES.databaseCompact, {});
     }
 
     getHealth(signal?: AbortSignal): Promise<Health> {

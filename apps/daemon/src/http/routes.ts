@@ -46,10 +46,11 @@ import { placeChanges, placeFile } from '../git/changes';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
+import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
 import { commandResponse, failure, json } from './responses';
-import { eventStream, gitCloneStream, gitSyncStream } from './sse';
+import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
 
 import type {
     ArchiveRetentionPreview,
@@ -316,6 +317,21 @@ export function createRoutes(context: RouteContext): Route[] {
                 } satisfies Health),
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        // The size is read from file sizes and page counts, never by a scan. A compaction answers only once it is over: the daemon does nothing else while it runs.
+        {
+            method: 'GET',
+            pattern: /^\/v1\/database$/,
+            handle: () => json(databaseInfo(store, services.runs.activeCount())),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/database\/compact$/,
+            handle: request => {
+                context.keepOpen(request);
+
+                return json(compactDatabase(store, services.runs.activeCount()));
+            },
+        },
         {
             method: 'GET',
             pattern: /^\/v1\/browser-settings$/,
@@ -335,7 +351,7 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/archive-retention$/,
-            handle: () => json({ value: services.archiveRetention.value() } satisfies ArchiveRetentionSettings),
+            handle: () => json(services.archiveRetention.settings() satisfies ArchiveRetentionSettings),
         },
         {
             method: 'POST',
@@ -427,22 +443,24 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/events$/,
             handle: (request, url) => {
-                const head = store.headCursor();
                 const cursor = integerParam(
                     url.searchParams.get('cursor') ?? request.headers.get('last-event-id'),
                     'cursor',
-                    head
+                    store.headCursor()
                 );
+                const refusal = resumeRefusal(store, cursor);
 
-                if (cursor > head) {
+                if (refusal) {
                     return json(
                         {
                             ok: false,
                             error: {
                                 code: 'invalid',
                                 message:
-                                    'The cursor is ahead of the event log; fetch a new snapshot and resume from its cursor',
-                                details: { cursor, head },
+                                    refusal.reason === 'ahead'
+                                        ? 'The cursor is ahead of the event log; fetch a new snapshot and resume from its cursor'
+                                        : 'The cursor is older than the events the log keeps; fetch a new snapshot and resume from its cursor',
+                                details: refusal,
                             },
                         },
                         410

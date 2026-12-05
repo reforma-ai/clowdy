@@ -117,7 +117,7 @@ describe('the point a turn ends at', () => {
         await settled(runId, 1);
 
         const about = h
-            .events()
+            .published()
             .flatMap(event =>
                 event.data.type === 'stream.item' &&
                 event.data.item.runId === runId &&

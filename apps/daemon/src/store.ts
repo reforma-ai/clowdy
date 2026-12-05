@@ -4,6 +4,9 @@ import type { LatePromptSuggestion } from './engine/types';
 
 export type EventListener = (events: ClowdyEvent[]) => void;
 
+/** How many keys `emit` remembers the newest event of: the streams at work are a few dozen, and a key forgotten only leaves its last event in the log. */
+const NEWEST_KEYS_KEPT = 4_096;
+
 /** An event as the log stores it: `data` is the event's data serialized once, when it was emitted. */
 export interface EventRow {
     cursor: number;
@@ -34,6 +37,9 @@ export class Store {
     private pending: ClowdyEvent[] = [];
     private callbacks: (() => void)[] = [];
     private listeners = new Set<EventListener>();
+    /** The cursor of the newest event each key was emitted with (`emit`), in the order the keys were last used: committed ones, and the ones of the open transaction. */
+    private newest = new Map<string, number>();
+    private pendingNewest = new Map<string, number>();
     /** Called inside a write transaction after its changes and before commit. */
     beforeCommit: (events: readonly ClowdyEvent[]) => void = () => undefined;
     /** Request a readiness check after a transaction changes internal delivery state. */
@@ -86,6 +92,8 @@ export class Store {
         } catch (error) {
             this.pending = [];
             this.callbacks = [];
+            // A rolled back event leaves no cursor behind, and the number may be given to another one.
+            this.pendingNewest.clear();
             throw error;
         } finally {
             this.depth = 0;
@@ -95,6 +103,7 @@ export class Store {
 
         this.pending = [];
         this.callbacks = [];
+        this.keepNewest();
 
         for (const callback of callbacks) {
             guarded(callback);
@@ -114,8 +123,15 @@ export class Store {
         return this.depth > 0 ? fn() : this.db.transaction(fn).deferred();
     }
 
-    /** Appends an event to the log. Must be called inside `tx`. */
-    emit(projectId: string, data: EventData): ClowdyEvent {
+    /**
+     * Appends an event to the log. Must be called inside `tx`.
+     *
+     * `key` names a thing whose every event says all of it (a `stream.item` carries its whole item): the log keeps the newest event of a key, and the one before it is
+     * deleted in the same transaction, so a thing that changes a hundred times leaves one event behind, not a hundred. A client that reads the log from a cursor gets
+     * the newest event and ends where one that read them all ends, because the newest says everything the others said. Listeners and `beforeCommit` still get every event.
+     * A key the store does not remember (after a restart, or a long while) only leaves the event before it in the log.
+     */
+    emit(projectId: string, data: EventData, key?: string): ClowdyEvent {
         if (this.depth === 0) {
             throw new Error('emit() called outside a transaction');
         }
@@ -126,9 +142,35 @@ export class Store {
             .get(at, projectId, data.type, JSON.stringify(data)) as { cursor: number };
         const event: ClowdyEvent = { cursor: row.cursor, at, projectId, data };
 
+        if (key !== undefined) {
+            const before = this.pendingNewest.get(key) ?? this.newest.get(key);
+
+            // The type is a belt: a cursor is never given twice, so the row at `before` is the event of this key or none.
+            if (before !== undefined)
+                this.db.query('DELETE FROM events WHERE cursor = ? AND type = ?').run(before, data.type);
+
+            this.pendingNewest.set(key, row.cursor);
+        }
+
         this.pending.push(event);
 
         return event;
+    }
+
+    /** The keys of a committed transaction: what each one was last emitted with, the least recently used forgotten past `NEWEST_KEYS_KEPT`. */
+    private keepNewest(): void {
+        for (const [key, cursor] of this.pendingNewest) {
+            this.newest.delete(key);
+            this.newest.set(key, cursor);
+        }
+
+        this.pendingNewest.clear();
+
+        for (const key of this.newest.keys()) {
+            if (this.newest.size <= NEWEST_KEYS_KEPT) break;
+
+            this.newest.delete(key);
+        }
     }
 
     /** Runs `fn` once the outermost transaction commits; right away outside a transaction. Dropped on rollback. */
@@ -147,10 +189,28 @@ export class Store {
         return () => this.listeners.delete(listener);
     }
 
-    /** The cursor of the newest event; 0 for an empty log. */
+    /**
+     * The cursor of the newest event; 0 for a log that never held one. It never goes back: the pruner keeps the newest row, and a log with no row left
+     * still answers from the sequence of the table, so a snapshot's cursor stays a place the log can be resumed from.
+     */
     headCursor(): number {
-        return (this.db.query('SELECT COALESCE(MAX(cursor), 0) AS cursor FROM events').get() as { cursor: number })
-            .cursor;
+        return (
+            this.db
+                .query(
+                    `SELECT COALESCE((SELECT MAX(cursor) FROM events), (SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0) AS cursor`
+                )
+                .get() as { cursor: number }
+        ).cursor;
+    }
+
+    /**
+     * The lowest cursor a client can resume from without missing an event: the one just before the oldest event the log still holds (0 while nothing
+     * was pruned). A stream that resumes from a lower cursor would skip the events the pruner removed, so it is refused (`GET /v1/events` answers 410).
+     */
+    floorCursor(): number {
+        const row = this.db.query('SELECT MIN(cursor) AS oldest FROM events').get() as { oldest: number | null };
+
+        return row.oldest === null ? this.headCursor() : row.oldest - 1;
     }
 
     eventsAfter(cursor: number, projectId: string | undefined, limit: number): ClowdyEvent[] {
