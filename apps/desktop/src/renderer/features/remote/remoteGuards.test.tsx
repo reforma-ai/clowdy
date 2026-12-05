@@ -211,14 +211,14 @@ describe('Clone repository on a remote environment', () => {
         desktop();
 
         onThisComputer();
-        act(() => openCloneRepository({ transport: new FixtureTransport(), onAdd: vi.fn() }));
+        act(() => openCloneRepository({ transport: new FixtureTransport(), onClone: vi.fn() }));
         await settle();
         expect(buttonNamed(document.body, 'Choose folder…')).toBeDefined();
 
         for (const modal of [...Modal.opened]) await act(async () => modal.close(false));
 
         onRemote();
-        act(() => openCloneRepository({ transport: new FixtureTransport(), onAdd: vi.fn() }));
+        act(() => openCloneRepository({ transport: new FixtureTransport(), onClone: vi.fn() }));
         await settle();
 
         expect(buttonNamed(document.body, 'Choose folder…')).toBeUndefined();

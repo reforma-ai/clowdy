@@ -12,6 +12,7 @@ import styles from './FolderList.module.css';
 import { FolderRow } from './FolderRow';
 
 import type { Transport } from '../daemon/transport';
+import type { CloneJob } from './cloneJob';
 
 export interface FolderListProps<T> {
     /** The folders in order: the first is the main one, marked Main where the list can hold more than one. */
@@ -36,9 +37,9 @@ export interface FolderListProps<T> {
     /** The paths the person picked or typed. Absent: nothing can be added here. */
     onAdd?: (paths: string[]) => void;
     /**
-     * The folder a clone made, which arrives long after it was asked for and may find the list gone. Absent: it goes to `onAdd` like a picked folder.
+     * Called with a clone as soon as it starts, for a list that shows the folder while it is made (`useDraftFolders`). Absent: the folder is added with `onAdd` once the clone has made it.
      */
-    onCloned?: (paths: string[]) => void;
+    onClone?: (job: CloneJob) => void;
     /** Whether the first folder carries the Main mark. Off where the list is only what is about to be added to a project that has a main folder already. */
     markMain?: boolean;
     /**
@@ -68,7 +69,7 @@ export function FolderList<T>({
     onReorder,
     canDrop,
     onAdd,
-    onCloned,
+    onClone,
     markMain = true,
     transport,
     useAddDialog,
@@ -160,7 +161,7 @@ export function FolderList<T>({
                         </button>
                     </div>
                 ) : (
-                    <FolderAdder onAdd={onAdd} onCloned={onCloned ?? onAdd} transport={transport} />
+                    <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />
                 ))}
         </div>
     );
@@ -180,11 +181,11 @@ function typedPath(text: string): string {
  */
 function FolderAdder({
     onAdd,
-    onCloned,
+    onClone,
     transport,
 }: {
     onAdd: (paths: string[]) => void;
-    onCloned: (paths: string[]) => void;
+    onClone?: (job: CloneJob) => void;
     transport?: Transport;
 }) {
     const [path, setPath] = useState('');
@@ -195,7 +196,12 @@ function FolderAdder({
         <button
             type="button"
             className={styles.add}
-            onClick={() => openCloneRepository({ transport, onAdd: onCloned })}
+            onClick={() =>
+                openCloneRepository({
+                    transport,
+                    onClone: onClone ?? (job => void job.result.then(made => made !== undefined && onAdd([made]))),
+                })
+            }
         >
             <Version />
             Clone repository…

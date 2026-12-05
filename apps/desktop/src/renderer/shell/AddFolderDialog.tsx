@@ -1,11 +1,12 @@
 import { Button } from '@clowdy/components/Button';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent } from 'react';
 
 import styles from './AddFolderDialog.module.css';
+import { CloneProgress } from './CloneProgress';
 import { FolderList } from './FolderList';
-import { folderEntries, withFolders } from './folderPaths';
+import { useDraftFolders } from './useDraftFolders';
 
 import type { Transport } from '../daemon/transport';
 
@@ -45,15 +46,19 @@ function AddFolderForm({
     lifecycle: { active: boolean };
 }) {
     const { modal } = useModalContext();
-    const [folders, setFolders] = useState<string[]>([]);
+    // A clone takes as long as it takes: when the window is gone by then, the folder it made goes to the space as the window would have sent it.
+    const draft = useDraftFolders({ isOpen: () => lifecycle.active, onLate: folder => onAdd([folder]) });
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
 
-        if (folders.length === 0) return;
+        if (draft.folders.length === 0) return;
 
+        // The folders that are there go now; each one a clone is still making goes by itself when it is made, so the window does not wait for it.
         lifecycle.active = false;
-        onAdd(folders);
+
+        if (draft.ready.length > 0) onAdd(draft.ready);
+
         modal.cancel();
     };
 
@@ -63,18 +68,14 @@ function AddFolderForm({
 
             <div role="group" aria-label="Folders">
                 <FolderList
-                    items={folderEntries(folders)}
+                    items={draft.entries}
                     getKey={entry => entry.path}
                     getPath={entry => entry.path}
                     getName={entry => entry.name}
-                    onRemove={entry => setFolders(current => current.filter(path => path !== entry.path))}
-                    onAdd={added => {
-                        if (lifecycle.active) setFolders(current => withFolders(current, added));
-                    }}
-                    // A clone takes as long as it takes: when the window is gone by then, the folder it made goes to the space as the window would have sent it.
-                    onCloned={added =>
-                        lifecycle.active ? setFolders(current => withFolders(current, added)) : onAdd(added)
-                    }
+                    renderDetails={entry => entry.job && <CloneProgress job={entry.job} />}
+                    onRemove={draft.remove}
+                    onAdd={draft.add}
+                    onClone={draft.startClone}
                     transport={transport}
                     markMain={false}
                     empty="Choose folders or clone a repository"
@@ -82,7 +83,7 @@ function AddFolderForm({
             </div>
 
             {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
-            <Button type="submit" color="primary" fullWidth isDisabled={folders.length === 0}>
+            <Button type="submit" color="primary" fullWidth isDisabled={draft.folders.length === 0}>
                 Add to space
             </Button>
         </form>

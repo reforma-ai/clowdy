@@ -375,5 +375,100 @@ describe('the Add space form', () => {
             expect(document.body.querySelectorAll('form')).toHaveLength(1);
             expect(button('Add space')!.disabled).toBe(false);
         });
+
+        /** A clone the test ends itself. */
+        const pendingClone = () => {
+            let settleClone!: (path: string) => void;
+            const cloneGit = vi.fn(
+                () =>
+                    new Promise<string>(resolve => {
+                        settleClone = resolve;
+                    })
+            ) as unknown as Transport['cloneGit'];
+
+            return { cloneGit, finish: (path: string) => act(async () => settleClone(path)) };
+        };
+        const startClone = async () => {
+            await press(button('Clone repository…'));
+            type(cloneAddress(), 'https://github.com/acme/booking-api.git');
+            await afterDelay();
+            await press(button('Clone'));
+        };
+        const spaceWith = (path: string) =>
+            store.projects.find(project => project.folders.some(folder => folder.path === path));
+
+        it('lists the folder at once with how far its clone has got, and lets the space be added meanwhile', async () => {
+            const clone = pendingClone();
+            desktop([]);
+            await open({ cloneGit: clone.cloneGit });
+            await startClone();
+
+            expect(paths()).toEqual(['/Users/dev/Clowdy/Projects/booking-api']);
+            expect(rows()[0]!.textContent).toContain('Starting the clone');
+            expect(button('Add space')!.disabled).toBe(false);
+            // The daemon's own folder for a space with none is not made while a clone is there to be its folder.
+            expect(input('Name').placeholder).toBe('booking-api');
+        });
+
+        it('makes the space of the folders that are there and adds the clone to it when it is made', async () => {
+            const clone = pendingClone();
+            desktop(['/Users/dev/web']);
+            await open({ cloneGit: clone.cloneGit });
+            await press(button('Add folders…'));
+            await startClone();
+            await press(button('Add space'));
+
+            expect(form()).toBeNull();
+            expect(spaceWith('/Users/dev/web')?.folders.map(folder => folder.path)).toEqual(['/Users/dev/web']);
+
+            await clone.finish('/Users/dev/Clowdy/Projects/booking-api');
+            await settle();
+
+            expect(spaceWith('/Users/dev/web')?.folders.map(folder => folder.path)).toEqual([
+                '/Users/dev/web',
+                '/Users/dev/Clowdy/Projects/booking-api',
+            ]);
+        });
+
+        it('makes a space of nothing but clones when the first of them ends, in that folder and not a new one', async () => {
+            const clone = pendingClone();
+            desktop([]);
+            await open({ cloneGit: clone.cloneGit });
+            const before = store.projects.length;
+            const selected = store.selectedProjectId;
+            await startClone();
+            await press(button('Add space'));
+
+            expect(form()).toBeNull();
+            expect(store.projects).toHaveLength(before);
+
+            await clone.finish('/Users/dev/Clowdy/Projects/booking-api');
+            await settle();
+
+            expect(store.projects).toHaveLength(before + 1);
+            // The space is there, and the window did not jump to it.
+            expect(store.selectedProjectId).toBe(selected);
+            expect(toasts.info).toHaveBeenCalledWith({ message: 'Added booking-api' });
+            expect(spaceWith('/Users/dev/Clowdy/Projects/booking-api')).toMatchObject({
+                name: 'booking-api',
+                folders: [{ path: '/Users/dev/Clowdy/Projects/booking-api' }],
+            });
+        });
+
+        it('makes that space even when the form was dismissed before the clone ended', async () => {
+            const clone = pendingClone();
+            desktop([]);
+            await open({ cloneGit: clone.cloneGit });
+            const before = store.projects.length;
+            await startClone();
+            await act(async () => {
+                for (const modal of Modal.opened) await modal.close(false);
+            });
+            await clone.finish('/Users/dev/Clowdy/Projects/booking-api');
+            await settle();
+
+            expect(store.projects).toHaveLength(before + 1);
+            expect(spaceWith('/Users/dev/Clowdy/Projects/booking-api')).toBeDefined();
+        });
     });
 });

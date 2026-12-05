@@ -6,16 +6,23 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
+import { addFolders } from '../features/settings/projects/projectActions';
 import styles from './AddProjectForm.module.css';
+import { CloneProgress } from './CloneProgress';
 import { FolderList } from './FolderList';
-import { folderEntries, withFolders } from './folderPaths';
+import { useDraftFolders } from './useDraftFolders';
 
+import type { Project } from '@clowdy/protocol';
 import type { RootStore } from '../stores';
 
 /**
  * "Add project": a name and the folders, the first of which is the main one, where the agents work. The name follows the main folder
  * until the person types one; with no folders the daemon makes a new folder named after the project, so only then is a name needed.
  * The same folders as a project that exists switch to that project, and a toast says why nothing was added.
+ *
+ * A folder that is being cloned is in the list at once, with how far the clone has got. Adding the space does not wait for it: the folders that are there make the space now, and a clone joins
+ * it when it is made. A space with nothing but clones is made when the first of them ends, so the daemon does not make it a folder of its own meanwhile. A clone that ends after the form was
+ * closed does the same, so closing the form never loses it.
  */
 export function AddProjectForm({ root }: { root: RootStore }) {
     const { modal } = useModalContext();
@@ -27,19 +34,62 @@ export function AddProjectForm({ root }: { root: RootStore }) {
             active.current = false;
         };
     }, []);
-    const [folders, setFolders] = useState<string[]>([]);
     const [typedName, setTypedName] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [isPending, setIsPending] = useState(false);
-    const entries = folderEntries(folders);
-    const mainName = entries[0]?.name ?? '';
+    // What a clone that ends later does needs the name as it is by then, and the space this form has made: both are kept outside the render.
+    const space = useRef<{ project?: Project; tail: Promise<unknown> }>({ tail: Promise.resolve() });
+    const latestName = useRef('');
+    /** One at a time, in the order they were asked for: a clone that ends while the space is still being made joins it, and does not make a second one. */
+    const inOrder = <T,>(task: () => Promise<T>): Promise<T> => {
+        const run = space.current.tail.then(task);
+
+        space.current.tail = run.catch(() => undefined);
+
+        return run;
+    };
+    const joinLater = (folder: string) =>
+        void inOrder(async () => {
+            const { project } = space.current;
+
+            if (project) {
+                await addFolders(root, project, [folder]);
+
+                return;
+            }
+
+            // The window stays where it is: the person is likely in the middle of something else by the time a clone ends.
+            const result = await root.addProject(
+                { ...(latestName.current && { name: latestName.current }), folders: [folder] },
+                { select: false }
+            );
+
+            if (!result.ok) {
+                toast.error({ title: "Couldn't add the space", message: result.error.message });
+
+                return;
+            }
+
+            space.current.project = result.data.project;
+
+            toast.info({
+                message: result.data.existing
+                    ? `${result.data.project.name} has the same folders`
+                    : `Added ${result.data.project.name}`,
+            });
+        });
+    // A refusal names the folders as they were sent; once the list changes it no longer describes it.
+    const draft = useDraftFolders({ isOpen: () => active.current, onLate: joinLater, onEdit: () => setError('') });
+    const { entries, folders, jobs, ready } = draft;
+    // The name follows the first folder that is there; one that is still being cloned is the main one only when nothing else is.
+    const mainName = (entries.find(entry => !entry.job) ?? entries[0])?.name ?? '';
     const name = (typedName ?? mainName).trim();
     const canSubmit = folders.length > 0 || name !== '';
-    // A refusal names the folders as they were sent; once the list changes it no longer describes it.
-    const changeFolders = (change: (current: string[]) => string[]) => {
-        setFolders(change);
-        setError('');
-    };
+    const waitsForClones = ready.length === 0 && jobs.length > 0;
+
+    useEffect(() => {
+        latestName.current = name;
+    }, [name]);
 
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -47,10 +97,24 @@ export function AddProjectForm({ root }: { root: RootStore }) {
         if (!canSubmit || isPending) return;
 
         active.current = false;
+
+        // Nothing is there yet to make the space of: the first clone that ends does.
+        if (waitsForClones) {
+            modal.cancel();
+
+            return;
+        }
+
         setIsPending(true);
         setError('');
 
-        const result = await root.addProject({ ...(name && { name }), folders });
+        const result = await inOrder(async () => {
+            const added = await root.addProject({ ...(name && { name }), folders: ready });
+
+            if (added.ok) space.current.project = added.data.project;
+
+            return added;
+        });
 
         setIsPending(false);
 
@@ -92,12 +156,12 @@ export function AddProjectForm({ root }: { root: RootStore }) {
                     getKey={entry => entry.path}
                     getPath={entry => entry.path}
                     getName={entry => entry.name}
+                    renderDetails={entry => entry.job && <CloneProgress job={entry.job} />}
                     // The focus moves on from a removed row by itself, so it stays in the dialog, where Escape closes it.
-                    onRemove={entry => changeFolders(current => current.filter(path => path !== entry.path))}
-                    onReorder={next => changeFolders(() => next.map(entry => entry.path))}
-                    onAdd={added => {
-                        if (active.current) changeFolders(current => withFolders(current, added));
-                    }}
+                    onRemove={draft.remove}
+                    onReorder={next => draft.reorder(next.map(entry => entry.path))}
+                    onAdd={draft.add}
+                    onClone={draft.startClone}
                     transport={root.transport}
                     empty="Without folders, Clowdy creates one named after the space"
                 />
