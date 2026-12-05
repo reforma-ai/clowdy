@@ -197,6 +197,12 @@ Native browser regression: `bun scripts/check-browser-native.ts` runs isolated E
 
 Worktree cleanup focus regression: with the fixture dev server running, run `bun scripts/check-worktree-scroll.ts 'http://127.0.0.1:5300/?fixtures=static&worktrees'` from `apps/desktop`. The check adds synthetic rows, scrolls to the bottom and focuses/toggles the last checkbox twice. It asserts the footer stays in place and the actual scrollport keeps its offset. A hidden input with the wrong containing block can otherwise scroll the outer `Scrollable` wrapper and blank the whole dialog.
 
+## Agent browser control
+
+`src/main/browserControl.ts` connects the local desktop to the daemon's authenticated browser socket and refuses remote control requests. `BrowserAgent` owns the lease, debugger, page actions, cursor and handoff state; `BrowserViews` owns the tab and its separate browser session. The executor in `src/main/index.ts` selects the chat's window, asks the renderer to reveal the pane when needed, and refuses hidden or unavailable control. `BrowserTab` shows the current title and Stop, Resume or Done controls. On handoff the page remains for the user; Done permits a later run to resume it. Cleanup can be asynchronous, and a tab with uncertain cleanup remains isolated.
+
+For isolated checks, `apps/daemon/test/browser-electron.test.ts` connects a temporary daemon to a transparent, offscreen, nonfocusable Electron fixture. Its broader action fixture also checks the system pointer: a changed pointer has previously failed that assertion with no source attribution. Do not treat that run as a pass or move the user's pointer to make it pass. The focused user-interaction recipe is `.briefback/clo-281-browser-automation/checks/visible-handoff.md`; do not open a visible test window without the user's approval.
+
 ## Security invariants
 
 - The renderer is untrusted: context isolation, process sandbox, no Node, no webviews. Every permission is denied except clipboard writes from the app's own top-level page.

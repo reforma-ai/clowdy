@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Browser handoff fixture</title></head>
+<body>
+<h1>Browser handoff fixture</h1>
+<button id="confirm">Confirm</button>
+<p id="count" aria-live="polite">Confirm clicks: 0</p>
+<script>
+let count = 0;
+document.querySelector('#confirm').addEventListener('click', () => {
+    count += 1;
+    document.querySelector('#count').textContent = `Confirm clicks: ${count}`;
+});
+</script>
+</body>
+</html>
