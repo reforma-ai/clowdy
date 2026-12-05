@@ -172,7 +172,7 @@ describe('Settings > Chat > Archive', () => {
             initialFocus: 'cancel',
         });
         expect(lastConfirm().message).toBe(
-            '3 archived chats are older than 14 days. They will be deleted for good with their files, and this cannot be undone. Worktrees and branches stay.'
+            '3 chats have been archived for more than 14 days. They will be deleted for good with their files, and this cannot be undone. Worktrees and branches stay.'
         );
         expect(transport.setArchiveRetention).not.toHaveBeenCalled();
         // Cancel closes the dialog and nothing else: the select keeps the choice in force.
@@ -194,7 +194,7 @@ describe('Settings > Chat > Archive', () => {
 
         expect(lastConfirm().confirmLabel).toBe('Delete 1 chat');
         expect(lastConfirm().message).toBe(
-            '1 archived chat is older than 3 days. It will be deleted for good with its files, and this cannot be undone. Worktrees and branches stay.'
+            '1 chat has been archived for more than 3 days. It will be deleted for good with its files, and this cannot be undone. Worktrees and branches stay.'
         );
     });
 

@@ -16,11 +16,9 @@ const CHOICES: ReadonlyArray<{ id: string; value: ArchiveRetention; label: strin
     ...ARCHIVE_RETENTION_DAYS.map(days => ({ id: String(days), value: days, label: `After ${days} days` })),
 ];
 
-const chatCount = (chats: number) => `${chats} archived ${chats === 1 ? 'chat' : 'chats'}`;
-
-/** What the confirmation says: how many chats the new choice deletes right away, and that the deletion is for good. */
+/** What the confirmation says: how many chats the new choice deletes right away, that their age is the time since they were archived, and that the deletion is for good. */
 function deletionNotice(chats: number, days: number): string {
-    return `${chatCount(chats)} ${chats === 1 ? 'is' : 'are'} older than ${days} days. ${
+    return `${chats} ${chats === 1 ? 'chat has' : 'chats have'} been archived for more than ${days} days. ${
         chats === 1 ? 'It' : 'They'
     } will be deleted for good with ${chats === 1 ? 'its' : 'their'} files, and this cannot be undone. Worktrees and branches stay.`;
 }
