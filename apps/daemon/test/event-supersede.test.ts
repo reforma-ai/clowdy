@@ -235,6 +235,76 @@ describe('the log keeps the newest event of an item', () => {
         expect(seen[0].cursor).toBe(store.headCursor());
     });
 
+    test('a write that is refused before the commit leaves the log as it was, and the next write replaces the event that was committed', async () => {
+        const { run, store } = await setup();
+        const first = appendItem(store, run.id, { kind: 'assistant', text: 'one', done: false });
+        const head = store.headCursor();
+
+        store.beforeCommit = () => {
+            throw new Error('refused');
+        };
+
+        expect(() => updateItem(store, run.id, first.seq, { kind: 'assistant', text: 'two', done: false })).toThrow(
+            'refused'
+        );
+
+        store.beforeCommit = () => undefined;
+
+        // The refused write rolled back with the row it had deleted: the first event is still there and the head did not move.
+        expect(store.headCursor()).toBe(head);
+        expect(logged(store, 'stream.item')).toBe(1);
+
+        updateItem(store, run.id, first.seq, { kind: 'assistant', text: 'three', done: true });
+
+        const items = store
+            .eventsAfter(0, undefined, 100)
+            .flatMap(event => (event.data.type === 'stream.item' ? [event.data.item] : []));
+
+        expect(items).toHaveLength(1);
+        expect(items[0].body).toEqual({ kind: 'assistant', text: 'three', done: true });
+        expect(streamItems(store, run.id, 0)).toEqual(items);
+    });
+
+    test('after a restart, when the store has forgotten its keys, a client still ends where the one that stayed connected ends', async () => {
+        const { run, store } = await setup();
+        // The daemon starts again on the same database: a new store with no memory of the keys.
+        const restarted = new Store(store.db);
+
+        restarted.forkable = store.forkable;
+
+        const connected = new Client();
+        const seen: { cursor: number; client: Client }[] = [];
+        const watch = (events: ClowdyEvent[]) => {
+            for (const event of events) connected.apply(event);
+            seen.push({ cursor: events.at(-1)!.cursor, client: connected.clone() });
+        };
+
+        store.subscribe(watch);
+        restarted.subscribe(watch);
+
+        const item = appendItem(store, run.id, { kind: 'assistant', text: 'a', done: false });
+
+        updateItem(store, run.id, item.seq, { kind: 'assistant', text: 'ab', done: false });
+        // The first write of the restarted store leaves the event before it: the log holds two events for the item for now.
+        updateItem(restarted, run.id, item.seq, { kind: 'assistant', text: 'abc', done: false });
+        expect(logged(store, 'stream.item')).toBe(2);
+        updateItem(restarted, run.id, item.seq, { kind: 'assistant', text: 'abcd', done: true });
+        expect(logged(store, 'stream.item')).toBe(2);
+
+        const final = connected.shown;
+
+        expect(streamItems(store, run.id, 0)).toEqual(final);
+        expect(final[0].body).toEqual({ kind: 'assistant', text: 'abcd', done: true });
+
+        for (const { cursor, client } of seen) {
+            const resumed = client.clone();
+
+            for (const event of store.eventsAfter(cursor, undefined, 100)) resumed.apply(event);
+
+            expect(resumed.shown).toEqual(final);
+        }
+    });
+
     test('a rolled back transaction takes nothing from the log, and its cursor, which another event gets, is never mistaken for the item', async () => {
         const store = new Store(openDatabase(join(tempDir('supersede-rollback'), 'log.db')));
         const notice = (text: string) => ({ type: 'notice' as const, level: 'info' as const, text });
