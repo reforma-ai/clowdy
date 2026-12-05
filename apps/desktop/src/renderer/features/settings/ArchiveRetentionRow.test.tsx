@@ -54,8 +54,8 @@ const choose = async (label: string) => {
 const lastConfirm = () => vi.mocked(openConfirmModal).mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 
 /** Opens the page with the daemon holding `value`, and a preview that finds `chats` chats for any other choice. */
-async function open(value: ArchiveRetention = 30, chats = 0) {
-    transport.getArchiveRetention.mockResolvedValue({ value });
+async function open(value: ArchiveRetention = 30, chats = 0, unreadable?: boolean) {
+    transport.getArchiveRetention.mockResolvedValue(unreadable ? { value, unreadable } : { value });
     transport.setArchiveRetention.mockImplementation(async (next: ArchiveRetention) => ({ value: next }));
     transport.previewArchiveRetention.mockImplementation(async (next: ArchiveRetention) => ({ value: next, chats }));
     container = document.createElement('div');
@@ -245,6 +245,26 @@ describe('Settings > About > Maintenance > Delete archived chats', () => {
         expect(transport.setArchiveRetention).not.toHaveBeenCalled();
         expect(openConfirmModal).not.toHaveBeenCalled();
         expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it('shows Never and says the saved choice could not be read when the daemon cannot read it', async () => {
+        await open('never', 0, true);
+
+        expect(shown()).toContain('Never');
+        expect(select().disabled).toBe(false);
+        expect(container.textContent).toContain('The saved choice could not be read, so no chat is deleted.');
+        expect(container.textContent).toContain('Pick a choice to replace it.');
+        expect(container.textContent).not.toContain('worktrees and branches stay');
+    });
+
+    it('replaces an unreadable choice with the one picked, and the note goes', async () => {
+        await open('never', 0, true);
+        await choose('After 14 days');
+
+        expect(transport.setArchiveRetention).toHaveBeenCalledExactlyOnceWith(14);
+        expect(shown()).toContain('After 14 days');
+        expect(container.textContent).not.toContain('could not be read');
+        expect(container.textContent).toContain('worktrees and branches stay');
     });
 
     it('moves from never to a number of days through the same question', async () => {

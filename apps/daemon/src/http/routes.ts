@@ -312,7 +312,7 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/archive-retention$/,
-            handle: () => json({ value: services.archiveRetention.value() } satisfies ArchiveRetentionSettings),
+            handle: () => json(services.archiveRetention.settings() satisfies ArchiveRetentionSettings),
         },
         {
             method: 'POST',

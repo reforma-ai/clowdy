@@ -29,7 +29,7 @@ import { deleteChat } from './domain/chats';
 import { reserveRemoval } from './domain/workspaces';
 import { CommandError } from './errors';
 
-import type { ArchiveRetention } from '@clowdy/protocol';
+import type { ArchiveRetention, ArchiveRetentionSettings } from '@clowdy/protocol';
 import type { Services } from './commands/context';
 import type { Store } from './store';
 
@@ -147,6 +147,15 @@ export class ArchiveRetentionService {
     /** The stored choice, or the default while there is none. */
     value(): ArchiveRetention {
         return readArchiveRetention(this.#store.db);
+    }
+
+    /** The choice a sweep works by, and whether the stored text is no choice (a sweep then does nothing, as for `never`): what a person is shown, so they can replace it. */
+    settings(): ArchiveRetentionSettings {
+        try {
+            return { value: readArchiveRetention(this.#store.db) };
+        } catch {
+            return { value: 'never', unreadable: true };
+        }
     }
 
     /** Stores the person's choice and, unless it is `never`, starts a sweep soon. */

@@ -181,6 +181,43 @@ describe('the setting', () => {
         expect(lines.some(line => line.includes('could not be read'))).toBe(true);
     });
 
+    test('the routes answer a stored text nobody could have written as Never and say it is unreadable, and a new choice overwrites it', async () => {
+        const { h, retention, archived, exists } = await setup();
+        const old = archived(400 * DAY_MS);
+        const get = async () => {
+            const answer = await h.fetch('/v1/archive-retention');
+
+            return { status: answer.status, body: await answer.json() };
+        };
+        const post = (body: unknown) =>
+            h.fetch('/v1/archive-retention', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+
+        h.store.db.query("INSERT INTO app_settings (key, value) VALUES ('archiveRetention', 'soon')").run();
+
+        // What the sweep uses, which is nothing deleted.
+        expect(await get()).toEqual({ status: 200, body: { value: 'never', unreadable: true } });
+        expect((await retention.sweep()).chats).toBe(0);
+        expect(exists(old)).toBe(true);
+
+        expect(await (await post({ value: 14 })).json()).toEqual({ value: 14 });
+        expect(await get()).toEqual({ status: 200, body: { value: 14 } });
+        expect((await retention.sweep()).chats).toBe(1);
+        expect(exists(old)).toBe(false);
+
+        // Never overwrites it as well, and stays a stored choice of its own.
+        h.store.db.query("UPDATE app_settings SET value = '' WHERE key = 'archiveRetention'").run();
+
+        expect((await get()).body).toEqual({ value: 'never', unreadable: true });
+
+        await post({ value: 'never' });
+
+        expect(await get()).toEqual({ status: 200, body: { value: 'never' } });
+    });
+
     test('the routes read, store and refuse it, and the preview deletes nothing', async () => {
         const { h, archived, exists } = await setup();
         const old = archived(40 * DAY_MS);
