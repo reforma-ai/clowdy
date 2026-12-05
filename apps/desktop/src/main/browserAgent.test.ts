@@ -3,6 +3,18 @@ import { BROWSER_ERROR } from '@clowdy/protocol';
 import { expect, it, vi } from 'vitest';
 
 vi.mock('./browser', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
+// Input tests isolate cursor behavior; browserCursor.test.ts covers the real cursor.
+vi.mock('./browserCursor', () => ({
+    BrowserCursor: class {
+        async start() {}
+        async navigation() {}
+        async move() {}
+        async track() {}
+        async setPaused() {}
+        async setVisible() {}
+        async dispose() {}
+    },
+}));
 vi.mock('electron', () => ({
     nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
     screen: { getAllDisplays: () => [{ scaleFactor: 2 }] },
@@ -15,7 +27,7 @@ import type { BrowserActionRequest } from '@clowdy/protocol';
 import type { WebContents } from 'electron';
 import type { BrowserViews } from './browser';
 
-const request = (action: BrowserActionRequest['action']): BrowserActionRequest => ({
+const request = <A extends BrowserActionRequest['action']>(action: A): BrowserActionRequest & { action: A } => ({
     type: 'action',
     actionId: 'a',
     leaseId: 'l',
@@ -23,6 +35,34 @@ const request = (action: BrowserActionRequest['action']): BrowserActionRequest =
     chatId: 'c',
     spaceId: 'p',
     action,
+});
+
+/** Fail promptly if an action ends before the event needed by a test. */
+async function waitForActionEvent(event: Promise<void>, action: Promise<unknown>): Promise<void> {
+    await Promise.race([
+        event,
+        action.then(() => {
+            throw new Error('Browser action finished before the expected event');
+        }),
+    ]);
+}
+
+it('fails an action event barrier when the action rejects early', async () => {
+    const failure = new Error('Action refused');
+    await expect(waitForActionEvent(new Promise(() => {}), Promise.reject(failure))).rejects.toBe(failure);
+});
+
+it('rejects an action event barrier when the action completes before the event', async () => {
+    await expect(waitForActionEvent(new Promise(() => {}), Promise.resolve())).rejects.toThrow(
+        'Browser action finished before the expected event'
+    );
+});
+
+it('leaves an action available for its outcome assertion after the event', async () => {
+    const action = Promise.withResolvers<void>();
+    await waitForActionEvent(Promise.resolve(), action.promise);
+    action.reject(new Error('Action interrupted'));
+    await expect(action.promise).rejects.toThrow('Action interrupted');
 });
 
 const dragSourceResponse = (method: string, nativeDrag = false) => {
@@ -69,6 +109,448 @@ it('does not navigate when dialog interception cannot be enabled', async () => {
     expect(attached).toBe(false);
 });
 
+it('probes only an incomplete origin context and rotates its token on navigation', async () => {
+    let attached = false;
+    let current = 'https://example.test/private?secret=1';
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (method === 'Page.getFrameTree')
+                return {
+                    frameTree: {
+                        frame: { id: 'root', url: current, securityOrigin: new URL(current).origin, loaderId: current },
+                    },
+                };
+            if (method === 'Page.createIsolatedWorld') {
+                debug.emit('message', undefined, 'Runtime.executionContextCreated', {
+                    context: {
+                        id: 1,
+                        uniqueId: 'unique-world',
+                        name: 'clowdy-frame-origin',
+                        auxData: { frameId: 'root' },
+                    },
+                });
+                return { executionContextId: 1 };
+            }
+            if (method === 'Runtime.evaluate') return { result: { value: new URL(current).origin } };
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => current,
+        getTitle: () => 'private title',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    const first = await agent.execute(request({ type: 'context' }), view);
+    expect(first).toMatchObject({ complete: false, top: { kind: 'site', origin: 'https://example.test' }, frames: [] });
+    expect(JSON.stringify(first)).not.toContain('private');
+    current = 'https://other.test/private';
+    contents.emit('did-start-navigation');
+    const second = await agent.execute(request({ type: 'context' }), view);
+    expect(second).toMatchObject({ complete: false, top: { kind: 'site', origin: 'https://other.test' } });
+    expect((second as { generation: string }).generation).not.toBe((first as { generation: string }).generation);
+    agent.end('l');
+});
+
+it('tracks and clears titles only on the matching live lease across pause and resume', async () => {
+    let attached = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async () => ({}),
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.test' }), callTitle: 'Inspect the form' },
+        view
+    );
+    expect(view.agentState?.('tab')).toEqual({ phase: 'active', callTitle: 'Inspect the form' });
+    agent.setCallTitle('other', 'Wrong title');
+    await expect(
+        agent.execute({ ...request({ type: 'logs' }), chatId: 'other', callTitle: 'Wrong title' }, view)
+    ).rejects.toThrow('Browser lease is unavailable');
+    expect(view.agentState?.('tab')).toEqual({ phase: 'active', callTitle: 'Inspect the form' });
+    view.onAgentCommand?.('tab', 'pause');
+    expect(view.agentState?.('tab')).toEqual({ phase: 'paused', callTitle: 'Inspect the form' });
+    view.onAgentCommand?.('tab', 'resume');
+    await agent.execute({ ...request({ type: 'logs' }), callTitle: 'Check another site' }, view);
+    expect(view.agentState?.('tab')).toEqual({ phase: 'active', callTitle: 'Check another site' });
+    agent.setCallTitle('l');
+    expect(view.agentState?.('tab')).toEqual({ phase: 'active' });
+    agent.end('l');
+    agent.setCallTitle('l', 'Stale title');
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toBeUndefined());
+});
+
+it('probes a selected local file without returning its path', async () => {
+    let attached = false;
+    let url = 'file:///Users/me/private.html';
+    let refreshFailed = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (method === 'Page.getFrameTree') {
+                if (refreshFailed) throw new Error('frame tree unavailable');
+                return { frameTree: { frame: { id: 'root', url, loaderId: 'selected-document' } } };
+            }
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        mainFrame: { processId: 1, frameToken: 'selected-frame', detached: false },
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => 'private',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+    const context = await agent.execute(request({ type: 'context' }), view);
+    expect(context).toMatchObject({ complete: false, top: { kind: 'local-file' }, frames: [] });
+    expect(JSON.stringify(context)).not.toContain('private');
+    refreshFailed = true;
+    const failed = await agent.execute(request({ type: 'context' }), view);
+    expect(failed).toMatchObject({ complete: false, top: { kind: 'opaque' }, frames: [] });
+    refreshFailed = false;
+    expect(await agent.execute(request({ type: 'context' }), view)).toMatchObject({ top: { kind: 'local-file' } });
+    url = 'file:///Users/me/other.html';
+    const after = await agent.execute(request({ type: 'context' }), view);
+    expect(after).toMatchObject({ complete: false, top: { kind: 'opaque' }, frames: [] });
+    url = 'file:///Users/me/private.html';
+    expect(await agent.execute(request({ type: 'context' }), view)).toMatchObject({ top: { kind: 'opaque' } });
+    agent.end('l');
+});
+
+it('revokes a selected file after a same-url document replacement without a navigation event', async () => {
+    let attached = false;
+    let loaderId = 'first';
+    const url = 'file:///Users/me/private.html';
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) =>
+            method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'root', url, loaderId } } } : {},
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        mainFrame: { processId: 1, frameToken: 'selected-frame', detached: false },
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => '',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+    expect(await agent.execute(request({ type: 'context' }), view)).toMatchObject({ top: { kind: 'local-file' } });
+    debug.emit('message', undefined, 'Page.frameAttached', { frameId: 'child', parentFrameId: 'root' });
+    expect(await agent.execute(request({ type: 'context' }), view)).toMatchObject({ top: { kind: 'local-file' } });
+    loaderId = 'second';
+    const after = await agent.execute(request({ type: 'context' }), view);
+    expect(after).toMatchObject({ top: { kind: 'opaque' }, complete: false });
+    expect(JSON.stringify(after)).not.toContain('private');
+    agent.end('l');
+});
+
+it('revokes a selected file when its frame changes before its first probe', async () => {
+    let attached = false;
+    const url = 'file:///Users/me/private.html';
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) =>
+            method === 'Page.getFrameTree'
+                ? { frameTree: { frame: { id: 'root', url, loaderId: 'replacement' } } }
+                : {},
+    });
+    const frame = { processId: 1, frameToken: 'original', detached: false };
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        mainFrame: frame,
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => '',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+    frame.frameToken = 'replacement';
+    expect(await agent.execute(request({ type: 'context' }), view)).toMatchObject({
+        top: { kind: 'opaque' },
+        complete: false,
+    });
+    frame.frameToken = 'original';
+    expect(await agent.execute(request({ type: 'context' }), view)).toMatchObject({ top: { kind: 'opaque' } });
+    agent.end('l');
+});
+
+it.each([
+    'missing on attachment',
+    'detached before probe',
+    'detached during probe',
+    'process during probe',
+    'token during probe',
+] as const)('keeps selected metadata opaque when the frame is %s', async scenario => {
+    let attached = false;
+    let treeQueries = 0;
+    let releaseTree: (() => void) | undefined;
+    const url = 'file:///Users/me/private.html';
+    const frame = { processId: 1, frameToken: 'frame-one', detached: false };
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (method === 'Page.getFrameTree') {
+                treeQueries++;
+                if (treeQueries === 2 && scenario.includes('during probe'))
+                    await new Promise<void>(resolve => {
+                        releaseTree = resolve;
+                    });
+                return { frameTree: { frame: { id: 'root', url, loaderId: 'loader' } } };
+            }
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        mainFrame: scenario === 'missing on attachment' ? undefined : frame,
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => '',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+    contents.mainFrame = frame;
+    if (scenario === 'detached before probe') frame.detached = true;
+    const pending = agent.execute(request({ type: 'context' }), view);
+    void pending.catch(() => {});
+    if (scenario.includes('during probe')) {
+        try {
+            await vi.waitFor(() => expect(releaseTree).toBeDefined());
+            if (scenario === 'process during probe') frame.processId = 2;
+            else if (scenario === 'detached during probe') frame.detached = true;
+            else frame.frameToken = 'frame-two';
+        } finally {
+            releaseTree?.();
+        }
+    }
+    const result = await pending;
+    expect(result).toMatchObject({ top: { kind: 'opaque' }, complete: false });
+    expect(JSON.stringify(result)).not.toMatch(/private|frame-one|frame-two/);
+    frame.detached = false;
+    frame.processId = 1;
+    frame.frameToken = 'frame-one';
+    expect(await agent.execute(request({ type: 'context' }), view)).toMatchObject({ top: { kind: 'opaque' } });
+    agent.end('l');
+});
+
+it('keeps a tab isolated when frame inventory cleanup is uncertain', async () => {
+    let attached = false;
+    let destroyed = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string, params?: { autoAttach?: boolean }) => {
+            if (method === 'Target.setAutoAttach' && params?.autoAttach === false)
+                throw new Error('cleanup unavailable');
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => destroyed,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+        close: () => {
+            destroyed = true;
+            attached = false;
+            contents.emit('destroyed');
+        },
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'context' }), view);
+    agent.end('l');
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'cleanup' }));
+    debug.emit('message', {}, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Continue?' });
+    expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'cleanup' });
+    view.onAgentCommand?.('tab', 'retry');
+    const next = { ...request({ type: 'open', url: 'https://example.test' }), leaseId: 'next' };
+    await expect(agent.execute(next, view)).rejects.toThrow('Browser debugger is unavailable');
+    expect(attached).toBe(true);
+    view.onAgentCommand?.('tab', 'close');
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toBeUndefined());
+});
+
+it('keeps a dialog isolated when pending resource cleanup becomes uncertain', async () => {
+    let attached = false;
+    let dismissals = 0;
+    const cleanup = Promise.withResolvers<void>();
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string, params?: { autoAttach?: boolean }) => {
+            if (method === 'Target.setAutoAttach' && params?.autoAttach === false) await cleanup.promise;
+            if (method === 'Page.handleJavaScriptDialog') {
+                dismissals++;
+                throw new Error('dismissal failed');
+            }
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'context' }), view);
+    agent.end('l');
+    expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'waiting' });
+    debug.emit('message', {}, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Continue?' });
+    await vi.waitFor(() =>
+        expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'dialog', retryAvailable: true })
+    );
+    cleanup.resolve();
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'cleanup' }));
+    const next = { ...request({ type: 'open', url: 'https://example.test' }), leaseId: 'next' };
+    await expect(agent.execute(next, view)).rejects.toThrow('Browser debugger is unavailable');
+    expect(attached).toBe(true);
+    view.onAgentCommand?.('tab', 'retry');
+    view.onAgentCommand?.('tab', 'retry');
+    expect(dismissals).toBe(1);
+    expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'cleanup' });
+});
+
+it('dispatches a hover on a controlled page', async () => {
+    let attached = false;
+    const inputs: string[] = [];
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (method.startsWith('Input.')) inputs.push(method);
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'hover', target: { x: 5, y: 5 } }), view);
+    expect(inputs).toContain('Input.dispatchMouseEvent');
+    agent.end('l');
+});
+
 it('reports a malformed dialog event and permits dismissal only', async () => {
     let attached = false;
     const debug = Object.assign(new EventEmitter(), {
@@ -103,8 +585,105 @@ it('reports a malformed dialog event and permits dismissal only', async () => {
         'only be dismissed'
     );
     const result = await agent.execute(request({ type: 'dialog', action: 'dismiss' }), view);
+    if (!('url' in result)) throw new Error('Expected a browser action result');
     expect(result.notices).toContain('Prompt or unknown dialogs are not supported');
     agent.end('l');
+});
+
+it('keeps an unresolved dialog isolated until dismissal is retried successfully', async () => {
+    let attached = false;
+    let dismissalFails = true;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (method === 'Page.handleJavaScriptDialog') {
+                if (dismissalFails) throw new Error('dismissal failed');
+                debug.emit('message', {}, 'Page.javascriptDialogClosed', {});
+            }
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    debug.emit('message', {}, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Continue?' });
+    agent.end('l');
+    await vi.waitFor(() =>
+        expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'dialog', retryAvailable: true })
+    );
+    const next = { ...request({ type: 'open', url: 'https://example.test', attachSelected: true }), leaseId: 'next' };
+    await expect(agent.execute(next, view)).rejects.toThrow('Browser debugger is unavailable');
+    await vi.waitFor(() => expect(dismissalFails && attached).toBe(true));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    dismissalFails = false;
+    view.onAgentCommand?.('tab', 'retry');
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toBeUndefined());
+    expect(attached).toBe(false);
+    await agent.execute(next, view);
+    agent.end('next');
+});
+
+it('ignores duplicate retries while a dialog dismissal is pending', async () => {
+    let attached = false;
+    let dismissals = 0;
+    const pending = Promise.withResolvers<void>();
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (method === 'Page.handleJavaScriptDialog') {
+                dismissals++;
+                await pending.promise;
+                debug.emit('message', {}, 'Page.javascriptDialogClosed', {});
+            }
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    debug.emit('message', {}, 'Page.javascriptDialogOpening', { type: 'confirm' });
+    agent.end('l');
+    expect(view.agentState?.('tab')).toEqual({ phase: 'isolated', isolation: 'dialog', retryAvailable: false });
+    view.onAgentCommand?.('tab', 'retry');
+    view.onAgentCommand?.('tab', 'retry');
+    expect(dismissals).toBe(1);
+    pending.resolve();
+    await vi.waitFor(() => expect(view.agentState?.('tab')).toBeUndefined());
+    expect(attached).toBe(false);
 });
 
 it('retains log entries that exceed the result text limit', async () => {
@@ -193,7 +772,7 @@ it('pauses an in-flight click and releases before detaching at end', async () =>
         request({ type: 'click', target: { x: 10, y: 20 }, modifiers: ['shift', 'control'] }),
         view
     );
-    await pressed;
+    await waitForActionEvent(pressed, click);
     view.onAgentCommand?.('tab', 'pause');
     agent.end('l');
     expect({ calls, attached, states }).toEqual({
@@ -354,13 +933,12 @@ it.each([
             request({ type: 'drag', from: { x: 10, y: 20 }, to: { x: 100, y: 20 }, steps: 2 }),
             view
         );
-        const rejected = expect(drag).rejects.toThrow(error);
-        await moveStarted;
+        await waitForActionEvent(moveStarted, drag);
         onMouse?.(undefined, { type: 'mouseMove', movementX: 0, movementY: 0 });
-        await released;
+        await waitForActionEvent(released, drag);
         expect(events).toEqual(['mouseMove', 'mouseDown', 'mouseMove', 'dragCancel', 'mouseUp']);
         finishCancellation();
-        await rejected;
+        await expect(drag).rejects.toThrow(error);
         expect(attached).toBe(remainsAttached);
         agent.end('l');
     }
@@ -522,11 +1100,10 @@ it.each([
     await agent.execute(request({ type: 'observe' }), view);
     recording = false;
     const pending = agent.execute(request(action), view);
-    const rejected = expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
-    await focusStarted;
+    await waitForActionEvent(focusStarted, pending);
     view.onAgentInput?.(contents as unknown as WebContents);
     finishFocus();
-    await rejected;
+    await expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
     expect(input).toEqual([]);
     expect(objectGroups.size).toBe(0);
     expect(attached).toBe(true);
@@ -595,7 +1172,7 @@ it('keeps the lease when navigation destroys a child debugger session during an 
     let index = 0;
     let recording = true;
     let attached = false;
-    let navigation: ((_event: unknown, url: string, inPlace: boolean, main: boolean) => void) | undefined;
+    const events = new EventEmitter();
     let finishFocus!: () => void;
     const focus = new Promise<void>(resolve => {
         finishFocus = resolve;
@@ -641,9 +1218,7 @@ it('keeps the lease when navigation destroys a child debugger session during an 
                 return {};
             },
         },
-        on: (event: string, listener: typeof navigation) => {
-            if (event === 'did-start-navigation') navigation = listener;
-        },
+        on: (event: string, listener: (...args: any[]) => void) => events.on(event, listener),
         once: () => undefined,
         off: () => undefined,
         isDestroyed: () => false,
@@ -664,11 +1239,10 @@ it('keeps the lease when navigation destroys a child debugger session during an 
     const ref = Number(frames[1][1]);
     recording = false;
     const pending = agent.execute(request({ type: 'type', ref, text: 'hello' }), view);
-    const rejected = expect(pending).rejects.toThrow(BROWSER_ERROR.staleRef(ref));
-    await focusing;
-    navigation?.(undefined, 'https://example.test/next', false, true);
+    await waitForActionEvent(focusing, pending);
+    events.emit('did-start-navigation', undefined, 'https://example.test/next', false, true);
     finishFocus();
-    await rejected;
+    await expect(pending).rejects.toThrow(BROWSER_ERROR.staleRef(ref));
     expect({ attached, states }).toEqual({ attached: true, states: [] });
     agent.end('l');
 });
@@ -728,15 +1302,14 @@ it('keeps a stalled element action guarded until it settles after Stop', async (
         await agent.execute(request({ type: 'observe' }), view);
         recording = false;
         const pending = agent.execute(request({ type: 'type', ref: 1, text: 'hello' }), view);
-        const rejected = expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
-        await started;
+        await waitForActionEvent(started, pending);
         view.onAgentCommand?.('tab', 'pause');
         await vi.advanceTimersByTimeAsync(2_001);
         expect({ attached, states }).toEqual({ attached: true, states: ['paused', 'ended'] });
         const next = { ...request({ type: 'open', url: 'https://example.test' }), leaseId: 'next' };
         await expect(agent.execute(next, view)).rejects.toThrow('Browser debugger is unavailable');
         resolveNode({ object: { objectId: 'old-target' } });
-        await rejected;
+        await expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
         await agent.execute(next, view);
         expect(attached).toBe(true);
         agent.end('next');
@@ -821,8 +1394,7 @@ it.each(['open', 'hover'] as const)(
         vi.useFakeTimers();
         try {
             const fixture = await stalledActionFixture(kind);
-            const rejected = expect(fixture.pending).rejects.toThrow(BROWSER_ERROR.paused);
-            await fixture.started;
+            await waitForActionEvent(fixture.started, fixture.pending);
             fixture.view.onAgentCommand?.('tab-1', 'pause');
             await vi.advanceTimersByTimeAsync(2_001);
             expect({ states: fixture.states, old: fixture.tabs[0].contents }).toMatchObject({
@@ -833,7 +1405,7 @@ it.each(['open', 'hover'] as const)(
             await fixture.agent.execute(next, fixture.view);
             expect(fixture.tabs.map(tab => tab.id)).toEqual(['tab-1', 'tab-2']);
             fixture.finish();
-            await rejected;
+            await expect(fixture.pending).rejects.toThrow(BROWSER_ERROR.paused);
             expect(fixture.tabs[1].contents.attached).toBe(true);
             fixture.agent.end('next');
         } finally {
@@ -846,7 +1418,7 @@ it('keeps control when user input interrupts a responsive coordinate action', as
     vi.useFakeTimers();
     try {
         const fixture = await stalledActionFixture('hover');
-        await fixture.started;
+        await waitForActionEvent(fixture.started, fixture.pending);
         fixture.view.onAgentInput?.(fixture.tabs[0].contents as unknown as WebContents);
         fixture.finish();
         await fixture.pending;
@@ -996,12 +1568,11 @@ it.each(['mousePressed', 'mouseReleased'] as const)(
             const agent = new BrowserAgent(() => {});
             await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
             const click = agent.execute(request({ type: 'click', target: { x: 10, y: 20 } }), view);
-            const rejected = expect(click).rejects.toThrow('timed out');
-            await pressed;
+            await waitForActionEvent(pressed, click);
             view.onAgentCommand?.('tab', 'pause');
             agent.end('l');
             await vi.advanceTimersByTimeAsync(2_001);
-            await rejected;
+            await expect(click).rejects.toThrow('timed out');
             expect(attached).toBe(false);
             expect(closed).toBe(stalled === 'mouseReleased');
         } finally {

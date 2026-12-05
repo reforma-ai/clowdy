@@ -619,7 +619,8 @@ function start(): void {
                     throw new Error('Browser is unavailable');
                 return browserAgent.execute(request, browser, browserActiveChats.get(window.id) === request.chatId);
             },
-            () => browserAgent.endAll()
+            () => browserAgent.endAll(),
+            (id, title) => browserAgent.setCallTitle(id, title)
         );
         let controlRefresh = false;
         const refreshControl = async () => {

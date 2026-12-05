@@ -1,6 +1,7 @@
 export * from './agents';
 export * from './api';
 export * from './browser';
+export * from './browserSettings';
 export * from './commands';
 export * from './docSources';
 export * from './domain';

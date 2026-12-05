@@ -151,7 +151,7 @@ export class BrowserViews {
     readonly #selection = new Map<string | null, string>();
     #bounds: BrowserBounds | null = null;
     onAgentInput?: (contents: WebContents) => void;
-    onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done') => void;
+    onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done' | 'retry' | 'close') => void;
     agentState?: (id: string) => BrowserTabState['control'];
 
     registerControlledPage(contents: WebContents, callbacks: ControlledPageCallbacks): () => void {
@@ -734,6 +734,11 @@ export class BrowserViews {
                         command.type === 'agentPause' ? 'pause' : command.type === 'agentResume' ? 'resume' : 'done'
                     );
                 break;
+            case 'agentRetry':
+            case 'agentClose':
+                if (this.#tabsOf(this.#space).some(item => item.id === command.id))
+                    this.onAgentCommand?.(command.id, command.type === 'agentRetry' ? 'retry' : 'close');
+                break;
             case 'navigate': {
                 if (tab) this.onAgentInput?.(tab.view.webContents);
                 const url = browserUserUrl(command.url);
@@ -1062,6 +1067,8 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
         case 'select':
         case 'close':
         case 'openExternal':
+        case 'agentRetry':
+        case 'agentClose':
             if (typeof input.id === 'string' && input.id.length <= 128) return { type: input.type, id: input.id };
             break;
         case 'agentPause':

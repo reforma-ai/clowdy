@@ -99,7 +99,7 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
             }, 'page click');
             broker.closeRun(runId);
             expect(broker.valid(owner, leaseId)).toBe(false);
-            const repl = new BrowserRepl(broker, owner);
+            const repl = new BrowserRepl(broker, owner, async origin => origin === `http://127.0.0.1:${server.port}`);
             const address = `http://127.0.0.1:${server.port}/`;
             const navigated = await repl.execute(
                 `return JSON.stringify(await tab.goto(${JSON.stringify(address)}));`,

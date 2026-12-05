@@ -1,7 +1,18 @@
+import { EventEmitter } from 'node:events';
 import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@clowdy/protocol';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { BrowserControl } from './browserControl';
+
+vi.mock('./browser', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
+vi.mock('electron', () => ({
+    nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
+    screen: { getAllDisplays: () => [{ scaleFactor: 2 }] },
+}));
+
+import { BrowserAgent } from './browserAgent';
+
+import type { BrowserViews } from './browser';
 
 class Socket {
     static readonly OPEN = 1;
@@ -107,6 +118,64 @@ it('delivers a lease end without answering as an action', () => {
     control.close();
 });
 
+it('delivers a title clear without reading the page and ignores it after lease end', () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const activity = vi.fn();
+    const execute = vi.fn();
+    const control = new BrowserControl(undefined, execute, undefined, activity);
+    control.setDaemon(address, false);
+    Socket.latest.receive({ type: 'activity', leaseId: 'l' });
+    Socket.latest.receive({ type: 'end', leaseId: 'l' });
+    Socket.latest.receive({ type: 'activity', leaseId: 'l' });
+    expect(activity).toHaveBeenCalledExactlyOnceWith('l', undefined);
+    expect(execute).not.toHaveBeenCalled();
+    expect(sent(Socket.latest)).toEqual([]);
+    control.close();
+});
+
+it('updates and clears the live lease title through the browser transport', async () => {
+    vi.stubGlobal('WebSocket', Socket);
+    let attached = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async () => ({}),
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    const control = new BrowserControl(
+        id => agent.end(id),
+        action => agent.execute(action, view),
+        undefined,
+        (id, title) => agent.setCallTitle(id, title)
+    );
+    control.setDaemon(address, false);
+    Socket.latest.receive({ ...request(), callTitle: 'Inspect the form' });
+    await vi.waitFor(() => expect(sent(Socket.latest)).toHaveLength(1));
+    expect(view.agentState?.('tab')).toEqual({ phase: 'active', callTitle: 'Inspect the form' });
+    Socket.latest.receive({ type: 'activity', leaseId: 'l' });
+    expect(view.agentState?.('tab')).toEqual({ phase: 'active' });
+    Socket.latest.receive({ type: 'end', leaseId: 'l' });
+    expect(view.agentState?.('tab')).toBeUndefined();
+    control.close();
+});
+
 it('keeps a long action failure within the broker contract', async () => {
     vi.stubGlobal('WebSocket', Socket);
     const control = new BrowserControl(undefined, async () => {
@@ -116,6 +185,23 @@ it('keeps a long action failure within the broker contract', async () => {
     Socket.latest.receive(request());
     await vi.waitFor(() => expect(sent(Socket.latest)).toHaveLength(1));
     expect(sent(Socket.latest)).toEqual([{ type: 'result', actionId: 'a', leaseId: 'l', error: 'x'.repeat(2048) }]);
+    control.close();
+});
+
+it('returns a metadata-only context over the browser transport', async () => {
+    vi.stubGlobal('WebSocket', Socket);
+    const generation = '123e4567-e89b-42d3-a456-426614174000';
+    const context = {
+        generation,
+        top: { kind: 'site' as const, origin: 'https://example.test', generation },
+        frames: [],
+        complete: false,
+    };
+    const control = new BrowserControl(undefined, async () => context);
+    control.setDaemon(address, false);
+    Socket.latest.receive(request({ type: 'context' }));
+    await vi.waitFor(() => expect(sent(Socket.latest)).toHaveLength(1));
+    expect(sent(Socket.latest)).toEqual([{ type: 'result', actionId: 'a', leaseId: 'l', result: context }]);
     control.close();
 });
 

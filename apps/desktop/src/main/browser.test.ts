@@ -99,6 +99,14 @@ describe('browser command boundary', () => {
 
     it('refuses unrecognized commands', () => {
         expect(() => parseBrowserCommand({ type: 'execute', script: 'alert(1)' }, 1000, 800)).toThrow();
+        expect(parseBrowserCommand({ type: 'agentRetry', id: 'tab' }, 1000, 800)).toEqual({
+            type: 'agentRetry',
+            id: 'tab',
+        });
+        expect(parseBrowserCommand({ type: 'agentClose', id: 'tab' }, 1000, 800)).toEqual({
+            type: 'agentClose',
+            id: 'tab',
+        });
     });
 
     it('opens only credential-free web pages in an external browser', () => {

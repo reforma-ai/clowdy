@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { branchPrefixOf, branchPrefixProblem, delegationSettingsSchema } from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
@@ -5,6 +6,46 @@ import { conflict, invalid } from '../errors';
 import type { Database } from 'bun:sqlite';
 
 const ATTRIBUTION_CONFLICT = 'Pull request attribution preferences conflict; resolve this in Source Control settings';
+
+export function readBrowserSiteAccess(db: Database): import('@clowdy/protocol').BrowserSiteAccess {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'browserSiteAccess'")
+        .get()?.value;
+    if (value === undefined || value === 'ask') return 'ask';
+    if (value === 'allow') return 'allow';
+    throw invalid('Browser settings could not be read');
+}
+
+/** A read fences any older request that has not yet committed. */
+export function readBrowserSettings(db: Database): import('@clowdy/protocol').BrowserSettings {
+    return db.transaction(() => {
+        const siteAccess = readBrowserSiteAccess(db);
+        const revision = randomUUID();
+        db.query(
+            "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccessRevision', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        ).run(revision);
+        return { siteAccess, revision };
+    })();
+}
+
+export function writeBrowserSiteAccess(
+    db: Database,
+    value: import('@clowdy/protocol').BrowserSiteAccess,
+    revision: string
+): import('@clowdy/protocol').BrowserSettings {
+    return db.transaction(() => {
+        const current = db
+            .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'browserSiteAccessRevision'")
+            .get()?.value;
+        if (current !== revision) throw conflict('Browser settings changed, reload and try again');
+        db.query(
+            "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccess', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        ).run(value);
+        const next = randomUUID();
+        db.query("UPDATE app_settings SET value = ? WHERE key = 'browserSiteAccessRevision'").run(next);
+        return { siteAccess: value, revision: next };
+    })();
+}
 
 /** The daemon is the authority for all devices and agent sessions connected to it. */
 export function readPullRequestAttribution(db: Database): boolean {

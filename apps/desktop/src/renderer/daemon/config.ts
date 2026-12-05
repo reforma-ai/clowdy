@@ -96,6 +96,8 @@ const unconfigured: Transport = {
     installBriefback: noDaemon,
     getHealth: noDaemon,
     getPowerSettings: noDaemon,
+    getBrowserSettings: noDaemon,
+    setBrowserSiteAccess: noDaemon,
     getPullRequestAttribution: noDaemon,
     setPullRequestAttribution: noDaemon,
     setSleepMode: noDaemon,

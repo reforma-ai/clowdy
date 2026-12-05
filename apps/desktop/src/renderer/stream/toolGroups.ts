@@ -1,6 +1,6 @@
 import { capitalize, plural } from '@clowdy/lib';
 
-import { classifyTool, describeTool } from './toolView';
+import { classifyTool, describeTool, isBrowserCall } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 import type { ToolIcon } from './toolView';
@@ -54,6 +54,7 @@ export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
  * `Ran 18 commands, explored 3 files, 2 searches`. Counts distinct files and folders.
  */
 export function summarizeTools(calls: readonly ToolBody[]): string {
+    if (calls.length && calls.every(call => isBrowserCall(call.name))) return 'Used the browser';
     const tallies = new Map<Clause, Tally>();
 
     for (const call of calls) {

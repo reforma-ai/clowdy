@@ -1,10 +1,13 @@
-import { BROWSER_ERROR, MAX_BROWSER_IMAGE_CHARS } from '@clowdy/protocol';
+import { randomUUID } from 'node:crypto';
+import { BROWSER_ERROR, browserCallTitleSchema, MAX_BROWSER_IMAGE_CHARS } from '@clowdy/protocol';
 import { nativeImage, screen } from 'electron';
 
 import { browserUrl } from './browser';
+import { BrowserCursor } from './browserCursor';
+import { BrowserFrameInventory } from './browserFrameInventory';
 import { BrowserSnapshot } from './browserSnapshot';
 
-import type { BrowserActionRequest, BrowserResult } from '@clowdy/protocol';
+import type { BrowserActionRequest, BrowserContext, BrowserImage, BrowserResult } from '@clowdy/protocol';
 import type { WebContents } from 'electron';
 import type { BrowserViews } from './browser';
 
@@ -14,6 +17,27 @@ type InterruptCause = 'user' | 'control' | 'end';
 type Point = { x: number; y: number };
 type Target = Point | { ref: number };
 const INPUT_ACK_TIMEOUT_MS = 2_000;
+const RESOURCE_CLEANUP_TIMEOUT_MS = 6_000;
+
+// This is an extra frame-replacement fence, not a document capability or input lock.
+function selectedFrameIdentity(contents: WebContents): string | undefined {
+    try {
+        const frame = contents.mainFrame;
+        const processId = frame.processId;
+        const frameToken = frame.frameToken;
+        if (
+            frame.detached ||
+            !Number.isInteger(processId) ||
+            processId <= 0 ||
+            typeof frameToken !== 'string' ||
+            !frameToken
+        )
+            return undefined;
+        return JSON.stringify([processId, frameToken]);
+    } catch {
+        return undefined;
+    }
+}
 
 function visiblePoint(quad: number[], viewport: { clientWidth: number; clientHeight: number }, ref: number): Point {
     const xs = [quad[0], quad[2], quad[4], quad[6]];
@@ -90,17 +114,21 @@ function keyEvent(input: string): {
     throw new Error('Unsupported browser key');
 }
 
-async function inputAcknowledgement<T>(promise: Promise<T>, blocked?: () => boolean): Promise<T> {
+async function inputAcknowledgement<T>(
+    promise: Promise<T>,
+    blocked?: () => boolean,
+    timeoutMs = INPUT_ACK_TIMEOUT_MS
+): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
         return await Promise.race([
             promise,
             new Promise<never>((_, reject) => {
                 const timeout = () => {
-                    if (blocked?.()) timer = setTimeout(timeout, INPUT_ACK_TIMEOUT_MS);
+                    if (blocked?.()) timer = setTimeout(timeout, timeoutMs);
                     else reject(new Error('Browser input timed out'));
                 };
-                timer = setTimeout(timeout, INPUT_ACK_TIMEOUT_MS);
+                timer = setTimeout(timeout, timeoutMs);
             }),
         ]);
     } finally {
@@ -109,6 +137,7 @@ async function inputAcknowledgement<T>(promise: Promise<T>, blocked?: () => bool
 }
 interface Lease {
     id: string;
+    run: string;
     chat: string;
     space: string;
     tab: string;
@@ -137,6 +166,23 @@ interface Lease {
     navigating: boolean;
     dismissing: boolean;
     answering: boolean;
+    contextGeneration: string;
+    localAttached: boolean;
+    selectedFileUrl?: string;
+    selectedFrameIdentity?: string;
+    selectedFileGeneration?: string;
+    callTitle?: string;
+    inventory?: BrowserFrameInventory;
+    inventoryStart?: Promise<void>;
+    contextTokens?: { lease: string; inventory: string; generation: string; documents: Map<string, string> };
+    cursor?: BrowserCursor;
+    cursorStart?: Promise<void>;
+    cursorNavigation?: Promise<void>;
+    cursorState?: Promise<void>;
+    cursorMovement?: Promise<void>;
+    cursorFault: boolean;
+    resourceCleanupFailed: boolean;
+    detaching: boolean;
 }
 
 /** Local control remains attached only for the lifetime of a lease. */
@@ -155,6 +201,18 @@ export class BrowserAgent {
         return this.#leases.get(id)?.view;
     }
 
+    /** Update or clear the title for an existing lease; ended and unknown leases are ignored. */
+    setCallTitle(id: string, title?: string): void {
+        const lease = this.#leases.get(id);
+        if (!lease || lease.ended) return;
+        const parsed = title === undefined ? undefined : browserCallTitleSchema.safeParse(title);
+        if (parsed && !parsed.success) return;
+        const value = parsed?.data;
+        if (lease.callTitle === value) return;
+        lease.callTitle = value;
+        lease.view.agentChanged();
+    }
+
     bind(view: BrowserViews): void {
         view.onAgentInput = contents => {
             for (const lease of this.#leases.values())
@@ -165,12 +223,31 @@ export class BrowserAgent {
                 }
         };
         view.agentState = id => {
+            const isolated = [...this.#quarantined].find(item => item.view === view && item.tab === id);
+            if (isolated)
+                return isolated.resourceCleanupFailed
+                    ? { phase: 'isolated', isolation: 'cleanup' }
+                    : isolated.dialog
+                      ? {
+                            phase: 'isolated',
+                            isolation: 'dialog',
+                            retryAvailable: !isolated.dismissing && !isolated.answering,
+                        }
+                      : { phase: 'isolated', isolation: 'waiting' };
             const lease = [...this.#leases.values()].find(item => item.view === view && item.tab === id && !item.ended);
-            if (lease) return { phase: lease.phase };
+            if (lease) return { phase: lease.phase, ...(lease.callTitle && { callTitle: lease.callTitle }) };
             const tab = [...this.#tabs.values()].find(item => item.view === view && item.tab === id);
             return tab?.handoff === 'pending' ? { phase: 'handed_off' } : undefined;
         };
         view.onAgentCommand = (id, command) => {
+            const isolated = [...this.#quarantined].find(item => item.view === view && item.tab === id);
+            if (isolated) {
+                if (command === 'retry' && isolated.dialog && !isolated.resourceCleanupFailed)
+                    this.#beginDismiss(isolated);
+                if (command === 'close' && !isolated.contents.isDestroyed()) isolated.contents.close();
+                return;
+            }
+            if (command === 'retry' || command === 'close') return;
             const lease = [...this.#leases.values()].find(item => item.view === view && item.tab === id && !item.ended);
             if (command === 'done') {
                 const tab = [...this.#tabs.values()].find(item => item.view === view && item.tab === id);
@@ -185,6 +262,17 @@ export class BrowserAgent {
             lease.controlEpoch++;
             for (const interrupt of lease.interrupts) interrupt('control');
             lease.phase = command === 'pause' ? 'paused' : 'active';
+            if (lease.cursor) {
+                const cursor = lease.cursor;
+                const paused = lease.phase === 'paused';
+                const previous = lease.cursorState ?? lease.cursorStart ?? Promise.resolve();
+                // Interrupt a move immediately, then apply states in control-event order.
+                const interrupt = paused && !lease.cursorStart ? cursor.setPaused(true) : Promise.resolve();
+                const operation = Promise.all([previous, interrupt]).then(() => cursor.setPaused(paused));
+                lease.cursorState = operation.catch(() => {
+                    lease.cursorFault = true;
+                });
+            }
             this.state(lease.id, lease.phase);
             view.agentChanged();
         };
@@ -199,10 +287,14 @@ export class BrowserAgent {
         lease.navigating = false;
         for (const interrupt of lease.interrupts) interrupt('end');
         this.#leases.delete(id);
-        if (lease.running || lease.dialog || lease.answering) {
+        if (lease.running || lease.dialog || lease.answering || lease.cursor || lease.inventory) {
             this.#quarantined.add(lease);
             const saved = this.#tabs.get(lease.chat);
-            if (saved?.view === lease.view && saved.tab === lease.tab) {
+            if (
+                (lease.running || lease.dialog || lease.answering) &&
+                saved?.view === lease.view &&
+                saved.tab === lease.tab
+            ) {
                 saved.cleanup();
                 this.#tabs.delete(lease.chat);
             }
@@ -216,6 +308,7 @@ export class BrowserAgent {
     #beginDismiss(lease: Lease): void {
         if (lease.dismissing || lease.answering) return;
         lease.dismissing = true;
+        lease.view.agentChanged();
         void this.#dismissOnEnd(lease)
             .catch(() => {
                 // Keep the guarded page isolated until it closes or the dialog settles.
@@ -224,14 +317,56 @@ export class BrowserAgent {
             .finally(() => {
                 lease.dismissing = false;
                 if (!lease.pairPending && !lease.running && !lease.dialog) this.#detach(lease);
+                lease.view.agentChanged();
             });
     }
     endAll(): void {
         for (const id of this.#leases.keys()) this.end(id);
     }
     #detach(lease: Lease): void {
+        if (lease.detached || lease.detaching) return;
+        if ((lease.cursor || lease.inventory) && !lease.contents.isDestroyed()) {
+            if (lease.resourceCleanupFailed) return;
+            lease.detaching = true;
+            this.#quarantined.add(lease);
+            const cursor = lease.cursor;
+            const cursorCleanup = Promise.all([
+                lease.cursorStart,
+                lease.cursorNavigation,
+                lease.cursorState,
+                lease.cursorMovement?.catch(() => undefined),
+            ]).then(() => cursor?.dispose());
+            const inventoryCleanup = lease.inventory?.dispose() ?? Promise.resolve(true);
+            const cleanup = Promise.all([cursorCleanup, inventoryCleanup]).then(([, clean]) => {
+                if (!clean) throw new Error('Browser frame cleanup was uncertain');
+            });
+            void inputAcknowledgement(cleanup, undefined, RESOURCE_CLEANUP_TIMEOUT_MS).then(
+                () => {
+                    lease.detaching = false;
+                    lease.cursor = undefined;
+                    lease.inventory = undefined;
+                    if (
+                        lease.contents.isDestroyed() ||
+                        (!lease.dialog && !lease.dismissing && !lease.answering && !lease.running && !lease.pairPending)
+                    )
+                        this.#finishDetach(lease);
+                    else lease.view.agentChanged();
+                },
+                () => {
+                    lease.detaching = false;
+                    lease.resourceCleanupFailed = true;
+                    if (lease.contents.isDestroyed()) this.#finishDetach(lease);
+                    else lease.view.agentChanged();
+                }
+            );
+            return;
+        }
+        this.#finishDetach(lease);
+    }
+    #finishDetach(lease: Lease): void {
         if (lease.detached) return;
         lease.detached = true;
+        if (lease.contents.isDestroyed() && lease.inventory) void lease.inventory.dispose();
         this.#quarantined.delete(lease);
         lease.cleanup();
         lease.snapshot.detached();
@@ -240,6 +375,7 @@ export class BrowserAgent {
         } catch {
             /* already detached */
         }
+        lease.view.agentChanged();
     }
     async #dismissOnEnd(lease: Lease): Promise<void> {
         for (let i = 0; i < 10 && lease.dialog; i++) {
@@ -303,6 +439,74 @@ export class BrowserAgent {
     #check(lease: Lease, epoch: number): void {
         if (lease.ended || lease.epoch !== epoch || lease.phase !== 'active') throw new Error(BROWSER_ERROR.paused);
         if (!lease.view.agentVisible(lease.tab, lease.space)) throw new Error(BROWSER_ERROR.tabHidden);
+    }
+    async #moveCursor(lease: Lease, epoch: number, point: Point, serial: number): Promise<void> {
+        if (!lease.cursor) {
+            const cursor = new BrowserCursor(lease.contents.debugger);
+            lease.cursor = cursor;
+            const starting = cursor.start();
+            lease.cursorStart = starting;
+            try {
+                await starting;
+            } catch (error) {
+                // start() may have registered a script before cleanup failed; do not release the page.
+                lease.resourceCleanupFailed = true;
+                try {
+                    this.state(lease.id, 'ended');
+                } finally {
+                    this.end(lease.id);
+                }
+                throw error;
+            } finally {
+                lease.cursorStart = undefined;
+            }
+        }
+        await lease.cursorNavigation;
+        await lease.cursorState;
+        if (lease.cursorFault) throw new Error('Browser cursor is unavailable');
+        this.#check(lease, epoch);
+        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+        await lease.cursor.move(point);
+        this.#check(lease, epoch);
+        if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
+    }
+    async #captureImages(
+        lease: Lease,
+        epoch: number,
+        capture: () => Promise<BrowserImage>
+    ): Promise<{ image: BrowserImage; uiImage?: BrowserImage }> {
+        const generation = lease.contextGeneration;
+        const checkCapture = () => {
+            this.#check(lease, epoch);
+            if (generation !== lease.contextGeneration) throw new Error('Page changed during capture');
+        };
+        if (!lease.cursor) {
+            const image = await capture();
+            checkCapture();
+            return { image };
+        }
+        await lease.cursorNavigation;
+        checkCapture();
+        if (lease.cursorFault) throw new Error('Browser cursor is unavailable');
+        let image: BrowserImage;
+        try {
+            await lease.cursor.setVisible(false);
+            checkCapture();
+            image = await capture();
+            checkCapture();
+        } finally {
+            try {
+                await lease.cursor.setVisible(true);
+            } catch (error) {
+                lease.cursorFault = true;
+                // biome-ignore lint/correctness/noUnsafeFinally: A failed restoration must fail the capture.
+                throw error;
+            }
+        }
+        checkCapture();
+        const uiImage = await capture();
+        checkCapture();
+        return { image, uiImage };
     }
     async #element(
         lease: Lease,
@@ -485,8 +689,115 @@ export class BrowserAgent {
         if ('ref' in target && lease.snapshot.resolve(target.ref)?.generation !== lease.snapshot.generation)
             throw new Error(BROWSER_ERROR.staleRef(target.ref));
     }
-    async execute(request: BrowserActionRequest, view: BrowserViews, activate = true): Promise<BrowserResult> {
+    execute(
+        request: BrowserActionRequest & { action: { type: 'context' } },
+        view: BrowserViews,
+        activate?: boolean
+    ): Promise<BrowserContext>;
+    execute(
+        request: BrowserActionRequest & { action: Exclude<BrowserActionRequest['action'], { type: 'context' }> },
+        view: BrowserViews,
+        activate?: boolean
+    ): Promise<BrowserResult>;
+    execute(
+        request: BrowserActionRequest,
+        view: BrowserViews,
+        activate?: boolean
+    ): Promise<BrowserResult | BrowserContext>;
+    async execute(
+        request: BrowserActionRequest,
+        view: BrowserViews,
+        activate = true
+    ): Promise<BrowserResult | BrowserContext> {
         let lease = this.#leases.get(request.leaseId);
+        if (lease) {
+            if (
+                lease.run !== request.runId ||
+                lease.chat !== request.chatId ||
+                lease.space !== request.spaceId ||
+                lease.view !== view
+            )
+                throw new Error('Browser lease is unavailable');
+            this.setCallTitle(lease.id, request.callTitle);
+        }
+        if (request.action.type === 'context') {
+            if (!lease) throw new Error('Browser lease is unavailable');
+            const epoch = lease.epoch;
+            this.#check(lease, epoch);
+            if (!lease.inventory) {
+                const inventory = new BrowserFrameInventory(lease.contents.debugger);
+                lease.inventory = inventory;
+                lease.inventoryStart = inventory.start();
+            }
+            try {
+                await lease.inventoryStart;
+            } catch {
+                try {
+                    this.state(lease.id, 'ended');
+                } finally {
+                    this.end(lease.id);
+                }
+                throw new Error('Browser frame inventory is unavailable');
+            }
+            this.#check(lease, epoch);
+            const generation = lease.contextGeneration;
+            if (
+                lease.localAttached &&
+                (lease.contents.getURL() !== lease.selectedFileUrl ||
+                    !lease.selectedFrameIdentity ||
+                    selectedFrameIdentity(lease.contents) !== lease.selectedFrameIdentity)
+            )
+                lease.localAttached = false;
+            const selectedFileUrl = lease.localAttached ? lease.selectedFileUrl : undefined;
+            const context = await lease.inventory.snapshot(selectedFileUrl);
+            this.#check(lease, epoch);
+            if (generation !== lease.contextGeneration) throw new Error('Browser context changed');
+            if (
+                lease.localAttached &&
+                (lease.contents.getURL() !== selectedFileUrl ||
+                    selectedFrameIdentity(lease.contents) !== lease.selectedFrameIdentity)
+            )
+                lease.localAttached = false;
+            if (lease.localAttached && context.top.kind === 'local-file') {
+                if (lease.selectedFileGeneration && lease.selectedFileGeneration !== context.top.generation)
+                    lease.localAttached = false;
+                else lease.selectedFileGeneration = context.top.generation;
+            }
+            if (lease.contextTokens?.lease !== generation || lease.contextTokens.inventory !== context.generation)
+                lease.contextTokens = {
+                    lease: generation,
+                    inventory: context.generation,
+                    generation: randomUUID(),
+                    documents: new Map(),
+                };
+            const tokens = lease.contextTokens;
+            const present = new Set([context.top.generation, ...context.frames.map(frame => frame.generation)]);
+            for (const token of tokens.documents.keys()) if (!present.has(token)) tokens.documents.delete(token);
+            const document = (value: BrowserContext['top']): BrowserContext['top'] => {
+                let token = tokens.documents.get(value.generation);
+                if (!token) {
+                    token = randomUUID();
+                    tokens.documents.set(value.generation, token);
+                }
+                return { ...value, generation: token };
+            };
+            const root = document(context.top);
+            const url = URL.parse(lease.contents.getURL());
+            const top: BrowserContext['top'] =
+                url &&
+                (url.protocol === 'http:' || url.protocol === 'https:') &&
+                root.kind === 'site' &&
+                root.origin === url.origin
+                    ? root
+                    : url?.protocol === 'file:' &&
+                        lease.localAttached &&
+                        url.href === selectedFileUrl &&
+                        root.kind === 'local-file'
+                      ? root
+                      : { kind: 'opaque', generation: root.generation };
+            // Until OOPIF enumeration is proven complete, this context cannot authorize any page access.
+            return { generation: tokens.generation, top, frames: context.frames.map(document), complete: false };
+        }
         if (lease && request.action.type === 'dialog') {
             this.#check(lease, lease.epoch);
             if (!lease.dialog) throw new Error('No browser dialog is open');
@@ -641,6 +952,8 @@ export class BrowserAgent {
                 request.action.attachSelected,
                 activate
             );
+            if ([...this.#quarantined].some(item => item.contents === tab.contents))
+                throw new Error('Browser debugger is unavailable');
             if (
                 [...this.#tabs.entries()].some(
                     ([chat, owned]) => chat !== request.chatId && owned.view === view && owned.tab === tab.id
@@ -659,8 +972,11 @@ export class BrowserAgent {
                 });
                 tab.contents.on('render-process-gone', () => currentSnapshot.navigation());
             }
+            const requestedTitle =
+                request.callTitle === undefined ? undefined : browserCallTitleSchema.safeParse(request.callTitle);
             lease = {
                 id: request.leaseId,
+                run: request.runId,
                 chat: request.chatId,
                 space: request.spaceId,
                 tab: tab.id,
@@ -685,6 +1001,16 @@ export class BrowserAgent {
                 navigating: false,
                 dismissing: false,
                 answering: false,
+                contextGeneration: randomUUID(),
+                localAttached: !!request.action.attachSelected,
+                ...(request.action.attachSelected && {
+                    selectedFileUrl: tab.contents.getURL(),
+                    selectedFrameIdentity: selectedFrameIdentity(tab.contents),
+                }),
+                ...(requestedTitle?.success && { callTitle: requestedTitle.data }),
+                cursorFault: false,
+                resourceCleanupFailed: false,
+                detaching: false,
             };
             const current = lease;
             const notice = (message: string) => {
@@ -707,6 +1033,16 @@ export class BrowserAgent {
                     },
                 }) ?? (() => {});
             const message = (_event: unknown, method: string, params: any) => {
+                if (
+                    [
+                        'Page.frameStartedNavigating',
+                        'Page.frameNavigated',
+                        'Page.frameAttached',
+                        'Page.frameDetached',
+                        'Page.navigatedWithinDocument',
+                    ].includes(method)
+                )
+                    current.contextGeneration = randomUUID();
                 if (method === 'Page.javascriptDialogOpening') {
                     if (params?.type === 'beforeunload') return;
                     const supported = params?.type === 'alert' || params?.type === 'confirm';
@@ -717,6 +1053,9 @@ export class BrowserAgent {
                     notice(`Dialog: ${current.dialog.type}: ${current.dialog.message}`);
                     if (!supported) notice('Prompt or unknown dialogs are not supported');
                     current.epoch++;
+                    // The page can stop executing animation frames while a dialog is open.
+                    // Interrupt a drag so its pointer is released without waiting for that barrier.
+                    if (current.dragging) for (const interrupt of current.interrupts) interrupt('control');
                     this.#dialogWaiters.get(current.id)?.();
                     if (current.ended) this.#beginDismiss(current);
                 } else if (method === 'Page.javascriptDialogClosed') {
@@ -766,6 +1105,7 @@ export class BrowserAgent {
                 tab.contents.debugger.on('message', message);
             }
             const gone = () => {
+                current.inventory?.processLost();
                 if (current.ended) {
                     this.#detach(current);
                     return;
@@ -773,6 +1113,26 @@ export class BrowserAgent {
                 this.state(current.id, 'ended');
                 this.end(current.id);
             };
+            const navigation = (_event: unknown, _url: string, _inPlace: boolean, main: boolean) => {
+                current.contextGeneration = randomUUID();
+                if (main) current.localAttached = false;
+            };
+            const inPageNavigation = (_event: unknown, _url: string, main: boolean) => {
+                current.contextGeneration = randomUUID();
+                if (main) current.localAttached = false;
+            };
+            const cursorNavigation = () => {
+                if (!current.cursor || current.ended) return;
+                const cursor = current.cursor;
+                current.cursorNavigation = (current.cursorNavigation ?? current.cursorStart ?? Promise.resolve())
+                    .then(() => cursor.navigation())
+                    .catch(() => {
+                        current.cursorFault = true;
+                    });
+            };
+            tab.contents.on('did-start-navigation', navigation);
+            tab.contents.on('did-navigate-in-page', inPageNavigation);
+            tab.contents.on('did-navigate', cursorNavigation);
             tab.contents.once('destroyed', gone);
             tab.contents.once('render-process-gone', gone);
             const mouseMove = (_event: unknown, input: { type: string }) => {
@@ -789,6 +1149,9 @@ export class BrowserAgent {
                 tab.contents.off('destroyed', gone);
                 tab.contents.off('render-process-gone', gone);
                 tab.contents.off('before-mouse-event', mouseMove);
+                tab.contents.off('did-start-navigation', navigation);
+                tab.contents.off('did-navigate-in-page', inPageNavigation);
+                tab.contents.off('did-navigate', cursorNavigation);
             };
             this.#leases.set(request.leaseId, lease);
             previous?.cleanup();
@@ -933,6 +1296,12 @@ export class BrowserAgent {
                 case 'click': {
                     const serial = lease.userSerial;
                     const { x, y } = await this.#point(lease, epoch, action.target);
+                    await this.#moveCursor(lease, epoch, { x, y }, serial);
+                    if ('ref' in action.target) {
+                        const current = await this.#element(lease, epoch, action.target.ref);
+                        if (Math.abs(current.point.x - x) > 1 || Math.abs(current.point.y - y) > 1)
+                            throw new Error(BROWSER_ERROR.offscreenRef(action.target.ref));
+                    }
                     const modifiers = (action.modifiers ?? []).reduce(
                         (bits, modifier) => bits | { alt: 1, control: 2, meta: 4, shift: 8 }[modifier],
                         0
@@ -968,6 +1337,12 @@ export class BrowserAgent {
                 case 'hover': {
                     const serial = lease.userSerial;
                     const point = await this.#point(lease, epoch, action.target);
+                    await this.#moveCursor(lease, epoch, point, serial);
+                    if ('ref' in action.target) {
+                        const current = await this.#element(lease, epoch, action.target.ref);
+                        if (Math.abs(current.point.x - point.x) > 1 || Math.abs(current.point.y - point.y) > 1)
+                            throw new Error(BROWSER_ERROR.offscreenRef(action.target.ref));
+                    }
                     this.#check(lease, epoch);
                     this.#checkTarget(lease, action.target);
                     if (serial !== lease.userSerial) throw new Error(BROWSER_ERROR.paused);
@@ -979,6 +1354,7 @@ export class BrowserAgent {
                     const generation = lease.snapshot.generation;
                     const from = await this.#point(lease, epoch, action.from);
                     const to = await this.#point(lease, epoch, action.to);
+                    await this.#moveCursor(lease, epoch, from, serial);
                     if ('ref' in action.from) {
                         const current = await this.#currentPoint(lease, epoch, action.from.ref);
                         if (Math.abs(current.x - from.x) > 1 || Math.abs(current.y - from.y) > 1)
@@ -1093,6 +1469,14 @@ export class BrowserAgent {
                                 y: from.y + (to.y - from.y) * fraction,
                             };
                             mouse({ type: 'mouseMove', ...integerPoint(position), modifiers: ['leftbuttondown'] });
+                            const movement = lease.cursor!.track(position);
+                            lease.cursorMovement = movement;
+                            void movement
+                                .finally(() => {
+                                    if (lease.cursorMovement === movement) lease.cursorMovement = undefined;
+                                })
+                                .catch(() => undefined);
+                            await wait(movement);
                             await stepDelay();
                         }
                         await wait(new Promise<void>(resolve => setTimeout(resolve, 150)));
@@ -1274,6 +1658,12 @@ export class BrowserAgent {
                 case 'scroll': {
                     const serial = lease.userSerial;
                     const point = await this.#point(lease, epoch, action.target);
+                    await this.#moveCursor(lease, epoch, point, serial);
+                    if ('ref' in action.target) {
+                        const current = await this.#element(lease, epoch, action.target.ref);
+                        if (Math.abs(current.point.x - point.x) > 1 || Math.abs(current.point.y - point.y) > 1)
+                            throw new Error(BROWSER_ERROR.offscreenRef(action.target.ref));
+                    }
                     const amount = Math.round((action.pages ?? 1) * 500);
                     this.#check(lease, epoch);
                     this.#checkTarget(lease, action.target);
@@ -1307,56 +1697,63 @@ export class BrowserAgent {
                         if (!scales.length || scales.some(scale => !Number.isFinite(scale) || scale <= 0))
                             throw new Error('The display scale is unavailable');
                         const scale = 1 / Math.max(1, ...scales);
-                        const captured = await contents.debugger.sendCommand('Page.captureScreenshot', {
-                            format: 'jpeg',
-                            quality: 80,
-                            captureBeyondViewport: true,
-                            clip: {
-                                x: 0,
-                                y: 0,
-                                width: Math.ceil(size.width),
-                                height: Math.ceil(size.height),
-                                scale,
-                            },
+                        const images = await this.#captureImages(lease, epoch, async () => {
+                            const captured = await contents.debugger.sendCommand('Page.captureScreenshot', {
+                                format: 'jpeg',
+                                quality: 80,
+                                captureBeyondViewport: true,
+                                clip: {
+                                    x: 0,
+                                    y: 0,
+                                    width: Math.ceil(size.width),
+                                    height: Math.ceil(size.height),
+                                    scale,
+                                },
+                            });
+                            if (
+                                typeof captured.data !== 'string' ||
+                                !captured.data ||
+                                captured.data.length > MAX_BROWSER_IMAGE_CHARS ||
+                                !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(captured.data)
+                            )
+                                throw new Error('The page capture is too large or invalid');
+                            const bytes = Buffer.from(captured.data, 'base64');
+                            if (
+                                bytes.toString('base64') !== captured.data ||
+                                bytes.length < 4 ||
+                                bytes[0] !== 0xff ||
+                                bytes[1] !== 0xd8 ||
+                                bytes[bytes.length - 2] !== 0xff ||
+                                bytes[bytes.length - 1] !== 0xd9 ||
+                                nativeImage.createFromBuffer(bytes).isEmpty()
+                            )
+                                throw new Error('The page capture is too large or invalid');
+                            return { mimeType: 'image/jpeg', data: captured.data };
                         });
                         this.#check(lease, epoch);
-                        if (
-                            typeof captured.data !== 'string' ||
-                            !captured.data ||
-                            captured.data.length > MAX_BROWSER_IMAGE_CHARS ||
-                            !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(captured.data)
-                        )
-                            throw new Error('The page capture is too large or invalid');
-                        const bytes = Buffer.from(captured.data, 'base64');
-                        if (
-                            bytes.toString('base64') !== captured.data ||
-                            bytes.length < 4 ||
-                            bytes[0] !== 0xff ||
-                            bytes[1] !== 0xd8 ||
-                            bytes[bytes.length - 2] !== 0xff ||
-                            bytes[bytes.length - 1] !== 0xd9 ||
-                            nativeImage.createFromBuffer(bytes).isEmpty()
-                        )
-                            throw new Error('The page capture is too large or invalid');
                         return {
                             url: contents.getURL(),
                             title: contents.getTitle(),
                             generation: lease.snapshot.generation,
-                            image: { mimeType: 'image/jpeg', data: captured.data },
+                            ...images,
                             ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
                         };
                     }
-                    const capture = await contents.capturePage(action.clip);
+                    const images = await this.#captureImages(lease, epoch, async () => {
+                        const capture = await contents.capturePage(action.clip);
+                        return { mimeType: 'image/png', data: capture.toPNG().toString('base64') };
+                    });
                     this.#check(lease, epoch);
                     return {
                         url: contents.getURL(),
                         title: contents.getTitle(),
                         generation: lease.snapshot.generation,
-                        image: { mimeType: 'image/png', data: capture.toPNG().toString('base64') },
+                        ...images,
                         ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
                     };
                 }
                 case 'handoff':
+                    if (lease.cursor) await lease.cursor.setVisible(false);
                     lease.phase = 'handed_off';
                     lease.epoch++;
                     {

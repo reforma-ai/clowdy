@@ -77,6 +77,8 @@ function identityOf(input: unknown): { name: string; description?: string; promp
 export interface MapperOptions {
     /** The tool names the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
     toolNames: readonly string[];
+    /** Child sessions retain provider rows because their daemon-owned row belongs to the parent run. */
+    suppressBrowserRows?: boolean;
     /** The session's cost in USD before this prompt, or `undefined` when unknown (a resumed session this daemon never measured). */
     costBefore?: number;
     log?: (line: string) => void;
@@ -103,7 +105,7 @@ export class UpdateMapper {
     private compactionFailed?: EngineEvent;
 
     constructor(private options: MapperOptions) {
-        this.tools = new ToolLedger(options.toolNames);
+        this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
         this.gauges = new Gauges(options.log);
     }
 

@@ -221,34 +221,67 @@ export default function BrowserTab() {
             </div>
             {selected?.control && (
                 <div className={styles.toolbar}>
-                    <span>
+                    <span role="status" aria-live="polite">
                         {selected.control.phase === 'active'
                             ? 'Agent is working'
                             : selected.control.phase === 'paused'
                               ? 'Paused'
-                              : 'Handed off to you'}
+                              : selected.control.phase === 'isolated'
+                                ? selected.control.isolation === 'dialog'
+                                    ? 'A page dialog is keeping this tab isolated'
+                                    : selected.control.isolation === 'cleanup'
+                                      ? 'Browser control could not finish safely'
+                                      : 'This tab is isolated while browser control is ending'
+                                : 'Handed off to you'}
+                        {selected.control.phase === 'active' && selected.control.callTitle
+                            ? `: ${selected.control.callTitle}`
+                            : ''}
                     </span>
-                    <Button
-                        size="xs"
-                        variant="filling"
-                        color="secondary"
-                        onPress={() =>
-                            send({
-                                type:
-                                    selected.control?.phase === 'active'
-                                        ? 'agentPause'
-                                        : selected.control?.phase === 'paused'
-                                          ? 'agentResume'
-                                          : 'agentDone',
-                            })
-                        }
-                    >
-                        {selected.control.phase === 'active'
-                            ? 'Stop'
-                            : selected.control.phase === 'paused'
-                              ? 'Resume'
-                              : 'Done'}
-                    </Button>
+                    {selected.control.phase === 'isolated' ? (
+                        <>
+                            {selected.control.isolation === 'dialog' && (
+                                <Button
+                                    size="xs"
+                                    variant="filling"
+                                    color="secondary"
+                                    isDisabled={!selected.control.retryAvailable}
+                                    onPress={() => send({ type: 'agentRetry', id: selected.id })}
+                                >
+                                    Retry dismissal
+                                </Button>
+                            )}
+                            <Button
+                                size="xs"
+                                variant="filling"
+                                color="secondary"
+                                onPress={() => send({ type: 'agentClose', id: selected.id })}
+                            >
+                                Close tab
+                            </Button>
+                        </>
+                    ) : (
+                        <Button
+                            size="xs"
+                            variant="filling"
+                            color="secondary"
+                            onPress={() =>
+                                send({
+                                    type:
+                                        selected.control?.phase === 'active'
+                                            ? 'agentPause'
+                                            : selected.control?.phase === 'paused'
+                                              ? 'agentResume'
+                                              : 'agentDone',
+                                })
+                            }
+                        >
+                            {selected.control.phase === 'active'
+                                ? 'Stop'
+                                : selected.control.phase === 'paused'
+                                  ? 'Resume'
+                                  : 'Done'}
+                        </Button>
+                    )}
                 </div>
             )}
             <div className={styles.page} ref={host}>

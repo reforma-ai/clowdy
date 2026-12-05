@@ -136,6 +136,8 @@ function keyOf(subject: ApprovalSubject, title: string): string {
             return `file:${[...subject.paths].sort().join('\n')}`;
         case 'tool_use':
             return `tool:${subject.tool}:${title}`;
+        case 'site':
+            return `site:${subject.origin}`;
     }
 }
 

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { RootStore, RootStoreProvider } from '../stores';
-import { StreamRow } from './StreamRow';
+import { StreamRow, WorkedRow } from './StreamRow';
 import { ToolCard } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
 import { streamBlocks } from './turns';
@@ -40,6 +40,139 @@ afterEach(() => {
 });
 
 describe('browser activity in chat', () => {
+    it('shows the model title of the running browser call while its group is collapsed', async () => {
+        const calls: StreamItem[] = [
+            {
+                ...navigate,
+                id: 'first',
+                body: {
+                    kind: 'tool',
+                    name: 'browser',
+                    toolCallId: 'first',
+                    state: 'done',
+                    input: { title: 'Open page' },
+                },
+            },
+            {
+                ...navigate,
+                id: 'second',
+                body: {
+                    kind: 'tool',
+                    name: 'browser',
+                    toolCallId: 'second',
+                    state: 'running',
+                    input: { title: 'Fill the form' },
+                },
+            },
+        ];
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        try {
+            await act(async () => root.render(<ToolGroup items={calls} live />));
+            expect(container.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Fill the form');
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+        }
+    });
+
+    it('keeps failed image captures in the browser group with the failure available when expanded', async () => {
+        const first: StreamItem = {
+            ...navigate,
+            id: 'first',
+            body: { kind: 'tool', name: 'browser', toolCallId: 'first', state: 'done', input: { title: 'First' } },
+        };
+        const second: StreamItem = {
+            ...navigate,
+            id: 'second',
+            seq: 3,
+            body: {
+                kind: 'tool',
+                name: 'browser',
+                toolCallId: 'second',
+                state: 'error',
+                input: { title: 'Second' },
+                imageError: 'Capture unavailable',
+            },
+        };
+        const groups = streamBlocks([first, second], true);
+        expect(groups).toMatchObject([{ kind: 'tools', items: [first, second] }]);
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        try {
+            await act(async () => root.render(<ToolGroup items={[first, second]} />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+            expect(container.textContent).toContain('Capture unavailable');
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+        }
+    });
+
+    it('groups five titled browser calls with their captures in a finished turn', async () => {
+        const user: StreamItem = {
+            id: 'user',
+            runId: 'run',
+            seq: 1,
+            at: 1,
+            body: { kind: 'user', text: 'Use the site' },
+        };
+        const calls: StreamItem[] = Array.from({ length: 5 }, (_, index) => ({
+            id: `call-${index}`,
+            runId: 'run',
+            seq: index + 2,
+            at: index + 2,
+            body: {
+                kind: 'tool',
+                name: 'browser',
+                toolCallId: `call-${index}`,
+                state: 'done',
+                input: { title: `Step ${index + 1}`, code: '' },
+                images: [{ id: `image-${index}`, mimeType: 'image/jpeg' }],
+            },
+        }));
+        const answer: StreamItem = {
+            id: 'answer',
+            runId: 'run',
+            seq: 7,
+            at: 7,
+            body: { kind: 'assistant', text: 'Done', done: true },
+        };
+        const worked = streamBlocks([user, ...calls, answer], false).find(block => block.kind === 'worked');
+        if (!worked || worked.kind !== 'worked') throw new Error('Missing finished work');
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['image'], { type: 'image/jpeg' }));
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:browser');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+        const store = new RootStore(transport);
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <WorkedRow block={worked} context={{ active: false }} />
+                    </RootStoreProvider>
+                )
+            );
+            await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+            const group = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button =>
+                button.textContent?.includes('Used the browser')
+            )!;
+            expect(group.getAttribute('aria-expanded')).toBe('false');
+            expect(container.querySelectorAll('[aria-label^="View action screenshot"]')).toHaveLength(5);
+            await act(async () => group.click());
+            for (let index = 1; index <= 5; index++)
+                expect(container.textContent?.match(new RegExp(`Step ${index}`, 'g'))).toHaveLength(1);
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+            store.dispose();
+        }
+    });
     it('does not open the desktop loopback for a page on a remote server', async () => {
         const command = vi.fn();
         Object.defineProperty(window, 'desktop', { configurable: true, value: { browser: { command } } });

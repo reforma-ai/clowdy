@@ -1,10 +1,10 @@
-import { BROWSER_ERROR, browserActionSchema } from '@clowdy/protocol';
+import { BROWSER_ERROR, browserActionSchema, browserContextSchema } from '@clowdy/protocol';
 
 import { cut } from '../runs/tool-kit';
 import { BRIDGE_SOURCE } from '../sandbox/bridge';
 import { createEngine, SANDBOX_LIMITS, SandboxRun } from '../sandbox/engine';
 
-import type { BrowserAction, BrowserImage } from '@clowdy/protocol';
+import type { BrowserAction, BrowserContext, BrowserImage } from '@clowdy/protocol';
 import type { BrowserBroker, BrowserOwner } from './broker';
 
 const MANUAL = `Browser JavaScript: use await tab.goto(url) for http/https pages or await tab.attachSelected() to attach the page the user selected, including a local page. Then await tab.getAXState({mode, full}) to read numbered refs; later reads return diffs unless full is true. Refs become stale after navigation; read again before acting. Use tab.find({role,name,text,max}), click(target, options), hover(target), drag(from,to,options), typeText(ref,text), pressKey(ref,key), setValue(ref,value), selectOption(ref,option), scroll(refOrPoint,direction,pages), back(), forward(), reload(), screenshot(options), wait(ms), logs(options), dialog.accept(text), dialog.dismiss(), and requestUserTakeover(reason,message). A target is a ref number or {x,y}; scroll also accepts [x,y]. Use log(message) to return information. Scripts do not retain variables between calls. Ask the user before entering passwords, paying, or taking irreversible actions. For authentication or CAPTCHA, use requestUserTakeover and end the turn.`;
@@ -52,6 +52,25 @@ function output(parts: string[], preserveLast = false): string {
 export interface BrowserReplResult {
     text: string;
     image?: BrowserImage;
+    uiImage?: BrowserImage;
+}
+
+/** Authorize every document whose content an action could expose, never an opaque or embedded file document. */
+export async function approveBrowserContext(
+    context: BrowserContext,
+    authorize: (origin: string) => Promise<boolean>,
+    selectedFileGeneration?: string
+): Promise<boolean> {
+    const parsed = browserContextSchema.safeParse(context);
+    if (!parsed.success || !parsed.data.complete) return false;
+    const { top, frames } = parsed.data;
+    if (top.kind === 'opaque' || (top.kind === 'local-file' && top.generation !== selectedFileGeneration)) return false;
+    if (frames.some(frame => frame.kind !== 'site')) return false;
+    const sites = new Set<string>();
+    if (top.kind === 'site') sites.add(top.origin);
+    for (const frame of frames) if (frame.kind === 'site') sites.add(frame.origin);
+    for (const origin of sites) if (!(await authorize(origin))) return false;
+    return true;
 }
 
 /** Per-run state: the broker remains the authority for lease ownership. */
@@ -59,12 +78,17 @@ export class BrowserRepl {
     private leaseId?: string;
     private manual = false;
     private busy = false;
+    private currentUrl?: string;
+    private localAttachment?: { url: string; generation: number; leaseId: string };
+    private currentGeneration?: number;
+    private locationUnknown = false;
     constructor(
         private readonly broker: BrowserBroker,
-        private readonly owner: BrowserOwner
+        private readonly owner: BrowserOwner,
+        private readonly approveSite: (origin: string, signal: AbortSignal) => Promise<boolean> = async () => false
     ) {}
 
-    async execute(code: string, signal: AbortSignal): Promise<BrowserReplResult> {
+    async execute(code: string, signal: AbortSignal, callTitle?: string): Promise<BrowserReplResult> {
         if (Buffer.byteLength(code, 'utf8') > 32 * 1024) throw new Error('Browser script exceeds 32 KiB');
         if (signal.aborted) throw new Error('Browser call was cancelled');
         if (this.busy) throw new Error('Browser call is already running');
@@ -95,7 +119,43 @@ export class BrowserRepl {
         const manual = this.manual ? '' : MANUAL;
         this.manual = true;
         let image: BrowserImage | undefined;
+        let uiImage: BrowserImage | undefined;
         let logs = '';
+        let refused = false;
+        let refusal = 'Site access was denied';
+        const allowed = new Set<string>();
+        const approve = async (value: string, actionSignal: AbortSignal, generation?: number) => {
+            let url: URL;
+            try {
+                url = new URL(value);
+            } catch {
+                refused = true;
+                throw new Error('Site access was denied');
+            }
+            if (
+                url.protocol === 'file:' &&
+                this.localAttachment?.url === value &&
+                this.localAttachment.generation === generation &&
+                this.localAttachment.leaseId === this.leaseId
+            )
+                return;
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+                refused = true;
+                throw new Error('Site access was denied');
+            }
+            if (allowed.has(url.origin)) return;
+            let accepted = false;
+            try {
+                accepted = await this.approveSite(url.origin, actionSignal);
+            } catch {
+                /* Refuse when the prompt fails. */
+            }
+            if (!accepted || actionSignal.aborted) {
+                refused = true;
+                throw new Error('Site access was denied');
+            }
+            allowed.add(url.origin);
+        };
         let queue: Promise<void> = Promise.resolve();
         const controller = new AbortController();
         const stop = () => {
@@ -118,7 +178,11 @@ export class BrowserRepl {
                 controller.abort();
             }
         });
-        const action = async (raw: Record<string, unknown>, actionSignal: AbortSignal): Promise<string> => {
+        const action = async (
+            raw: Record<string, unknown>,
+            actionSignal: AbortSignal,
+            historyOnly = false
+        ): Promise<string> => {
             if (handedOff) throw new Error('Browser control was handed to the user');
             if (raw.type === 'wait') {
                 if (typeof raw.ms !== 'number' || !Number.isFinite(raw.ms) || raw.ms < 0 || raw.ms > 10_000)
@@ -140,6 +204,20 @@ export class BrowserRepl {
             if (this.leaseId && !this.broker.valid(this.owner, this.leaseId)) this.leaseId = undefined;
             const attach = raw.type === 'attachSelected';
             const goto = raw.type === 'goto';
+            if (this.locationUnknown && !goto && !attach) throw new Error('Open a page before continuing');
+            // The probe is best effort: it does not bind later input to this document.
+            if (this.leaseId && !goto && !attach) {
+                let context: BrowserContext;
+                try {
+                    context = await this.broker.probe(this.owner, this.leaseId, actionSignal, callTitle);
+                } catch (error) {
+                    this.locationUnknown = true;
+                    throw error;
+                }
+                if (context.top.kind === 'site') await approve(context.top.origin, actionSignal);
+                else if (context.top.kind !== 'local-file' || !this.localAttachment)
+                    throw new Error('Open a page before continuing');
+            }
             const candidate = attach
                 ? { type: 'open', url: 'https://example.com/', attachSelected: true }
                 : goto
@@ -157,26 +235,82 @@ export class BrowserRepl {
                 }
                 if (url.protocol !== 'http:' && url.protocol !== 'https:')
                     throw new Error('Browser navigation accepts only http and https URLs');
+                await approve(url.href, actionSignal);
             }
-            if (request.type === 'screenshot' && image)
+            if (!goto && !this.locationUnknown && this.currentUrl)
+                await approve(this.currentUrl, actionSignal, this.currentGeneration);
+            if (request.type === 'screenshot' && image && !historyOnly)
                 throw new Error('Only one screenshot is allowed per browser call');
             let response;
-            if (request.type === 'open') {
-                response = await this.broker.open(
-                    this.owner,
-                    request.url,
-                    actionSignal,
-                    attach ? { attachSelected: true } : undefined
-                );
-                this.leaseId = response.leaseId;
-            } else {
-                if (!this.leaseId) throw new Error('Open a page or attach the selected page first');
-                response = await this.broker.action(this.owner, this.leaseId, request, actionSignal);
+            try {
+                if (request.type === 'open') {
+                    response = await this.broker.open(this.owner, request.url, actionSignal, {
+                        ...(attach && { attachSelected: true }),
+                        ...(callTitle && { callTitle }),
+                    });
+                    this.leaseId = response.leaseId;
+                } else {
+                    if (!this.leaseId) throw new Error('Open a page or attach the selected page first');
+                    response = await this.broker.action(
+                        this.owner,
+                        this.leaseId,
+                        request,
+                        actionSignal,
+                        undefined,
+                        callTitle
+                    );
+                }
+            } catch (error) {
+                // A failed action may have navigated without returning its destination. Do not trust the old URL or
+                // surface the desktop's error, which can include text from the page at the unknown destination.
+                this.locationUnknown = true;
+                this.localAttachment = undefined;
+                const message = error instanceof Error ? error.message : '';
+                const safe: string[] = [
+                    BROWSER_ERROR.paused,
+                    BROWSER_ERROR.tabHidden,
+                    BROWSER_ERROR.updateRequired,
+                    BROWSER_ERROR.remoteUnavailable,
+                    BROWSER_ERROR.unsupported,
+                    BROWSER_ERROR.invalidAction,
+                ];
+                const refs = [
+                    'ref' in request ? request.ref : undefined,
+                    'target' in request && 'ref' in request.target ? request.target.ref : undefined,
+                    'from' in request && 'ref' in request.from ? request.from.ref : undefined,
+                    'to' in request && 'ref' in request.to ? request.to.ref : undefined,
+                ];
+                for (const ref of refs) {
+                    if (typeof ref === 'number')
+                        safe.push(
+                            BROWSER_ERROR.staleRef(ref),
+                            BROWSER_ERROR.missingRef(ref),
+                            BROWSER_ERROR.offscreenRef(ref),
+                            BROWSER_ERROR.disabledRef(ref),
+                            BROWSER_ERROR.hiddenRef(ref)
+                        );
+                }
+                throw new Error(safe.includes(message) ? message : 'Browser action failed');
             }
             const result = response.result;
+            try {
+                if (attach && result.url.startsWith('file:'))
+                    this.localAttachment = { url: result.url, generation: result.generation, leaseId: this.leaseId! };
+                await approve(result.url, actionSignal, result.generation);
+                if (!this.broker.publishApproved(this.owner, this.leaseId!, response.actionId))
+                    throw new Error('Browser lease is unavailable');
+            } catch (error) {
+                this.locationUnknown = true;
+                this.broker.discardResult(this.owner, this.leaseId!, response.actionId);
+                throw error;
+            }
+            if (result.uiImage || (historyOnly && result.image)) uiImage = result.uiImage ?? result.image;
+            this.currentUrl = result.url;
+            this.currentGeneration = result.generation;
+            this.locationUnknown = false;
             if (request.type === 'screenshot') {
                 if (!result.image) throw new Error('Browser screenshot was unavailable');
-                image = result.image;
+                if (!historyOnly) image = result.image;
             }
             if (request.type === 'observe') observed = true;
             else if (!['screenshot', 'logs', 'find'].includes(request.type)) {
@@ -226,8 +360,10 @@ export class BrowserRepl {
                                 try {
                                     return await action(raw, AbortSignal.any([s, controller.signal]));
                                 } catch (error) {
-                                    if (error instanceof Error && error.message === BROWSER_ERROR.paused)
-                                        sandbox.stop(error);
+                                    if (refused || (error instanceof Error && error.message === BROWSER_ERROR.paused))
+                                        sandbox.stop(
+                                            error instanceof Error ? error : new Error('Site access was denied')
+                                        );
                                     throw error;
                                 }
                             });
@@ -243,30 +379,37 @@ export class BrowserRepl {
             let diff = '';
             if (acted && !observed && !handedOff && this.leaseId) {
                 if (++count > 200) throw new Error('Browser call exceeded 200 actions');
-                const response = await this.broker.action(
-                    this.owner,
-                    this.leaseId,
-                    { type: 'observe' },
-                    controller.signal
-                );
-                diff = [response.result.text, ...(response.result.notices ?? [])].filter(Boolean).join('\n');
+                diff = await action({ type: 'observe' }, controller.signal);
+            }
+            if (this.leaseId && count > 0 && !handedOff && !uiImage && !controller.signal.aborted && count < 200) {
+                count++;
+                try {
+                    await action({ type: 'screenshot' }, controller.signal, true);
+                } catch (error) {
+                    if (refused || signal.aborted || controller.signal.aborted) throw error;
+                    // A failed thumbnail must not turn an otherwise successful call into a failure.
+                }
             }
             const value = result === null ? '' : typeof result === 'string' ? result : JSON.stringify(result);
             const text = output([manual, value, logs.trimEnd(), diff], true);
-            return { text, ...(image && { image }) };
+            return { text, ...(image && { image }), ...(uiImage && { uiImage }) };
         } catch (error) {
+            if (refused) throw new Error(refusal);
             if (handedOff) return { text: output([manual, handoffText, logs.trimEnd()]) };
             let diff = '';
-            if (!signal.aborted && !controller.signal.aborted && acted && !observed && this.leaseId && count < 200) {
+            if (
+                !signal.aborted &&
+                !controller.signal.aborted &&
+                acted &&
+                !observed &&
+                this.leaseId &&
+                !this.locationUnknown &&
+                count < 200
+            ) {
                 try {
-                    const response = await this.broker.action(
-                        this.owner,
-                        this.leaseId,
-                        { type: 'observe' },
-                        controller.signal
-                    );
-                    diff = [response.result.text, ...(response.result.notices ?? [])].filter(Boolean).join('\n');
+                    diff = await action({ type: 'observe' }, controller.signal);
                 } catch {
+                    if (refused) throw new Error(refusal);
                     /* Keep the script failure when a fresh observation is unavailable. */
                 }
             }
@@ -280,6 +423,7 @@ export class BrowserRepl {
             unwatch();
             controller.abort();
             signal.removeEventListener('abort', stop);
+            if (this.leaseId) this.broker.clearCallTitle(this.owner, this.leaseId);
             this.busy = false;
         }
     }

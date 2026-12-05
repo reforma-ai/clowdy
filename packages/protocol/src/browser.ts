@@ -14,7 +14,7 @@ import { z } from 'zod';
  */
 
 /** The version of this contract; see the notes above for when to raise it. */
-export const BROWSER_CONTRACT_VERSION = 2;
+export const BROWSER_CONTRACT_VERSION = 4;
 
 /** A lease is what a run holds over one tab: it works, the user paused it, the agent handed the page to the user, or it is over. Only a crashed page or an input that cannot be sent destroys the page. */
 export const BROWSER_LEASE_STATES = ['active', 'paused', 'handed_off', 'ended'] as const;
@@ -36,6 +36,38 @@ const coordinate = z.number().finite().min(0).max(32_768);
 /** What an action points at: a numbered line of the page or, for a canvas and the widgets that have no line, a point. */
 const target = z.union([z.object({ ref }).strict(), z.object({ x: coordinate, y: coordinate }).strict()]);
 const modifier = z.enum(['alt', 'control', 'meta', 'shift']);
+/** A short title supplied by the daemon for the active browser call. */
+export const browserCallTitleSchema = z.string().trim().min(1).max(120);
+
+/** A document identity contains no path, page content, or title. An opaque origin is never an implicit grant. */
+const documentGeneration = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+const siteOrigin = z
+    .string()
+    .max(MAX_BROWSER_URL_CHARS)
+    .refine(value => {
+        try {
+            const parsed = new URL(value);
+            return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === value;
+        } catch {
+            return false;
+        }
+    });
+export const browserDocumentSchema = z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('site'), origin: siteOrigin, generation: documentGeneration }).strict(),
+    z.object({ kind: z.literal('local-file'), generation: documentGeneration }).strict(),
+    z.object({ kind: z.literal('opaque'), generation: documentGeneration }).strict(),
+]);
+export const browserContextSchema = z
+    .object({
+        generation: documentGeneration,
+        top: browserDocumentSchema,
+        frames: z.array(browserDocumentSchema).max(256),
+        /** False means the desktop cannot prove that its frame inventory is complete. */
+        complete: z.boolean(),
+    })
+    .strict();
+export type BrowserDocument = z.infer<typeof browserDocumentSchema>;
+export type BrowserContext = z.infer<typeof browserContextSchema>;
 
 export const BROWSER_OBSERVE_MODES = ['viewport', 'full', 'interactive'] as const;
 export const BROWSER_NAVIGATE_HISTORY = ['back', 'forward', 'reload'] as const;
@@ -46,6 +78,8 @@ export const BROWSER_HANDOFF_REASONS = ['authentication', 'captcha', 'user_reque
 /** The actions of one tab. `open` makes the tab a lease holds; every other action names that lease in its request. */
 export const browserActionSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('open'), url, attachSelected: z.boolean().optional() }).strict(),
+    /** Origin and document identities only; never page content. */
+    z.object({ type: z.literal('context') }).strict(),
     // Either an address to go to or a step in the page's history, never both.
     z
         .object({
@@ -199,13 +233,23 @@ export const browserActionRequestSchema = z
         chatId: id,
         spaceId: id,
         action: browserActionSchema,
+        permit: browserContextSchema.optional(),
+        callTitle: browserCallTitleSchema.optional(),
     })
     .strict();
 export type BrowserActionRequest = z.infer<typeof browserActionRequestSchema>;
 
 /** A lease has ended; the desktop must stop its work and release control of its tab. */
 export const browserEndRequestSchema = z.object({ type: z.literal('end'), leaseId: id }).strict();
-export const browserRequestSchema = z.discriminatedUnion('type', [browserActionRequestSchema, browserEndRequestSchema]);
+/** Clear or update a pane title without reading the page or dispatching an action. */
+export const browserActivityRequestSchema = z
+    .object({ type: z.literal('activity'), leaseId: id, callTitle: browserCallTitleSchema.optional() })
+    .strict();
+export const browserRequestSchema = z.discriminatedUnion('type', [
+    browserActionRequestSchema,
+    browserEndRequestSchema,
+    browserActivityRequestSchema,
+]);
 export type BrowserRequest = z.infer<typeof browserRequestSchema>;
 
 /**

@@ -70,6 +70,8 @@ import type {
     AgentOverrides,
     ApprovalDecision,
     Attachment,
+    BrowserSettings,
+    BrowserSiteAccess,
     Chat,
     ChatId,
     ChatWorkspace,
@@ -1803,6 +1805,19 @@ export class FixtureTransport implements Transport {
     }
 
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
+    #browserSiteAccess: BrowserSiteAccess = 'ask';
+    #browserRevision = crypto.randomUUID();
+
+    async getBrowserSettings(): Promise<BrowserSettings> {
+        this.#browserRevision = crypto.randomUUID();
+        return { siteAccess: this.#browserSiteAccess, revision: this.#browserRevision };
+    }
+    async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
+        if (revision !== this.#browserRevision) throw new Error('Browser settings changed, reload and try again');
+        this.#browserSiteAccess = siteAccess;
+        this.#browserRevision = crypto.randomUUID();
+        return { siteAccess, revision: this.#browserRevision };
+    }
     #pullRequestAttribution: boolean | undefined;
     #pullRequestAttributionConflict = false;
 

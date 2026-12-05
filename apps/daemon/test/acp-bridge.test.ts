@@ -75,6 +75,31 @@ function pipe(
 }
 
 describe('the MCP server an agent starts', () => {
+    test('identical MCP calls reach the daemon without their transport request IDs', async () => {
+        const access = bridge.register([tool('echo', async input => input)], new AbortController().signal);
+        const bodies: unknown[] = [];
+        const forwarding = Object.assign(
+            async (...args: Parameters<typeof fetch>) => {
+                const [input, init] = args;
+                if (String(input).endsWith('/call')) bodies.push(JSON.parse(String(init?.body)));
+                return fetch(input, init);
+            },
+            { preconnect: fetch.preconnect }
+        );
+        const mcp = pipe(access, forwarding);
+        try {
+            mcp.send({ id: 'request-a', method: 'tools/call', params: { name: 'echo', arguments: { title: 'Same' } } });
+            mcp.send({ id: 'request-b', method: 'tools/call', params: { name: 'echo', arguments: { title: 'Same' } } });
+            await until(() => mcp.received().length === 2, 'both calls');
+            expect(bodies).toEqual([
+                { name: 'echo', arguments: { title: 'Same' } },
+                { name: 'echo', arguments: { title: 'Same' } },
+            ]);
+        } finally {
+            await mcp.finish();
+            access.dispose();
+        }
+    });
     test('the browser tool carries its text and only its requested capture through MCP', async () => {
         const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
         const broker = new BrowserBroker();
@@ -82,14 +107,32 @@ describe('the MCP server an agent starts', () => {
             send(message) {
                 if (message.type !== 'action') return;
                 queueMicrotask(() =>
-                    broker.reply(connection, message.leaseId, message.actionId, {
-                        url: 'https://example.test/',
-                        title: 'Example',
-                        generation: 1,
-                        text: message.action.type === 'observe' ? 'page text' : undefined,
-                        uiImage: { mimeType: 'image/png', data },
-                        ...(message.action.type === 'screenshot' ? { image: { mimeType: 'image/png', data } } : {}),
-                    })
+                    broker.reply(
+                        connection,
+                        message.leaseId,
+                        message.actionId,
+                        message.action.type === 'context'
+                            ? {
+                                  generation: '00000000-0000-4000-8000-000000000001',
+                                  top: {
+                                      kind: 'site',
+                                      origin: 'https://example.test',
+                                      generation: '00000000-0000-4000-8000-000000000002',
+                                  },
+                                  frames: [],
+                                  complete: false,
+                              }
+                            : {
+                                  url: 'https://example.test/',
+                                  title: 'Example',
+                                  generation: 1,
+                                  text: message.action.type === 'observe' ? 'page text' : undefined,
+                                  uiImage: { mimeType: 'image/png', data },
+                                  ...(message.action.type === 'screenshot'
+                                      ? { image: { mimeType: 'image/png', data } }
+                                      : {}),
+                              }
+                    )
                 );
             },
             close() {},
@@ -100,7 +143,8 @@ describe('the MCP server an agent starts', () => {
             version: BROWSER_CONTRACT_VERSION,
             actions: [...BROWSER_ACTION_TYPES],
         });
-        const tools = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run);
+        const runs = { approveSite: async () => true } as unknown as Parameters<typeof browserTools>[2];
+        const tools = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run, runs);
         const access = bridge.register(tools, new AbortController().signal);
         access.setImageCapability(true);
         const mcp = pipe(access);

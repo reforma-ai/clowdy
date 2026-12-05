@@ -6,7 +6,13 @@ import {
     terminalTokenProtocol,
 } from '@clowdy/protocol';
 
-import type { BrowserActionRequest, BrowserHello, BrowserResult, BrowserResultMessage } from '@clowdy/protocol';
+import type {
+    BrowserActionRequest,
+    BrowserContext,
+    BrowserHello,
+    BrowserResult,
+    BrowserResultMessage,
+} from '@clowdy/protocol';
 import type { DaemonAddress } from './remote/connection';
 
 /** An id the daemon could echo back: the contract caps them, and a longer one would only make the daemon close the socket. */
@@ -25,8 +31,12 @@ export class BrowserControl {
     readonly #ended = new Set<string>();
     constructor(
         private readonly endLease: (leaseId: string) => void = () => undefined,
-        private readonly execute?: (request: BrowserActionRequest, valid: () => boolean) => Promise<BrowserResult>,
-        private readonly disconnect: () => void = () => undefined
+        private readonly execute?: (
+            request: BrowserActionRequest,
+            valid: () => boolean
+        ) => Promise<BrowserResult | BrowserContext>,
+        private readonly disconnect: () => void = () => undefined,
+        private readonly activity: (leaseId: string, callTitle?: string) => void = () => undefined
     ) {}
 
     state(leaseId: string, state: 'active' | 'paused' | 'handed_off' | 'ended'): void {
@@ -75,6 +85,11 @@ export class BrowserControl {
             if (request.data.type === 'end') {
                 this.#ended.add(request.data.leaseId);
                 this.endLease(request.data.leaseId);
+                return;
+            }
+            if (request.data.type === 'activity') {
+                if (!remote && !this.#ended.has(request.data.leaseId))
+                    this.activity(request.data.leaseId, request.data.callTitle);
                 return;
             }
             const { leaseId, actionId } = request.data;
