@@ -198,14 +198,14 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Spaces (decided after this plan, commit `6efad6c14`):** the browser belongs to the space (project), not to a folder or worktree. Every `Tab` in `apps/desktop/src/main/browser.ts` has a `space`; `BrowserViews` shows the shown space's tabs and keeps the others hidden; `new` is refused while no space is shown; cookies and logins stay shared (one session). This stage's agent tab must be created in its chat's space, which is not necessarily the space the window shows: give the tab creation an explicit `space`, and do not show the agent's tab when its space is hidden (the lease keeps running, the user sees it on returning to that space).
 
-- [ ] Complete
-  - [ ] `browser.ts` holds no agent-control code; `browserAgent.ts` reaches a tab through the seam
-  - [ ] User clicks, keys, scrolls and toolbar navigation on a leased tab no longer revoke or close it; `userActiveMs` appears in results
-  - [ ] Stop pauses the lease (pending action ends with "paused by the user"); Resume is a user action; both show in the pane
-  - [ ] `handoff` action moves the lease to `handed_off` with a banner and a Done control; ending the run leaves the page open and the next run re-attaches
-  - [ ] Action timeout, run end and disconnect end the lease softly; only a crashed page or an unsendable release destroys the page
-  - [ ] Late or stale results are dropped by `actionId` and epoch
-  - [ ] Pane text: the control banner no longer says that taking over closes the page
+- [x] Complete
+  - [x] `browser.ts` holds no agent-control code; `browserAgent.ts` reaches a tab through the seam
+  - [x] User clicks, keys, scrolls and toolbar navigation on a leased tab no longer revoke or close it; `userActiveMs` appears in results
+  - [x] Stop pauses the lease (pending action ends with "paused by the user"); Resume is a user action; both show in the pane
+  - [x] `handoff` action moves the lease to `handed_off` with a banner and a Done control; ending the run leaves the page open and the next run re-attaches
+  - [x] Action timeout, run end and disconnect end the lease softly; only a crashed page or an unsendable release destroys the page
+  - [x] Late or stale results are dropped by `actionId` and epoch
+  - [x] Pane text: the control banner no longer says that taking over closes the page
 
 **Files**
 
@@ -220,7 +220,9 @@ What the clean slate deletes, and what it keeps. Line counts are from `74a32d724
 
 **Done when:** In an isolated Electron check a user click lands in the page while an agent action runs, nothing closes, Stop pauses with no stray mouseup, and a finished run leaves the page open.
 **Verify:** Focused daemon and desktop tests above, then the isolated Electron check under the check rules (invisible window), recording the tested revision.
-**Commits:** None yet.
+**Checks:** On macOS at `0672e98b`, focused daemon tests including the isolated Electron socket check passed (39); desktop tests passed (31); protocol tests passed (38); Biome and desktop typecheck passed after building icons. The isolated BrowserViews fixture passed with synthetic agent and user clicks, Stop, reattachment, hidden spaces, local-file attachment, cross-process navigation and occluded capture refusal. The fixture needs an off-screen warm-up delay. Daemon typecheck still fails on three pre-existing `git-branches.test.ts` errors. Not checked: production window routing through the socket, visible screenshot capture, physical input or Windows. Independent review fixed input, ownership and lifecycle defects; these checks do not prove those untested flows.
+
+**Commits:** `0672e98b` — shared browser control and focused checks.
 
 ## Stage 4 — Page observation: numbered accessibility text with diffs
 
