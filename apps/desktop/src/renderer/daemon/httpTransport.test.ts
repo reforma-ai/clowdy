@@ -120,6 +120,40 @@ function openSse() {
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
+    it('identifies a delayed tool image as a background download without exposing its identifiers', async () => {
+        vi.useFakeTimers();
+        try {
+            let finish!: (value: Response) => void;
+            const fetch = (() =>
+                new Promise<Response>(resolve => {
+                    finish = resolve;
+                })) as typeof globalThis.fetch;
+            const transport = new HttpTransport({ url: 'http://daemon', token: 'private-token', fetch });
+            const statuses: CommunicationStatus[] = [];
+            transport.subscribeCommunication(status => statuses.push(status));
+            const pending = transport.getToolImage(
+                'secret-run',
+                'secret-item',
+                'secret-image',
+                new AbortController().signal
+            );
+            await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    operation: 'download',
+                    method: 'GET',
+                    phase: 'headers',
+                    background: true,
+                    elapsedMs: 10000,
+                }),
+            ]);
+            expect(JSON.stringify(statuses)).not.toMatch(/secret|private/);
+            finish(new Response('image'));
+            await pending;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
     it('registers a bridged read before a watch is synchronously cancelled', async () => {
         const calls: string[] = [];
         const request = vi.fn(async () => {
@@ -174,8 +208,22 @@ describe('HttpTransport requests', () => {
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)).toEqual({
                 requests: [
-                    { kind: 'files', method: 'GET' },
-                    { kind: 'files', method: 'GET' },
+                    {
+                        kind: 'files',
+                        method: 'GET',
+                        operation: 'file-read',
+                        phase: 'bridge',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
+                    {
+                        kind: 'files',
+                        method: 'GET',
+                        operation: 'file-read',
+                        phase: 'bridge',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
                 ],
                 unavailableWatches: 0,
             });
@@ -183,10 +231,16 @@ describe('HttpTransport requests', () => {
             expect(request).toHaveBeenCalledTimes(2);
             pending[0]!.resolve({ status: 200, version: null, body: new TextEncoder().encode('[]') });
             expect(await listing).toEqual([]);
-            expect(statuses.at(-1)?.requests).toEqual([{ kind: 'files', method: 'GET' }]);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({ kind: 'files', method: 'GET', operation: 'file-read', phase: 'bridge' }),
+            ]);
             pending[1]!.reject(new Error('Connection closed'));
             expect(await reading).toMatchObject({ code: 'Unavailable' });
-            expect(statuses.at(-1)).toEqual({ requests: [], unavailableWatches: 0 });
+            expect(statuses.at(-1)).toMatchObject({
+                requests: [],
+                unavailableWatches: 0,
+                resolved: [{ outcome: 'failed', operation: 'file-read' }],
+            });
             expect(request).toHaveBeenCalledTimes(2);
         } finally {
             vi.unstubAllGlobals();
@@ -239,8 +293,22 @@ describe('HttpTransport requests', () => {
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)).toEqual({
                 requests: [
-                    { kind: 'attachment', method: 'POST' },
-                    { kind: 'git', method: 'GET' },
+                    {
+                        kind: 'attachment',
+                        method: 'POST',
+                        operation: 'upload',
+                        phase: 'headers',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
+                    {
+                        kind: 'git',
+                        method: 'GET',
+                        operation: 'git-status',
+                        phase: 'headers',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
                 ],
                 unavailableWatches: 0,
             });
@@ -249,10 +317,18 @@ describe('HttpTransport requests', () => {
             expect(fetchImpl).toHaveBeenCalledTimes(2);
             pending[0](json({ id: 'attachment' }));
             await first;
-            expect(statuses.at(-1)).toEqual({ requests: [{ kind: 'git', method: 'GET' }], unavailableWatches: 0 });
+            expect(statuses.at(-1)).toMatchObject({
+                requests: [{ kind: 'git', method: 'GET', phase: 'headers' }],
+                unavailableWatches: 0,
+                resolved: [{ outcome: 'progress', operation: 'upload' }],
+            });
             pending[1](json({}));
             await second;
-            expect(statuses.at(-1)).toEqual({ requests: [], unavailableWatches: 0 });
+            expect(statuses.at(-1)).toMatchObject({
+                requests: [],
+                unavailableWatches: 0,
+                resolved: [{ outcome: 'progress', operation: 'git-status' }],
+            });
             stop();
         } finally {
             vi.useRealTimers();
@@ -279,7 +355,15 @@ describe('HttpTransport requests', () => {
             transport.subscribeCommunication(status => statuses.push(status));
             const upload = transport.uploadAttachment('project', new File(['x'], 'a.txt'));
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS + 500);
-            expect(statuses.at(-1)?.requests).toEqual([{ kind: 'attachment', method: 'POST' }]);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'attachment',
+                    method: 'POST',
+                    operation: 'upload',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
             source.enqueue(new TextEncoder().encode('{"id":'));
             await vi.advanceTimersByTimeAsync(0);
             expect(statuses.at(-1)?.requests).toEqual([]);
@@ -345,7 +429,15 @@ describe('HttpTransport requests', () => {
             transport.subscribeCommunication(status => statuses.push(status));
             const pending = transport.command({ type: 'chat.rename', chatId: 'c1', title: 'x', requestId: 'once' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
-            expect(statuses.at(-1)?.requests).toEqual([{ kind: 'message', method: 'POST' }]);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'message',
+                    method: 'POST',
+                    operation: 'command',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
             body.enqueue(new TextEncoder().encode('{"ok":true,"requestId":"once","data":{}}'));
             body.close();
             expect(await pending).toMatchObject({ ok: true, requestId: 'once' });
@@ -377,7 +469,15 @@ describe('HttpTransport requests', () => {
             const pending = transport.getAttachment('project', 'attachment');
             const rejected = expect(pending).rejects.toThrow('connection dropped');
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
-            expect(statuses.at(-1)?.requests).toEqual([{ kind: 'attachment', method: 'GET' }]);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'attachment',
+                    method: 'GET',
+                    operation: 'download',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
             source.error(new Error('connection dropped'));
             await rejected;
             expect(statuses.at(-1)?.requests).toEqual([]);
@@ -408,7 +508,15 @@ describe('HttpTransport requests', () => {
             const pending = transport.getGitStatus('project', { folderId: 'folder' });
             const rejected = expect(pending).rejects.toBeInstanceOf(TransportError);
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
-            expect(statuses.at(-1)?.requests).toEqual([{ kind: 'git', method: 'GET' }]);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'git',
+                    method: 'GET',
+                    operation: 'git-status',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
             source.enqueue(new TextEncoder().encode('{"error":{"message":"no"}}'));
             source.close();
             await rejected;
@@ -438,10 +546,19 @@ describe('HttpTransport requests', () => {
             const pending = transport.resolvePath('project', { folderId: 'folder' }, 'a', abort.signal);
             const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
-            expect(statuses.at(-1)?.requests).toEqual([{ kind: 'other', method: 'GET' }]);
+            expect(statuses.at(-1)?.requests).toEqual([
+                expect.objectContaining({
+                    kind: 'other',
+                    method: 'GET',
+                    operation: 'other',
+                    phase: 'body',
+                    elapsedMs: 10000,
+                }),
+            ]);
             abort.abort();
             await rejected;
             expect(statuses.at(-1)?.requests).toEqual([]);
+            expect(statuses.at(-1)?.resolved).toEqual([expect.objectContaining({ outcome: 'cancelled' })]);
         } finally {
             vi.useRealTimers();
         }

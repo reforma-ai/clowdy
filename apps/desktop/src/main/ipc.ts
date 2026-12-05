@@ -61,6 +61,35 @@ function assertTrustedSender(event: Sender, trustedOrigin: string): void {
     }
 }
 
+/** Only predefined metadata crosses into terminal output, never raw request information. */
+function diagnostic(value: unknown): { key: string; description: string } | undefined {
+    if (typeof value !== 'object' || value === null) return undefined;
+    const { kind, method, operation, phase, elapsedMs, background } = value as Record<string, unknown>;
+    if (
+        typeof kind !== 'string' ||
+        !['message', 'attachment', 'git', 'files', 'other'].includes(kind) ||
+        typeof method !== 'string' ||
+        !['GET', 'POST', 'PUT', 'DELETE', 'PATCH'].includes(method) ||
+        typeof operation !== 'string' ||
+        !['command', 'upload', 'download', 'git-status', 'git-operation', 'file-read', 'file-write', 'other'].includes(
+            operation
+        ) ||
+        typeof phase !== 'string' ||
+        !['headers', 'body', 'bridge'].includes(phase) ||
+        typeof elapsedMs !== 'number' ||
+        !Number.isSafeInteger(elapsedMs) ||
+        elapsedMs < 0 ||
+        elapsedMs > 604_800_000 ||
+        typeof background !== 'boolean'
+    )
+        return undefined;
+    const key = `${method} ${operation} ${phase} ${background ? 'background' : 'foreground'}`;
+    return {
+        key,
+        description: `${method} ${operation} (${kind}, ${background ? 'background' : 'foreground'}, ${phase}, ${(elapsedMs / 1000).toFixed(1)}s)`,
+    };
+}
+
 export interface IpcActions {
     setThemeSource: (theme: Theme) => void;
     /** Where the daemon is, or `undefined` when none answers. */
@@ -107,6 +136,60 @@ export function registerIpc(
 ): void {
     const legacyWatches = new LegacyWatches(getDaemon);
     const legacyReads = new LegacyReads(getDaemon);
+    // Keep only categories we have already reported during this window's current outage.
+    const reportedCommunication = new WeakMap<object, { categories: Set<string>; watches: boolean }>();
+    ipcMain.on(IPC_CHANNELS.communicationStatus, (event, value: unknown) => {
+        if (!isTrustedSender(event, trustedOrigin) || typeof value !== 'object' || value === null) return;
+        const { requests, unavailableWatches, resolved } = value as Record<string, unknown>;
+        if (
+            !Array.isArray(requests) ||
+            requests.length > 256 ||
+            !Number.isSafeInteger(unavailableWatches) ||
+            (unavailableWatches as number) < 0 ||
+            (unavailableWatches as number) > 100_000 ||
+            (resolved !== undefined && (!Array.isArray(resolved) || resolved.length > 256))
+        )
+            return;
+        const categories = new Map<string, string>();
+        for (const item of requests) {
+            const parsed = diagnostic(item);
+            if (!parsed) continue;
+            categories.set(parsed.key, parsed.description);
+        }
+        const ended: string[] = [];
+        for (const item of (resolved ?? []) as unknown[]) {
+            const parsed = diagnostic(item);
+            const outcome = (item as Record<string, unknown>)?.outcome;
+            if (
+                !parsed ||
+                typeof outcome !== 'string' ||
+                !['progress', 'completed', 'failed', 'cancelled'].includes(outcome)
+            )
+                continue;
+            ended.push(`${parsed.description}: ${outcome === 'progress' ? 'progress resumed' : outcome}`);
+        }
+        const previous = reportedCommunication.get(event.sender) ?? { categories: new Set<string>(), watches: false };
+        if (ended.length) console.info(`[clowdy] Daemon communication update: ${ended.join('; ')}`);
+        const watches = (unavailableWatches as number) > 0;
+        if (watches && !previous.watches)
+            console.warn(`[clowdy] File watches unavailable for at least 10 seconds (${unavailableWatches})`);
+        if (!watches && previous.watches) console.info('[clowdy] File watch communication recovered');
+        if (categories.size === 0 && !watches) {
+            if (previous.categories.size > 0 && ended.length === 0)
+                console.info('[clowdy] No delayed daemon requests remain');
+            reportedCommunication.delete(event.sender);
+            return;
+        }
+        const added = [...categories.entries()].filter(([key]) => !previous.categories.has(key));
+        if (added.length > 0) {
+            console.warn(
+                `[clowdy] Daemon communication delayed: ${added.map(([, description]) => description).join('; ')}. Operations may still complete; check results before retrying`
+            );
+        }
+        previous.categories = new Set(categories.keys());
+        previous.watches = watches;
+        reportedCommunication.set(event.sender, previous);
+    });
     ipcMain.handle(IPC_CHANNELS.legacyWatchRequest, (event, input: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         return legacyReads.request(event.sender, input, id => {

@@ -13,9 +13,10 @@ describe('HttpTransport attachments', () => {
         const transport = new HttpTransport({ url: URL_BASE, token: 'secret', fetch: fetchImage as typeof fetch });
 
         expect((await transport.getToolImage('run/1', 'item/1', 'image/1')).type).toBe('image/png');
-        expect(fetchImage).toHaveBeenCalledWith(`${URL_BASE}/v1/runs/run%2F1/items/item%2F1/images/image%2F1`, {
-            headers: expect.objectContaining({ authorization: 'Bearer secret' }),
-        });
+        expect(fetchImage).toHaveBeenCalledWith(
+            `${URL_BASE}/v1/runs/run%2F1/items/item%2F1/images/image%2F1`,
+            expect.objectContaining({ headers: expect.objectContaining({ authorization: 'Bearer secret' }) })
+        );
     });
     it('uploads the file as the raw body, named in the query, with its media type', async () => {
         const calls: { url: string; init: RequestInit | undefined }[] = [];

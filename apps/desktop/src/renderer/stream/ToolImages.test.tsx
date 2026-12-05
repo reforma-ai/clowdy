@@ -48,7 +48,7 @@ describe('tool images', () => {
                 </RootStoreProvider>
             )
         );
-        expect(fetchImage).toHaveBeenCalledWith('run-1', 'item-1', 'img-1');
+        expect(fetchImage).toHaveBeenCalledWith('run-1', 'item-1', 'img-1', expect.any(AbortSignal));
         expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:tool-image');
         expect(create).toHaveBeenCalledOnce();
         act(() => root.unmount());

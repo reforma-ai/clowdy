@@ -7,14 +7,14 @@ export interface StreamLinks {
     /** Working directory of the chat whose stream is displayed. */
     cwd?: string;
     /** Reads an image inside the chat's workspace; the result is the current file, which can differ from what the agent viewed. */
-    imagePathBlob?: (path: string) => Promise<Blob>;
+    imagePathBlob?: (path: string, signal?: AbortSignal) => Promise<Blob>;
     /** The task a key like `CAR-24` names, when the project has one. It answers at once, and a key the window does not know yet may be read from the daemon meanwhile (`ProjectState.taskOfKey`): call it while rendering, so the chip appears when the task is known. */
     taskOfKey?: (key: string) => Pick<Task, 'id' | 'key' | 'title'> | undefined;
     /** The skill a name like `review` names, when the person has it (the system ones are not theirs to ask for). Without it, `/review` and `$review` in a message stay plain text. */
     skillOfName?: (name: string) => Pick<SkillEntry, 'name' | 'description'> | undefined;
     onOpenTask?: (taskId: TaskId) => void;
     /** The bytes of a file a message carries, to show an image. Without it a file shows as its icon. */
-    attachmentBlob?: (attachment: Attachment) => Promise<Blob>;
+    attachmentBlob?: (attachment: Attachment, signal?: AbortSignal) => Promise<Blob>;
     /** Whether the project still has the chat a thread's card names: a deleted one is plain text. */
     hasChat?: (chatId: ChatId) => boolean;
     /** The current title of a chat named by a message reference. */

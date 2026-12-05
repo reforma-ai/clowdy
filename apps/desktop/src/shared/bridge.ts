@@ -6,6 +6,7 @@ import type { RemoteBridge } from './remote';
 export const WINDOW_MATERIAL_ARGUMENT = '--clowdy-window-material';
 
 export const IPC_CHANNELS = {
+    communicationStatus: 'desktop:communication-status',
     askOverlayBounds: 'desktop:ask-overlay-bounds',
     askOverlayCursor: 'desktop:ask-overlay-cursor',
     browserCommand: 'desktop:browser-command',
@@ -199,11 +200,37 @@ export interface NotificationTarget {
     chatId: string;
 }
 
+/** Allowlisted operation details only; never include URLs, names or request contents. */
+export interface CommunicationDiagnostic {
+    kind: 'message' | 'attachment' | 'git' | 'files' | 'other';
+    method: string;
+    operation?:
+        | 'command'
+        | 'upload'
+        | 'download'
+        | 'git-status'
+        | 'git-operation'
+        | 'file-read'
+        | 'file-write'
+        | 'other';
+    phase?: 'headers' | 'body' | 'bridge';
+    elapsedMs?: number;
+    background?: boolean;
+}
+
 /**
  * What the preload exposes as `window.desktop`. Keep it minimal: the renderer is untrusted and
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
 export interface DesktopBridge {
+    /** Reports sanitized daemon communication state to the process that launched the app. */
+    reportCommunication?: (status: {
+        requests: readonly CommunicationDiagnostic[];
+        unavailableWatches: number;
+        resolved?: readonly (CommunicationDiagnostic & {
+            outcome: 'progress' | 'completed' | 'failed' | 'cancelled';
+        })[];
+    }) => void;
     /** A pull-based legacy file watch in the main process, isolated from Chromium's HTTP connection pool. */
     legacyWatch?: {
         open: (input: { id: string; route: string; folderId: string; workspaceId?: string }) => Promise<void>;

@@ -231,8 +231,8 @@ export class HttpFileSystem implements FileSystemProvider {
         return (await (this.#options.observeResponse?.(response) ?? response).json()) as string[];
     }
 
-    async read(path: string): Promise<FileContent> {
-        const response = await this.#request('file', { path }, path);
+    async read(path: string, signal?: AbortSignal): Promise<FileContent> {
+        const response = await this.#request('file', { path }, path, { signal });
         const version = response.headers.get(FS_VERSION_HEADER) ?? '';
         const bytes = new Uint8Array(await (this.#options.observeResponse?.(response) ?? response).arrayBuffer());
         const text = decodeUtf8(bytes);
@@ -328,6 +328,10 @@ export class HttpFileSystem implements FileSystemProvider {
             const bridge = typeof window === 'undefined' ? undefined : window.desktop?.legacyWatch;
             if (bridge?.request && query && (action === 'list' || action === 'file') && !init.method) {
                 const id = crypto.randomUUID();
+                const signal = init.signal;
+                if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+                const cancel = () => void bridge.close(id).catch(() => undefined);
+                signal?.addEventListener('abort', cancel, { once: true });
                 this.#legacyReads.add(id);
                 try {
                     const run = (progress: () => void) =>
@@ -347,6 +351,7 @@ export class HttpFileSystem implements FileSystemProvider {
                         headers: result.version === null ? {} : { [FS_VERSION_HEADER]: result.version },
                     });
                 } finally {
+                    signal?.removeEventListener('abort', cancel);
                     this.#legacyReads.delete(id);
                 }
             } else {

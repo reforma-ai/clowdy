@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TransportError } from '../../daemon/transport';
 import { isPicture } from '../../shared/pictures';
 import { useRootStore } from '../../stores';
+import { requestPreview } from '../../stream/previewRequests';
 import { admitFiles, draftFileOf, filesOf, patchFile, releaseFiles, setFiles, useDraftFiles } from './composerFiles';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -37,6 +38,8 @@ export function useComposerFiles(
     };
 
     useEffect(() => {
+        let gone = false;
+        const pending = new Map<string, () => void>();
         for (const file of files) {
             if (file.status === 'error' && !file.source) {
                 discard(file);
@@ -47,14 +50,21 @@ export function useComposerFiles(
             const checkKey = `${key}:${file.key}`;
             if (checked.current.has(checkKey)) continue;
             checked.current.add(checkKey);
-            void transport
-                .getAttachment(projectId, file.attachment.id)
+            const request = requestPreview(transport, `attachment:${file.attachment.id}`, signal =>
+                transport.getAttachment(projectId, file.attachment!.id, signal)
+            );
+            pending.set(checkKey, request.cancel);
+            void request.promise
                 .then(blob => {
+                    pending.delete(checkKey);
+                    if (gone) return;
                     if (!isPicture(file.mediaType)) return;
                     const preview = URL.createObjectURL(blob);
                     if (!patchFile(key, file.key, { preview })) URL.revokeObjectURL(preview);
                 })
                 .catch(error => {
+                    pending.delete(checkKey);
+                    if (gone) return;
                     setPreviewFailures(current => new Set(current).add(checkKey));
                     if (error instanceof TransportError && error.status === 404) {
                         discard(file);
@@ -63,6 +73,13 @@ export function useComposerFiles(
                     }
                 });
         }
+        return () => {
+            gone = true;
+            for (const [checkKey, cancel] of pending) {
+                cancel();
+                checked.current.delete(checkKey);
+            }
+        };
     }, [files, key, projectId, transport]);
 
     const upload = useCallback(

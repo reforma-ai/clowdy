@@ -64,19 +64,17 @@ afterEach(() => {
 });
 
 describe('RemoteIndicator', () => {
-    it('shows communication diagnostics and a cleared state when delayed work ends', async () => {
+    it('keeps communication diagnostics out of the title band', async () => {
         await draw(stateOf(null));
         act(() => {
             store.communication = { requests: [{ kind: 'message', method: 'POST' }], unavailableWatches: 1 };
         });
-        const warning = container.querySelector('[data-communication="delayed"]');
-        expect(warning?.getAttribute('title')).toContain('POST message');
-        expect(warning?.getAttribute('title')).toContain('1 file watch');
+        expect(container.querySelector('[role="status"]')).toBeNull();
         act(() => {
             store.communication = { requests: [], unavailableWatches: 0 };
             store.communicationRecovered = true;
         });
-        expect(container.querySelector('[data-communication="cleared"]')).not.toBeNull();
+        expect(container.querySelector('[role="status"]')).toBeNull();
     });
 
     it('is not there while the window works on this computer', async () => {

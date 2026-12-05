@@ -67,6 +67,49 @@ async function failure(run: () => Promise<unknown>): Promise<FileSystemError> {
 }
 
 describe('HttpFileSystem reads', () => {
+    it('cancels an abandoned bridged file read', async () => {
+        const abort = new AbortController();
+        let rejectRead!: (reason: Error) => void;
+        const request = vi.fn(
+            () =>
+                new Promise((_resolve, reject) => {
+                    rejectRead = reject;
+                })
+        );
+        const close = vi.fn(async () => {
+            rejectRead(new DOMException('Aborted', 'AbortError'));
+        });
+        vi.stubGlobal('window', { desktop: { legacyWatch: { request, close } } });
+        try {
+            const files = new HttpFileSystem({ target: () => TARGET, fetch, route: ROUTE, folderId: 'folder' });
+            const pending = files.read('preview.png', abort.signal);
+            const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+            abort.abort();
+            await rejection;
+            expect(close).toHaveBeenCalledWith(expect.any(String));
+            expect(request).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('passes an abort signal to an ordinary file read', async () => {
+        const abort = new AbortController();
+        const files = new HttpFileSystem({
+            target: () => TARGET,
+            fetch: ((_input: RequestInfo | URL, init?: RequestInit) =>
+                new Promise((_resolve, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+                })) as typeof fetch,
+            route: ROUTE,
+            folderId: 'folder',
+        });
+        const pending = files.read('preview.png', abort.signal);
+        const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+        abort.abort();
+        await rejection;
+    });
+
     it('lists a folder to a depth, and a whole folder without one, with the folder and the token on every request', async () => {
         const { calls, files } = system(json([{ path: 'src', kind: 'directory', hasChildren: true }]), json([]));
 

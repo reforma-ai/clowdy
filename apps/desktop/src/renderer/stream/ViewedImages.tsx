@@ -3,6 +3,7 @@ import { Gallery } from '@clowdy/icons/14';
 import { use, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useRootStore } from '../stores';
+import { requestPreview } from './previewRequests';
 import { ImageAttachmentsContext, StreamLinksContext } from './StreamLinks';
 import { firstString } from './toolView';
 import styles from './ViewedImages.module.css';
@@ -30,16 +31,27 @@ function PreviewLoader({
         let url: string | undefined;
         let decoder: HTMLImageElement | undefined;
         const source = JSON.parse(sourceJson) as Source;
-        const request =
+        const load =
             'imageId' in source
-                ? () => transport.getToolImage(source.runId, source.itemId, source.imageId)
+                ? (signal: AbortSignal) => transport.getToolImage(source.runId, source.itemId, source.imageId, signal)
                 : source.file && attachmentBlob
-                  ? () => attachmentBlob(source.file!)
+                  ? (signal: AbortSignal) => attachmentBlob(source.file!, signal)
                   : source.path && imagePathBlob
-                    ? () => imagePathBlob(source.path!)
+                    ? (signal: AbortSignal) => imagePathBlob(source.path!, signal)
                     : undefined;
-        if (request && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(source.mime)) {
-            void request().then(
+        const scope = 'imageId' in source ? transport : source.file && attachmentBlob ? attachmentBlob : imagePathBlob;
+        const key =
+            'imageId' in source
+                ? `tool:${source.runId}:${source.itemId}:${source.imageId}`
+                : source.file
+                  ? `attachment:${source.file.id}`
+                  : `path:${source.path}`;
+        const request =
+            load && scope && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(source.mime)
+                ? requestPreview(scope, key, load)
+                : undefined;
+        if (request) {
+            void request.promise.then(
                 blob => {
                     if (
                         disposed ||
@@ -68,6 +80,7 @@ function PreviewLoader({
         }
         return () => {
             disposed = true;
+            request?.cancel();
             if (decoder) {
                 decoder.onload = null;
                 decoder.onerror = null;

@@ -145,6 +145,7 @@ export class RootStore {
         // After `makeAutoObservable`: the history watches `selectedProjectId`, which is not observable before it.
         this.history = new NavHistory(this);
         this.#unsubscribeCommunication = transport.subscribeCommunication?.(status => {
+            if (typeof window !== 'undefined') window.desktop?.reportCommunication?.(status);
             runInAction(() => {
                 const hadWarning = this.communication.requests.length > 0 || this.communication.unavailableWatches > 0;
                 const hasWarning = status.requests.length > 0 || status.unavailableWatches > 0;

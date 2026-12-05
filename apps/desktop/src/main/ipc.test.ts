@@ -29,7 +29,7 @@ vi.mock('electron', async () => {
 const TRUSTED = 'http://127.0.0.1:5273';
 const ADDRESS = { url: 'http://127.0.0.1:51000', token: 'secret' };
 
-type Listener = (event: { sender: unknown; senderFrame: unknown; returnValue?: unknown }) => void;
+type Listener = (event: { sender: unknown; senderFrame: unknown; returnValue?: unknown }, ...args: unknown[]) => void;
 
 type Handler = (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => unknown;
 
@@ -76,6 +76,103 @@ function callFrom(frame: { url: string } | null, mainFrame: unknown = frame) {
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+describe('daemon communication diagnostics', () => {
+    test('logs safe delayed categories once and reports recovery', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        try {
+            const listener = register().listeners.get(IPC_CHANNELS.communicationStatus)!;
+            const event = callFrom({ url: `${TRUSTED}/` });
+            const request = {
+                kind: 'attachment',
+                method: 'POST',
+                operation: 'upload',
+                phase: 'body',
+                elapsedMs: 12000,
+                background: false,
+            };
+            const status = { requests: [request], unavailableWatches: 1 };
+            listener(event, status);
+            listener(event, status);
+            listener(event, { requests: [], unavailableWatches: 0, resolved: [{ ...request, outcome: 'failed' }] });
+            expect(warn).toHaveBeenCalledTimes(2);
+            expect(warn.mock.calls.map(call => call[0]).join(' ')).toContain('POST upload');
+            expect(warn.mock.calls.map(call => call[0]).join(' ')).toContain('12.0s');
+            expect(warn.mock.calls.map(call => call[0]).join(' ')).toContain('File watches unavailable');
+            expect(info.mock.calls.map(call => call[0]).join(' ')).toContain('failed');
+            expect(info.mock.calls.map(call => call[0]).join(' ')).toContain('recovered');
+        } finally {
+            warn.mockRestore();
+            info.mockRestore();
+        }
+    });
+
+    test('does not print untrusted sender input or unsafe diagnostic values', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const listener = register().listeners.get(IPC_CHANNELS.communicationStatus)!;
+            listener(callFrom({ url: 'https://example.com/' }), {
+                requests: [
+                    {
+                        kind: 'message',
+                        method: 'POST',
+                        operation: 'command',
+                        phase: 'body',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
+                ],
+                unavailableWatches: 0,
+            });
+            listener(callFrom({ url: `${TRUSTED}/` }), {
+                requests: [
+                    {
+                        kind: 'message',
+                        method: 'POST',
+                        operation: 'secret-content',
+                        phase: 'body',
+                        elapsedMs: 10000,
+                        background: false,
+                    },
+                ],
+                unavailableWatches: 0,
+            });
+            expect(warn).not.toHaveBeenCalled();
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test('omits untrusted extra fields and identifies background operations', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const listener = register().listeners.get(IPC_CHANNELS.communicationStatus)!;
+            listener(callFrom({ url: `${TRUSTED}/` }), {
+                requests: [
+                    {
+                        kind: 'attachment',
+                        method: 'GET',
+                        operation: 'download',
+                        phase: 'headers',
+                        elapsedMs: 10250,
+                        background: true,
+                        url: 'token-secret',
+                        path: '/private',
+                    },
+                ],
+                unavailableWatches: 0,
+            });
+            expect(warn).toHaveBeenCalledTimes(1);
+            const line = String(warn.mock.calls[0]![0]);
+            expect(line).toContain('GET download (attachment, background, headers, 10.3s)');
+            expect(line).not.toContain('secret');
+            expect(line).not.toContain('private');
+        } finally {
+            warn.mockRestore();
+        }
+    });
+});
 
 describe('the daemon address for the preload', () => {
     test("is answered to the app's own top-level frame, possibly after the daemon is found", async () => {

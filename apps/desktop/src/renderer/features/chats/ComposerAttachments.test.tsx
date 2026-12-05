@@ -141,6 +141,47 @@ function transfer(): DataTransfer {
 }
 
 describe('Composer files', () => {
+    it('keeps six restored attachments from issuing concurrent reads and aborts on unmount', async () => {
+        const files = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => {
+            const attachment = { id, name: `${id}.txt`, mediaType: 'text/plain', size: 1 };
+            return { key: id, ...attachment, status: 'ready' as const, attachment };
+        });
+        setFiles(chat.id, files);
+        let signal: AbortSignal | undefined;
+        reads.mockImplementation((_project, _id, next: AbortSignal) => {
+            signal = next;
+            return new Promise<Blob>((_resolve, reject) =>
+                next.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+            );
+        });
+        await mount();
+        expect(reads).toHaveBeenCalledTimes(1);
+        await act(async () => root.unmount());
+        expect(signal?.aborted).toBe(true);
+        expect(reads).toHaveBeenCalledTimes(1);
+    });
+
+    it('bounds restored-file checks and cancels an abandoned read', async () => {
+        const files = ['a', 'b', 'c'].map(id => {
+            const attachment = { id, name: `${id}.txt`, mediaType: 'text/plain', size: 1 };
+            return { key: id, ...attachment, status: 'ready' as const, attachment };
+        });
+        setFiles(chat.id, files);
+        let firstSignal: AbortSignal | undefined;
+        reads.mockImplementationOnce((_project, _id, signal: AbortSignal) => {
+            firstSignal = signal;
+            return new Promise<Blob>((_resolve, reject) =>
+                signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+            );
+        });
+        await mount();
+        expect(reads).toHaveBeenCalledTimes(1);
+        await act(async () => button('Remove a.txt')!.click());
+        expect(firstSignal?.aborted).toBe(true);
+        expect(reads).toHaveBeenCalledTimes(3);
+        expect(filesOf(chat.id).map(file => file.key)).toEqual(['b', 'c']);
+    });
+
     it('shows a loading tile until a restored picture is retrieved', async () => {
         const picture = { id: 'picture', name: 'picture.png', mediaType: 'image/png', size: 1 };
         let finish!: (blob: Blob) => void;

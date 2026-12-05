@@ -45,6 +45,7 @@ const remote: RemoteBridge = {
 };
 
 const desktop: DesktopBridge = {
+    reportCommunication: status => ipcRenderer.send(IPC_CHANNELS.communicationStatus, status),
     legacyWatch: {
         open: input => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchOpen, input),
         read: id => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchRead, id),

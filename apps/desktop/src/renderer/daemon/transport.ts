@@ -91,13 +91,33 @@ export type StreamTarget = { runId: RunId } | { chatId: ChatId };
 export type FeedStatus = 'connected' | 'reconnecting' | 'resync';
 
 /** Safe, aggregate diagnostics; never includes request paths, bodies, credentials or file names. */
+export interface CommunicationRequest {
+    kind: 'message' | 'attachment' | 'git' | 'files' | 'other';
+    method: string;
+    operation?:
+        | 'command'
+        | 'upload'
+        | 'download'
+        | 'git-status'
+        | 'git-operation'
+        | 'file-read'
+        | 'file-write'
+        | 'other';
+    phase?: 'headers' | 'body' | 'bridge';
+    elapsedMs?: number;
+    background?: boolean;
+}
+
 export interface CommunicationStatus {
-    requests: readonly { kind: 'message' | 'attachment' | 'git' | 'files' | 'other'; method: string }[];
+    requests: readonly CommunicationRequest[];
     unavailableWatches: number;
+    resolved?: readonly (CommunicationRequest & { outcome: 'progress' | 'completed' | 'failed' | 'cancelled' })[];
 }
 
 /** One folder of a project as the file manager uses it: a file system, and the search through its contents when the daemon has one (the file manager reads the files one by one without). */
 export interface ProjectFileSystem extends FileSystemProvider {
+    /** Cancels a read that is no longer needed, such as a closed image preview. */
+    read(path: string, signal?: AbortSignal): ReturnType<FileSystemProvider['read']>;
     search?: SearchService;
 }
 
@@ -376,9 +396,9 @@ export interface Transport {
     /** Stores a file in the project, to go with the next message of one of its chats. Rejects with a `TransportError` that carries the daemon's reason when it refuses. */
     uploadAttachment: (projectId: ProjectId, file: File) => Promise<Attachment>;
     /** The bytes of an attachment, to show it. */
-    getAttachment: (projectId: ProjectId, attachmentId: string) => Promise<Blob>;
+    getAttachment: (projectId: ProjectId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
     /** Reads an image belonging to one tool result. */
-    getToolImage: (runId: RunId, itemId: string, imageId: string) => Promise<Blob>;
+    getToolImage: (runId: RunId, itemId: string, imageId: string, signal?: AbortSignal) => Promise<Blob>;
     /** Removes a file that was uploaded and not sent. */
     deleteAttachment: (projectId: ProjectId, attachmentId: string) => Promise<void>;
     /** The icon the daemon finds in the project's main folder (a favicon, an app icon), or `undefined` when there is none. */

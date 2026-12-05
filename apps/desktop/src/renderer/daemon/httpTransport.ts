@@ -147,7 +147,11 @@ async function refusal(response: Response, route: string): Promise<TransportErro
 }
 
 /** Track only pending reads. A slow consumer is not a stalled connection. */
-export function monitorBody(response: Response, begin: () => void, end: () => void): Response {
+export function monitorBody(
+    response: Response,
+    begin: () => void,
+    end: (outcome?: 'progress' | 'completed' | 'failed' | 'cancelled') => void
+): Response {
     const source = response.body;
     if (!source) return response;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -158,16 +162,17 @@ export function monitorBody(response: Response, begin: () => void, end: () => vo
                     reader ??= source.getReader();
                     begin();
                     const chunk = await reader.read();
-                    if (chunk.done || chunk.value.byteLength > 0) end();
+                    if (chunk.done) end('completed');
+                    else if (chunk.value.byteLength > 0) end('progress');
                     if (chunk.done) controller.close();
                     else controller.enqueue(chunk.value);
                 } catch (error) {
-                    end();
+                    end(error instanceof Error && error.name === 'AbortError' ? 'cancelled' : 'failed');
                     controller.error(error);
                 }
             },
             async cancel(reason) {
-                end();
+                end('cancelled');
                 if (reader) await reader.cancel(reason);
                 else await source.cancel(reason);
             },
@@ -188,7 +193,10 @@ export class HttpTransport implements Transport {
     #headers: Record<string, string>;
     readonly #fetch: typeof fetch;
     readonly #sleep: (ms: number) => Promise<void>;
-    readonly #bodyTrackers = new WeakMap<Response, { begin: () => void; end: () => void }>();
+    readonly #bodyTrackers = new WeakMap<
+        Response,
+        { begin: () => void; end: (outcome?: 'progress' | 'completed' | 'failed' | 'cancelled') => void }
+    >();
     readonly #communicationListeners = new Set<(status: CommunicationStatus) => void>();
     readonly #slowRequests = new Map<symbol, CommunicationStatus['requests'][number]>();
     readonly #unavailableWatches = new Set<symbol>();
@@ -215,23 +223,45 @@ export class HttpTransport implements Transport {
             }
             const kind = url.pathname.includes('/git')
                 ? 'git'
-                : url.pathname.includes('/attachments')
+                : url.pathname.includes('/attachments') ||
+                    /^\/v1\/runs\/[^/]+\/items\/[^/]+\/images\/[^/]+$/.test(url.pathname)
                   ? 'attachment'
                   : url.pathname === ROUTES.commands || url.pathname.includes('/messages')
                     ? 'message'
                     : url.pathname.includes('/fs/')
                       ? 'files'
                       : 'other';
-            const tracker = this.#tracker({ kind, method });
-            tracker.begin();
+            const operation =
+                kind === 'attachment'
+                    ? method === 'POST'
+                        ? 'upload'
+                        : 'download'
+                    : kind === 'message'
+                      ? 'command'
+                      : kind === 'git'
+                        ? url.pathname.endsWith('/git/status')
+                            ? 'git-status'
+                            : 'git-operation'
+                        : kind === 'files'
+                          ? method === 'GET'
+                              ? 'file-read'
+                              : 'file-write'
+                          : 'other';
+            const tracker = this.#tracker({
+                kind,
+                method,
+                operation,
+                background: kind === 'attachment' && method === 'GET' && !!init?.signal,
+            });
+            tracker.begin('headers');
             return (async () => {
                 try {
                     const response = await fetchImpl(input, { ...init, redirect: 'error' });
-                    tracker.end();
+                    tracker.end('progress');
                     this.#bodyTrackers.set(response, tracker);
                     return response;
                 } catch (error) {
-                    tracker.end();
+                    tracker.end(init?.signal?.aborted ? 'cancelled' : 'failed');
                     throw error;
                 }
             })();
@@ -245,21 +275,29 @@ export class HttpTransport implements Transport {
         return tracker ? monitorBody(response, tracker.begin, tracker.end) : response;
     }
 
-    #tracker(request: CommunicationStatus['requests'][number]): { begin: () => void; end: () => void } {
+    #tracker(request: CommunicationStatus['requests'][number]): {
+        begin: (phase?: 'headers' | 'body' | 'bridge') => void;
+        end: (outcome?: 'progress' | 'completed' | 'failed' | 'cancelled') => void;
+    } {
         const id = Symbol();
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let started = 0;
+        let phase: 'headers' | 'body' | 'bridge' = 'body';
         return {
-            begin: () => {
+            begin: (nextPhase = 'body') => {
                 if (timer !== undefined) return;
+                started = Date.now();
+                phase = nextPhase;
                 timer = setTimeout(() => {
-                    this.#slowRequests.set(id, request);
+                    this.#slowRequests.set(id, { ...request, phase, elapsedMs: Date.now() - started });
                     this.#publishCommunication();
                 }, COMMUNICATION_DELAY_MS);
             },
-            end: () => {
+            end: (outcome = 'progress') => {
                 clearTimeout(timer);
                 timer = undefined;
-                if (this.#slowRequests.delete(id)) this.#publishCommunication();
+                if (this.#slowRequests.delete(id))
+                    this.#publishCommunication([{ ...request, phase, elapsedMs: Date.now() - started, outcome }]);
             },
         };
     }
@@ -269,7 +307,7 @@ export class HttpTransport implements Transport {
         run: (progress: () => void) => Promise<T>
     ): Promise<T> {
         const tracker = this.#tracker(request);
-        tracker.begin();
+        tracker.begin('bridge');
         let active = true;
         let result: Promise<T>;
         try {
@@ -277,17 +315,25 @@ export class HttpTransport implements Transport {
             result = Promise.resolve(
                 run(() => {
                     if (!active) return;
-                    tracker.end();
-                    tracker.begin();
+                    tracker.end('progress');
+                    tracker.begin('bridge');
                 })
             );
         } catch (error) {
             result = Promise.reject(error);
         }
-        return result.finally(() => {
-            active = false;
-            tracker.end();
-        });
+        return result.then(
+            value => {
+                active = false;
+                tracker.end('completed');
+                return value;
+            },
+            error => {
+                active = false;
+                tracker.end('failed');
+                throw error;
+            }
+        );
     }
 
     subscribeCommunication(listener: (status: CommunicationStatus) => void): () => void {
@@ -300,8 +346,8 @@ export class HttpTransport implements Transport {
         return { requests: [...this.#slowRequests.values()], unavailableWatches: this.#unavailableWatches.size };
     }
 
-    #publishCommunication(): void {
-        const status = this.#communicationStatus();
+    #publishCommunication(resolved?: CommunicationStatus['resolved']): void {
+        const status = { ...this.#communicationStatus(), ...(resolved && { resolved }) };
         for (const listener of this.#communicationListeners) {
             try {
                 listener(status);
@@ -682,7 +728,8 @@ export class HttpTransport implements Transport {
             ...(workspaceId !== undefined && { workspaceId }),
             sleep: this.#sleep,
             watchStatus: (id, status) => this.#watchStatus(id, status),
-            observeRead: run => this.#observeRequest({ kind: 'files', method: 'GET' }, run),
+            observeRead: run =>
+                this.#observeRequest({ kind: 'files', method: 'GET', operation: 'file-read', background: false }, run),
             observeResponse: response => this.#body(response),
         });
     }
@@ -700,18 +747,18 @@ export class HttpTransport implements Transport {
         return (await this.#body(response).json()) as Attachment;
     }
 
-    async getAttachment(projectId: ProjectId, attachmentId: string): Promise<Blob> {
+    async getAttachment(projectId: ProjectId, attachmentId: string, signal?: AbortSignal): Promise<Blob> {
         const route = ROUTES.projectAttachment(projectId, attachmentId);
-        const response = await this.#fetch(this.#base + route, { headers: this.#headers });
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers, ...(signal && { signal }) });
 
         if (!response.ok) throw await refusal(this.#body(response), route);
 
         return await this.#body(response).blob();
     }
 
-    async getToolImage(runId: RunId, itemId: string, imageId: string): Promise<Blob> {
+    async getToolImage(runId: RunId, itemId: string, imageId: string, signal?: AbortSignal): Promise<Blob> {
         const route = ROUTES.toolImage(runId, itemId, imageId);
-        const response = await this.#fetch(this.#base + route, { headers: this.#headers });
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers, ...(signal && { signal }) });
 
         if (!response.ok) throw await refusal(this.#body(response), route);
 

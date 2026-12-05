@@ -54,7 +54,7 @@ describe('useAttachmentPreviews', () => {
         );
 
         expect(attachmentBlob).toHaveBeenCalledTimes(1);
-        expect(attachmentBlob).toHaveBeenCalledWith(picture);
+        expect(attachmentBlob).toHaveBeenCalledWith(picture, expect.any(AbortSignal));
         expect(created[0]?.type).toBe('image/png');
         expect([...shown]).toEqual([['a-1', 'blob:preview-1']]);
 
