@@ -50,15 +50,18 @@ vi.mock('@clowdy/file-manager/react', () => ({
         original,
         modified,
         estimatedLines,
+        wrap,
     }: {
         path: string;
         original: string | null;
         modified: string | null;
         estimatedLines?: number;
+        wrap?: boolean;
     }) => (
         <pre
             data-diff={path}
             data-lines={estimatedLines}
+            data-wrap={wrap}
         >{`${original === null ? '(none)' : original}=>${modified === null ? '(none)' : modified}`}</pre>
     ),
     // What a card asks for once a message box is mounted (`useAddToChat`).
@@ -1375,6 +1378,21 @@ describe('the viewed files', () => {
 
         expect(read.mock.calls.length).toBe(reads);
     });
+});
+
+it('wraps and unwraps the visible diff cards', async () => {
+    await start();
+    await draw();
+    await bringNear(element => element === card('src/booking/price.ts'));
+    await settle();
+    const toggle = button('Wrap lines');
+    const diff = card('src/booking/price.ts').querySelector<HTMLElement>('[data-diff]')!;
+    expect(diff.dataset.wrap).toBe('false');
+    await press(toggle);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(diff.dataset.wrap).toBe('true');
+    await press(toggle);
+    expect(diff.dataset.wrap).toBe('false');
 });
 
 describe('the states instead of the cards', () => {

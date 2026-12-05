@@ -70,6 +70,8 @@ export class WorktreeCache {
     readonly repositories = new Cache<RepositoryRead>(() => ({ status: 'loading' }));
     readonly projects = new Cache<WorktreesRead>(() => ({ failed: false, refreshing: false }));
     private scheduledProjects = new Map<ProjectId, Promise<void>>();
+    /** How many views of each project use the chats of the listing (`wantSnapshot`). */
+    private snapshotUsers = new Map<ProjectId, number>();
     private sequence = 0;
     constructor(private transport: Transport) {}
 
@@ -99,6 +101,21 @@ export class WorktreeCache {
         }
     }
 
+    /**
+     * Reads of the project's listing take its snapshot too while a view that uses it (Manage worktrees) is shown; the sidebar's own reads, asked at every focus, leave out
+     * those megabytes. Gives back what ends the use.
+     */
+    wantSnapshot(projectId: ProjectId): () => void {
+        this.snapshotUsers.set(projectId, (this.snapshotUsers.get(projectId) ?? 0) + 1);
+
+        return () => {
+            const users = (this.snapshotUsers.get(projectId) ?? 1) - 1;
+
+            if (users > 0) this.snapshotUsers.set(projectId, users);
+            else this.snapshotUsers.delete(projectId);
+        };
+    }
+
     project(projectId: ProjectId): Promise<void> {
         const scheduled = this.scheduledProjects.get(projectId);
         if (scheduled) return scheduled;
@@ -117,9 +134,10 @@ export class WorktreeCache {
     }
 
     private async readProject(projectId: ProjectId, entry: Entry<WorktreesRead>, version: number, sequence: number) {
+        const withSnapshot = this.snapshotUsers.has(projectId);
         const [folders, snapshot] = await Promise.allSettled([
             this.transport.getProjectWorktrees(projectId),
-            this.transport.getProjectSnapshot(projectId),
+            withSnapshot ? this.transport.getProjectSnapshot(projectId) : Promise.resolve(undefined),
         ]);
         if (!this.projects.current(projectId, entry, version)) return;
         if (folders.status === 'fulfilled') {
@@ -150,7 +168,11 @@ export class WorktreeCache {
         const known = entry.value;
         this.projects.set(entry, {
             folders: folders.status === 'fulfilled' ? keepEqual(known.folders, folders.value) : known.folders,
-            snapshot: snapshot.status === 'fulfilled' ? keepEqual(known.snapshot, snapshot.value) : known.snapshot,
+            // A read without the snapshot drops the one kept: a view that starts to use it waits for one read with it, never acts on an old one.
+            snapshot:
+                snapshot.status === 'fulfilled'
+                    ? snapshot.value && keepEqual(known.snapshot, snapshot.value)
+                    : known.snapshot,
             failed: folders.status === 'rejected' || snapshot.status === 'rejected',
             refreshing: false,
         });

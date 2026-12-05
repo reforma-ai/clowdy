@@ -1,3 +1,4 @@
+import type { ArchiveRetention } from './archiveRetention';
 import type {
     ChatId,
     FolderId,
@@ -27,6 +28,10 @@ export interface RunPromptSuggestion {
  * GET  /v1/health                         -> Health
  * GET  /v1/power                          -> PowerSettings (computer-wide idle sleep preference, kept by the daemon)
  * POST /v1/power                          -> PowerSettings (body PowerSettings; changes the idle sleep preference immediately)
+ * GET  /v1/archive-retention              -> ArchiveRetentionSettings (when the daemon deletes archived chats for good; 30 days while the person chose nothing)
+ * POST /v1/archive-retention              -> ArchiveRetentionSettings (body ArchiveRetentionSettings: `never`, 3, 7, 10, 14 or 30, anything else is `invalid`; stores it and
+ *                                            starts a sweep soon unless it is `never`)
+ * GET  /v1/archive-retention/preview?value= -> ArchiveRetentionPreview (how many chats a sweep with that choice would delete now; nothing is deleted)
  * GET  /v1/snapshot                       -> RootSnapshot
  * GET  /v1/projects/:id/snapshot          -> ProjectSnapshot
  * GET  /v1/projects/info                  -> ProjectInfo[] (one per project, in the order of the snapshot: whether each of its folders exists, its
@@ -153,6 +158,8 @@ export const ROUTES = {
     health: '/v1/health',
     power: '/v1/power',
     pullRequestAttribution: '/v1/pull-request-attribution',
+    archiveRetention: '/v1/archive-retention',
+    archiveRetentionPreview: (value: ArchiveRetention) => `/v1/archive-retention/preview?value=${value}`,
     snapshot: '/v1/snapshot',
     projectsInfo: '/v1/projects/info',
     projectSnapshot: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/snapshot`,

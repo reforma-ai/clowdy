@@ -7,6 +7,7 @@ import { Github } from '@clowdy/icons/logo';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../stores';
+import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 
 import type { ReactNode } from 'react';
 import type { UpdateStatus } from '../../../shared/bridge';
@@ -21,8 +22,8 @@ interface Host {
 const LOCAL_HOST: Host = { name: 'Local', detail: 'This computer' };
 
 /**
- * Settings > About: where Clowdy lives (the repository and the releases), the versions running on each host, and what it is built with. It only informs and links: the links open in the
- * browser. Updates has a card for the one host there is, Local; hosts that are not this computer, and what to do about an old daemon on one, come with them.
+ * Settings > About: where Clowdy lives (the repository and the releases), the versions running on each host, the maintenance of what the daemon keeps (Maintenance), and what it is built with. Apart from
+ * Maintenance it only informs and links: the links open in the browser. Updates has a card for the one host there is, Local; hosts that are not this computer, and what to do about an old daemon on one, come with them.
  * Updates apply quietly, so this is the one place that says an update waits: for a restart, or for agent runs to finish.
  */
 export function AboutPage() {
@@ -30,7 +31,7 @@ export function AboutPage() {
     const update = useUpdateStatus();
 
     return (
-        <SettingsLayout.Page description="Links, versions and credits of Clowdy">
+        <SettingsLayout.Page description="Links, versions, maintenance and credits of Clowdy">
             <SettingsLayout.Section title="Clowdy">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row title="Repository" description="Source code, issues and stars">
@@ -52,6 +53,12 @@ export function AboutPage() {
 
             <SettingsLayout.Section title="Updates" description="The versions running on your hosts">
                 <HostCard host={LOCAL_HOST} transport={transport} update={update} />
+            </SettingsLayout.Section>
+
+            <SettingsLayout.Section title="Maintenance" description="Keeping what Clowdy stores on this computer small">
+                <SettingsLayout.Card divided>
+                    <ArchiveRetentionRow />
+                </SettingsLayout.Card>
             </SettingsLayout.Section>
 
             <SettingsLayout.Section title="Credits">

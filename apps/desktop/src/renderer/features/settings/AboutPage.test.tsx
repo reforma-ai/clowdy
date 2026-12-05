@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { AboutPage } from './AboutPage';
-import { nameOf } from './accessibleName';
+import { named, nameOf } from './accessibleName';
 
 import type { DesktopBridge, UpdateStatus } from '../../../shared/bridge';
 
@@ -78,10 +78,31 @@ afterEach(() => {
 });
 
 describe('AboutPage', () => {
-    it('has the Clowdy, Updates and Credits sections, in that order, and a card for the host inside Updates', async () => {
+    it('has the Clowdy, Updates, Maintenance and Credits sections, in that order, and a card for the host inside Updates', async () => {
         await draw();
 
-        expect(sections()).toEqual(['Clowdy', 'Updates', 'Local', 'Credits']);
+        expect(sections()).toEqual(['Clowdy', 'Updates', 'Local', 'Maintenance', 'Credits']);
+    });
+
+    it('offers when archived chats are deleted in Maintenance, 30 days while nothing was chosen, in a line with no period after it', async () => {
+        const archive = () => named<HTMLElement>(container, 'button', 'Delete archived chats')!;
+        const line = 'Archived chats and their files are deleted for good, but worktrees and branches stay';
+
+        await draw();
+        await vi.waitFor(() => expect(archive().textContent).toContain('After 30 days'));
+        expect(
+            [...container.querySelectorAll('section')].find(item => nameOf(item) === 'Maintenance')?.contains(archive())
+        ).toBe(true);
+        expect(container.textContent).toContain(line);
+        expect(container.textContent).not.toContain(`${line}.`);
+
+        await act(async () => {
+            await store.transport.setArchiveRetention(7);
+        });
+        act(() => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        await draw();
+        await vi.waitFor(() => expect(archive().textContent).toContain('After 7 days'));
     });
 
     it('opens the repository, the releases, the license and the licenses file in the browser', async () => {

@@ -14,6 +14,7 @@ import {
 import { gitAnswer, gitLine, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
+import { Slots } from '../lib/slots';
 import { runProgram } from '../process/run';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
@@ -61,6 +62,8 @@ const PULL_REQUESTS_READ = 20;
 
 /** History reads are much cheaper than the current PR's check rollup; limit the concurrent branch reads across windows. */
 const HISTORY_READ_CONCURRENCY = 4;
+/** The pull request of a branch with its checks is read with `gh` for every place a window shows: a few at a time, so a window with many places does not start a crowd of `gh`. */
+const FIND_CONCURRENCY = 4;
 const HISTORY_TTL_MS = 30_000;
 const HISTORY_QUERY = [
     'query($owner: String!, $name: String!, $head: String!, $cursor: String) { repository(owner: $owner, name: $name) {',
@@ -309,8 +312,8 @@ export class PullRequests {
     readonly #logins: TtlCache<boolean>;
     readonly #answers: TtlCache<GitPullRequestInfo>;
     readonly #historyAnswers: TtlCache<GitBranchPullRequests>;
-    #historyRunning = 0;
-    readonly #historyWaiting: Array<() => void> = [];
+    readonly #historySlots = new Slots(HISTORY_READ_CONCURRENCY);
+    readonly #findSlots = new Slots(FIND_CONCURRENCY);
     /** The base of the pull request last found for a place, and the branch it was found for. */
     readonly #hints: TtlCache<{ branch: string; base: string }>;
     /** What a host's server does not have of `OPTIONAL_FIELDS`. */
@@ -495,19 +498,11 @@ export class PullRequests {
     }
 
     /** Keep the number of simultaneous complete history reads bounded, including their page reads. */
-    async #withHistorySlot<T>(read: () => Promise<T>): Promise<T> {
-        if (this.#historyRunning >= HISTORY_READ_CONCURRENCY)
-            await new Promise<void>(resolve => this.#historyWaiting.push(resolve));
-        else this.#historyRunning++;
-
-        try {
+    #withHistorySlot<T>(read: () => Promise<T>): Promise<T> {
+        return this.#historySlots.run(async () => {
             if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
             return await read();
-        } finally {
-            const next = this.#historyWaiting.shift();
-            if (next) next();
-            else this.#historyRunning--;
-        }
+        });
     }
 
     /** The branch, the commit and the repository `origin` names, of the place at `cwd`: what an answer is kept by. */
@@ -574,7 +569,7 @@ export class PullRequests {
             return this.#answer(cwd, { isRepository: true, access: access.kind, repo, ...browser });
 
         const info = await this.#answers.get(answerKey(repo, branch, commit), async () => {
-            const found = await this.#find(access.gh, repo, branch);
+            const found = await this.#findSlots.run(() => this.#find(access.gh, repo, branch));
 
             // The login is no good any more, whatever was believed a moment ago: ask again next time.
             if (!found.signedIn) {

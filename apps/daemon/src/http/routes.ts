@@ -1,10 +1,12 @@
 import { cpus } from 'node:os';
 import {
+    archiveRetentionSchema,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     MAX_ATTACHMENT_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
+    parseArchiveRetention,
     parseGitScope,
     SLEEP_MODES,
 } from '@clowdy/protocol';
@@ -43,6 +45,8 @@ import { commandResponse, failure, json } from './responses';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
 
 import type {
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
     GitErrorDetails,
     GitPullRequestArchiveRequest,
     GitRemoteAction,
@@ -305,6 +309,34 @@ export function createRoutes(context: RouteContext): Route[] {
                 } satisfies Health),
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/archive-retention$/,
+            handle: () => json({ value: services.archiveRetention.value() } satisfies ArchiveRetentionSettings),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/archive-retention$/,
+            handle: async request => {
+                const { value } = await readJson(request, z.object({ value: archiveRetentionSchema }));
+
+                return json({ value: services.archiveRetention.set(value) } satisfies ArchiveRetentionSettings);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/archive-retention\/preview$/,
+            handle: (_request, url) => {
+                const value = parseArchiveRetention(url.searchParams.get('value'));
+
+                if (value === undefined) throw invalid('The value is none of never, 3, 7, 10, 14 and 30');
+
+                return json({
+                    value,
+                    chats: services.archiveRetention.preview(value),
+                } satisfies ArchiveRetentionPreview);
+            },
+        },
         {
             method: 'GET',
             pattern: /^\/v1\/pull-request-attribution$/,
@@ -591,8 +623,12 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git$/,
-            handle: async (_request, url, [id]) =>
-                json(await projectFolderGit(requireProject(store, id), url.searchParams.get('folderId') ?? '')),
+            handle: async (request, url, [id]) => {
+                // One status per worktree: as long as the list of worktrees (below), so kept open as it is.
+                context.keepOpen(request);
+
+                return json(await projectFolderGit(requireProject(store, id), url.searchParams.get('folderId') ?? ''));
+            },
         },
         {
             method: 'GET',
@@ -714,8 +750,12 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/worktrees$/,
-            handle: async (_request, url, [id]) => {
+            handle: async (request, url, [id]) => {
                 const project = requireProject(store, id);
+
+                // A repository with a hundred worktrees on a busy machine may take longer than a connection's idle timeout, and its reads go on when the
+                // connection is cut, so the window would ask again for what is already being read; each git read has a timeout of its own.
+                context.keepOpen(request);
 
                 // A read a removal acts on (the confirmation, the check before it) asks for the trees as they are now, not as the lists kept them a few seconds ago.
                 if (url.searchParams.get('fresh') === '1') forgetTreeReads();
