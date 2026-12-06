@@ -1472,9 +1472,54 @@ export class FixtureTransport implements Transport {
         if (!group?.isRepository)
             return fail('invalid', 'A worktree needs the root of a git repository, and this folder is not one');
 
-        const worktree = group.worktrees.find(candidate => candidate.path === command.path);
-
-        if (!worktree) return fail('conflict', 'Git does not list it as a worktree of the folder');
+        const listed = group.worktrees.find(candidate => candidate.path === command.path);
+        const linkedHere = data.chats.filter(
+            chat =>
+                chat.projectId === project.id &&
+                chat.workspace?.folderId === folder.id &&
+                chat.workspace.path === command.path
+        );
+        if (
+            command.forgetMissing &&
+            (!command.chatDisposition ||
+                command.expectedChatIds === undefined ||
+                command.deleteBranch ||
+                command.discard ||
+                command.tidy)
+        )
+            return fail(
+                'invalid',
+                'Finishing a missing worktree requires confirmed chats and leaves files and branch untouched'
+            );
+        if (command.forgetMissing && listed) return fail('conflict', 'Git lists this worktree again');
+        if (!listed && (!command.forgetMissing || !linkedHere.length))
+            return fail('conflict', 'Git does not list it as a worktree of the folder');
+        if (
+            command.forgetMissing &&
+            data.chats.some(chat => {
+                const place = chat.workspace;
+                return (
+                    place &&
+                    place.id !== linkedHere[0]?.workspace?.id &&
+                    (place.path === command.path || place.path.startsWith(`${command.path}/`))
+                );
+            })
+        )
+            return fail('conflict', 'Another space or folder has chats in this worktree');
+        const worktree = listed ?? {
+            path: command.path,
+            head: '',
+            main: false,
+            missing: true,
+            changes: 0,
+            submodules: false,
+            managed: false,
+            chats: linkedHere.map(chat => ({
+                id: chat.id,
+                title: chat.title,
+                archived: chat.archivedAt !== undefined,
+            })),
+        };
 
         if (
             command.expectedBranch &&
@@ -1580,7 +1625,7 @@ export class FixtureTransport implements Transport {
         const edits = this.#worktreeEdits(folder.path);
         const deleted = command.deleteBranch === true && worktree.branch !== undefined;
 
-        edits.removed.push(worktree.path);
+        if (listed) edits.removed.push(worktree.path);
 
         if (worktree.branch !== undefined) (deleted ? edits.deleted : edits.kept).push(worktree.branch);
 

@@ -710,8 +710,9 @@ describe('the folder of a chat that works in a worktree', () => {
         });
         await press(pill()!);
 
-        expect(items().map(row => row.textContent)).toEqual(['New chat', 'Copy path', 'Open in…']);
+        expect(items().map(row => row.textContent)).toEqual(['New chat', 'Copy path', 'Open in…', 'Remove worktree…']);
         expect(item('New chat').getAttribute('aria-disabled')).toBe('true');
+        expect(item('Remove worktree…').getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it("is read only outside the desktop app, with the worktree's path on hover", async () => {

@@ -677,6 +677,7 @@ export interface WorktreeRemoval {
     chatDisposition?: 'archive' | 'delete';
     expectedChatIds?: readonly string[];
     tidy?: boolean;
+    forgetMissing?: boolean;
 }
 
 /** What a caller adds to a removal by path without the domain knowing about it. */
@@ -702,6 +703,8 @@ export interface RemovedWorktree {
  * submodule) unless `discard` is true, which runs `git worktree remove --force`; a path git does not list for the folder; and, with `deleteBranch`, a branch that is checked out in
  * another worktree. `invalid` for a path that is not absolute, a folder the project does not have, gone from the disk or not the root of a repository. The branch is deleted only with
  * `deleteBranch`, merged or not, and whatever its name; a worktree removed with its branch kept loses no commit.
+ *
+ * With `forgetMissing`, confirmed chat disposition can finish when Git no longer lists the worktree; any files and the branch stay.
  *
  * A worktree whose folder is gone (git lists it as prunable) has its record removed alone, and the branch with it when asked; every other stale record of the repository stays.
  *
@@ -734,6 +737,17 @@ export async function removeWorktree(
     }
     if (request.expectedChatIds !== undefined && !request.chatDisposition) {
         throw invalid('Expected chats require a chat disposition');
+    }
+
+    if (
+        request.forgetMissing &&
+        (!request.chatDisposition ||
+            request.expectedChatIds === undefined ||
+            request.deleteBranch ||
+            request.discard ||
+            request.tidy)
+    ) {
+        throw invalid('Finishing a missing worktree requires confirmed chats and leaves files and branch untouched');
     }
 
     if (request.tidy && (request.discard || request.chatDisposition === 'delete')) {
@@ -789,13 +803,20 @@ export async function removeWorktree(
         }
 
         return await exclusive(store, pathKey(first?.path ?? request.path), undefined, async () => {
-            const verdict = await checkWorkspaceRemoval(store, target(), choices);
-
-            if (!verdict.removable) {
-                throw conflict(verdict.reason);
+            let verdict: Removable | undefined;
+            if (request.forgetMissing) {
+                const listed = await gitRead(folder.path, ['worktree', 'list', '--porcelain']);
+                if (!listed.ok) throw conflict("Couldn't read the list of worktrees from git");
+                if (parseWorktrees(listed.stdout).some(entry => samePlace(entry.path, request.path)))
+                    throw conflict('Git lists this worktree again. Close and reopen the dialog');
+                if (!recordOf() || initial.ids.size === 0) throw conflict('The linked chats changed. Try again');
+            } else {
+                const checked = await checkWorkspaceRemoval(store, target(), choices);
+                if (!checked.removable) throw conflict(checked.reason);
+                verdict = checked;
             }
 
-            const tidyBase = request.tidy ? await checkTidy(verdict, folder, recordOf()) : undefined;
+            const tidyBase = request.tidy && verdict ? await checkTidy(verdict, folder, recordOf()) : undefined;
             const current = target();
             const affected = affectedChats(store, current.record);
             const busy = busyChat(store, current);
@@ -863,8 +884,8 @@ export async function removeWorktree(
                     if (symbolic.ok || symbolic.reason === 'unavailable')
                         throw conflict('The branch cannot be verified. Try again');
                     if (
-                        verdict.branch?.name !== request.expectedBranch.name ||
-                        verdict.branch?.commit !== request.expectedBranch.commit ||
+                        verdict?.branch?.name !== request.expectedBranch.name ||
+                        verdict?.branch?.commit !== request.expectedBranch.commit ||
                         !entry ||
                         entry.branch !== request.expectedBranch.name ||
                         entry.head !== request.expectedBranch.commit ||
@@ -873,45 +894,47 @@ export async function removeWorktree(
                         throw conflict('The branch or worktree changed. Close and reopen the dialog');
                     }
                 }
-                await removeWorktreeAndBranch(
-                    store,
-                    config,
-                    {
-                        ...verdict,
-                        ...(record && { record }),
-                        ...(tidyBase && {
-                            tidyBase: { name: tidyBase, recorded: record?.base, projectId: project.id, folder },
-                        }),
-                        expectedBranch: request.expectedBranch,
-                    },
-                    () => {
-                        // Git succeeded. Release briefly inside this synchronous callback so ordinary lifecycle
-                        // operations can perform the requested disposition without another caller interleaving.
-                        release();
-                        store.tx(() => {
-                            if (request.chatDisposition === 'delete') {
-                                for (const root of affected.roots) deleteChat(store, root.id, attachments);
-                            } else if (request.chatDisposition === 'archive') {
-                                // An already archived root can have an unarchived descendant; visit every
-                                // affected chat, preserving archival timestamps and existing history.
-                                archiveStoppedChats(
-                                    store,
-                                    [...affected.ids].map(id => requireChat(store, id))
-                                );
-                            }
-                            if (record && chatsOfWorkspace(store.db, record.id).length === 0) {
-                                deleteWorkspace(store.db, record.id);
-                            }
-                        });
-                        release = reserveRemoval(store, project.id, request.path, new Set());
-                    }
-                );
+                const disposeChats = () => {
+                    release();
+                    store.tx(() => {
+                        if (request.chatDisposition === 'delete') {
+                            for (const root of affected.roots) deleteChat(store, root.id, attachments);
+                        } else if (request.chatDisposition === 'archive') {
+                            archiveStoppedChats(
+                                store,
+                                [...affected.ids].map(id => requireChat(store, id))
+                            );
+                        }
+                        if (record && chatsOfWorkspace(store.db, record.id).length === 0)
+                            deleteWorkspace(store.db, record.id);
+                    });
+                    release = reserveRemoval(store, project.id, request.path, new Set());
+                };
+                if (request.forgetMissing) {
+                    const listed = await gitRead(folder.path, ['worktree', 'list', '--porcelain']);
+                    if (!listed.ok || parseWorktrees(listed.stdout).some(entry => samePlace(entry.path, request.path)))
+                        throw conflict('The worktree could not be verified. Try again');
+                    disposeChats();
+                } else if (verdict)
+                    await removeWorktreeAndBranch(
+                        store,
+                        config,
+                        {
+                            ...verdict,
+                            ...(record && { record }),
+                            ...(tidyBase && {
+                                tidyBase: { name: tidyBase, recorded: record?.base, projectId: project.id, folder },
+                            }),
+                            expectedBranch: request.expectedBranch,
+                        },
+                        disposeChats
+                    );
             } finally {
                 release();
             }
 
             // Git prints `C:/work/app` on Windows; the app's paths are written as the machine writes them.
-            return { path: resolve(verdict.listedPath), branchDeleted: verdict.branch !== undefined };
+            return { path: resolve(verdict?.listedPath ?? request.path), branchDeleted: verdict?.branch !== undefined };
         });
     } finally {
         if (marked !== undefined) {

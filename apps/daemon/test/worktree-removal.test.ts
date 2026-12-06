@@ -135,6 +135,7 @@ async function setup(
             chatDisposition?: 'archive' | 'delete';
             expectedChatIds?: string[];
             tidy?: boolean;
+            forgetMissing?: boolean;
         } = {},
         folderId = folder.id
     ): Promise<CommandResult> => h.sendAsync('workspace.remove', { projectId: project.id, folderId, path, ...fields });
@@ -1371,6 +1372,55 @@ describe('explicit worktree disposition', () => {
         }
         expect(await removing).toMatchObject({ ok: true });
         expect([chatOf(chat.id), existsSync(path)]).toEqual([before, false]);
+    });
+
+    test('finishes a forgotten worktree deletion without touching remaining files or the branch', async () => {
+        const { store, project, repo, start, remove, hasBranch } = await setup();
+        const root = await start();
+        const path = root.workspace!.path;
+        const thread = createChat(store, {
+            projectId: project.id,
+            parentChatId: root.id,
+            workspaceId: root.workspace!.id,
+        });
+        git(repo, 'worktree', 'remove', '--force', path);
+        mkdirSync(path, { recursive: true });
+        writeFileSync(join(path, 'remaining.txt'), 'keep');
+        const result = await remove(path, {
+            forgetMissing: true,
+            chatDisposition: 'delete',
+            expectedChatIds: [root.id, thread.id],
+        });
+        expect(result).toMatchObject({ ok: true, data: { branchDeleted: false } });
+        expect([
+            getChat(store.db, root.id),
+            getChat(store.db, thread.id),
+            readFileSync(join(path, 'remaining.txt'), 'utf8'),
+            hasBranch(root.workspace!.branch!),
+        ]).toEqual([undefined, undefined, 'keep', true]);
+    });
+
+    test('refuses forgotten worktree recovery when the confirmed chats changed or Git still lists it', async () => {
+        const { store, project, repo, start, remove } = await setup();
+        const root = await start();
+        const path = root.workspace!.path;
+        const thread = createChat(store, {
+            projectId: project.id,
+            parentChatId: root.id,
+            workspaceId: root.workspace!.id,
+        });
+        expect(
+            await remove(path, {
+                forgetMissing: true,
+                chatDisposition: 'delete',
+                expectedChatIds: [root.id, thread.id],
+            })
+        ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        git(repo, 'worktree', 'remove', '--force', path);
+        expect(
+            await remove(path, { forgetMissing: true, chatDisposition: 'delete', expectedChatIds: [root.id] })
+        ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        expect([getChat(store.db, root.id)?.id, getChat(store.db, thread.id)?.id]).toEqual([root.id, thread.id]);
     });
 
     test('refuses stale preview IDs, including descendants, without disposing of any chat', async () => {
