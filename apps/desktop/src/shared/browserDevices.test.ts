@@ -21,29 +21,38 @@ import {
 } from './browserDevices';
 
 describe('the device list', () => {
-    it('has the groups and the devices the picker shows, with their sizes and ratios', () => {
-        expect(BROWSER_DEVICE_GROUPS.map(group => group.title)).toEqual(['Phones', 'Tablets', 'Laptops and desktops']);
+    it('has the groups and the devices of Reforma’s width picker, with their sizes and ratios', () => {
+        expect(BROWSER_DEVICE_GROUPS.map(group => group.title)).toEqual(['Breakpoints', 'Mobile', 'Tablet', 'Desktop']);
         expect(
             BROWSER_DEVICES.map(device => `${device.name} ${device.width}x${device.height}@${device.ratio}`)
         ).toEqual([
-            'iPhone SE 375x667@2',
-            'iPhone 15 Pro 393x852@3',
-            'iPhone 15 Pro Max 430x932@3',
-            'Pixel 8 412x915@2.625',
-            'Samsung Galaxy S24 Ultra 412x915@3.5',
-            'iPad Mini 768x1024@2',
-            'iPad Air 820x1180@2',
-            'Surface Pro 7 912x1368@2',
-            'Laptop 1280x800@2',
-            'Laptop L 1440x900@2',
-            'Desktop 1920x1080@1',
-            '4K 3840x2160@1',
+            'BASE 400x800@1',
+            'SM 640x900@1',
+            'MD 768x1024@1',
+            'LG 1024x768@1',
+            'XL 1280x800@1',
+            '2XL 1536x864@1',
+            'iPhone 18 Pro 402x874@3',
+            'iPhone 18 Pro Max 440x956@3',
+            'iPad mini 1158x760@2',
+            'iPad Pro 11″ 1210x845@2',
+            'Netbook 10–11″ 1280x720@1',
+            'Laptop 11–15″ 1366x768@1',
+            'MacBook Pro 14″ 1512x982@2',
+            'MacBook Pro 16″ 1736x1117@2',
+            'Desktop 21–24″ 1920x1080@1',
+            'Studio Display 27″ 2560x1440@2',
         ]);
     });
 
-    it('makes phones and tablets mobile and laptops and desktops not', () => {
+    it('makes phones and tablets mobile and breakpoints, laptops and desktops not', () => {
         for (const group of BROWSER_DEVICE_GROUPS)
-            for (const device of group.devices) expect(device.mobile).toBe(group.id !== 'desktops');
+            for (const device of group.devices)
+                expect(device.mobile).toBe(group.id === 'mobile' || group.id === 'tablet');
+    });
+
+    it('gives every mobile device a user agent to present', () => {
+        for (const device of BROWSER_DEVICES) expect(device.mobile).toBe(device.agent !== undefined);
     });
 
     it('keeps every device within the sizes a viewport may have, with an id of its own', () => {
@@ -96,40 +105,42 @@ describe('sizes', () => {
 });
 
 describe('a viewport and its device', () => {
-    const phone = deviceViewport(findDevice('iphone-15-pro')!);
+    const phone = deviceViewport(findDevice('iphone-18-pro')!);
 
     it('takes the size, the ratio and the kind of the device', () => {
         expect(phone).toEqual({
-            width: 393,
-            height: 852,
+            width: 402,
+            height: 874,
             mobile: true,
             deviceScaleFactor: 3,
-            device: 'iphone-15-pro',
+            device: 'iphone-18-pro',
         });
-        expect(deviceViewport(findDevice('laptop')!)).toMatchObject({ mobile: false, deviceScaleFactor: 2 });
+        expect(deviceViewport(findDevice('macbook-pro-14')!)).toMatchObject({ mobile: false, deviceScaleFactor: 2 });
     });
 
     it('finds its device, held upright or on its side, and none for a size that is nobody’s', () => {
-        expect(deviceOf(phone)?.id).toBe('iphone-15-pro');
-        expect(deviceOf(rotateViewport(phone))?.id).toBe('iphone-15-pro');
-        expect(deviceOf({ width: 393, height: 853, mobile: true, deviceScaleFactor: 3 })).toBeUndefined();
+        expect(deviceOf(phone)?.id).toBe('iphone-18-pro');
+        expect(deviceOf(rotateViewport(phone))?.id).toBe('iphone-18-pro');
+        expect(deviceOf({ width: 402, height: 875, mobile: true, deviceScaleFactor: 3 })).toBeUndefined();
         expect(deviceOf(undefined)).toBeUndefined();
-        // The same size as a laptop's, with a ratio and a kind that are not: a custom size.
-        expect(deviceOf({ width: 1280, height: 800, mobile: false, deviceScaleFactor: 1 })).toBeUndefined();
+        // The same size as a laptop's, with a ratio that is not: a custom size.
+        expect(deviceOf({ width: 1366, height: 768, mobile: false, deviceScaleFactor: 2 })).toBeUndefined();
+        // The same size as a phone's, with a kind that is not: a custom size.
+        expect(deviceOf({ width: 402, height: 874, mobile: false, deviceScaleFactor: 3 })).toBeUndefined();
         // A size an agent set that happens to be a device's is that device.
         expect(deviceOf({ width: 1920, height: 1080, mobile: false, deviceScaleFactor: 1 })?.id).toBe('desktop');
     });
 
     it('turns on its side with the same device, kind and ratio', () => {
-        expect(rotateViewport(phone)).toEqual({ ...phone, width: 852, height: 393 });
+        expect(rotateViewport(phone)).toEqual({ ...phone, width: 874, height: 402 });
         expect(rotateViewport(rotateViewport(phone))).toEqual(phone);
     });
 
     it('keeps a device’s kind for a size typed with the width unchanged, and is a plain custom size otherwise', () => {
-        expect(customViewport(phone, 393, 700)).toEqual({ ...phone, height: 700 });
-        expect(customViewport(phone, 400, 852)).toEqual({
+        expect(customViewport(phone, 402, 700)).toEqual({ ...phone, height: 700 });
+        expect(customViewport(phone, 400, 874)).toEqual({
             width: 400,
-            height: 852,
+            height: 874,
             mobile: false,
             deviceScaleFactor: 1,
         });
@@ -180,7 +191,7 @@ describe('fitting a viewport into the area', () => {
 
     it('never leaves the area, whatever the rounding', () => {
         for (const [width, height, areaWidth, areaHeight] of [
-            [393, 852, 700, 500],
+            [402, 874, 700, 500],
             [3840, 2160, 733, 517],
             [1280, 800, 411, 929],
         ] as const) {

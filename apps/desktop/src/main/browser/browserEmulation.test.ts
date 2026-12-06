@@ -6,7 +6,7 @@ import { agentIdentity, CLEAR_EMULATION, emulationCommands, TabEmulation } from 
 import type { WebContents } from 'electron';
 import type { BrowserViewport } from '../../shared/browserDevices';
 
-const phone = deviceViewport(findDevice('iphone-15-pro')!);
+const phone = deviceViewport(findDevice('iphone-18-pro')!);
 const custom: BrowserViewport = { width: 1000, height: 700, mobile: false, deviceScaleFactor: 1 };
 
 /** What a tab's debugger does, as far as the emulation can tell: one session at a time, a list of the messages it was sent, and events for the end of a session. */
@@ -55,13 +55,13 @@ describe('the messages that draw a page at a size', () => {
         expect(metrics).toEqual({
             method: 'Emulation.setDeviceMetricsOverride',
             params: {
-                width: 393,
-                height: 852,
+                width: 402,
+                height: 874,
                 deviceScaleFactor: 3,
                 mobile: true,
                 scale: 0.5,
-                screenWidth: 393,
-                screenHeight: 852,
+                screenWidth: 402,
+                screenHeight: 874,
                 positionX: 0,
                 positionY: 0,
                 screenOrientation: { type: 'portraitPrimary', angle: 0 },
@@ -70,7 +70,7 @@ describe('the messages that draw a page at a size', () => {
     });
 
     it('turns the screen on its side for a mobile size that is wider than it is tall', () => {
-        const [metrics] = emulationCommands({ ...phone, width: 852, height: 393 }, 1, '130');
+        const [metrics] = emulationCommands({ ...phone, width: 874, height: 402 }, 1, '130');
         expect(metrics?.params).toMatchObject({ screenOrientation: { type: 'landscapePrimary', angle: 90 } });
     });
 
@@ -94,11 +94,12 @@ describe('the messages that draw a page at a size', () => {
 
     it('names a user agent for each family of device, and an Android one for a mobile size that is no device’s', () => {
         const family = (id: string) => agentIdentity(deviceViewport(findDevice(id)!), '130')?.userAgent;
-        expect(family('iphone-se')).toContain('iPhone; CPU iPhone OS');
-        expect(family('ipad-air')).toContain('iPad; CPU OS');
-        expect(family('pixel-8')).toContain('Android 14');
-        expect(family('pixel-8')).toContain('Chrome/130.0.0.0 Mobile Safari');
-        expect(family('surface-pro-7')).toContain('Windows NT 10.0');
+        expect(family('iphone-18-pro')).toContain('iPhone; CPU iPhone OS');
+        expect(family('iphone-18-pro-max')).toContain('iPhone; CPU iPhone OS');
+        expect(family('ipad-mini')).toContain('iPad; CPU OS');
+        expect(family('ipad-pro-11')).toContain('iPad; CPU OS');
+        // A breakpoint, a laptop and a desktop keep this browser's own.
+        expect(family('md')).toBeUndefined();
         expect(family('laptop')).toBeUndefined();
         const phoneSized = agentIdentity({ width: 390, height: 800, mobile: true, deviceScaleFactor: 3 }, '130');
         expect(phoneSized?.userAgent).toContain('Android 14');

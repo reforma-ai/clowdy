@@ -483,7 +483,7 @@ async function checkViewport(base, otherBase, BrowserViews) {
     browser.execute({ type: 'space', space: 'viewport-space' });
     browser.execute({ type: 'bounds', bounds: area });
 
-    // 1. Responsive: the page fills the area, no size is in the state, and no debugger is held.
+    // 1. Auto: the page fills the area, no size is in the state, and no debugger is held.
     const page = await open(`${base}/viewport`);
     assert.equal(tabOf(page.id).viewport, undefined);
     assert.deepEqual(page.container.getBounds(), area);
@@ -491,31 +491,31 @@ async function checkViewport(base, otherBase, BrowserViews) {
     assert.equal(page.contents.debugger.isAttached(), false);
 
     // 2. A phone that is taller than the area: the page keeps the phone's pixels (size, ratio, touch, user agent), and the view is that size scaled down and centered.
-    const iphone = { width: 393, height: 852, mobile: true, deviceScaleFactor: 3, device: 'iphone-15-pro' };
+    const iphone = { width: 402, height: 874, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro' };
     const before = agentInputs;
     pickViewport(iphone);
     assert.deepEqual(tabOf(page.id).viewport, iphone);
     assert.equal(agentInputs, before + 1, 'a change the person made did not pause the agent');
     const phone = await settle(
         page.contents,
-        { width: 393, height: 852, ratio: 3 },
+        { width: 402, height: 874, ratio: 3 },
         'the page is not drawn as the phone'
     );
     assert.equal(phone.coarse, true, 'a phone has no coarse pointer');
     assert.equal(phone.hover, false);
     assert.equal(phone.touchPoints, 5);
-    assert.equal(phone.screenWidth, 393);
+    assert.equal(phone.screenWidth, 402);
     assert.match(phone.agent, /iPhone; CPU iPhone OS/);
     assert.equal(phone.mobileHint, true);
-    const scale = 500 / 852;
-    const viewWidth = Math.floor(393 * scale);
+    const scale = 500 / 874;
+    const viewWidth = Math.floor(402 * scale);
     const viewHeight = 500;
     const left = Math.floor((700 - viewWidth) / 2);
     assert.deepEqual(page.container.getBounds(), { x: area.x + left, y: area.y, width: viewWidth, height: viewHeight });
     assert.deepEqual(page.view.getBounds(), { x: 0, y: 12, width: viewWidth, height: viewHeight });
     assert.deepEqual(page.mask.getBounds(), { x: 0, y: -12, width: viewWidth, height: viewHeight + 12 });
     assert.equal(page.contents.debugger.isAttached(), true, 'the tab holds no session for the size it was given');
-    // The size is the tab’s: the one that was not given one is still Responsive.
+    // The size is the tab’s: the one that was not given one is still Auto.
     const second = await open(`${base}/viewport?second`);
     assert.equal(tabOf(second.id).viewport, undefined);
     assert.deepEqual(second.container.getBounds(), area);
@@ -548,7 +548,7 @@ async function checkViewport(base, otherBase, BrowserViews) {
     const first = await page.contents.executeJavaScript('window.first');
     assert.deepEqual(
         first.slice(0, 4),
-        [393, 852, 3, true],
+        [402, 874, 3, true],
         `the first script of the new page saw ${JSON.stringify(first)}`
     );
     assert.match(first[4], /iPhone/);
@@ -625,6 +625,32 @@ async function checkViewport(base, otherBase, BrowserViews) {
     assert.match((await read(page.contents)).agent, new RegExp(String(process.versions.chrome).split('.')[0]));
     assert.doesNotMatch((await read(page.contents)).agent, /iPhone/);
 
+    // 11. A picture of the page, for the window to hold its place while a menu, a tooltip or a dialog covers the native view (`freeze`): a PNG of the view, as large as the view
+    // is on screen, and nothing when no page is shown or the page is not the one that was asked for.
+    const pngSize = dataUrl => {
+        const bytes = Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64');
+        return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+    };
+    const started = Date.now();
+    const picture = await browser.freeze();
+    console.log(`freeze: ${Date.now() - started} ms, ${picture ? Math.round(picture.length / 1024) : 0} KB`);
+    assert.match(picture, /^data:image\/png;base64,/);
+    const ratio = pngSize(picture).width / area.width;
+    assert(ratio >= 1, 'the picture is smaller than the view');
+    assert.deepEqual(pngSize(picture), { width: area.width * ratio, height: area.height * ratio });
+    // A page drawn at a size of its own is a picture of that size, scaled down as the native view is.
+    pickViewport({ width: 300, height: 400, mobile: false, deviceScaleFactor: 1 });
+    await settle(page.contents, { width: 300, height: 400 }, 'the page is not 300 x 400');
+    assert.deepEqual(pngSize(await browser.freeze()), { width: 300 * ratio, height: 400 * ratio });
+    pickViewport(null);
+    await settle(page.contents, { width: 700, height: 500 }, 'the page did not return to the area');
+    // A hidden page has no picture; a picture that was being taken when the page went is thrown away.
+    const late = browser.freeze();
+    browser.execute({ type: 'bounds', bounds: null });
+    assert.equal(await late, null);
+    assert.equal(await browser.freeze(), null);
+    browser.execute({ type: 'bounds', bounds: area });
+
     assert.equal(await browser.closeAll(), true);
     browser.dispose();
     window.destroy();
@@ -660,7 +686,7 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
         return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
     };
 
-    // 1. The agent opens a page: Responsive, and the size it reads is the area's at the display's ratio.
+    // 1. The agent opens a page: Auto, and the size it reads is the area's at the display's ratio.
     await ask({ type: 'open', url: `${base}/viewport` });
     // The agent has bound itself to the views: a change the person makes reaches it as input. The window pauses it then; here the agent goes on, and counts what it was told.
     const told = views.onAgentInput;
@@ -683,33 +709,33 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
 
     // 2. A phone's size from the agent: the page is that size with touch and a mobile user agent, the tab's state says so at once, and the agent did not pause itself.
     const beforePauses = pauses;
-    const set = await ask({ type: 'viewport', width: 393, height: 852, mobile: true, deviceScaleFactor: 3 });
-    assert.equal(set.text, 'Viewport set to 393x852 at 3x, mobile');
-    assert.deepEqual(tab().viewport, { width: 393, height: 852, mobile: true, deviceScaleFactor: 3 });
+    const set = await ask({ type: 'viewport', width: 402, height: 874, mobile: true, deviceScaleFactor: 3 });
+    assert.equal(set.text, 'Viewport set to 402x874 at 3x, mobile');
+    assert.deepEqual(tab().viewport, { width: 402, height: 874, mobile: true, deviceScaleFactor: 3 });
     assert.equal(pauses, beforePauses, 'the agent paused itself');
     const phone = await settle(
         contents,
-        { width: 393, height: 852, ratio: 3 },
+        { width: 402, height: 874, ratio: 3 },
         'the agent’s size did not reach the page'
     );
     assert.equal(phone.coarse, true);
     assert.equal(phone.touchPoints, 5);
     assert.match(phone.agent, /Android/, 'a mobile size from no device presents an Android phone');
     assert.deepEqual(JSON.parse((await ask({ type: 'viewport' })).text), {
-        width: 393,
-        height: 852,
+        width: 402,
+        height: 874,
         deviceScaleFactor: 3,
         mobile: true,
         emulated: true,
     });
 
     // 3. The view is the phone scaled down to the area and centered, and what the agent captures has the phone's aspect.
-    const scale = 500 / 852;
+    const scale = 500 / 874;
     const shot = await ask({ type: 'screenshot' });
     assert(shot.image, 'the agent got no screenshot');
     const size = pngSize(shot.image.data);
     assert(
-        Math.abs(size.width / size.height - 393 / 852) < 0.01,
+        Math.abs(size.width / size.height - 402 / 874) < 0.01,
         `the screenshot is ${size.width} x ${size.height}, not the phone's aspect`
     );
     assert.equal(views.agentInputScale(tabId), scale);
@@ -733,7 +759,7 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
     );
     assert.notEqual(contents.getOSProcessId(), renderer, 'the navigation did not change the renderer');
     const first = await contents.executeJavaScript('window.first');
-    assert.deepEqual(first.slice(0, 4), [393, 852, 3, true], `the first script saw ${JSON.stringify(first)}`);
+    assert.deepEqual(first.slice(0, 4), [402, 874, 3, true], `the first script saw ${JSON.stringify(first)}`);
 
     // 6. A size with no device: a desktop page of that size, scaled down by a different factor, and the click still lands.
     await ask({ type: 'viewport', width: 1000, height: 700 });
@@ -749,11 +775,11 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
     assert(Math.abs(wide[0][0] - 200) <= 2 && Math.abs(wide[0][1] - 350) <= 2, `the click arrived at ${wide[0]}`);
 
     // 7. The person changes the size while the agent holds the page: the window pauses the agent, and the last change is the one the page has.
-    const person = { width: 393, height: 852, mobile: true, deviceScaleFactor: 3, device: 'iphone-15-pro' };
+    const person = { width: 402, height: 874, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro' };
     const beforePerson = pauses;
     views.execute({ type: 'viewport', viewport: person });
     assert.equal(pauses, beforePerson + 1, 'a change the person made did not reach the agent');
-    await settle(contents, { width: 393, height: 852, ratio: 3 }, 'the person’s size did not reach the page');
+    await settle(contents, { width: 402, height: 874, ratio: 3 }, 'the person’s size did not reach the page');
     assert.match((await read(contents)).agent, /iPhone/);
     const last = await ask({ type: 'viewport' });
     assert.equal(JSON.parse(last.text).emulated, true);
@@ -772,24 +798,24 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
 
     // 10. A tab the person drew at a size, and then the agent takes it: the size goes on through the agent's session, and when the lease ends the tab takes its own session back.
     views.execute({ type: 'viewport', viewport: person });
-    await settle(contents, { width: 393, height: 852, ratio: 3 }, 'the person’s size did not reach the page');
+    await settle(contents, { width: 402, height: 874, ratio: 3 }, 'the person’s size did not reach the page');
     assert.equal(contents.debugger.isAttached(), true, 'the tab does not hold its own session while it has a size');
     await ask({ type: 'open', url: `${base}/viewport` }, 'l2');
     assert.equal(views.state().selectedId, tabId, 'the agent did not take the tab');
     await waitFor(() => !contents.isLoading(), 'the page did not load for the agent');
     const held = await settle(
         contents,
-        { width: 393, height: 852, ratio: 3, coarse: true },
+        { width: 402, height: 874, ratio: 3, coarse: true },
         'the size was lost to the agent’s session'
     );
     assert.match(held.agent, /iPhone/);
-    assert.deepEqual((await contents.executeJavaScript('window.first')).slice(0, 4), [393, 852, 3, true]);
+    assert.deepEqual((await contents.executeJavaScript('window.first')).slice(0, 4), [402, 874, 3, true]);
     assert.deepEqual(tab().viewport, person);
     agent.end('l2');
     await pause(500);
     const kept = await settle(
         contents,
-        { width: 393, height: 852, ratio: 3, coarse: true },
+        { width: 402, height: 874, ratio: 3, coarse: true },
         'the size was lost when the lease ended'
     );
     assert.match(kept.agent, /iPhone/);
@@ -802,7 +828,7 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
 
     // 12. A page that refuses to be closed by the agent stays open, and keeps the size it had; one that does not is closed with its size.
     views.execute({ type: 'viewport', viewport: person });
-    await settle(contents, { width: 393, height: 852, ratio: 3 }, 'the person’s size did not reach the page');
+    await settle(contents, { width: 402, height: 874, ratio: 3 }, 'the person’s size did not reach the page');
     await contents.executeJavaScript(
         "window.onbeforeunload = event => { event.preventDefault(); event.returnValue = ''; }; document.body.click()",
         true
@@ -811,7 +837,7 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
     assert.deepEqual(tab().viewport, person, 'the tab lost its size when its page refused to close');
     await settle(
         contents,
-        { width: 393, height: 852, ratio: 3, coarse: true },
+        { width: 402, height: 874, ratio: 3, coarse: true },
         'the page lost its size when it refused to close'
     );
     assert.equal(contents.debugger.isAttached(), true, 'the tab did not take its own session back');

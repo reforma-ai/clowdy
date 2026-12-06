@@ -23,6 +23,7 @@ export const IPC_CHANNELS = {
     browserOpenLink: 'desktop:browser-open-link',
     browserControlRequested: 'desktop:browser-control-requested',
     browserActiveChat: 'desktop:browser-active-chat',
+    browserFreeze: 'desktop:browser-freeze',
     browserLinkPreference: 'desktop:browser-link-preference',
     browserDownloads: 'desktop:browser-downloads',
     browserDownloaded: 'desktop:browser-downloaded',
@@ -292,6 +293,8 @@ export interface DesktopBridge {
         onOpenLink: (listener: (url: string) => void) => () => void;
         onControlRequested?: (listener: (chatId: string) => void) => () => void;
         setActiveChat?: (chatId: string | null) => Promise<void>;
+        /** A picture of the page on screen, to hold its place while a menu, a tooltip or a dialog covers the native view; nothing when no page is shown. Optional for compatibility with older shells: the page is hidden then. */
+        freeze?: () => Promise<string | null>;
         /** Where the app's links open: the main process sends a link to the browser panel or to the system browser by its address. */
         setLinkDestinations: (destinations: LinkDestinations) => Promise<void>;
         /** Where the browser saves downloads. Answers with the folder files go to when the person is not asked. Optional for compatibility with older shells. */

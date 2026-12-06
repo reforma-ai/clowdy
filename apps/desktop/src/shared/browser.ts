@@ -24,7 +24,7 @@ export interface BrowserTabState {
     error: string | null;
     /** The zoom of the page in percent, 100 when absent. Chromium keeps it per site. */
     zoom?: number;
-    /** The size the page is drawn at, which belongs to the tab. Absent means Responsive: the page fills the panel. It is kept only while the app runs. */
+    /** The size the page is drawn at, which belongs to the tab. Absent means Auto: the page fills the panel. It is kept only while the app runs. */
     viewport?: BrowserViewport;
     /** Present while the find bar of this tab is open. */
     find?: BrowserFindState;
@@ -66,7 +66,7 @@ export type BrowserCommand =
     | { type: 'find'; text: string; forward: boolean; findNext: boolean }
     /** Closes the find bar of the selected tab, clears its matches and gives the focus back to the page. */
     | { type: 'stopFind' }
-    /** The size the selected tab's page is drawn at, or null for Responsive. */
+    /** The size the selected tab's page is drawn at, or null for Auto. */
     | { type: 'viewport'; viewport: BrowserViewport | null }
     /** The system print dialog for the selected page. */
     | { type: 'print' }

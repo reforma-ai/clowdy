@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { Input } from '@clowdy/components/Input';
+import { ControlGroup, ControlGroupInput } from '@clowdy/components/ControlGroup';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
@@ -24,20 +24,20 @@ import styles from './BrowserViewport.module.css';
 import type { BrowserCommand } from '../../../shared/browser';
 import type { BrowserViewport } from '../../../shared/browserDevices';
 
-/** The panel's page area in pixels: what a tab that has no size of its own (Responsive) is drawn at. Zero until the panel has reported it. */
+/** The panel's page area in pixels: what a tab that has no size of its own (Auto) is drawn at. Zero until the panel has reported it. */
 export interface BrowserArea {
     width: number;
     height: number;
 }
 
 interface ViewportProps {
-    /** The size the tab's page is drawn at. Absent means Responsive: the page fills the area. */
+    /** The size the tab's page is drawn at. Absent means Auto: the page fills the area. */
     viewport: BrowserViewport | undefined;
     area: BrowserArea;
     send: (command: BrowserCommand) => void;
 }
 
-const RESPONSIVE = 'responsive';
+const AUTO = 'auto';
 const ICONS = { phone: Mobile, tablet: Tablet, desktop: Desktop } as const;
 const INTEGER = { maximumFractionDigits: 0, useGrouping: false } as const;
 
@@ -64,7 +64,7 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
     const apply = () => {
         const width = clampViewportSize(latest.current.width);
         const height = clampViewportSize(latest.current.height);
-        // A size the page already has is not a change: Responsive stays Responsive.
+        // A size the page already has is not a change: Auto stays Auto.
         if (width !== applied.width || height !== applied.height)
             send({ type: 'viewport', viewport: customViewport(viewport, width, height) });
         close();
@@ -80,44 +80,37 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
         // An empty field has no size: it goes back to the one it had when it is left.
         if (Number.isFinite(value)) edit({ ...latest.current, [side]: value });
     };
-    const selected = viewport ? deviceOf(viewport)?.id : RESPONSIVE;
+    const selected = viewport ? deviceOf(viewport)?.id : AUTO;
 
     return (
         <div className={styles.content}>
             <div className={styles.size}>
-                <Input
-                    type="number"
-                    size="sm"
-                    variant="bordered"
-                    aria-label="Width"
-                    suffix="px"
-                    className={styles.field}
-                    minValue={MIN_VIEWPORT_SIZE}
-                    maxValue={MAX_VIEWPORT_SIZE}
-                    formatOptions={INTEGER}
-                    value={size.width}
-                    onChange={field('width')}
-                    onSubmit={apply}
-                    autoFocus
-                    autoSelect
-                />
-                <span className={styles.times} aria-hidden="true">
-                    ×
-                </span>
-                <Input
-                    type="number"
-                    size="sm"
-                    variant="bordered"
-                    aria-label="Height"
-                    suffix="px"
-                    className={styles.field}
-                    minValue={MIN_VIEWPORT_SIZE}
-                    maxValue={MAX_VIEWPORT_SIZE}
-                    formatOptions={INTEGER}
-                    value={size.height}
-                    onChange={field('height')}
-                    onSubmit={apply}
-                />
+                <ControlGroup className={styles.fields} columns={2}>
+                    <ControlGroupInput
+                        type="number"
+                        aria-label="Width"
+                        suffix="px"
+                        minValue={MIN_VIEWPORT_SIZE}
+                        maxValue={MAX_VIEWPORT_SIZE}
+                        formatOptions={INTEGER}
+                        value={size.width}
+                        onChange={field('width')}
+                        onSubmit={apply}
+                        autoFocus
+                        autoSelect
+                    />
+                    <ControlGroupInput
+                        type="number"
+                        aria-label="Height"
+                        suffix="px"
+                        minValue={MIN_VIEWPORT_SIZE}
+                        maxValue={MAX_VIEWPORT_SIZE}
+                        formatOptions={INTEGER}
+                        value={size.height}
+                        onChange={field('height')}
+                        onSubmit={apply}
+                    />
+                </ControlGroup>
                 <Button
                     variant="filling"
                     color="secondary"
@@ -143,7 +136,7 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
                         if (keys === 'all') return;
                         const id = String([...keys][0] ?? '');
                         const device = findDevice(id);
-                        if (id === RESPONSIVE) send({ type: 'viewport', viewport: null });
+                        if (id === AUTO) send({ type: 'viewport', viewport: null });
                         else if (device) send({ type: 'viewport', viewport: deviceViewport(device) });
                         else return;
                         close();
@@ -151,8 +144,8 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
                 >
                     <ListBoxSection>
                         <ListBoxItem
-                            id={RESPONSIVE}
-                            text="Responsive"
+                            id={AUTO}
+                            text="Auto"
                             description={area.width > 0 ? formatViewportSize(area.width, area.height) : undefined}
                         />
                     </ListBoxSection>
@@ -196,7 +189,7 @@ export function ViewportButton({ hasPage, ...viewport }: ViewportProps & { hasPa
                 isDisabled={!hasPage}
             >
                 <Icon aria-hidden />
-                {width > 0 && <span className={styles.width}>{width}</span>}
+                {width > 0 && <span>{width}</span>}
             </Button>
             <Popover placement="bottom end" spacing="xs" width={300}>
                 <ViewportPickerContent {...viewport} close={() => setIsOpen(false)} />

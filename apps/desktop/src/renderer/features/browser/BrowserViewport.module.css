@@ -1,15 +1,10 @@
-/* The button's width is a number that changes as the panel is resized: its digits keep their width, so the button does not shake. */
-.width {
-    font-variant-numeric: tabular-nums;
-}
-
 .content {
     display: flex;
     flex-direction: column;
     min-width: 0;
 }
 
-/* Width, ×, height and the rotate button: the fields share what the row has, the rest keep their size. */
+/* Width and height as one field, and the rotate button: the field takes what the row has, the button keeps its size. */
 .size {
     display: flex;
     align-items: center;
@@ -17,12 +12,7 @@
     padding: var(--spacing-4);
 }
 
-.field {
+.fields {
     flex: 1;
     min-width: 0;
-}
-
-.times {
-    flex: none;
-    color: var(--color-text-secondary);
 }
