@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { readServerEntries } from '../src/servers/config';
 import { cleanTempDirs, tempDir } from './helpers';
 
+import type { ServerEntry } from '../src/servers/config';
+
 afterAll(cleanTempDirs);
 
 const posix = process.platform !== 'win32';
@@ -50,6 +52,7 @@ describe('reading the launch files of a place', () => {
                 {
                     name: 'buzz-api',
                     file: CLAUDE,
+                    kind: 'server',
                     command: { program: 'bun', args: ['run', '--cwd', 'apps/api', 'dev'] },
                     commandLine: 'bun run --cwd apps/api dev',
                     cwd: '',
@@ -61,6 +64,7 @@ describe('reading the launch files of a place', () => {
                 {
                     name: 'buzz-web',
                     file: CLAUDE,
+                    kind: 'server',
                     command: { program: 'bun', args: ['run', '--cwd', 'apps/web', 'dev'] },
                     commandLine: 'bun run --cwd apps/web dev',
                     cwd: '',
@@ -327,5 +331,164 @@ describe('judging an entry', () => {
         const { entries } = await readServerEntries({ path: root });
 
         expect(entries.map(entry => [entry.name, entry.problem !== null])).toEqual([['bad', true]]);
+    });
+});
+
+/** The entries of a place with these launch entries (and files beside them), as `[name, kind, port, url, problem]`. */
+async function read(
+    configurations: object[],
+    files: Record<string, string> = {}
+): Promise<Array<[string, string, number | null, string | null, string | null]>> {
+    const root = folderWith({ [CLAUDE]: launch(...configurations), ...files });
+    const { entries } = await readServerEntries({ path: root });
+
+    return entries.map(entry => [entry.name, entry.kind, entry.port, entry.url, entry.problem]);
+}
+
+describe('links', () => {
+    test('lists an entry with a url and no command as a link with no command, folder or port to run', async () => {
+        const root = folderWith({
+            [CLAUDE]: launch({
+                name: 'docs',
+                url: 'https://docs.example.com/guide?page=2#top',
+                cwd: '..',
+                env: { A: '1' },
+            }),
+        });
+
+        expect((await readServerEntries({ path: root })).entries).toEqual([
+            {
+                name: 'docs',
+                file: CLAUDE,
+                kind: 'link',
+                commandLine: '',
+                cwd: '',
+                port: null,
+                url: 'https://docs.example.com/guide?page=2#top',
+                env: { A: '1' },
+                problem: null,
+            } satisfies ServerEntry,
+        ]);
+    });
+
+    test('keeps the address of a link as it is written, the origin alone when nothing follows it', async () => {
+        expect(
+            await read([
+                { name: 'bare', url: 'https://example.com/' },
+                { name: 'path', url: 'http://example.com:8080/a/b?c=d' },
+            ])
+        ).toEqual([
+            ['bare', 'link', null, 'https://example.com', null],
+            ['path', 'link', null, 'http://example.com:8080/a/b?c=d', null],
+        ]);
+    });
+
+    test.each([
+        ['localhost with a port', 'http://localhost:3000/app', 3000],
+        ['an address of the loopback', 'http://127.0.0.1:5173', 5173],
+        ['an IPv6 loopback address', 'http://[::1]:4000/', 4000],
+        ['a name below localhost', 'https://shop.localhost:8443/x', 8443],
+        ['http with no port', 'http://localhost/', 80],
+        ['https with no port', 'https://localhost/', 443],
+    ])('takes the port of a link from its address on this machine: %s', async (_what, url, port) => {
+        expect((await read([{ name: 'link', url }]))[0]).toEqual(['link', 'link', port, expect.any(String), null]);
+    });
+
+    test('leaves the port of a link whose address is elsewhere empty, and ignores a port the entry names', async () => {
+        expect(
+            await read([
+                { name: 'plain', url: 'https://example.com:8443/x' },
+                { name: 'named', url: 'https://example.com/x', port: 3000 },
+                { name: 'ignored', url: 'https://example.com/x', port: 'not a port at all' },
+            ])
+        ).toEqual([
+            ['plain', 'link', null, 'https://example.com:8443/x', null],
+            ['named', 'link', null, 'https://example.com/x', null],
+            ['ignored', 'link', null, 'https://example.com/x', null],
+        ]);
+    });
+
+    test('accepts a port that agrees with the address of a link, and makes one that disagrees a problem', async () => {
+        expect(
+            await read([
+                { name: 'agrees', url: 'http://localhost:3000', port: 3000 },
+                { name: 'default', url: 'https://localhost', port: 443 },
+                { name: 'disagrees', url: 'http://localhost:3000', port: 3001 },
+                { name: 'broken', url: 'http://localhost:3000', port: 70_000 },
+            ])
+        ).toEqual([
+            ['agrees', 'link', 3000, 'http://localhost:3000', null],
+            ['default', 'link', 443, 'https://localhost', null],
+            ['disagrees', 'link', null, null, 'The port of url is not port'],
+            ['broken', 'link', null, null, 'port must be a whole number from 1 to 65535'],
+        ]);
+    });
+
+    test.each([
+        [
+            'a url with credentials',
+            { url: 'https://user:secret@example.com' },
+            'url must not have a user name or a password',
+        ],
+        ['a url that is not http', { url: 'ftp://example.com' }, 'url must start with http or https'],
+        ['a url that is not an address', { url: 'not an address' }, 'url is not an address'],
+        ['a url that is not a text', { url: 3 }, 'url must be a text'],
+        ['a url on port 0', { url: 'http://localhost:0' }, 'url has a port that cannot be used'],
+        [
+            'runtimeArgs without a runtimeExecutable',
+            { url: 'http://localhost:3000', runtimeArgs: ['dev'] },
+            'runtimeArgs needs runtimeExecutable',
+        ],
+        ['args without a program', { url: 'http://localhost:3000', args: ['dev'] }, 'args needs program'],
+        ['no url and no command', { runtimeArgs: ['dev'] }, 'No command: set runtimeExecutable or program'],
+    ])('makes an entry with %s a problem', async (_what, fields, problem) => {
+        expect((await read([{ name: 'bad', ...fields }]))[0][4]).toBe(problem);
+    });
+
+    test('lists an entry with a command and a url as a server whose address has to be this machine, as before', async () => {
+        expect(
+            await read([
+                { name: 'server', runtimeExecutable: 'bun', port: 3000, url: 'http://localhost:3000/admin' },
+                { name: 'elsewhere', runtimeExecutable: 'bun', port: 3000, url: 'https://example.com' },
+            ])
+        ).toEqual([
+            ['server', 'server', 3000, 'http://localhost:3000/admin', null],
+            ['elsewhere', 'server', 3000, 'http://localhost:3000', 'url must be on this machine, at localhost'],
+        ]);
+    });
+
+    test('lets a link of .clowdy replace the server of the same name in .claude, and the other way round', async () => {
+        const root = folderWith({
+            [CLOWDY]: launch(
+                { name: 'web', url: 'https://example.com' },
+                { name: 'api', runtimeExecutable: 'bun', port: 3000 }
+            ),
+            [CLAUDE]: launch(
+                { name: 'web', runtimeExecutable: 'bun', port: 5000 },
+                { name: 'api', url: 'https://api.example.com' },
+                { name: 'docs', url: 'https://docs.example.com' }
+            ),
+        });
+        const { entries } = await readServerEntries({ path: root });
+
+        expect(entries.map(entry => [entry.name, entry.kind, entry.file])).toEqual([
+            ['web', 'link', CLOWDY],
+            ['api', 'server', CLOWDY],
+            ['docs', 'link', CLAUDE],
+        ]);
+    });
+
+    test('makes the later entry of a repeated name invalid, link or server', async () => {
+        expect(
+            await read([
+                { name: 'web', url: 'https://example.com' },
+                { name: 'web', runtimeExecutable: 'bun' },
+                { name: 'web', url: 'https://example.org' },
+            ])
+        ).toEqual([
+            ['web', 'link', null, 'https://example.com', null],
+            ['web', 'server', null, null, expect.stringContaining('twice')],
+            ['web', 'link', null, 'https://example.org', expect.stringContaining('twice')],
+        ]);
     });
 });

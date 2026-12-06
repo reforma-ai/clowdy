@@ -5,7 +5,7 @@ import { SERVER_FILES } from '@clowdy/protocol';
 import { CommandError, errorMessage, unavailable } from '../errors';
 import { isBelow, locate } from '../fs/paths';
 
-import type { ServerFileProblem } from '@clowdy/protocol';
+import type { ServerFileProblem, ServerKind } from '@clowdy/protocol';
 
 /** One of the files a place lists its servers in, as the protocol names them. */
 export type LaunchFile = (typeof SERVER_FILES)[number];
@@ -20,13 +20,17 @@ export interface ServerCommand {
 export interface ServerEntry {
     name: string;
     file: LaunchFile;
-    /** What runs. Absent when the entry has no usable command. */
+    /** A `server` has a command; a `link` has a `url` and no command, and never runs. */
+    kind: ServerKind;
+    /** What runs. Absent when the entry has no usable command, and for a link. */
     command?: ServerCommand;
     /** The command as a person reads it; empty when the entry has none. */
     commandLine: string;
     /** The folder it runs in, relative to the place with `/` separators, `''` for the place itself; for an entry whose `cwd` is refused, what the file says. */
     cwd: string;
+    /** The port as the file gives it, after its variables are filled in; for a link, the port of its address when that is on this machine. */
     port: number | null;
+    /** The address to open, after its variables are filled in. */
     url: string | null;
     /** What the entry adds to the server's environment. */
     env: Record<string, string>;
@@ -54,12 +58,18 @@ const MAX_NAME_LENGTH = 100;
 const MAX_WORD_LENGTH = 4096;
 const MAX_ARGS = 200;
 const MAX_ENV = 200;
-
 // biome-ignore lint/suspicious/noControlCharactersInRegex: a control character in a name or a command is a second line typed into a shell
 const CONTROL = /[\u0000-\u001F\u007F]/;
 /** What a launch file may set that the daemon keeps to itself (`NEVER_INHERITED` starts with the same prefix). */
 const RESERVED_ENV = /^CLOWDY_/i;
 const WORKSPACE_FOLDER = '${workspaceFolder}';
+const PORT_PROBLEM = 'port must be a whole number from 1 to 65535';
+
+/** What one read of the launch files shares between its entries. */
+interface Scope {
+    /** The place's real folder, which a `cwd` stays inside. */
+    root: string;
+}
 
 /**
  * What a place lists, from `.clowdy/launch.json` and `.claude/launch.json`: both files are read (comments and trailing commas are fine), every configuration is judged, and an
@@ -75,6 +85,7 @@ export async function readServerEntries(place: LaunchPlace): Promise<ReadServers
         place.checkoutPath === undefined ? undefined : await realpath(place.checkoutPath).catch(() => undefined);
     const problems: ServerFileProblem[] = [];
     const lists: ServerEntry[][] = [];
+    const scope: Scope = { root };
 
     for (const file of SERVER_FILES) {
         const entries: ServerEntry[] = [];
@@ -85,7 +96,7 @@ export async function readServerEntries(place: LaunchPlace): Promise<ReadServers
             const text = (await readFileIn(root, file)) ?? (checkout ? await readFileIn(checkout, file) : undefined);
 
             if (text !== undefined) {
-                await judgeFile(text, file, root, entries, problems);
+                await judgeFile(text, file, scope, entries, problems);
             }
         } catch (error) {
             problems.push({ file, problem: unreadable(error) });
@@ -133,7 +144,7 @@ function unreadable(error: unknown): string {
 async function judgeFile(
     text: string,
     file: LaunchFile,
-    root: string,
+    scope: Scope,
     entries: ServerEntry[],
     problems: ServerFileProblem[]
 ): Promise<void> {
@@ -183,7 +194,7 @@ async function judgeFile(
             continue;
         }
 
-        const entry = await judge(raw, name, file, root);
+        const entry = await judge(raw, name, file, scope);
 
         if (names.has(name)) {
             entry.problem = `The name is used twice in ${file}`;
@@ -194,11 +205,15 @@ async function judgeFile(
     }
 }
 
-/** One configuration. The first thing wrong with it is its `problem`; what could be read before that is kept, so the row still says what the entry was meant to do. */
-async function judge(raw: Record<string, unknown>, name: string, file: LaunchFile, root: string): Promise<ServerEntry> {
+/**
+ * One configuration. The first thing wrong with it is its `problem`; what could be read before that is kept, so the row still says what the entry was meant to do. An entry with a
+ * command is a server; one with a `url` and no command is a link.
+ */
+async function judge(raw: Record<string, unknown>, name: string, file: LaunchFile, scope: Scope): Promise<ServerEntry> {
     const entry: ServerEntry = {
         name,
         file,
+        kind: 'server',
         commandLine: '',
         cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
         port: null,
@@ -206,14 +221,27 @@ async function judge(raw: Record<string, unknown>, name: string, file: LaunchFil
         env: {},
         problem: null,
     };
+    const commandProblem = readCommand(raw, entry);
 
-    entry.problem =
-        readCommand(raw, entry) ??
-        readPort(raw, entry) ??
-        (await readCwd(raw, entry, root)) ??
-        readEnv(raw, entry) ??
-        readUrl(raw, entry) ??
-        null;
+    if (commandProblem !== undefined) {
+        entry.problem = commandProblem;
+
+        return entry;
+    }
+
+    const envProblem = readEnv(raw, entry);
+
+    if (entry.kind === 'link') {
+        entry.cwd = '';
+        entry.problem = readLink(raw, entry) ?? envProblem ?? null;
+    } else {
+        entry.problem =
+            readPort(raw, entry) ??
+            (await readCwd(raw, entry, scope.root)) ??
+            envProblem ??
+            readUrl(raw, entry) ??
+            null;
+    }
 
     return entry;
 }
@@ -227,7 +255,22 @@ function readCommand(raw: Record<string, unknown>, entry: ServerEntry): string |
     }
 
     if (!hasExecutable && !hasProgram) {
-        return 'No command: set runtimeExecutable or program';
+        // A `url` and no command is a link: an address the project keeps in its list.
+        if (!isSet(raw.url)) {
+            return 'No command: set runtimeExecutable or program';
+        }
+
+        if (isSet(raw.runtimeArgs)) {
+            return 'runtimeArgs needs runtimeExecutable';
+        }
+
+        if (isSet(raw.args)) {
+            return 'args needs program';
+        }
+
+        entry.kind = 'link';
+
+        return undefined;
     }
 
     const field = hasExecutable ? 'runtimeExecutable' : 'program';
@@ -289,14 +332,21 @@ function readPort(raw: Record<string, unknown>, entry: ServerEntry): string | un
         return undefined;
     }
 
-    if (typeof raw.port !== 'number' || !Number.isInteger(raw.port) || raw.port < 1 || raw.port > 65_535) {
-        return 'port must be a whole number from 1 to 65535';
+    const port = portOf(raw.port);
+
+    if (typeof port === 'string') {
+        return port;
     }
 
-    entry.port = raw.port;
-    entry.url = `http://localhost:${raw.port}`;
+    entry.port = port;
+    entry.url = `http://localhost:${port}`;
 
     return undefined;
+}
+
+/** The port a `port` field gives, or why it gives none. */
+function portOf(value: unknown): number | string {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65_535 ? value : PORT_PROBLEM;
 }
 
 /** The folder the server runs in, which has to be a folder of the place that no path, link or `${workspaceFolder}` leads out of. */
@@ -313,11 +363,40 @@ async function readCwd(raw: Record<string, unknown>, entry: ServerEntry, root: s
         return 'cwd has a control character or is too long';
     }
 
-    const wanted = resolve(root, raw.cwd.replaceAll(WORKSPACE_FOLDER, root));
-
     // A folder that is not there can lead out of the place all the same, and that is the reason to give.
-    if (!isBelow(root, wanted, { allowSelf: true })) {
+    const place = await resolveInPlace(root, raw.cwd);
+
+    if (!place) {
         return 'cwd leads out of the project folder';
+    }
+
+    if (!place.exists) {
+        return `The folder ${raw.cwd} does not exist`;
+    }
+
+    entry.cwd = place.rel;
+
+    return (await stat(place.real)).isDirectory() ? undefined : `${raw.cwd} is not a folder`;
+}
+
+/** What a path of a launch file (`cwd`, `envFile`) leads to inside the place. */
+interface InPlace {
+    /** The real path, or where it would be when nothing is there. */
+    real: string;
+    /** The path below the place with `/` separators, `''` for the place itself. */
+    rel: string;
+    exists: boolean;
+}
+
+/**
+ * Where `text` (relative to `root`, `${workspaceFolder}` allowed) leads, when no path, link or variable takes it out of the place; `undefined` when it does. A path that is not there
+ * is judged by its spelling.
+ */
+async function resolveInPlace(root: string, text: string): Promise<InPlace | undefined> {
+    const wanted = resolve(root, text.replaceAll(WORKSPACE_FOLDER, root));
+
+    if (!isBelow(root, wanted, { allowSelf: true })) {
+        return undefined;
     }
 
     let real: string;
@@ -325,23 +404,18 @@ async function readCwd(raw: Record<string, unknown>, entry: ServerEntry, root: s
     try {
         real = await realpath(wanted);
     } catch {
-        return `The folder ${raw.cwd} does not exist`;
+        return { real: wanted, rel: below(root, wanted), exists: false };
     }
 
-    if (!isBelow(root, real, { allowSelf: true })) {
-        return 'cwd leads out of the project folder';
+    if (!isBelow(root, real, { allowSelf: true }) || isAbsolute(relative(root, real))) {
+        return undefined;
     }
 
-    const rel = relative(root, real);
-
-    if (isAbsolute(rel)) {
-        return 'cwd leads out of the project folder';
-    }
-
-    entry.cwd = rel.split(sep).join('/');
-
-    return (await stat(real)).isDirectory() ? undefined : `${raw.cwd} is not a folder`;
+    return { real, rel: below(root, real), exists: true };
 }
+
+/** The path of `path` below `root`, with `/` separators. */
+const below = (root: string, path: string): string => relative(root, path).split(sep).join('/');
 
 function readEnv(raw: Record<string, unknown>, entry: ServerEntry): string | undefined {
     if (!isSet(raw.env)) {
@@ -375,20 +449,87 @@ function readEnv(raw: Record<string, unknown>, entry: ServerEntry): string | und
     return undefined;
 }
 
-/** The address the entry says to open: http or https, no credentials, this machine, and the port of `port`. The default is `http://localhost:<port>`, set with the port. */
+/** The address a server says to open: on this machine, and at the port of `port`. The default is `http://localhost:<port>`, set with the port. */
 function readUrl(raw: Record<string, unknown>, entry: ServerEntry): string | undefined {
     if (!isSet(raw.url)) {
         return undefined;
     }
 
-    if (typeof raw.url !== 'string') {
+    const url = readAddress(raw.url);
+
+    if (typeof url === 'string') {
+        return url;
+    }
+
+    if (!isLocalHost(url.hostname)) {
+        return 'url must be on this machine, at localhost';
+    }
+
+    if (entry.port === null) {
+        return 'url needs port to be set too';
+    }
+
+    if (portOfAddress(url) !== entry.port) {
+        return 'The port of url is not port';
+    }
+
+    entry.url = shown(url);
+
+    return undefined;
+}
+
+/**
+ * The address of a link, on this machine or not. One on this machine gives the entry its port (the address's own, the scheme's default when it has none), which `port` may name but
+ * not change; one elsewhere has no port the daemon can look at, and a `port` the entry names is left unread.
+ */
+function readLink(raw: Record<string, unknown>, entry: ServerEntry): string | undefined {
+    const url = readAddress(raw.url);
+
+    if (typeof url === 'string') {
+        return url;
+    }
+
+    if (isLocalHost(url.hostname)) {
+        const port = portOfAddress(url);
+
+        if (port < 1) {
+            return 'url has a port that cannot be used';
+        }
+
+        if (isSet(raw.port)) {
+            const named = portOf(raw.port);
+
+            if (typeof named === 'string') {
+                return named;
+            }
+
+            if (named !== port) {
+                return 'The port of url is not port';
+            }
+        }
+
+        entry.port = port;
+    }
+
+    entry.url = shown(url);
+
+    return undefined;
+}
+
+/** A `url` field as an address: http or https, no credentials. Why it is not one, when it is not. */
+function readAddress(value: unknown): URL | string {
+    if (typeof value !== 'string') {
         return 'url must be a text';
+    }
+
+    if (value.length > MAX_WORD_LENGTH) {
+        return 'url is too long';
     }
 
     let url: URL;
 
     try {
-        url = new URL(raw.url.trim());
+        url = new URL(value.trim());
     } catch {
         return 'url is not an address';
     }
@@ -401,22 +542,15 @@ function readUrl(raw: Record<string, unknown>, entry: ServerEntry): string | und
         return 'url must not have a user name or a password';
     }
 
-    if (!isLocalHost(url.hostname)) {
-        return 'url must be on this machine, at localhost';
-    }
-
-    if (entry.port === null) {
-        return 'url needs port to be set too';
-    }
-
-    if (Number(url.port || (url.protocol === 'https:' ? 443 : 80)) !== entry.port) {
-        return 'The port of url is not port';
-    }
-
-    entry.url = url.pathname === '/' && url.search === '' && url.hash === '' ? url.origin : url.href;
-
-    return undefined;
+    return url;
 }
+
+/** The port an address names, the scheme's own when it names none. */
+const portOfAddress = (url: URL): number => Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+
+/** An address as the row shows it: the origin alone when there is nothing after it. */
+const shown = (url: URL): string =>
+    url.pathname === '/' && url.search === '' && url.hash === '' ? url.origin : url.href;
 
 /** `localhost` and the names that end in it, and the loopback addresses: the machine the daemon runs on. */
 function isLocalHost(hostname: string): boolean {

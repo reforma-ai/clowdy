@@ -666,6 +666,142 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
         expect([together, connections]).toEqual([1, 2]);
     });
 
+    describe('links', () => {
+        const refusal = async (action: 'start' | 'stop', name: string) => {
+            const response = await post(action, name);
+
+            return [response.status, ((await response.json()) as { error?: { code: string; message: string } }).error];
+        };
+
+        test('lists a link to another machine as running with its address, and starts nothing for it', async () => {
+            write(root, {
+                [CLAUDE]: launch(
+                    { name: 'docs', url: 'https://docs.example.com/guide?page=2', port: 3000, cwd: '..' },
+                    { name: 'app', runtimeExecutable: process.execPath, port: await freePort() }
+                ),
+            });
+
+            const listed = await list();
+
+            expect(listed.problems).toEqual([]);
+            expect(listed.servers).toEqual([
+                {
+                    kind: 'link',
+                    name: 'docs',
+                    command: '',
+                    cwd: '',
+                    port: null,
+                    url: 'https://docs.example.com/guide?page=2',
+                    file: CLAUDE,
+                    status: 'running',
+                    problem: null,
+                    terminalId: null,
+                    changed: false,
+                },
+                expect.objectContaining({ kind: 'server', name: 'app', status: 'stopped' }),
+            ]);
+            expect(await terminals()).toEqual([]);
+        });
+
+        test('refuses to start a link as an entry that cannot run, and answers a stop as it is', async () => {
+            write(root, { [CLAUDE]: launch({ name: 'docs', url: 'https://docs.example.com' }) });
+
+            expect(await refusal('start', 'docs')).toEqual([
+                400,
+                { code: 'invalid', message: 'A link cannot be started' },
+            ]);
+            expect(await refusal('stop', 'docs')).toEqual([200, undefined]);
+            expect(await (await post('stop', 'docs')).json()).toMatchObject({
+                kind: 'link',
+                name: 'docs',
+                status: 'running',
+                terminalId: null,
+            });
+            expect(await terminals()).toEqual([]);
+            expect((await row('docs'))?.status).toBe('running');
+        });
+
+        test('takes the port of a link on this machine from its address and says whether it answers', async () => {
+            const port = await freePort();
+
+            write(root, { [CLAUDE]: launch({ name: 'preview', url: `http://localhost:${port}/app?x=1` }) });
+
+            expect(await row('preview')).toMatchObject({
+                kind: 'link',
+                port,
+                url: `http://localhost:${port}/app?x=1`,
+                status: 'stopped',
+                problem: null,
+            });
+
+            holders.push(Bun.listen({ hostname: '127.0.0.1', port, socket: { data() {} } }));
+            await untilStatus('preview', 'running');
+
+            holders.pop()?.stop(true);
+            await untilStatus('preview', 'stopped');
+            expect((await row('preview'))?.terminalId).toBeNull();
+            expect(await terminals()).toEqual([]);
+        });
+
+        test('lists a link whose port is not the port of its address as invalid, and refuses it the same way', async () => {
+            write(root, { [CLAUDE]: launch({ name: 'preview', url: 'http://localhost:3000', port: 3001 }) });
+
+            expect(await row('preview')).toMatchObject({
+                kind: 'link',
+                status: 'invalid',
+                problem: 'The port of url is not port',
+                port: null,
+            });
+            expect(await refusal('start', 'preview')).toEqual([
+                400,
+                { code: 'invalid', message: 'The port of url is not port' },
+            ]);
+        });
+
+        test('lists a link and a server of one name once, the entry of .clowdy replacing the other', async () => {
+            const port = await freePort();
+
+            write(root, {
+                [CLOWDY]: launch(
+                    { name: 'web', url: 'https://example.com' },
+                    { name: 'api', runtimeExecutable: process.execPath, port }
+                ),
+                [CLAUDE]: launch(
+                    { name: 'web', runtimeExecutable: process.execPath, port: await freePort() },
+                    { name: 'api', url: 'https://api.example.com' }
+                ),
+            });
+
+            expect(
+                (await list()).servers.map(server => [server.name, server.kind, server.file, server.status])
+            ).toEqual([
+                ['web', 'link', CLOWDY, 'running'],
+                ['api', 'server', CLOWDY, 'stopped'],
+            ]);
+        });
+
+        test('lists a server that becomes a link while it runs as the server it is, and as the link once it is stopped', async () => {
+            const port = await freePort();
+
+            writeBuzz(root);
+            write(root, { [CLAUDE]: launch(bunDev('api', 'apps/api', port)) });
+            await post('start', 'api');
+            await untilStatus('api', 'running');
+
+            write(root, { [CLAUDE]: launch({ name: 'api', url: `http://localhost:${port}` }) });
+
+            expect(await row('api')).toMatchObject({ kind: 'server', status: 'running', changed: true });
+
+            await post('stop', 'api');
+
+            await until(
+                async () => (await row('api'))?.kind === 'link' && (await row('api'))?.status === 'stopped',
+                'the link'
+            );
+            expect(await terminals()).toEqual([]);
+        });
+    });
+
     describe('in a worktree', () => {
         let repo: string;
         let workspaceId: string;
