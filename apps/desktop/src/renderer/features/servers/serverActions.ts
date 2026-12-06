@@ -56,7 +56,6 @@ export function serverFailure(error: unknown, action: 'start' | 'stop'): string 
             : 'The place of this server is gone';
 
     // The entry's own problem, as the daemon words it, is what to show for an entry that cannot run.
-
     return error.message;
 }
 
