@@ -4,6 +4,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { openClearBrowsingData } from './ClearBrowsingDataDialog';
+import { siteIcons } from './siteIcons';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,4 +88,29 @@ it('does not open in a shell that cannot delete', async () => {
     await open();
 
     expect(dialog()).toBeNull();
+});
+
+const ICON = 'data:image/png;base64,iVBORw0KGgo=';
+
+it('forgets the icons of the sites that were opened along with the cache', async () => {
+    clearBrowsingData.mockResolvedValue(undefined);
+    siteIcons.remember('https://reforma.ai', ICON);
+    await open();
+
+    await act(async () => button('Delete data').click());
+
+    expect(siteIcons.icons.size).toBe(0);
+});
+
+it('keeps the icons of the sites that were opened when the cache is left', async () => {
+    clearBrowsingData.mockResolvedValue(undefined);
+    siteIcons.clear();
+    siteIcons.remember('https://reforma.ai', ICON);
+    await open();
+
+    await act(async () => checkbox('Cached images and files').click());
+    await act(async () => button('Delete data').click());
+
+    expect(siteIcons.icons.size).toBe(1);
+    siteIcons.clear();
 });

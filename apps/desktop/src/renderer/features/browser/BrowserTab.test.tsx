@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserTab from './BrowserTab';
+import { siteIcons } from './siteIcons';
 
 import type { BrowserState } from '../../../shared/browser';
 
@@ -801,4 +802,56 @@ describe('the page on show', () => {
         await act(async () => root.unmount());
         container.remove();
     });
+});
+
+it('remembers the icon of each site its tabs show, from the state it reads and from the ones it is sent', async () => {
+    const ICON = 'data:image/png;base64,iVBORw0KGgo=';
+    const NEXT = 'data:image/png;base64,AAAA';
+    const tab = (id: string, url: string, favicon?: string) => ({
+        id,
+        title: id,
+        url,
+        ...(favicon && { favicon }),
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+    });
+    let update: (state: BrowserState) => void = () => {};
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command: vi
+                    .fn()
+                    .mockResolvedValue({ selectedId: 'one', tabs: [tab('one', 'https://reforma.ai/pricing', ICON)] }),
+                onState: (callback: typeof update) => {
+                    update = callback;
+                    return () => {};
+                },
+                onFocusAddress: () => () => {},
+            },
+        },
+    });
+    siteIcons.clear();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    await act(async () => root.render(<BrowserTab />));
+
+    expect(siteIcons.iconOf('https://reforma.ai')).toBe(ICON);
+
+    await act(async () =>
+        update({
+            selectedId: 'two',
+            tabs: [tab('one', 'https://reforma.ai', ICON), tab('two', 'http://localhost:3000/', NEXT)],
+        })
+    );
+
+    expect(siteIcons.iconOf('http://localhost:3000')).toBe(NEXT);
+
+    await act(async () => root.unmount());
+    container.remove();
+    siteIcons.clear();
 });

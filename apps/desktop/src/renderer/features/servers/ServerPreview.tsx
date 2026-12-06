@@ -4,6 +4,7 @@ import { StatusDot } from '../../shared';
 import { tildePath } from '../../shared/displayPath';
 import { HoverCard } from '../../shared/HoverCard';
 import { homeFolder } from '../../shared/homeFolder';
+import { SiteIcon } from '../browser/SiteIcon';
 import styles from './ServerPreview.module.css';
 import { serverAddress, serverCaption, serverDirectory, serverDotTone } from './serverRows';
 
@@ -31,7 +32,7 @@ export function ServerPreview({ row, folder, caption }: { row: ServerRow; folder
             <p className={styles.title}>{server.name}</p>
             {link && server.url !== null && (
                 <p className={styles.line}>
-                    <Link className={styles.mark} aria-hidden />
+                    <SiteIcon url={server.url} fallback={<Link className={styles.mark} aria-hidden />} />
                     <span>{server.url}</span>
                 </p>
             )}
