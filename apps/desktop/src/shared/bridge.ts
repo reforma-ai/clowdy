@@ -1,5 +1,6 @@
 import type { Theme } from '@clowdy/constants';
 import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
+import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
 import type { LinkDestinations } from './linkDestinations';
 import type { RemoteBridge } from './remote';
 
@@ -22,6 +23,9 @@ export const IPC_CHANNELS = {
     browserControlRequested: 'desktop:browser-control-requested',
     browserActiveChat: 'desktop:browser-active-chat',
     browserLinkPreference: 'desktop:browser-link-preference',
+    browserDownloads: 'desktop:browser-downloads',
+    browserDownloaded: 'desktop:browser-downloaded',
+    browserShowDownload: 'desktop:browser-show-download',
     browserImportSources: 'desktop:browser-import-sources',
     browserImport: 'desktop:browser-import',
     titlePointer: 'desktop:title-pointer',
@@ -288,6 +292,12 @@ export interface DesktopBridge {
         setActiveChat?: (chatId: string | null) => Promise<void>;
         /** Where the app's links open: the main process sends a link to the browser panel or to the system browser by its address. */
         setLinkDestinations: (destinations: LinkDestinations) => Promise<void>;
+        /** Where the browser saves downloads. Answers with the folder files go to when the person is not asked. Optional for compatibility with older shells. */
+        setDownloads?: (preferences: DownloadPreferences) => Promise<{ directory: string }>;
+        /** A download saved without asking has ended. */
+        onDownload?: (listener: (notice: DownloadNotice) => void) => () => void;
+        /** Shows a file of such a download in its folder. */
+        showDownload?: (id: string) => Promise<void>;
     };
     titlePointer?: () => Promise<{ x: number; y: number } | null>;
     platform: 'darwin' | 'win32' | 'linux';

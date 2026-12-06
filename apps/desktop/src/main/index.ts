@@ -1,4 +1,4 @@
-import { watch } from 'node:fs';
+import { existsSync, mkdirSync, watch } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
@@ -23,6 +23,7 @@ import {
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
+import { parseDownloadPreferences } from '../shared/browserDownloads';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import {
     destinationOf,
@@ -45,6 +46,7 @@ import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from 
 import { BrowserAgent } from './browser/browserAgent';
 import { parseBrowserCommand } from './browser/browserCommands';
 import { BrowserControl } from './browser/browserControl';
+import { BrowserDownloads } from './browser/browserDownloads';
 import { installBrowserPermissions } from './browser/browserPermissions';
 import { popupAction } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
@@ -98,6 +100,17 @@ let browserSession: Electron.Session | undefined;
 let browserSessionGate: BrowserSessionGate | undefined;
 let browserImportService: BrowserImportService | undefined;
 let linkDestinations: LinkDestinations = SYSTEM_LINK_DESTINATIONS;
+const browserDownloads = new BrowserDownloads({
+    defaultDirectory: () => app.getPath('downloads'),
+    exists: existsSync,
+    makeDirectory: directory => void mkdirSync(directory, { recursive: true }),
+    notify: (window, notice) => {
+        // A popup of the browser has no page of the app: its parent window does.
+        let target = BrowserWindow.fromId(window.id);
+        while (target && !browsers.has(target.id)) target = target.getParentWindow();
+        if (target && !target.isDestroyed()) target.webContents.send(IPC_CHANNELS.browserDownloaded, notice);
+    },
+});
 let quitRequested = false;
 let restartRequested = false;
 const closingBrowserWindows = new Set<number>();
@@ -313,12 +326,39 @@ function start(): void {
                 return url && browserUrl(url);
             })
         );
-        installBrowserPermissions(browserSession, id => {
-            for (const browser of browsers.values()) {
-                const window = browser.windowFor(id);
-                if (window) return window;
-            }
-            return undefined;
+        installBrowserPermissions(
+            browserSession,
+            id => {
+                for (const browser of browsers.values()) {
+                    const window = browser.windowFor(id);
+                    if (window) return window;
+                }
+                return undefined;
+            },
+            browserDownloads
+        );
+        ipcMain.handle(IPC_CHANNELS.browserDownloads, (event, preferences: unknown) => {
+            const parsed = parseDownloadPreferences(preferences);
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                !parsed ||
+                (parsed.directory !== null && !path.isAbsolute(parsed.directory))
+            )
+                throw new Error('Untrusted sender');
+            return { directory: browserDownloads.configure(parsed) };
+        });
+        ipcMain.handle(IPC_CHANNELS.browserShowDownload, (event, id: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                typeof id !== 'string'
+            )
+                throw new Error('Untrusted sender');
+            const file = browserDownloads.pathOf(id);
+            if (file) shell.showItemInFolder(file);
         });
         ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, destinations: unknown) => {
             if (

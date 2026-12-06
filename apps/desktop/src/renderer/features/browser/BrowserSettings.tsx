@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import diaIcon from './assets/dia.png';
+import { BrowserDownloadsSettings } from './BrowserDownloadsSettings';
 import { BrowserLinksSettings } from './BrowserLinksSettings';
 import styles from './BrowserSettings.module.css';
 import { dismissBrowserImportOffer } from './browserImportOffer';
@@ -223,6 +224,7 @@ export const BrowserSettings = observer(function BrowserSettings() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <BrowserLinksSettings />
+            <BrowserDownloadsSettings />
             <SettingsLayout.Section
                 title="Import browser data"
                 description="Import cookies and supported site storage on this computer. Close the source browser and all Clowdy browser tabs and popups first. Chromium site storage is limited to visited sites; some data cannot be imported. Existing cookies may be replaced, and some sites may still ask you to sign in."

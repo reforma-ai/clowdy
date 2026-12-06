@@ -8,6 +8,7 @@ import {
     parseUpdateStatus,
     WINDOW_MATERIAL_ARGUMENT,
 } from '../shared/bridge';
+import { type DownloadNotice } from '../shared/browserDownloads';
 import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
 
@@ -109,6 +110,13 @@ const desktop: DesktopBridge = {
         },
         setActiveChat: chatId => ipcRenderer.invoke(IPC_CHANNELS.browserActiveChat, chatId),
         setLinkDestinations: destinations => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, destinations),
+        setDownloads: preferences => ipcRenderer.invoke(IPC_CHANNELS.browserDownloads, preferences),
+        onDownload: listener => {
+            const handler = (_event: unknown, notice: DownloadNotice) => listener(notice);
+            ipcRenderer.on(IPC_CHANNELS.browserDownloaded, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserDownloaded, handler);
+        },
+        showDownload: id => ipcRenderer.invoke(IPC_CHANNELS.browserShowDownload, id),
     },
     titlePointer: () => ipcRenderer.invoke(IPC_CHANNELS.titlePointer),
     platform: process.platform as DesktopBridge['platform'],
