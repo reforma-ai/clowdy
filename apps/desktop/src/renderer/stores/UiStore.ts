@@ -188,6 +188,8 @@ export class ProjectUi {
     draft = false;
     /** Agents: the folder the new-chat page is for, `null` for the main folder. Not kept between sessions. */
     draftFolderId: FolderId | null = null;
+    /** The page the Browser tab shows now, not its new tab page or a blank one, for a message to carry; none while the tab is not mounted. Not kept between sessions. */
+    browserPage: { url: string; title: string } | null = null;
     /**
      * Agents: where the new-chat page's chat works in that folder: `null` is Project checkout, the folder itself; `{ mode: 'new' }` a worktree the chat's first turn makes (from `base`,
      * the folder's default branch when it has none), `{ mode: 'existing' }` one of the folder's worktrees. It is a choice about one folder, so it goes back to Project checkout when the
@@ -924,6 +926,10 @@ export class ProjectUi {
     }
 
     /** Selects a place for Files, Docs and Terminal without changing the open chat. */
+    setBrowserPage(page: { url: string; title: string } | null): void {
+        this.browserPage = page;
+    }
+
     setSidePanelPlace(place: Place | null): void {
         this.sidePanelPlace = place;
     }

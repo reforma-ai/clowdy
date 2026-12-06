@@ -10,9 +10,10 @@ import type { BrowserState } from '../../../shared/browser';
 const closeSidePanel = vi.hoisted(() => vi.fn());
 const importOffer = vi.hoisted(() => ({ value: false }));
 const cardMounts = vi.hoisted(() => vi.fn());
+const setBrowserPage = vi.hoisted(() => vi.fn());
 
 vi.mock('../../stores', () => {
-    const projectUi = { closeSidePanel };
+    const projectUi = { closeSidePanel, setBrowserPage };
 
     return { useRootStore: () => ({ ui: { settingsOpen: false } }), useProjectUi: () => projectUi };
 });
@@ -37,6 +38,7 @@ vi.mock('../sidePanel/ClosePanelButton', () => ({ ClosePanelButton: () => null }
 afterEach(() => {
     delete (window as { desktop?: unknown }).desktop;
     closeSidePanel.mockClear();
+    setBrowserPage.mockClear();
     cardMounts.mockClear();
     importOffer.value = false;
 });
@@ -675,5 +677,96 @@ describe('the page menu in the toolbar', () => {
         // The page ends the search itself when it navigates or another tab is chosen: no find in the state, no bar.
         await act(async () => update(page()));
         expect(bar()).toBeNull();
+    });
+});
+
+describe('the page on show', () => {
+    const tab = (extra: Record<string, unknown> = {}) => ({
+        id: 'one',
+        title: 'Pricing',
+        url: 'https://example.com/pricing',
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+        ...extra,
+    });
+    const mount = async (state: BrowserState) => {
+        let update: (state: BrowserState) => void = () => {};
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command: vi.fn().mockResolvedValue(state),
+                    onState: (callback: typeof update) => {
+                        update = callback;
+                        return () => {};
+                    },
+                    onFocusAddress: () => () => {},
+                },
+            },
+        });
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        await act(async () => root.render(<BrowserTab />));
+
+        return {
+            update: (next: BrowserState) => act(async () => update(next)),
+            unmount: async () => {
+                await act(async () => root.unmount());
+                container.remove();
+            },
+        };
+    };
+
+    it('tells the project the address and title of the selected page, and takes them back when the tab goes', async () => {
+        const view = await mount({ selectedId: 'one', tabs: [tab()] });
+
+        expect(setBrowserPage).toHaveBeenLastCalledWith({ url: 'https://example.com/pricing', title: 'Pricing' });
+
+        await view.update({ selectedId: 'one', tabs: [tab({ title: 'Plans', url: 'https://example.com/plans' })] });
+        expect(setBrowserPage).toHaveBeenLastCalledWith({ url: 'https://example.com/plans', title: 'Plans' });
+
+        await view.unmount();
+        expect(setBrowserPage).toHaveBeenLastCalledWith(null);
+    });
+
+    it('has no page to tell of for a blank tab or no tab at all', async () => {
+        const view = await mount({ selectedId: 'one', tabs: [tab({ url: 'about:blank', title: '' })] });
+        expect(setBrowserPage).toHaveBeenLastCalledWith(null);
+
+        await view.update({ selectedId: null, tabs: [] });
+        expect(setBrowserPage).toHaveBeenLastCalledWith(null);
+        await view.unmount();
+    });
+
+    it('has none while the panel is on its new tab page', async () => {
+        let startDraft: () => void = () => {};
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command: vi.fn().mockResolvedValue({ selectedId: 'one', tabs: [tab()] }),
+                    onState: () => () => {},
+                    onFocusAddress: () => () => {},
+                    onNewTab: (callback: () => void) => {
+                        startDraft = callback;
+                        return () => {};
+                    },
+                },
+            },
+        });
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        await act(async () => root.render(<BrowserTab />));
+        expect(setBrowserPage).toHaveBeenLastCalledWith({ url: 'https://example.com/pricing', title: 'Pricing' });
+
+        await act(async () => startDraft());
+        expect(setBrowserPage).toHaveBeenLastCalledWith(null);
+
+        await act(async () => root.unmount());
+        container.remove();
     });
 });
