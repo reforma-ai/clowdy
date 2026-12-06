@@ -138,11 +138,11 @@
 
 **This stage:** Add the Servers group at the end of Info, in the file-disjoint area of `features/chats`, so it can run beside Stage 3. A row shows the server icon, name, address and one status control (Play, or a Stop square while starting or running, or Open for an external server), and Show output in its menu. The group follows the shared-list rule: extend `SummaryRow` or build on `GridList`, whichever keeps the sliding highlight.
 
-- [ ] Complete
-  - [ ] Group shown only when there is at least one entry or a launch-file problem; hidden otherwise and while remote (explanation instead)
-  - [ ] Rows, statuses, failure reason and invalid entries read clearly at the narrow side-panel width
-  - [ ] Nothing is read or polled while Info is not drawn; the observer-count tests still pass
-  - [ ] Tests and a fixture screenshot
+- [x] Complete
+  - [x] Group shown only when there is at least one entry or a launch-file problem; hidden otherwise and while remote (explanation instead)
+  - [x] Rows, statuses, failure reason and invalid entries read clearly at the narrow side-panel width
+  - [x] Nothing is read or polled while Info is not drawn; the observer-count tests still pass
+  - [x] Tests and a fixture screenshot
 
 **Read**
 
@@ -158,7 +158,7 @@
 
 **Done when:** The Info tab shows the example servers for the chat's place with working Play, Stop and Open, and shows nothing for a project without launch files.
 **Verify:** `cd apps/desktop && bunx vitest run src/renderer/features/chats`, `bun run typecheck`, `bun run lint`, plus a fixture screenshot of the Info tab.
-**Commits:** None yet.
+**Commits:** `8385cb03f` the Servers group in Info; `fd26ca046` test that Stop does not also open the row. Checked: Info, browser and servers tests 223 pass, biome exit 0, typecheck exit 0, fixture screenshots of every state in light, dark and 360 px. Not checked: real hover, keyboard use, real daemon, real Electron bridge, Windows. Eight failures in ConversationHeader, ComposerModel and ChatView come from other work on the branch.
 
 ## Stage 5 — Proof in the real app and docs
 
