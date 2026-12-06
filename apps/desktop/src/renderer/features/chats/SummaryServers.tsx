@@ -88,7 +88,7 @@ function ServerRows({
     return (
         <Collapsible as="Fragment" defaultOpen>
             <div className={styles.rows}>
-                <ComposerBannerList label="Servers">
+                <ComposerBannerList label="Commands and links">
                     {rows.map(row => (
                         <ServerGridItem key={row.key} row={row} handlers={handlers} actions={actions} compact />
                     ))}
@@ -113,7 +113,7 @@ export function SummaryServers({ place }: { place: Place }) {
 
     if (explanation !== undefined)
         return (
-            <SummaryGroup title="Servers">
+            <SummaryGroup title="Commands and links">
                 <Text variant="xs" color="secondary" className={styles.explanation}>
                     {explanation}
                 </Text>
@@ -127,7 +127,7 @@ export function SummaryServers({ place }: { place: Place }) {
     if (rows.length === 0 && problems.length === 0) return null;
 
     return (
-        <SummaryGroup title="Servers">
+        <SummaryGroup title="Commands and links">
             <ServerRows rows={rows} problems={problems} actions={actions} projectId={project.id} place={place} />
             {servers.stale && (
                 <Text variant="xs" color="secondary" className={styles.explanation}>

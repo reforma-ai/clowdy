@@ -44,7 +44,7 @@ vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn(async () => true) })
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /*
- * The Servers group of Info, on the fixture project: the chat c-9 works in the worktree wks_ab12cd34 of Car Rental, whose launch file lists buzz-api on 3000 and buzz-web on 5280. The test
+ * The commands and links group of Info, on the fixture project: the chat c-9 works in the worktree wks_ab12cd34 of Car Rental, whose launch file lists buzz-api on 3000 and buzz-web on 5280. The test
  * build has no MobX observer plugin, so the group is made an observer here, to be drawn again as the list is read.
  */
 
@@ -99,7 +99,7 @@ const press = (target: Element) =>
         (target as HTMLElement).click();
     });
 
-const group = () => container.querySelector('[role="group"][aria-label="Servers"]');
+const group = () => container.querySelector('[role="group"][aria-label="Commands and links"]');
 const rows = () => [...container.querySelectorAll<HTMLElement>('[data-testid="server-row"]')];
 const row = (name: string) => rows().find(candidate => candidate.textContent?.startsWith(name))!;
 const control = (name: string, label: string) =>
@@ -167,7 +167,7 @@ describe('what the group draws', () => {
         expect(group()).toBeNull();
     });
 
-    it('says in one phrase that servers are not available on a remote host, with no row, no control and no read', async () => {
+    it('says in one phrase that commands and links are not available on a remote host, with no row, no control and no read', async () => {
         await setup();
         remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
         const read = vi.spyOn(transport, 'listServers');
@@ -180,7 +180,7 @@ describe('what the group draws', () => {
             rows: rows().length,
             buttons: container.querySelectorAll('button').length,
             read: read.mock.calls.length,
-        }).toEqual({ text: `Servers${SERVERS_REMOTE_NOTE}`, rows: 0, buttons: 0, read: 0 });
+        }).toEqual({ text: `Commands and links${SERVERS_REMOTE_NOTE}`, rows: 0, buttons: 0, read: 0 });
     });
 
     it('offers Stop, and no Play, for a server that is starting', async () => {

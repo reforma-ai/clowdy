@@ -10,7 +10,7 @@
     background: var(--color-surface);
 }
 
-/* The hint and what goes with it (the servers, the Add server button) are one group, in the middle of the page. */
+/* The hint and what goes with it (the servers and links, the settings button) are one group, in the middle of the page. */
 .body {
     display: flex;
     flex: 1;

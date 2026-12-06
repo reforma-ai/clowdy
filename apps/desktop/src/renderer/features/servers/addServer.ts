@@ -39,7 +39,7 @@ const refused = (message: string): AddServerResult => ({ ok: false, message });
  */
 export async function addServer(
     { root, projectId, place }: ServerContext,
-    failure = 'Couldn’t add a server'
+    failure = 'Couldn’t add a command or link'
 ): Promise<AddServerResult> {
     if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
 

@@ -134,7 +134,7 @@ describe('the empty tab card', () => {
         await render(<Card />);
         await advance(0);
 
-        await press(container.querySelector('[aria-label="Edit servers"]'));
+        await press(container.querySelector('[aria-label="Edit commands and links"]'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
@@ -246,16 +246,16 @@ describe('the empty tab card', () => {
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
-        expect(container.querySelector('[aria-label="Edit servers"]')).toBeNull();
+        expect(container.querySelector('[aria-label="Edit commands and links"]')).toBeNull();
         // The same hint as with servers, then the card with what to do in it, and no button of its own: the settings button at the end of the hint's line adds the first server.
         expect(container.textContent).toBe(
-            'Run a server to preview your app, or enter a URLAdd a server to run it here'
+            'Run a server to preview your app, or enter a URLAdd a command to run or a link to open'
         );
         expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
-            'Add server',
+            'Add a command or link',
         ]);
 
-        await press(container.querySelector('button[aria-label="Add server"]'));
+        await press(container.querySelector('button[aria-label="Add a command or link"]'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });

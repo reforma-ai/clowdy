@@ -148,7 +148,7 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                 ))}
                 {rows.length > 0 && (
                     <div className={styles.card}>
-                        <GridList aria-label="Servers" size="sm" keyboardNavigationBehavior="tab">
+                        <GridList aria-label="Commands and links" size="sm" keyboardNavigationBehavior="tab">
                             {rows.map(row => (
                                 <ServerGridItem
                                     key={row.key}
@@ -168,7 +168,7 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                 {servers.isEmpty && (
                     <div className={cn(styles.card, styles.emptyCard)}>
                         <Text variant="sm" color="secondary">
-                            Add a server to run it here
+                            Add a command to run or a link to open
                         </Text>
                     </div>
                 )}
@@ -192,8 +192,8 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                 color="secondary"
                 size="sm"
                 iconOnly
-                aria-label={servers.isEmpty ? 'Add server' : 'Edit servers'}
-                tooltip={servers.isEmpty ? 'Add server' : 'Edit servers'}
+                aria-label={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
+                tooltip={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
                 onPress={() => void (servers.isEmpty ? actions.addServer() : actions.addServer(EDIT_FAILURE))}
             >
                 <Settings />
