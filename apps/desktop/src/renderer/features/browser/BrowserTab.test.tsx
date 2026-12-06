@@ -632,17 +632,18 @@ describe('the page menu in the toolbar', () => {
         expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('150%');
     });
 
-    it('puts the device size button just before More, with the width of the size the tab is drawn at', async () => {
+    it('puts the device size button just before More, with an accessible width', async () => {
         const viewport = { width: 402, height: 874, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro' };
         await show(page({ viewport }));
         const size = container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
 
         expect(size.nextElementSibling).toBe(button('More'));
-        expect(size.textContent).toBe('402');
+        expect(size.textContent).toBe('');
+        expect(size.getAttribute('aria-label')).toBe('Device size, 402 pixels wide');
         expect(size.disabled).toBe(false);
 
         await act(async () => update(page({ viewport: { ...viewport, width: 1000, mobile: false } })));
-        expect(size.textContent).toBe('1000');
+        expect(size.getAttribute('aria-label')).toBe('Device size, 1000 pixels wide');
     });
 
     it('sets the size of the tab from the picker, and leaves a draft without a button to press', async () => {

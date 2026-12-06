@@ -38,11 +38,6 @@
     margin-inline-end: var(--spacing-6);
 }
 
-.address {
-    --clowdy-input-border-hover: transparent;
-    --clowdy-input-border-focus: transparent;
-}
-
 .addressContainer {
     position: relative;
     flex: 1;
@@ -76,9 +71,4 @@
 
 .addressRemainder {
     color: var(--color-secondary-muted-text);
-}
-
-.address:hover,
-.address:focus-within {
-    --clowdy-input-bg: var(--color-secondary);
 }

@@ -3,7 +3,8 @@ import { ControlGroup, ControlGroupInput } from '@clowdy/components/ControlGroup
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
-import { Desktop, Devices, Height, Mobile, RefreshRight, Tablet, Width } from '@clowdy/icons/14';
+import { Height, RefreshRight, Width } from '@clowdy/icons/14';
+import { Desktop, Devices, Mobile, Tablet } from '@clowdy/icons/16';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import {

@@ -251,9 +251,13 @@ export default function BrowserTab() {
                 <div className={styles.addressContainer}>
                     <Input
                         type="text"
-                        variant="transparent"
+                        variant="bordered"
                         size="sm"
-                        className={`${styles.address} ${!editing && addressParts && current?.control?.phase !== 'active' ? styles.addressPreview : ''}`}
+                        className={
+                            !editing && addressParts && current?.control?.phase !== 'active'
+                                ? styles.addressPreview
+                                : undefined
+                        }
                         aria-label="Address or search"
                         inputRef={addressInput}
                         placeholder="Search or enter address"
