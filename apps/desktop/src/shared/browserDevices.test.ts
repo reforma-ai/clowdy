@@ -1,3 +1,4 @@
+import { BROWSER_VIEWPORT_LIMITS } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -12,6 +13,10 @@ import {
     fitViewport,
     isViewportRatio,
     isViewportSize,
+    MAX_VIEWPORT_RATIO,
+    MAX_VIEWPORT_SIZE,
+    MIN_VIEWPORT_RATIO,
+    MIN_VIEWPORT_SIZE,
     rotateViewport,
 } from './browserDevices';
 
@@ -185,5 +190,17 @@ describe('fitting a viewport into the area', () => {
             expect(fit.x + fit.width).toBeLessThanOrEqual(areaWidth);
             expect(fit.y + fit.height).toBeLessThanOrEqual(areaHeight);
         }
+    });
+});
+
+describe('limits', () => {
+    // The agent's protocol and the window's picker are two copies of the same limits; they must not drift apart.
+    it('are the protocol limits', () => {
+        expect({
+            minSize: MIN_VIEWPORT_SIZE,
+            maxSize: MAX_VIEWPORT_SIZE,
+            minRatio: MIN_VIEWPORT_RATIO,
+            maxRatio: MAX_VIEWPORT_RATIO,
+        }).toEqual(BROWSER_VIEWPORT_LIMITS);
     });
 });

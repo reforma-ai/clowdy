@@ -2342,3 +2342,150 @@ it('reads and finds controls through the browser action interface', async () => 
     expect(reattached.generation).toBe(observed.generation);
     agent.end('l');
 });
+
+/** A tab whose debugger records what the agent sends, and a view that records who has the debugger when. */
+const textOf = (result: unknown) => (result as { text?: string }).text ?? '';
+
+function sizedTab(scale = 1) {
+    let attached = false;
+    const calls: string[] = [];
+    const sent: { method: string; params: Record<string, unknown> }[] = [];
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            if (attached) throw new Error('Another debugger is attached');
+            attached = true;
+            calls.push('attach');
+        },
+        detach: () => {
+            attached = false;
+            calls.push('detach');
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string, params: Record<string, unknown> = {}) => {
+            sent.push({ method, params });
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+        capturePage: vi.fn(async () => ({ toPNG: () => Buffer.from('image') })),
+    });
+    let viewport: { width: number; height: number; mobile: boolean; deviceScaleFactor: number } | undefined;
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+        // The tab's own session is attached while a size is set: it makes room, then comes back.
+        lendDebugger: () => {
+            if (attached) debug.detach();
+            calls.push('lend');
+        },
+        restoreEmulation: () => {
+            calls.push('restore');
+        },
+        agentInputScale: () => scale,
+        agentSetViewport: (_id: string, next: typeof viewport) => {
+            viewport = next;
+            calls.push(next ? `set ${next.width}x${next.height}` : 'reset');
+        },
+        agentViewport: () => ({
+            ...(viewport && { viewport }),
+            width: viewport?.width ?? 700,
+            height: viewport?.height ?? 500,
+            deviceScaleFactor: viewport?.deviceScaleFactor ?? 2,
+        }),
+    } as unknown as BrowserViews;
+    return { view, contents, calls, sent };
+}
+
+it('makes room for its debugger on a tab drawn at a size, and gives the tab its own session back', async () => {
+    const { view, calls } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    expect(calls).toEqual(['lend', 'attach', 'restore']);
+    agent.end('l');
+    // The size went with the session that carried it: the tab takes the debugger back and sets it again.
+    expect(calls).toEqual(['lend', 'attach', 'restore', 'detach', 'restore']);
+});
+
+it('gives the tab its session back when the debugger cannot be attached', async () => {
+    const { view, calls, contents } = sizedTab();
+    // Something that is not the tab's own session holds the debugger: lending does not free it.
+    contents.debugger.attach();
+    (view as unknown as { lendDebugger: () => void }).lendDebugger = () => {
+        calls.push('lend');
+    };
+    calls.length = 0;
+    const agent = new BrowserAgent(() => {});
+    await expect(agent.execute(request({ type: 'open', url: 'https://example.test' }), view)).rejects.toThrow();
+    expect(calls.at(-1)).toBe('restore');
+});
+
+it('sets, reads and resets the size the page is drawn at', async () => {
+    const { view, calls, sent } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    const set = await agent.execute(
+        request({ type: 'viewport', width: 393, height: 852, mobile: true, deviceScaleFactor: 3 }),
+        view
+    );
+    expect(textOf(set)).toBe('Viewport set to 393x852 at 3x, mobile');
+    expect(calls).toContain('set 393x852');
+    // A frame is drawn before the answer, so what follows reads the page at its new size.
+    expect(sent.some(call => call.method === 'Runtime.evaluate')).toBe(true);
+    const read = await agent.execute(request({ type: 'viewport' }), view);
+    expect(JSON.parse(textOf(read))).toEqual({
+        width: 393,
+        height: 852,
+        deviceScaleFactor: 3,
+        mobile: true,
+        emulated: true,
+    });
+    const reset = await agent.execute(request({ type: 'viewport', reset: true }), view);
+    expect(textOf(reset)).toBe('Viewport follows the panel, 700x500 at 2x');
+    expect(calls.at(-1)).toBe('reset');
+    expect(JSON.parse(textOf(await agent.execute(request({ type: 'viewport' }), view))).emulated).toBe(false);
+    agent.end('l');
+});
+
+it('sets a size with a desktop user agent and no ratio of its own when only the size is given', async () => {
+    const { view } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    const set = await agent.execute(request({ type: 'viewport', width: 1000, height: 700 }), view);
+    expect(textOf(set)).toBe('Viewport set to 1000x700 at 1x');
+    agent.end('l');
+});
+
+it('moves a point of the page to the view when the page is drawn smaller than itself', async () => {
+    const { view, sent } = sizedTab(0.5);
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'hover', target: { x: 100, y: 60 } }), view);
+    const moves = sent.filter(call => call.method === 'Input.dispatchMouseEvent');
+    expect(moves.at(-1)?.params).toMatchObject({ type: 'mouseMoved', x: 50, y: 30 });
+    agent.end('l');
+});
+
+it('leaves a point where it is when the page is drawn at its own size', async () => {
+    const { view, sent } = sizedTab(1);
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'hover', target: { x: 100, y: 60 } }), view);
+    const moves = sent.filter(call => call.method === 'Input.dispatchMouseEvent');
+    expect(moves.at(-1)?.params).toMatchObject({ type: 'mouseMoved', x: 100, y: 60 });
+    agent.end('l');
+});
+
+it('captures the part of a scaled-down page that a clip names in the page', async () => {
+    const { view, contents } = sizedTab(0.5);
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'screenshot', clip: { x: 100, y: 40, width: 200, height: 80 } }), view);
+    expect(contents.capturePage).toHaveBeenLastCalledWith({ x: 50, y: 20, width: 100, height: 40 });
+    agent.end('l');
+});
