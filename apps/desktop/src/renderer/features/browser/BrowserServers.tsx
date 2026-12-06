@@ -1,26 +1,20 @@
 import { Button } from '@clowdy/components/Button';
-import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
-import { ProgressBar } from '@clowdy/components/ProgressBar';
+import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Tooltip } from '@clowdy/components/Tooltip';
-import { Play, Stop } from '@clowdy/icons/12';
-import { Globe, Server, Settings, Terminal } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
+import { Settings } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
-import { SERVER_CONTROL_GLYPH, serverCaption } from '../servers/serverRows';
+import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
-import { type ServerActions, type ServersView, useServers } from '../servers/useServers';
+import { type ServersView, useServers } from '../servers/useServers';
 import { currentPlace } from '../sidePanel/currentPlace';
 import styles from './BrowserServers.module.css';
 
-import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { OpenMode } from '../servers/serverActions';
-import type { ServerRow } from '../servers/serversStore';
 
 /** The servers of the place the window works in (the open chat's folder or worktree), for a surface of the browser, and a way to open one of its launch files. Read it from inside an observer. */
 export interface BrowserServersView extends ServersView {
@@ -41,151 +35,6 @@ export function useBrowserServers(): BrowserServersView {
     return { ...view, openFile };
 }
 
-/** What a row's controls do, for the surface that draws them: the card and the menu each start, open and stop in their own way. */
-export interface ServerHandlers {
-    start: (row: ServerRow) => void;
-    stop: (row: ServerRow) => void;
-    open: (row: ServerRow) => void;
-    output: (row: ServerRow) => void;
-}
-
-type ControlKind = 'start' | 'stop' | 'open' | 'output';
-
-/** The controls of each state, in the order they are drawn: Play stays last, at the row's edge, where the eye looks for it. An entry that cannot run has Play too, off. */
-const CONTROLS = {
-    stopped: ['start'],
-    starting: ['stop'],
-    running: ['open', 'stop'],
-    external: ['open'],
-    failed: ['output', 'start'],
-    invalid: ['start'],
-} as const satisfies Record<ServerStatus, readonly ControlKind[]>;
-
-/** What a press on the row itself does: the row's own first action, as the controls draw it. Nothing for a row that is on its way or cannot run. */
-export function serverPress(row: ServerRow): 'open' | 'start' | undefined {
-    if (row.canOpen) return 'open';
-
-    return row.canStart ? 'start' : undefined;
-}
-
-/** The name of a server, with its command and the folder it runs in on hover: what a press on Play would run. */
-export function ServerName({ server }: { server: ServerInfo }) {
-    return (
-        <Tooltip
-            nonInteractiveTrigger
-            placement="top start"
-            content={
-                <>
-                    {server.command !== '' && <div>{server.command}</div>}
-                    <div>{server.cwd === '' ? 'In the project folder' : `In ${server.cwd}`}</div>
-                </>
-            }
-        >
-            <span>{server.name}</span>
-        </Tooltip>
-    );
-}
-
-function Control({
-    kind,
-    row,
-    handlers,
-    actions,
-}: {
-    kind: ControlKind;
-    row: ServerRow;
-    handlers: ServerHandlers;
-    actions: ServerActions;
-}) {
-    const { name } = row.server;
-
-    switch (kind) {
-        case 'start':
-            return (
-                <RowActionButton
-                    data-action="start"
-                    icon={<Play size={SERVER_CONTROL_GLYPH} />}
-                    label={`Play ${name}`}
-                    tooltip="Play"
-                    isDisabled={!row.canStart}
-                    onPress={() => handlers.start(row)}
-                />
-            );
-        case 'stop':
-            return (
-                <RowActionButton
-                    data-action="stop"
-                    icon={<Stop size={SERVER_CONTROL_GLYPH} />}
-                    label={`Stop ${name}`}
-                    tooltip="Stop"
-                    isDisabled={!row.canStop}
-                    onPress={() => handlers.stop(row)}
-                />
-            );
-        case 'open': {
-            const why = actions.whyNotOpen(row.server);
-
-            return (
-                <RowActionButton
-                    data-action="open"
-                    icon={<Globe />}
-                    label={`Open ${name}`}
-                    tooltip="Open"
-                    isDisabled={!row.canOpen || why !== undefined}
-                    disabledReason={why}
-                    onPress={() => handlers.open(row)}
-                />
-            );
-        }
-        case 'output':
-            return (
-                <RowActionButton
-                    data-action="output"
-                    icon={<Terminal />}
-                    label={`Show output of ${name}`}
-                    tooltip="Show output"
-                    isDisabled={!row.canShowOutput}
-                    onPress={() => handlers.output(row)}
-                />
-            );
-    }
-}
-
-/** The end of a row: what its server is doing and the buttons for what can be done. Put it in the row's `endAffix`. */
-export function ServerEnd({
-    row,
-    handlers,
-    actions,
-    withPort = false,
-}: {
-    row: ServerRow;
-    handlers: ServerHandlers;
-    actions: ServerActions;
-    withPort?: boolean;
-}) {
-    const { server } = row;
-    const starting = server.status === 'starting' || row.pending === 'start';
-    const kinds: readonly ControlKind[] = CONTROLS[server.status];
-
-    return (
-        <>
-            {withPort && server.port !== null && (
-                <Text variant="sm" color="secondary" className={styles.port}>
-                    :{server.port}
-                </Text>
-            )}
-            {starting && (
-                <ProgressBar isIndeterminate aria-label={`Starting ${server.name}`} className={styles.progress} />
-            )}
-            <RowControls className={cn(styles.controls, withPort && styles.reserved)}>
-                {kinds.map(kind => (
-                    <Control key={kind} kind={kind} row={row} handlers={handlers} actions={actions} />
-                ))}
-            </RowControls>
-        </>
-    );
-}
-
 /** The title of the toast when the settings button cannot open the launch file. */
 const EDIT_FAILURE = 'Couldn’t open the launch file';
 
@@ -195,47 +44,9 @@ interface Refusal {
     message: string;
 }
 
-function ServerCardRow({
-    row,
-    handlers,
-    actions,
-    refusal,
-}: {
-    row: ServerRow;
-    handlers: ServerHandlers;
-    actions: ServerActions;
-    refusal: Refusal | undefined;
-}) {
-    const { server } = row;
-    const press = serverPress(row);
-    const caption = refusal?.name === server.name && server.status === 'stopped' ? refusal.message : serverCaption(row);
-
-    return (
-        <GridListItem
-            id={row.key}
-            textValue={server.name}
-            icon={<Server />}
-            // Two lines in every state, so the row keeps its height; the icon is level with the middle of both.
-            stacked
-            data-align="center"
-            description={<ServerCaption>{caption}</ServerCaption>}
-            plateless={press === undefined}
-            onAction={press && (() => handlers[press](row))}
-            endAffix={<ServerEnd row={row} handlers={handlers} actions={actions} withPort />}
-        >
-            <ServerName server={server} />
-        </GridListItem>
-    );
-}
-
 /** A launch file's problem as a row's description: a phrase that explains what is wrong is read whole, so it wraps in place of being cut short. */
 export function wrapped(note: string): ReactNode {
     return <span className={styles.wrapped}>{note}</span>;
-}
-
-/** A server row's caption: one line, cut with an ellipsis when it is too long, and read whole in the tooltip of the pointer. */
-function ServerCaption({ children }: { children: string }) {
-    return <span title={children}>{children}</span>;
 }
 
 /** The line that says what the tab is for, with its own control at the end when it has one. The text keeps the middle of the column: both sides are kept free for the control. */
@@ -338,12 +149,17 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                     <div className={styles.card}>
                         <GridList aria-label="Servers" size="sm" keyboardNavigationBehavior="tab">
                             {rows.map(row => (
-                                <ServerCardRow
+                                <ServerGridItem
                                     key={row.key}
                                     row={row}
                                     handlers={handlers}
                                     actions={actions}
-                                    refusal={refusal}
+                                    withAddress
+                                    caption={
+                                        refusal?.name === row.server.name && row.server.status === 'stopped'
+                                            ? refusal.message
+                                            : undefined
+                                    }
                                 />
                             ))}
                         </GridList>

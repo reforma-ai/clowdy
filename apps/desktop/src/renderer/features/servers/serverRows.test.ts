@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { SERVER_CAPTIONS, serverCaption } from './serverRows';
+import { SERVER_CAPTIONS, serverAddress, serverCaption, serverDotTone } from './serverRows';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
 import type { ServerPending } from './serversStore';
@@ -76,4 +76,29 @@ describe('the caption of a server row', () => {
             expect(lines.filter(line => line === '' || line.includes('\n') || line.endsWith('.'))).toEqual([]);
         }
     );
+});
+
+describe('the address of a server row', () => {
+    it.each([
+        ['http://localhost:3000', 'localhost:3000'],
+        ['http://localhost:3000/', 'localhost:3000'],
+        ['https://app.localhost:8443/admin?x=1', 'app.localhost:8443/admin?x=1'],
+        ['', undefined],
+        [null, undefined],
+    ])('writes %s as %s', (url, expected) => {
+        expect(serverAddress({ url })).toBe(expected);
+    });
+});
+
+describe('the dot before an address', () => {
+    it.each([
+        ['stopped', 'neutral'],
+        ['starting', 'neutral'],
+        ['running', 'success'],
+        ['external', 'success'],
+        ['failed', 'danger'],
+        ['invalid', 'neutral'],
+    ] as const)('is %s for a server that is %s', (status, tone) => {
+        expect(serverDotTone(status)).toBe(tone);
+    });
 });

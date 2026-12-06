@@ -74,24 +74,6 @@
     margin-block: auto;
 }
 
-.port {
-    font-variant-numeric: tabular-nums;
-}
-
-.progress {
-    width: var(--spacing-36);
-}
-
-.controls {
-    gap: var(--spacing-4);
-}
-
-/* The card lines its ports up: room for the most buttons a row has (two 24px buttons and the gap between them). */
-.reserved {
-    justify-content: flex-end;
-    min-width: calc(var(--spacing-24) * 2 + var(--spacing-4));
-}
-
 .wrapped {
     display: block;
     white-space: normal;

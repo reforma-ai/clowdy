@@ -4,43 +4,9 @@ import { Popover } from '@clowdy/components/Popover';
 import { Server } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
-import { serverCaption } from '../servers/serverRows';
+import { type ServerHandlers, ServerMenuItem } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
-import { ServerEnd, type ServerHandlers, ServerName, serverPress, useBrowserServers, wrapped } from './BrowserServers';
-
-import type { ServerRow } from '../servers/serversStore';
-import type { ServerActions } from '../servers/useServers';
-
-function ServerMenuItem({
-    row,
-    handlers,
-    actions,
-}: {
-    row: ServerRow;
-    handlers: ServerHandlers;
-    actions: ServerActions;
-}) {
-    const { server } = row;
-    const press = serverPress(row);
-
-    return (
-        <MenuItem
-            id={row.key}
-            textValue={server.name}
-            icon={<Server />}
-            // Two lines in every state, so the row keeps its height; the icon is level with the middle of both. The item shows the whole caption in a tooltip when it is cut.
-            stacked
-            data-align="center"
-            description={serverCaption(row)}
-            // A row with nothing to do says its state and stays: a press on it would only close the menu.
-            shouldCloseOnSelect={press !== undefined}
-            onAction={press && (() => handlers[press](row))}
-            endAffix={<ServerEnd row={row} handlers={handlers} actions={actions} />}
-        >
-            <ServerName server={server} />
-        </MenuItem>
-    );
-}
+import { useBrowserServers, wrapped } from './BrowserServers';
 
 /**
  * The content of the Servers popover: the servers of the place the window works in, each with the control for its state, and Add server. Mounted only while the popover is open, so the list

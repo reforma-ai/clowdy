@@ -100,6 +100,13 @@ describe('the empty tab card', () => {
             { action: 'output', disabled: false },
             { action: 'start', disabled: false },
         ]);
+        // Every control is a 30px button, and each address is written with its host after a dot.
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-action]')].every(button => button.dataset.size === 'sm')
+        ).toBe(true);
+        expect(rowOf('buzz-api')?.textContent).toContain('localhost:3000');
+        expect(rowOf('buzz-api')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('success');
+        expect(rowOf('buzz-web')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('danger');
         // The hint comes first, with nothing about files in it and nothing under the list.
         expect(container.textContent?.startsWith('Run a server to preview your app, or enter a URL')).toBe(true);
         expect(container.textContent).not.toContain('launch.json');
