@@ -222,8 +222,67 @@ describe('the empty tab card', () => {
         expect(details?.textContent).toContain('localhost:3000');
         expect(details?.querySelector('code')?.textContent).toBe('bun run --cwd apps/api dev');
         expect(details?.textContent).toContain('Not running');
+        // The state is a word in the corner of the header, with the dot of the port, and the header is separated from the details under it.
+        const header = details?.querySelector('[data-separated]');
+        expect(header?.textContent).toBe('buzz-apiNot running');
+        expect(header?.querySelector('[data-tone="neutral"]')?.textContent).toBe('Not running');
+        // The address has no dot of its own: it is an address, and every detail has the icon of what it is.
+        const rows = [...(details?.querySelectorAll('p') ?? [])].filter(line => line.querySelector('svg'));
+        expect(rows.map(line => line.textContent)).toEqual([
+            'localhost:3000',
+            'bun run --cwd apps/api dev',
+            expect.stringContaining('car-rental'),
+        ]);
+        expect(rows.some(line => line.querySelector('[data-tone]'))).toBe(false);
         // The native tooltips of a title are not used: the card is the one place of the details.
         expect(container.querySelector('[title]')).toBeNull();
+    });
+
+    it('says a running server is running in the corner of its card, and a long reason below the details', async () => {
+        await setup({ states: ['running', 'failed'], problem: true });
+        await render(<Card />);
+        await advance(0);
+
+        await act(async () => void rowOf('buzz-api')?.dispatchEvent(new Event('pointerenter')));
+        await advance(500);
+        expect(document.querySelector('[role="tooltip"] [data-separated] [data-tone="success"]')?.textContent).toBe(
+            'Running'
+        );
+
+        await act(async () => void rowOf('buzz-api')?.dispatchEvent(new Event('pointerleave')));
+        await advance(300);
+        await act(async () => void rowOf('buzz-web')?.dispatchEvent(new Event('pointerenter')));
+        await advance(500);
+        const failed = document.querySelector('[role="tooltip"]');
+        expect(failed?.querySelector('[data-separated] [data-tone]')?.textContent).toBe('Exited');
+        // The daemon's own phrase is the last line, whole, under the details.
+        expect(failed?.lastElementChild?.textContent).toMatch(/\S/);
+        expect(failed?.lastElementChild?.matches('[data-separated], p:has(svg)')).toBe(false);
+    });
+
+    it('puts the icon of a link’s site before its name in the card, and a globe before where it leads', async () => {
+        siteIcons.clear();
+        siteIcons.remember('https://jira.example.com/anything', 'data:image/png;base64,iVBORw0KGgo=');
+        await setup({ states: ['stopped', 'stopped'], links: true });
+        await render(<Card />);
+        await advance(0);
+
+        await act(async () => void rowOf('Jira board')?.dispatchEvent(new Event('pointerenter')));
+        await advance(500);
+
+        const details = document.querySelector('[role="tooltip"]');
+        const header = details?.querySelector('[data-separated]');
+        expect(header?.querySelector('img[data-site-icon]')?.getAttribute('src')).toBe(
+            'data:image/png;base64,iVBORw0KGgo='
+        );
+        expect(header?.textContent).toBe('Jira board');
+        // A link is not run: it has no state in the corner, no command and no folder.
+        expect(header?.querySelector('[data-tone]')).toBeNull();
+        expect(details?.textContent).toBe('Jira boardhttps://jira.example.com/boards/12');
+        expect(details?.querySelector('code')).toBeNull();
+        expect(details?.querySelectorAll('p svg')).toHaveLength(1);
+
+        siteIcons.clear();
     });
 
     it('starts a server when Play is pressed and loads it in the tab once it answers', async () => {

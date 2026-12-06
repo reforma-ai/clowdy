@@ -7,6 +7,7 @@ import { AttentionCircle } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
+import { EDIT_LAUNCH_FILE_FAILURE } from '../servers/addServer';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
@@ -133,7 +134,20 @@ export function SummaryServers({ place }: { place: Place }) {
     if (rows.length === 0 && problems.length === 0) return null;
 
     return (
-        <SummaryGroup title="Commands and links">
+        <SummaryGroup
+            title="Commands and links"
+            summary={
+                // Where the entries are written: the launch file, opened to be edited. A link in the heading, quiet as the "Show all commits" row is, and as bright when it is pointed at.
+                <Button
+                    variant="inline"
+                    color="secondary"
+                    aria-label="Configure commands and links"
+                    onPress={() => void actions.addServer(EDIT_LAUNCH_FILE_FAILURE)}
+                >
+                    Configure
+                </Button>
+            }
+        >
             <ServerRows rows={rows} problems={problems} actions={actions} projectId={project.id} place={place} />
             {servers.stale && (
                 <Text variant="xs" color="secondary" className={styles.explanation}>

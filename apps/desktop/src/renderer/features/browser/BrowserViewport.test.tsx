@@ -228,13 +228,18 @@ describe('the size button', () => {
         act(async () => root.render(<ViewportButton hasPage={hasPage} viewport={viewport} area={area} send={send} />));
     const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
 
-    it('shows the width of the panel while the page follows it, and the width of the size once there is one', async () => {
+    it('shows only an icon and highlights a chosen size', async () => {
         await open();
-        expect(trigger().textContent).toBe('700');
+        expect(trigger().textContent).toBe('');
         expect(trigger().getAttribute('aria-label')).toBe('Device size, 700 pixels wide');
+        const autoIcon = trigger().querySelector('svg')?.innerHTML;
+        expect(trigger().className).not.toContain('active');
 
         await open(phone);
-        expect(trigger().textContent).toBe('402');
+        expect(trigger().textContent).toBe('');
+        expect(trigger().getAttribute('aria-label')).toBe('Device size, 402 pixels wide');
+        expect(trigger().querySelector('svg')?.innerHTML).not.toBe(autoIcon);
+        expect(trigger().className).toContain('active');
     });
 
     it('draws the icon of the kind of screen the width is', async () => {
@@ -266,9 +271,25 @@ describe('the size button', () => {
         expect(document.body.querySelector('[role="listbox"]')).toBeNull();
     });
 
+    it('applies a typed size when dismissing the picker', async () => {
+        await open();
+        await click(trigger());
+        await type(field('Width'), '800');
+        await act(async () => {
+            document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+
+        expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+        expect(send).toHaveBeenCalledWith({
+            type: 'viewport',
+            viewport: { width: 800, height: 500, mobile: false, deviceScaleFactor: 1 },
+        });
+    });
+
     it('closes the picker when a device is chosen', async () => {
         await open();
         await click(trigger());
+        await type(field('Width'), '800');
         await click(option('iPad mini1158'));
 
         expect(send).toHaveBeenCalledWith({
@@ -276,5 +297,6 @@ describe('the size button', () => {
             viewport: { width: 1158, height: 760, mobile: true, deviceScaleFactor: 2, device: 'ipad-mini' },
         });
         expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+        expect(send).toHaveBeenCalledTimes(1);
     });
 });

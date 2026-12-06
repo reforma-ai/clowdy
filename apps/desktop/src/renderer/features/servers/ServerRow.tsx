@@ -2,13 +2,14 @@ import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/L
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Play, Stop } from '@clowdy/icons/12';
-import { ArrowUpRight, Link, Server, Terminal } from '@clowdy/icons/14';
+import { ArrowUpRight, TerminalSquare } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { StatusDot } from '../../shared';
 import { SiteIcon } from '../browser/SiteIcon';
 import { ServerPreview } from './ServerPreview';
 import styles from './ServerRow.module.css';
+import { serverTypeIcon } from './serverIcon';
 import {
     SERVER_CONTROL_GLYPH,
     type ServerType,
@@ -59,21 +60,6 @@ export function serverPress(row: ServerRow, openable = true): 'open' | 'start' |
     if (row.canOpen && openable) return 'open';
 
     return row.canStart ? 'start' : undefined;
-}
-
-/**
- * The icon that tells the three kinds of entry apart at a glance: a server, a command that runs in a terminal, a link to an address. A link wears the icon of its site once the browser has
- * shown that site's page (`siteIcons`), and the link mark until then.
- */
-function typeIcon(server: ServerInfo, type: ServerType): ReactNode {
-    switch (type) {
-        case 'server':
-            return <Server />;
-        case 'command':
-            return <Terminal />;
-        case 'link':
-            return <SiteIcon url={server.url} fallback={<Link />} />;
-    }
 }
 
 /**
@@ -170,7 +156,7 @@ function Control({
                 <RowActionButton
                     size={size}
                     data-action="output"
-                    icon={<Terminal />}
+                    icon={<TerminalSquare />}
                     label={`Show output of ${name}`}
                     tooltip="Show output"
                     isDisabled={!row.canShowOutput}
@@ -266,7 +252,7 @@ export function ServerGridItem({ row, handlers, actions, caption, folder, compac
             id={row.key}
             textValue={server.name}
             className={cn(styles.row, compact && styles.compact, text === undefined && styles.single)}
-            icon={typeIcon(server, type)}
+            icon={serverTypeIcon(server, type)}
             // Two lines in every state, so the row keeps its height; the icon is level with the middle of both. A compact row has them only when it has something to say.
             stacked={text !== undefined}
             data-align="center"

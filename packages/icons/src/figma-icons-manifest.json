@@ -2292,6 +2292,12 @@
                     "name": "terminal",
                     "sourceHash": "bf88b32cdcdcd2e16ccb6a578a53ebc0d9911bc2b990439f4bc4a94b0e95dd78"
                 },
+                "16933:129275": {
+                    "file": "terminal-square.svg",
+                    "fingerprint": "80cd31ce55186fae3d5f94b6f2a8d943db61ada92c60eb72ff6761034999e9db",
+                    "name": "terminal-square",
+                    "sourceHash": "351f0f4ab116cdf7f73bce8119c2a58b986746acbdc25a23b51ba4a9caa06d1d"
+                },
                 "11397:32784": {
                     "file": "form.svg",
                     "fingerprint": "10563477493b63bf8e29a9be20eee11c5f70f139869e3152564445923bbc928b",

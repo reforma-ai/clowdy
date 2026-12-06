@@ -543,6 +543,36 @@ describe('what the controls do', () => {
     });
 });
 
+describe('the heading of the group', () => {
+    const configure = () =>
+        group()?.querySelector<HTMLButtonElement>('button[aria-label="Configure commands and links"]');
+
+    it('has a Configure link that opens the launch file to be edited in the Files tab', async () => {
+        await setup();
+
+        await draw();
+
+        expect(configure()?.textContent).toBe('Configure');
+        expect(configure()?.closest('[role="row"]')).toBeNull();
+
+        await press(configure()!);
+
+        expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+    });
+
+    it('says so in a toast when the file cannot be opened', async () => {
+        await setup();
+        vi.mocked(openInFiles).mockResolvedValueOnce(false);
+
+        await draw();
+        await press(configure()!);
+
+        expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Couldn’t open the launch file' })
+        );
+    });
+});
+
 describe('the controls of a row', () => {
     it('are the buttons of its state and no menu that repeats them, on a click or a right click', async () => {
         await setup({ states: ['running', 'failed'] });
