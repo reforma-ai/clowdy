@@ -25,6 +25,9 @@ export const LAUNCH_FILE_TEMPLATE = `{
 }
 `;
 
+/** The title of the toast when an Edit or Configure button cannot open the launch file of a list that has entries. */
+export const EDIT_LAUNCH_FILE_FAILURE = 'Couldn’t open the launch file';
+
 /** How Add server ended: the file that is open in the Files tab now, and whether this call made it. */
 export type AddServerResult = { ok: true; file: string; created: boolean } | { ok: false; message: string };
 

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
+import { EDIT_LAUNCH_FILE_FAILURE } from '../servers/addServer';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { serverType } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
@@ -38,9 +39,6 @@ export function useBrowserServers(): BrowserServersView {
 
     return { ...view, openFile, folder: placePath(place) };
 }
-
-/** The title of the toast when the settings button cannot open the launch file. */
-const EDIT_FAILURE = 'Couldn’t open the launch file';
 
 /** A refusal of a start that the row would not show by itself: the server is where it was, and a toast alone is gone in a moment. */
 interface Refusal {
@@ -202,7 +200,9 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                 iconOnly
                 aria-label={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
                 tooltip={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
-                onPress={() => void (servers.isEmpty ? actions.addServer() : actions.addServer(EDIT_FAILURE))}
+                onPress={() =>
+                    void (servers.isEmpty ? actions.addServer() : actions.addServer(EDIT_LAUNCH_FILE_FAILURE))
+                }
             >
                 <Settings />
             </Button>
