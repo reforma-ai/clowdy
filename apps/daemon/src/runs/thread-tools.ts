@@ -44,9 +44,12 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
             `Starts a thread: a new chat below yours with an agent of its own, which works on the prompt while you go on with yours. Use it for a separate piece of work that can run alongside (an investigation, a task, a check); do small things yourself. The thread does not see your conversation, so the prompt must carry everything it needs: the goal, what it may change, decisions already made, how to check the result, and what to report. The role selects the configured agent, model and effort; explicit arguments override the settings. It cannot ask the user: what it cannot decide it reports to you. It works where you do (in your worktree, when you have one) unless you give it a folder of its own with cwd or a worktree of its own with worktree. Returns at once with its threadId, title and state. ${NOTICES} So do not poll it or check on it in a loop: go on with other work, or end your turn. ${STATES}`,
             z.object({
                 role: z
-                    .enum(['research', 'code', 'review'])
+                    .string()
+                    .min(1)
                     .optional()
-                    .describe('The role of this work; omit for Default'),
+                    .describe(
+                        `The configured role ID; omit for Default. Roles: ${JSON.stringify(threads.roleCatalog())}`
+                    ),
                 prompt: z.string().min(1).describe('The assignment, complete: the thread knows nothing else'),
                 title: z
                     .string()

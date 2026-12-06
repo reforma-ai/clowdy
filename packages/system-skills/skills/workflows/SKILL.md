@@ -48,7 +48,7 @@ A workflow spends the capacity of many agents.<!-- skill:orchestrate --> Before 
 | `args`, `budget()` | The JSON the run was given (`null` when none); the run's limits and use. |
 | `workflow(ref, args?)` | Runs another workflow inline, one level deep. |
 
-`agent` options: `label` (the worker chat's title), `phase`, `schema` (a small JSON Schema: `type`, `properties`, `required`, `items`, `enum` and the bounds, no `$ref`, `pattern` or `oneOf`), `role` (`research`, `code` or `review`, as for a thread), `engine`, `model`, `effort`, `isolation` and `onRestart`. A misspelled option is refused. A failed call rejects: wrap one you can lose in `parallel` or `pipeline`, which give `null`, and decide what a `null` means before you use the results.
+`agent` options: `label` (the worker chat's title), `phase`, `schema` (a small JSON Schema: `type`, `properties`, `required`, `items`, `enum` and the bounds, no `$ref`, `pattern` or `oneOf`), `role` (a configured role ID from the delegation catalog, as for a thread), `engine`, `model`, `effort`, `isolation` and `onRestart`. A misspelled option is refused. A failed call rejects: wrap one you can lose in `parallel` or `pipeline`, which give `null`, and decide what a `null` means before you use the results.
 
 Complete scripts for the usual shapes (a pipeline then a check, fan-out then one synthesis, attempts then judges, a gate that stops at the first failure, a loop until nothing new, writers in worktrees) are in [patterns](references/patterns.md).
 

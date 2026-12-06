@@ -55,12 +55,37 @@ const delegationPoolSchema = z
             pool.length,
         'A model and effort can only appear once in a role'
     );
+export const delegationRoleIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,79}$/);
+export const delegationRoleProfileSchema = z
+    .object({
+        id: delegationRoleIdSchema,
+        label: z.string().trim().min(1).max(100),
+        description: z.string().max(2000),
+        instructions: z.string().max(20000).optional(),
+        models: delegationPoolSchema.optional(),
+    })
+    .strict();
+export type DelegationRoleProfile = z.infer<typeof delegationRoleProfileSchema>;
+export const BUILTIN_DELEGATION_ROLES = [
+    { id: 'default', label: 'Default', description: 'Threads without a role and roles that inherit Default' },
+    { id: 'research', label: 'Research', description: 'Investigate questions, explore code and gather information' },
+    { id: 'code', label: 'Code', description: 'Implement changes and fix issues' },
+    { id: 'review', label: 'Review', description: 'Review changes and check results' },
+] as const;
 export const delegationSettingsSchema = z
     .object({
         default: delegationPoolSchema.optional(),
         research: delegationPoolSchema.optional(),
         code: delegationPoolSchema.optional(),
         review: delegationPoolSchema.optional(),
+        profiles: z
+            .array(delegationRoleProfileSchema)
+            .max(100)
+            .refine(
+                profiles => new Set(profiles.map(profile => profile.id)).size === profiles.length,
+                'Role IDs must be unique'
+            )
+            .optional(),
         reduceUsageAt: z.number().int().min(0).max(100).optional(),
         stopUsageAt: z.number().int().min(0).max(100).optional(),
     })
@@ -69,6 +94,18 @@ export const delegationSettingsSchema = z
         message: 'Reduce usage must be below stop usage',
     });
 export type DelegationSettings = z.infer<typeof delegationSettingsSchema>;
+
+export function delegationProfiles(settings: DelegationSettings): DelegationRoleProfile[] {
+    const profiles = settings.profiles ?? [];
+    return [
+        ...BUILTIN_DELEGATION_ROLES.map(builtin => ({
+            ...builtin,
+            ...profiles.find(profile => profile.id === builtin.id),
+            models: settings[builtin.id] ?? profiles.find(profile => profile.id === builtin.id)?.models,
+        })),
+        ...profiles.filter(profile => !BUILTIN_DELEGATION_ROLES.some(builtin => builtin.id === profile.id)),
+    ];
+}
 
 const actor = z.object({ kind: z.literal('user') });
 const queuedMode = z.enum(['steer', 'queue']);

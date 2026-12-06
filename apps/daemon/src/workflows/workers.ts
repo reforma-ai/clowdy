@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
-import { readThreadLimits } from '../db/appSettings';
+import { readThreadLimits, setDelegationSnapshot } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { hasWorkflowMessage } from '../db/items';
 import { getProject } from '../db/projects';
@@ -204,13 +204,14 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             model: origin.model,
             effort: origin.effort,
         };
-        const { engine, model, effort, strictModel } = threads.resolveSelection(current, project, options);
+        const { engine, model, effort, strictModel, profile } = threads.resolveSelection(current, project, options);
 
         return {
             engine,
             ...(model && { model }),
             ...(effort && { effort }),
             ...(strictModel && { strictModel }),
+            ...(profile && { profile }),
             mode: 'autopilot',
         };
     }
@@ -487,6 +488,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                 },
                 'worker'
             );
+            if (request.selection.profile) setDelegationSnapshot(store.db, chat.id, request.selection.profile);
             // The origin's own place is the chat's by default (its worktree is the same row). When the run was started where the origin is not now, the worker's run keeps
             // that folder instead, as a thread started with `cwd` does.
             const here = workingFolder(project, chat, undefined);

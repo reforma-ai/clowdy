@@ -19,7 +19,6 @@ const KNOWN_OPTIONS = [
     'onRestart',
 ] as const;
 
-const ROLES = ['research', 'code', 'review'] as const;
 const ON_RESTART = ['rerun', 'fail'] as const;
 
 function text(options: Record<string, unknown>, name: string): string | undefined {
@@ -111,7 +110,7 @@ export function parseAgentOptions(value: unknown): AgentOptions {
 
     for (const name of Object.keys(options)) {
         if (name === 'agentType') {
-            throw new TypeError("agent option agentType is not supported: use role ('research', 'code' or 'review')");
+            throw new TypeError('agent option agentType is not supported: use a configured role ID');
         }
 
         if (!(KNOWN_OPTIONS as readonly string[]).includes(name)) {
@@ -125,7 +124,7 @@ export function parseAgentOptions(value: unknown): AgentOptions {
     const label = alias(options, 'label', 'title');
     const phase = text(options, 'phase');
     const schema = schemaOf(options);
-    const role = choice(options, 'role', ROLES);
+    const role = text(options, 'role');
     const engine = alias(options, 'engine', 'provider');
     const model = text(options, 'model');
     const effort = alias(options, 'effort', 'reasoningLevel');

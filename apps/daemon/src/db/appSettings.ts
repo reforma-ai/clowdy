@@ -5,6 +5,7 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     DEFAULT_ARCHIVE_RETENTION,
+    delegationProfiles,
     delegationSettingsSchema,
     parseArchiveRetention,
 } from '@clowdy/protocol';
@@ -143,6 +144,15 @@ export function readDelegation(db: Database) {
     } catch {
         throw new Error('Delegation settings could not be read');
     }
+}
+
+/** The role catalog shown to agents: names and descriptions only. Unreadable settings leave the built-in roles, so a bad row never stops a run. */
+export function readRoleCatalog(db: Database) {
+    let settings: import('@clowdy/protocol').DelegationSettings = {};
+    try {
+        settings = readDelegation(db);
+    } catch {}
+    return delegationProfiles(settings).map(({ id, label, description }) => ({ id, label, description }));
 }
 
 export function writeDelegation(db: Database, settings: import('@clowdy/protocol').DelegationSettings) {
@@ -297,4 +307,18 @@ export function writeSweptAt(db: Database, at: number): void {
     db.query(
         "INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
     ).run(String(at));
+}
+
+/** Private profile snapshot belongs to a chat, not to a mutable settings row. */
+export type DelegationSnapshot = { id: string; instructions?: string };
+
+export function setDelegationSnapshot(db: Database, chatId: string, profile: DelegationSnapshot) {
+    db.query('INSERT INTO delegation_snapshots (chat_id, profile) VALUES (?, ?)').run(chatId, JSON.stringify(profile));
+}
+
+export function getDelegationSnapshot(db: Database, chatId: string): DelegationSnapshot | undefined {
+    const row = db
+        .query<{ profile: string }, [string]>('SELECT profile FROM delegation_snapshots WHERE chat_id = ?')
+        .get(chatId);
+    return row ? JSON.parse(row.profile) : undefined;
 }

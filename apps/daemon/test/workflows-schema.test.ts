@@ -493,9 +493,7 @@ describe('parseAgentOptions', () => {
     });
 
     test('refuses agentType and points to role', () => {
-        expect(() => parseAgentOptions({ agentType: 'code-reviewer' })).toThrow(
-            "use role ('research', 'code' or 'review')"
-        );
+        expect(() => parseAgentOptions({ agentType: 'code-reviewer' })).toThrow('use a configured role ID');
     });
 
     test('refuses a value of the wrong kind', () => {
@@ -503,7 +501,7 @@ describe('parseAgentOptions', () => {
         expect(() => parseAgentOptions([])).toThrow('must be an object');
         expect(() => parseAgentOptions({ label: '' })).toThrow('label must be a non-empty string');
         expect(() => parseAgentOptions({ model: 3 })).toThrow('model must be a non-empty string');
-        expect(() => parseAgentOptions({ role: 'boss' })).toThrow("role must be 'research' or 'code' or 'review'");
+        expect(parseAgentOptions({ role: 'custom-role' }).role).toBe('custom-role');
         expect(() => parseAgentOptions({ isolation: 'container' })).toThrow("isolation must be 'worktree'");
         expect(() => parseAgentOptions({ onRestart: 'ignore' })).toThrow("onRestart must be 'rerun' or 'fail'");
     });

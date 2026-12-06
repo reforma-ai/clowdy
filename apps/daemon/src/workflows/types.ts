@@ -25,7 +25,7 @@ export interface AgentOptions {
     label?: string;
     phase?: string;
     schema?: JsonSchema;
-    role?: 'research' | 'code' | 'review';
+    role?: string;
     engine?: string;
     model?: string;
     effort?: string;

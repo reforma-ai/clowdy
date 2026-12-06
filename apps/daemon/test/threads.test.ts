@@ -481,6 +481,59 @@ describe('thread_spawn', () => {
         expect(review.run()).toMatchObject({ engine: 'claude', model: 'sonnet', effort: 'low' });
     });
 
+    test('custom role instructions are private to the delegated chat and survive settings edits', async () => {
+        const { h, root, spawn, project, turnOf, exec, on } = await setup();
+        const parent = await root('Profile parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'custom-role',
+                        label: 'Custom role',
+                        description: 'Choose for documentation',
+                        instructions: 'Private role instruction',
+                        models: [],
+                    },
+                ],
+            },
+        });
+        const service = h.daemon.services.threads;
+        expect(service.roleCatalog()).toContainEqual({
+            id: 'custom-role',
+            label: 'Custom role',
+            description: 'Choose for documentation',
+        });
+        expect(() =>
+            service.resolveSelection(parent.run, getProject(h.store.db, project.id)!, { role: 'absent' })
+        ).toThrow('Unknown delegation role');
+        const gate = latch();
+        const thread = await spawn(parent.run, 'Profile task', held(gate), { role: 'custom-role' });
+        await waitFor(() => !!turnOf('Profile task'), 'profile turn');
+        expect(turnOf('Profile task')?.systemPrompt).toContain('Private role instruction');
+        expect(turnOf('Profile parent')?.systemPrompt).not.toContain('Private role instruction');
+        h.ok('settings.setDelegation', { settings: {} });
+        on('Profile followup', held(latch()));
+        await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Profile followup', mode: 'queue' });
+        gate.release();
+        await waitFor(() => !!turnOf('Profile followup'), 'profile followup');
+        expect(turnOf('Profile followup')?.systemPrompt).toContain('Private role instruction');
+    });
+
+    test('an unreadable delegation row leaves the built-in role catalog instead of failing', async () => {
+        const { h } = await setup();
+        h.store.db
+            .query(
+                "INSERT INTO app_settings (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            )
+            .run('{"profiles":"bad"}');
+        expect(h.daemon.services.threads.roleCatalog().map(role => role.id)).toEqual([
+            'default',
+            'research',
+            'code',
+            'review',
+        ]);
+    });
+
     test('explicit engine and model override an unavailable role choice', async () => {
         const { h, root, spawn } = await setup();
         const parent = await root('Override parent', latch(), { model: 'big', effort: 'high' });

@@ -63,12 +63,14 @@ export class CallRunner {
 
         if (promptProblem === undefined) {
             try {
-                const matches = (previous: WorkflowCall) => {
+                const matches = (previous: WorkflowCall, sameRun: boolean) => {
                     const selected = previous.options.selection;
                     return (
-                        selected?.strictModel === true &&
+                        (selected?.strictModel === true || (sameRun && selected?.profile !== undefined)) &&
                         previous.options.role === options.role &&
                         previous.options.effort === options.effort &&
+                        previous.options.engine === options.engine &&
+                        previous.options.model === options.model &&
                         previous.key ===
                             callKey({
                                 prompt,
@@ -79,15 +81,13 @@ export class CallRunner {
                     );
                 };
                 const recorded =
-                    options.engine === undefined && options.model === undefined
-                        ? (ctx.book.nextMatching(matches) ??
-                          (ctx.resume?.replaying
-                              ? ctx.resume.book.nextMatching(
-                                    previous => answered(previous) && matches(previous),
-                                    ctx.book
-                                )
-                              : undefined))
-                        : undefined;
+                    ctx.book.nextMatching(previous => matches(previous, true)) ??
+                    (ctx.resume?.replaying
+                        ? ctx.resume.book.nextMatching(
+                              previous => answered(previous) && matches(previous, false),
+                              ctx.book
+                          )
+                        : undefined);
                 selection =
                     recorded?.options.selection ??
                     this.host.select(ctx.run.originChatId, {

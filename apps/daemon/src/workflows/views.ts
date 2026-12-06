@@ -252,6 +252,11 @@ export function callDetail(db: Database, run: WorkflowRun, index: number): CallD
         throw notFound('Call', `${index} of workflow run ${run.id}`);
     }
 
+    // Instructions on the recorded selection are for the worker, not the history reader.
+    const selection = call.options.selection;
+    const options = selection?.profile
+        ? { ...call.options, selection: { ...selection, profile: { id: selection.profile.id } } }
+        : call.options;
     return {
         runId: run.id,
         index: call.index,
@@ -259,7 +264,7 @@ export function callDetail(db: Database, run: WorkflowRun, index: number): CallD
         ...(call.label !== undefined && { label: call.label }),
         ...(call.phase !== undefined && { phase: call.phase }),
         state: call.state,
-        options: call.options,
+        options,
         attempts: call.attempts,
         chats: call.chats,
         prompt: cutText(call.prompt, CALL_TEXT_CHARS),

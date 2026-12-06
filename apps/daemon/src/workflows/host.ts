@@ -6,6 +6,7 @@ export interface ResolvedSelection {
     model?: string;
     effort?: string;
     strictModel?: boolean;
+    profile?: import('../db/appSettings').DelegationSnapshot;
     /** The permission mode the worker runs in. Always `autopilot` today; it is in the key so a change of mode never replays an old answer. */
     mode: string;
 }

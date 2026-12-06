@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_BASE_BRANCH_LENGTH, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES } from './api';
-import { commandSchema, delegationSettingsSchema } from './commands';
+import { commandSchema, delegationProfiles, delegationSettingsSchema } from './commands';
 import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './domain';
 
 const base = { requestId: 'req-00000001' };
@@ -545,6 +545,21 @@ describe('delegation model pools', () => {
         expect(delegationSettingsSchema.safeParse({ code: [choice, { ...choice, effort: 'high' }] }).success).toBe(
             true
         );
+    });
+    test('preserves legacy pools alongside custom profiles and refuses duplicate role IDs', () => {
+        const custom = {
+            id: 'docs',
+            label: 'Documentation',
+            description: 'Write docs',
+            instructions: 'Use examples',
+            models: [],
+        };
+        const roleSettings = delegationSettingsSchema.parse({ research: [choice], profiles: [custom] });
+        expect(delegationProfiles(roleSettings)).toContainEqual(custom);
+        expect(delegationProfiles(roleSettings)).toContainEqual(
+            expect.objectContaining({ id: 'research', models: [choice] })
+        );
+        expect(delegationSettingsSchema.safeParse({ profiles: [custom, custom] }).success).toBe(false);
     });
     test('validates threshold order and bounds', () => {
         for (const settings of [

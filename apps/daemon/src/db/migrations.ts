@@ -913,4 +913,12 @@ export const MIGRATIONS: Migration[] = [
             );`);
         },
     },
+    {
+        version: 54,
+        up(db) {
+            db.run(
+                'CREATE TABLE delegation_snapshots (chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, profile TEXT NOT NULL)'
+            );
+        },
+    },
 ];

@@ -1,10 +1,14 @@
+import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Close, Lock, Split, Undo } from '@clowdy/icons/12';
+import { BUILTIN_DELEGATION_ROLES, delegationProfiles } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -14,10 +18,9 @@ import { useModelChoice } from '../chats/useModelChoice';
 import styles from './DelegationPage.module.css';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
-import type { DelegationSettings, RootSnapshot } from '@clowdy/protocol';
+import type { DelegationRoleProfile, DelegationSettings, RootSnapshot } from '@clowdy/protocol';
 import type { ModelChoice } from '../chats/modelSelection';
 
-const ROLES = ['default', 'research', 'code', 'review'] as const;
 const LIMITS = [
     {
         key: 'maxActiveThreads',
@@ -31,27 +34,20 @@ const LIMITS = [
     },
     { key: 'maxThreadDepth', title: 'Thread depth', description: 'Levels of nesting, including the original chat' },
 ] as const;
-const LABELS = { default: 'Default', research: 'Research', code: 'Code', review: 'Review' };
-const DESCRIPTIONS = {
-    default: 'Threads without a role and roles that inherit Default',
-    research: 'Investigate questions, explore code and gather information',
-    code: 'Implement changes and fix issues',
-    review: 'Review changes and check results',
-};
-
-type Role = (typeof ROLES)[number];
 type RoleModel = NonNullable<DelegationSettings['default']>[number];
 const sameModel = (a: ModelChoice, b: ModelChoice) =>
     a.engine === b.engine && a.model === b.model && a.effort === b.effort;
 
 function RoleModels({
     role,
+    label,
     selected,
     providers,
     disabled,
     update,
 }: {
-    role: Role;
+    role: string;
+    label: string;
     selected: RoleModel[];
     providers: readonly PickerProvider[];
     disabled: boolean;
@@ -60,7 +56,6 @@ function RoleModels({
     // Keep the add picker anchored to its button while the new model's effort is being adjusted.
     const [draft, setDraft] = useState<ModelChoice>();
     const added = useRef<RoleModel | undefined>(undefined);
-    const label = LABELS[role];
     const automatic = selected.length > 1;
     const ModeIcon = automatic ? Split : selected.length ? Lock : Undo;
     const modeLabel = automatic
@@ -158,6 +153,7 @@ export const DelegationPage = observer(function DelegationPage() {
     const { status } = useAgents();
     const models = useModelChoice({ chat: undefined, made: undefined, run: undefined });
     const [settings, setSettings] = useState<DelegationSettings>();
+    const [editing, setEditing] = useState<DelegationRoleProfile>();
     const [limits, setLimits] = useState<RootSnapshot['threadLimits']>();
     const [workflowLimit, setWorkflowLimit] = useState<number>();
     const [savingWorkflowLimit, setSavingWorkflowLimit] = useState(false);
@@ -313,13 +309,15 @@ export const DelegationPage = observer(function DelegationPage() {
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Thread roles">
                 <SettingsLayout.Card divided>
-                    {ROLES.map(role => {
-                        const selected = settings?.[role] ?? [];
+                    {delegationProfiles(settings ?? {}).map(profile => {
+                        const role = profile.id;
+                        const builtin = BUILTIN_DELEGATION_ROLES.find(item => item.id === role);
+                        const selected = profile.models ?? [];
                         return (
                             <SettingsLayout.Row
                                 key={role}
-                                title={LABELS[role]}
-                                description={DESCRIPTIONS[role]}
+                                title={profile.label}
+                                description={profile.description}
                                 controlWidth="min(100%, max(15rem, 55%))"
                                 footer={
                                     status === 'ready' &&
@@ -330,22 +328,125 @@ export const DelegationPage = observer(function DelegationPage() {
                                         : undefined
                                 }
                             >
-                                <RoleModels
-                                    role={role}
-                                    selected={selected}
-                                    providers={models.providers}
-                                    disabled={!settings}
-                                    update={change =>
-                                        save(previous => {
-                                            const pool = previous[role] ?? [];
-                                            const next = change(pool);
-                                            return next === pool ? previous : { ...previous, [role]: next };
-                                        })
-                                    }
-                                />
+                                <Box gap="xs" align="end">
+                                    <RoleModels
+                                        role={role}
+                                        label={profile.label}
+                                        selected={selected}
+                                        providers={models.providers}
+                                        disabled={!settings}
+                                        update={change =>
+                                            save(previous => {
+                                                const pool =
+                                                    delegationProfiles(previous).find(item => item.id === role)
+                                                        ?.models ?? [];
+                                                const next = change(pool);
+                                                if (next === pool) return previous;
+                                                if (builtin) return { ...previous, [builtin.id]: next };
+                                                return {
+                                                    ...previous,
+                                                    profiles: previous.profiles?.map(item =>
+                                                        item.id === role ? { ...item, models: next } : item
+                                                    ),
+                                                };
+                                            })
+                                        }
+                                    />
+                                    <Box direction="row" gap="xs">
+                                        <Button
+                                            size="xs"
+                                            variant="ghost"
+                                            isDisabled={!settings}
+                                            onPress={() => setEditing(profile)}
+                                        >
+                                            Edit {profile.label}
+                                        </Button>
+                                        {!builtin && (
+                                            <ConfirmButton
+                                                size="xs"
+                                                onConfirm={() => {
+                                                    setEditing(undefined);
+                                                    save(previous => ({
+                                                        ...previous,
+                                                        profiles: previous.profiles?.filter(item => item.id !== role),
+                                                    }));
+                                                }}
+                                            >
+                                                Remove {profile.label}
+                                            </ConfirmButton>
+                                        )}
+                                    </Box>
+                                </Box>
                             </SettingsLayout.Row>
                         );
                     })}
+                    <SettingsLayout.Row title="Custom roles">
+                        <Button
+                            size="sm"
+                            isDisabled={!settings}
+                            onPress={() =>
+                                setEditing({ id: `role-${crypto.randomUUID()}`, label: '', description: '' })
+                            }
+                        >
+                            Add role
+                        </Button>
+                    </SettingsLayout.Row>
+                    {editing && (
+                        <SettingsLayout.Row title="Role profile" description={editing.id} stacked>
+                            <Box gap="sm">
+                                <Text variant="sm">Name</Text>
+                                <Input
+                                    type="text"
+                                    aria-label="Role name"
+                                    value={editing.label}
+                                    onChange={label => setEditing({ ...editing, label })}
+                                />
+                                <Text variant="sm">When to choose this role</Text>
+                                <Textarea
+                                    aria-label="Role description"
+                                    value={editing.description}
+                                    onChange={description => setEditing({ ...editing, description })}
+                                />
+                                <Text variant="sm">Additional instructions for delegated agents</Text>
+                                <Textarea
+                                    aria-label="Role instructions"
+                                    value={editing.instructions ?? ''}
+                                    onChange={instructions => setEditing({ ...editing, instructions })}
+                                />
+                                <Box direction="row" gap="xs">
+                                    <Button
+                                        size="sm"
+                                        isDisabled={!editing.label.trim()}
+                                        onPress={() => {
+                                            const { models: _models, ...fields } = editing;
+                                            save(previous => {
+                                                const existing = previous.profiles?.find(item => item.id === fields.id);
+                                                return {
+                                                    ...previous,
+                                                    profiles: existing
+                                                        ? previous.profiles?.map(item =>
+                                                              item.id === fields.id
+                                                                  ? { ...item, ...fields, label: fields.label.trim() }
+                                                                  : item
+                                                          )
+                                                        : [
+                                                              ...(previous.profiles ?? []),
+                                                              { ...fields, label: fields.label.trim() },
+                                                          ],
+                                                };
+                                            });
+                                            setEditing(undefined);
+                                        }}
+                                    >
+                                        Save role
+                                    </Button>
+                                    <Button size="sm" variant="ghost" onPress={() => setEditing(undefined)}>
+                                        Cancel
+                                    </Button>
+                                </Box>
+                            </Box>
+                        </SettingsLayout.Row>
+                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Model usage">

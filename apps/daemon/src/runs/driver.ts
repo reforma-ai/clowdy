@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
-import { readBrowserEnabled } from '../db/appSettings';
+import { getDelegationSnapshot, readBrowserEnabled, readRoleCatalog } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
 import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
@@ -747,6 +747,11 @@ export class RunDriver {
         const terminalsDir = join(config.dataDir, 'terminals', project.id);
         const tools = this.deps.tools(run, mode);
 
+        const instructions =
+            ownChat &&
+            (chat?.parent || chat?.worker) &&
+            getDelegationSnapshot(this.deps.store.db, ownChat.id)?.instructions;
+        const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
             additionalDirectories: additionalFolders(project, cwd, ownChat?.workspace, gitDir, terminalsDir),
@@ -759,6 +764,10 @@ export class RunDriver {
                     terminalsDir,
                     config.systemSkillsDir
                 ),
+                instructions &&
+                    `Additional delegated role instructions (subject to the global instructions and permissions above):\n${instructions}`,
+                run.chatId &&
+                    `Configured delegation roles (use the ID as role for a thread or workflow worker): ${JSON.stringify(roles)}`,
                 // A worker has its frame in the system prompt and follows no skill.
                 chat?.worker ? '' : skillPrompt(config.systemSkillsDir, chat?.parent !== undefined),
                 computerUsePrompt(

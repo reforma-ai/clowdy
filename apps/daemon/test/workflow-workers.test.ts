@@ -740,6 +740,27 @@ describe('a failed worker', () => {
         expect(turn).toMatchObject({ model: 'big', effort: 'high', strictModel: true });
     });
 
+    test('applies the recorded custom role instructions to the worker', async () => {
+        const { engine, on, call, attempt } = await setup();
+        on('Role worker', says('Done'));
+        await attempt(
+            call(
+                'Role worker',
+                {
+                    selection: {
+                        engine: 'fake',
+                        mode: 'autopilot',
+                        profile: { id: 'docs', instructions: 'Write clear examples' },
+                    },
+                },
+                { role: 'docs' }
+            )
+        ).outcome;
+        expect(engine.turns.find(candidate => candidate.prompt.includes('Role worker'))?.systemPrompt).toContain(
+            'Write clear examples'
+        );
+    });
+
     test('may fall back, as the origin does, when its model is only the one the origin has', async () => {
         const { engine, on, call, attempt } = await setup();
 

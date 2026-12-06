@@ -1,8 +1,15 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { isTerminalRunStatus, mainFolder, shownRunReason, shownRunStatus } from '@clowdy/protocol';
+import { delegationProfiles, isTerminalRunStatus, mainFolder, shownRunReason, shownRunStatus } from '@clowdy/protocol';
 
-import { readBranchPrefix, readDelegation, readThreadLimits } from '../db/appSettings';
+import {
+    type DelegationSnapshot,
+    readBranchPrefix,
+    readDelegation,
+    readRoleCatalog,
+    readThreadLimits,
+    setDelegationSnapshot,
+} from '../db/appSettings';
 import { getChat, listChatDescendants, listChildChats } from '../db/chats';
 import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
@@ -148,7 +155,7 @@ export const MAX_WAIT_SECONDS = 600;
 
 export interface SpawnInput {
     prompt: string;
-    role?: 'research' | 'code' | 'review';
+    role?: string;
     title?: string;
     engine?: string;
     model?: string;
@@ -202,6 +209,7 @@ export interface Selection {
     effort?: string;
     /** The agent was picked by the configured role alone: a model it names is not swapped for another when the agent lacks it (`RunWork.strictModel`). */
     strictModel: boolean;
+    profile?: DelegationSnapshot;
 }
 
 /** What `spawn` gives back: the thread, and for one with a worktree of its own where it is and the branch to merge when it is done. */
@@ -341,6 +349,8 @@ export class ThreadService {
                 folderId: parent.folderId,
             });
 
+            if (selection.profile) setDelegationSnapshot(store.db, chat.id, selection.profile);
+
             for (const task of tasks) {
                 linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
             }
@@ -378,14 +388,21 @@ export class ThreadService {
      * then Default. Empty pools inherit the caller. An unavailable configured pool is refused; a cached model list
      * can rule out a missing model, and strictModel prevents silent substitution when the turn opens.
      */
+    roleCatalog() {
+        return readRoleCatalog(this.deps.store.db);
+    }
+
     resolveSelection(
         current: Pick<Run, 'engine' | 'model' | 'effort'>,
         project: Project,
         input: Pick<SpawnInput, 'role' | 'engine' | 'model' | 'effort'>
     ): Selection {
         const settings = readDelegation(this.deps.store.db);
-        const own = input.role && settings[input.role];
-        const pool = own?.length ? own : (settings.default ?? []);
+        const profiles = delegationProfiles(settings);
+        const profile = profiles.find(profile => profile.id === (input.role ?? 'default'));
+        if (!profile) throw invalid(`Unknown delegation role: ${input.role}`);
+        const own = profile.models;
+        const pool = own?.length ? own : (profiles.find(profile => profile.id === 'default')?.models ?? []);
         let configured: (typeof pool)[number] | undefined;
         if (input.engine === undefined && input.model === undefined && pool.length) {
             const candidates = pool.flatMap(choice => {
@@ -445,6 +462,9 @@ export class ThreadService {
             engine,
             ...(model && { model }),
             ...(effort && { effort }),
+            ...(settings.profiles?.some(item => item.id === profile.id) && {
+                profile: { id: profile.id, ...(profile.instructions && { instructions: profile.instructions }) },
+            }),
             strictModel: configured !== undefined && input.engine === undefined && input.model === undefined,
         };
     }

@@ -67,6 +67,33 @@ const press = async (element: Element) => {
 };
 
 describe('delegation settings', () => {
+    it('creates a custom role and keeps its ID when renamed', async () => {
+        const button = (name: string) =>
+            [...container.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+        const name = (value: string) =>
+            act(() => {
+                const input = container.querySelector<HTMLInputElement>('input[aria-label="Role name"]')!;
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        await press(button('Add role'));
+        name('Documentation');
+        await press(button('Save role'));
+        await vi.waitFor(async () =>
+            expect((await transport.getRootSnapshot()).delegation?.profiles?.[0]?.label).toBe('Documentation')
+        );
+        const id = (await transport.getRootSnapshot()).delegation?.profiles?.[0]?.id;
+        await press(button('Edit Documentation'));
+        name('Docs');
+        await press(button('Save role'));
+        await vi.waitFor(async () =>
+            expect((await transport.getRootSnapshot()).delegation?.profiles).toEqual([
+                expect.objectContaining({ id, label: 'Docs' }),
+            ])
+        );
+    });
+
     it('saves the worker limit for new workflows', async () => {
         const input = container.querySelector<HTMLInputElement>('input[aria-label="Concurrent workers"]')!;
         expect(input.value).toBe('8');
