@@ -40,12 +40,12 @@
 
 **This stage:** Add everything the daemon needs: read and merge the launch files for a place, validate entries with a reason, start and stop a server as a terminal session, report status by probing the port, and serve it over three routes. It is one stage because a list without start and stop would be an unusable half of the contract the renderer stages build on. Settled decisions above fix the file rules, the status set, the place key and the "never run on read" rule.
 
-- [ ] Complete
-  - [ ] Config reader: JSON with comments, both files merged, worktree fallback per file, invalid entries and unreadable files reported with a reason
-  - [ ] Protocol: `ServerInfo` (name, command line for display, folder, port, resolved `url`, file, status, problem, terminal id, a flag for an entry edited or removed since start) and the list, start and stop routes
-  - [ ] Service: start through `typedCommand` in a terminal titled with the server name, `PORT` and `env` applied, folder kept inside the place, stop that ends the process tree, probe with a short timeout and a one-second cache
-  - [ ] Restart, double start, busy port, early exit, removed entry still running, worktree removed, daemon stop
-  - [ ] Real tests with real processes and ports
+- [x] Complete
+  - [x] Config reader: JSON with comments, both files merged, worktree fallback per file, invalid entries and unreadable files reported with a reason
+  - [x] Protocol: `ServerInfo` (name, command line for display, folder, port, resolved `url`, file, status, problem, terminal id, a flag for an entry edited or removed since start) and the list, start and stop routes
+  - [x] Service: start through `typedCommand` in a terminal titled with the server name, `PORT` and `env` applied, folder kept inside the place, stop that ends the process tree, probe with a short timeout and a one-second cache
+  - [x] Restart, double start, busy port, early exit, removed entry still running, worktree removed, daemon stop
+  - [x] Real tests with real processes and ports
 
 **Read**
 
@@ -67,7 +67,7 @@
 
 **Done when:** A test daemon given the two-server example (`buzz-api` on 3000 and `buzz-web` on 5280) lists both, starts and stops each through the routes with correct status transitions, and reports a busy port, a failing command, a bad entry and an unreadable file with a reason.
 **Verify:** `cd apps/daemon && bun test test/servers-config.test.ts test/servers-service.test.ts --timeout 20000`, then `bun run typecheck` and `bun run lint` in `apps/daemon` and `packages/protocol`, and `bunx vitest run src/api.test.ts` in `packages/protocol`.
-**Commits:** None yet.
+**Commits:** `b290a67ed` protocol contract; `9c349e7fc` launch-file reader; `ba20e71ea` service, routes, wiring; `a2be54527` review fixes (stop waits for the whole group and for a pending start, four tests); `2dacbf1c2` quote a typed word that starts with `=`. Checked: servers config and service tests 61 pass, terminals-signin 8 pass, daemon typecheck and lint exit 0, protocol typecheck, lint and api test pass. Not checked: Windows, login zsh or fish, remote host, renderer.
 
 ## Stage 2 — Renderer foundation and Add server
 
