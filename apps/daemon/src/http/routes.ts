@@ -1,7 +1,7 @@
 import { cpus } from 'node:os';
 import {
     archiveRetentionSchema,
-    BROWSER_SITE_ACCESS,
+    browserSettingsUpdateSchema,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
@@ -20,7 +20,7 @@ import {
     readBrowserSettings,
     readPullRequestAttribution,
     readThreadLimits,
-    writeBrowserSiteAccess,
+    writeBrowserSettings,
     writePullRequestAttribution,
 } from '../db/appSettings';
 import { getRun } from '../db/runs';
@@ -356,11 +356,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/browser-settings$/,
             handle: async request => {
-                const { siteAccess, revision } = await readJson(
-                    request,
-                    z.object({ siteAccess: z.enum(BROWSER_SITE_ACCESS), revision: z.uuid() })
-                );
-                return json(writeBrowserSiteAccess(store.db, siteAccess, revision));
+                const { siteAccess, enabled, revision } = await readJson(request, browserSettingsUpdateSchema);
+                return json(writeBrowserSettings(store.db, { siteAccess, enabled }, revision));
             },
         },
         {
