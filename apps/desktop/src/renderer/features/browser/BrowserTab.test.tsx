@@ -621,6 +621,38 @@ describe('the page menu in the toolbar', () => {
         expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('150%');
     });
 
+    it('puts the device size button just before More, with the width of the size the tab is drawn at', async () => {
+        const viewport = { width: 393, height: 852, mobile: true, deviceScaleFactor: 3, device: 'iphone-15-pro' };
+        await show(page({ viewport }));
+        const size = container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
+
+        expect(size.nextElementSibling).toBe(button('More'));
+        expect(size.textContent).toBe('393');
+        expect(size.disabled).toBe(false);
+
+        await act(async () => update(page({ viewport: { ...viewport, width: 1000, mobile: false } })));
+        expect(size.textContent).toBe('1000');
+    });
+
+    it('sets the size of the tab from the picker, and leaves a draft without a button to press', async () => {
+        await show(page());
+        const size = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
+
+        await act(async () => size().click());
+        const pixel = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
+            item.textContent?.startsWith('Pixel 8')
+        )!;
+        await act(async () => pixel.click());
+
+        expect(command).toHaveBeenCalledWith({
+            type: 'viewport',
+            viewport: { width: 412, height: 915, mobile: true, deviceScaleFactor: 2.625, device: 'pixel-8' },
+        });
+
+        await act(async () => update({ tabs: [], selectedId: null }));
+        expect(size().disabled).toBe(true);
+    });
+
     it('leaves Clear browsing data out of the menu where the shell cannot delete it', async () => {
         await show(page());
         await act(async () => button('More')!.click());

@@ -31,6 +31,13 @@ const id = z.string().min(1).max(200);
 const url = z.string().min(1).max(MAX_BROWSER_URL_CHARS);
 /** A numbered line of the page the agent read; it carries the generation it was read in, which the desktop checks. */
 const ref = z.number().int().min(1).max(1_000_000_000);
+/**
+ * The sides of a viewport the desktop draws a page at, in CSS pixels, and the pixel ratios it may ask for. The desktop's own list of devices (`shared/browserDevices.ts`)
+ * keeps the same limits, and a test holds them equal.
+ */
+export const BROWSER_VIEWPORT_LIMITS = { minSize: 200, maxSize: 3840, minRatio: 1, maxRatio: 4 } as const;
+const viewportSize = z.number().int().min(BROWSER_VIEWPORT_LIMITS.minSize).max(BROWSER_VIEWPORT_LIMITS.maxSize);
+
 /** A point in CSS pixels of the viewport. */
 const coordinate = z.number().finite().min(0).max(32_768);
 /** What an action points at: a numbered line of the page or, for a canvas and the widgets that have no line, a point. */
@@ -194,6 +201,35 @@ export const browserActionSchema = z.discriminatedUnion('type', [
             fullPage: z.boolean().optional(),
         })
         .strict(),
+    /**
+     * The size the page is drawn at. With `width` and `height` it is set (a phone, a tablet or any size, with its touch and mobile user agent when `mobile`), with `reset`
+     * the page fills the panel again, with neither the answer is the size it has now. The person's toolbar shows what the agent sets, and the person may change it: the last
+     * one wins. Clicks and screenshots follow the size.
+     */
+    z
+        .object({
+            type: z.literal('viewport'),
+            width: viewportSize.optional(),
+            height: viewportSize.optional(),
+            mobile: z.boolean().optional(),
+            deviceScaleFactor: z
+                .number()
+                .finite()
+                .min(BROWSER_VIEWPORT_LIMITS.minRatio)
+                .max(BROWSER_VIEWPORT_LIMITS.maxRatio)
+                .optional(),
+            reset: z.literal(true).optional(),
+        })
+        .strict()
+        .refine(
+            action => {
+                const sets = action.width !== undefined || action.height !== undefined;
+                if (action.reset) return !sets && action.mobile === undefined && action.deviceScaleFactor === undefined;
+                if (sets) return action.width !== undefined && action.height !== undefined;
+                return action.mobile === undefined && action.deviceScaleFactor === undefined;
+            },
+            { message: 'A viewport is a width and a height, or a reset, or nothing' }
+        ),
     /** The console, exceptions and failed requests the desktop buffered since the last read. */
     z
         .object({

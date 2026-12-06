@@ -56,7 +56,7 @@
 **Owns:** a new `BrowserViewport.tsx` (button and list) and its device list (`src/shared/browserDevices.ts`), the toolbar slot left of Servers, `BrowserCommand` `viewport` and `BrowserTabState.viewport`, emulation and layout of the native view in `main/browser/browser.ts`, the agent's `viewport` action (`browserAgent.ts`, the daemon's `browser-tools.ts` schema and description).
 **Contract:** `viewport: { width, height, mobile } | null` per tab (`null` is Responsive); one mechanism applies it for the person and the agent.
 
-- [ ] Complete
+- [x] Complete — `83f151e17` the device list, the `viewport` command and the emulation of the tab's page (CDP `Emulation` on a debugger session the tab keeps, handed over to and back from the agent's lease), `faffaf8b9` the agent's `viewport` action and `tab.setViewport`/`resetViewport`/`getViewport`, `cbe326535` the toolbar button and picker, `7cba828d3` the agent's checks in the native check, `cca86dd98` docs, `a1cf1f562` the size is kept when the page refuses the agent's close. Device-size contract in `BrowserViewport` (`width`, `height`, `mobile`, `deviceScaleFactor`, `device?`); the plan's `{ width, height, mobile }` grew the ratio and the device id.
 
 ## Out of scope
 

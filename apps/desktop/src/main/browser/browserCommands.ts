@@ -1,9 +1,26 @@
+import { findDevice, isViewportRatio, isViewportSize } from '../../shared/browserDevices';
 import { browserUserUrl } from './browserAddressPolicy';
 
 import type { BrowserCommand } from '../../shared/browser';
+import type { BrowserViewport } from '../../shared/browserDevices';
 
 /** The longest text a find bar sends: what a person types or pastes into a field, with room to spare. */
 const MAX_FIND_TEXT = 1024;
+
+/** A viewport that is a size of whole pixels in range, a kind and a ratio, and (when it names one) a device of the list. Null when it is none of these. */
+function parseViewport(value: unknown): BrowserViewport | null {
+    if (!value || typeof value !== 'object') return null;
+    const { width, height, mobile, deviceScaleFactor, device } = value as Record<string, unknown>;
+    if (
+        !isViewportSize(width) ||
+        !isViewportSize(height) ||
+        typeof mobile !== 'boolean' ||
+        !isViewportRatio(deviceScaleFactor) ||
+        (device !== undefined && (typeof device !== 'string' || !findDevice(device)))
+    )
+        return null;
+    return { width, height, mobile, deviceScaleFactor, ...(device !== undefined && { device: device as string }) };
+}
 
 /** Validate the renderer's commands before they reach native views. */
 export function parseBrowserCommand(value: unknown, width: number, height: number): BrowserCommand {
@@ -44,6 +61,12 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
             if (input.step === 'in' || input.step === 'out' || input.step === 'reset')
                 return { type: 'zoom', step: input.step };
             break;
+        case 'viewport': {
+            if (input.viewport === null) return { type: 'viewport', viewport: null };
+            const viewport = parseViewport(input.viewport);
+            if (viewport) return { type: 'viewport', viewport };
+            break;
+        }
         case 'find':
             if (
                 typeof input.text === 'string' &&

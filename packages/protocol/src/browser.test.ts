@@ -28,6 +28,7 @@ const valid = {
     screenshot: { type: 'screenshot', clip: { x: 0, y: 0, width: 100, height: 50 }, fullPage: false },
     logs: { type: 'logs', levels: ['error', 'network'], limit: 20 },
     dialog: { type: 'dialog', action: 'accept', text: 'yes' },
+    viewport: { type: 'viewport', width: 393, height: 852, mobile: true, deviceScaleFactor: 3 },
     handoff: { type: 'handoff', reason: 'authentication', message: 'Sign in, then say done' },
 } as const;
 
@@ -73,11 +74,15 @@ describe('browser actions', () => {
             'hover',
             'drag',
             'type',
+            'paste',
+            'markTab',
             'key',
             'setValue',
+            'selectText',
             'select',
             'scroll',
             'screenshot',
+            'viewport',
             'logs',
             'dialog',
             'handoff',
@@ -85,6 +90,14 @@ describe('browser actions', () => {
     });
 
     it.each(Object.entries(valid))('accept the %s action with its documented parameters', (_name, action) => {
+        expect(browserActionSchema.safeParse(action).success).toBe(true);
+    });
+
+    it.each([
+        ['a size', { type: 'viewport', width: 200, height: 3840 }],
+        ['a reset', { type: 'viewport', reset: true }],
+        ['a read of the size now', { type: 'viewport' }],
+    ])('accepts a viewport that is %s', (_name, action) => {
         expect(browserActionSchema.safeParse(action).success).toBe(true);
     });
 
@@ -97,6 +110,15 @@ describe('browser actions', () => {
         ['a key with characters outside the list', { type: 'key', ref: null, key: 'a;rm -rf' }],
         ['a field the action does not have', { type: 'scroll', target: { x: 1, y: 1 }, direction: 'up', speed: 2 }],
         ['an action that does not exist', { type: 'eval', code: '1' }],
+        ['a viewport with a width and no height', { type: 'viewport', width: 400 }],
+        ['a viewport that is a reset and a size', { type: 'viewport', reset: true, width: 400, height: 400 }],
+        ['a viewport with a ratio and no size', { type: 'viewport', deviceScaleFactor: 2 }],
+        ['a viewport smaller than the least', { type: 'viewport', width: 199, height: 400 }],
+        ['a viewport larger than the most', { type: 'viewport', width: 400, height: 3841 }],
+        ['a viewport of a fraction of a pixel', { type: 'viewport', width: 400.5, height: 400 }],
+        ['a viewport with a ratio out of range', { type: 'viewport', width: 400, height: 400, deviceScaleFactor: 5 }],
+        ['a viewport whose mobile is not a flag', { type: 'viewport', width: 400, height: 400, mobile: 'yes' }],
+        ['a reset that is false', { type: 'viewport', reset: false }],
     ])('refuse %s', (_name, action) => {
         expect(browserActionSchema.safeParse(action).success).toBe(false);
     });

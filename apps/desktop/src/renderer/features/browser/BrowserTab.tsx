@@ -14,6 +14,7 @@ import { BrowserFindBar } from './BrowserFindBar';
 import { PageMenuButton } from './BrowserMenu';
 import { BrowserServersCard } from './BrowserServers';
 import styles from './BrowserTab.module.css';
+import { ViewportButton } from './BrowserViewport';
 import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
 import { shouldOfferBrowserImport } from './browserImportOffer';
@@ -52,6 +53,8 @@ export default function BrowserTab() {
     // The latest `startDraft`, for the shortcut that reaches the panel from a page.
     const startDraftRef = useRef<() => void>(() => undefined);
     const [draft, setDraft] = useState<Draft | null>(null);
+    // The page area, as the main process was last told it: what a tab with no size of its own is drawn at. It keeps its last size while a menu hides the page.
+    const [area, setArea] = useState({ width: 0, height: 0 });
     const tabCount = state.tabs.length;
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
     const draftHolds =
@@ -139,6 +142,12 @@ export default function BrowserTab() {
     useEffect(() => {
         if (!bridge || !host.current) return;
         return watchBrowserBounds(host.current, bounds => {
+            if (bounds)
+                setArea(previous =>
+                    previous.width === bounds.width && previous.height === bounds.height
+                        ? previous
+                        : { width: bounds.width, height: bounds.height }
+                );
             void bridge.command({ type: 'bounds', bounds }).catch(console.error);
         });
     }, [bridge]);
@@ -293,6 +302,7 @@ export default function BrowserTab() {
                         </div>
                     )}
                 </div>
+                <ViewportButton hasPage={!!current} viewport={current?.viewport} area={area} send={send} />
                 <PageMenuButton
                     hasPage={!!current}
                     zoom={current?.zoom ?? 100}
@@ -361,7 +371,7 @@ export default function BrowserTab() {
                     )}
                 </div>
             )}
-            <div className={styles.page} ref={host}>
+            <div className={`${styles.page} ${current?.viewport ? styles.pageSized : ''}`} ref={host}>
                 <BrowserWelcome
                     isOpen={welcomeOpen}
                     onLater={() => setWelcomeOpen(false)}
