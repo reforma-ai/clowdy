@@ -10,6 +10,7 @@
     background: var(--color-surface);
 }
 
+/* The hint and what goes with it (the servers, the Add server button) are one group, in the middle of the page. */
 .body {
     display: flex;
     flex: 1;
@@ -49,12 +50,28 @@
     text-align: center;
 }
 
+/* The text is centered on the column; the room kept on both sides is for the settings button, so the text never runs under it. */
 .hint {
+    position: relative;
     display: flex;
     flex: none;
-    flex-direction: column;
-    margin-block-start: var(--spacing-16);
+    align-items: center;
+    justify-content: center;
+    padding-inline: var(--spacing-32);
     text-align: center;
+}
+
+/* A hint that wraps in a narrow panel breaks in the middle, not with one word left alone on the second line. */
+.hintText {
+    text-wrap: balance;
+}
+
+/* At the end of the hint's line, above the edge of the card it belongs to. */
+.settings {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    margin-block: auto;
 }
 
 .port {

@@ -1,4 +1,3 @@
-import { SERVER_FILES } from '@clowdy/protocol';
 import { makeAutoObservable } from 'mobx';
 
 import { type PlaceRef, type Transport, TransportError } from '../../daemon/transport';
@@ -125,16 +124,6 @@ export class PlaceServers {
     /** A read has answered, and the place lists nothing and has nothing wrong: the surfaces say how to add a server, or say nothing. A place that could not be read is not empty, it is unknown. */
     get isEmpty(): boolean {
         return this.list.value !== undefined && this.rows.length === 0 && this.problems.length === 0;
-    }
-
-    /**
-     * The launch file a hint names: the first of `.clowdy/launch.json` and `.claude/launch.json` that the daemon found something in (an entry, or a problem), else `.clowdy/launch.json`, the
-     * file Add server makes. A file that exists and lists nothing is not known from here, so a hint may name `.clowdy/launch.json` where Add server opens `.claude/launch.json`.
-     */
-    get launchFile(): string {
-        const found = new Set([...(this.list.value?.servers ?? []), ...this.problems].map(({ file }) => file));
-
-        return SERVER_FILES.find(file => found.has(file)) ?? SERVER_FILES[0];
     }
 
     begin(name: string, kind: ServerPending): void {

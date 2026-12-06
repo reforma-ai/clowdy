@@ -113,52 +113,6 @@ describe('the servers of a place', () => {
         expect([first.canStart, second.canStart]).toEqual([false, false]);
         stub.dispose();
     });
-
-    it.each([
-        ['the first file that has an entry', [{ file: '.claude/launch.json' }], [], '.claude/launch.json'],
-        [
-            '.clowdy/launch.json when both files have entries',
-            [{ file: '.claude/launch.json' }, { file: '.clowdy/launch.json' }],
-            [],
-            '.clowdy/launch.json',
-        ],
-        [
-            'a file that could not be read, since it exists',
-            [],
-            [{ file: '.claude/launch.json', problem: 'Not valid JSON' }],
-            '.claude/launch.json',
-        ],
-        ['.clowdy/launch.json, the file Add server makes, when nothing is listed', [], [], '.clowdy/launch.json'],
-    ])('names %s', async (_name, entries, problems, expected) => {
-        const stub = new ServersStore(
-            {
-                listServers: vi.fn().mockResolvedValue({
-                    servers: entries.map(({ file }, index) => ({
-                        name: `s${index}`,
-                        command: 'x',
-                        cwd: '',
-                        port: null,
-                        url: null,
-                        file,
-                        status: 'stopped',
-                        problem: null,
-                        terminalId: null,
-                        changed: false,
-                    })),
-                    problems,
-                }),
-                startServer: vi.fn(),
-                stopServer: vi.fn(),
-            },
-            () => false
-        );
-
-        stub.observe(FOLDER);
-        await settle();
-
-        expect(stub.of(FOLDER).launchFile).toBe(expected);
-        stub.dispose();
-    });
 });
 
 describe('reading while a surface draws the place', () => {
