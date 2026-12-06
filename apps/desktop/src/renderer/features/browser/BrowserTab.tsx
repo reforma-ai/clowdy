@@ -69,6 +69,13 @@ export default function BrowserTab() {
     const current = drafting ? undefined : selected;
     // A blank tab the agent controls is not ours to fill or to load a server into.
     const blankTab = current?.url === 'about:blank' && !current.control;
+    // The page on show, for the message the person sends beside it: not the new tab page, a blank page or the offer that covers the panel.
+    const shownUrl = current && !welcomeOpen && current.url !== 'about:blank' ? current.url : null;
+    const shownTitle = current?.title ?? '';
+    useEffect(() => {
+        projectUi.setBrowserPage(shownUrl ? { url: shownUrl, title: shownTitle } : null);
+        return () => projectUi.setBrowserPage(null);
+    }, [projectUi, shownUrl, shownTitle]);
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) =>

@@ -1,6 +1,6 @@
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { CircleCheck, CircleWarning, Merge, MergeCancel } from '@clowdy/icons/14';
+import { CircleCheck, CircleWarning, MergeCancel, MergeInto } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
 import { openEffects } from '../openWith';
@@ -46,7 +46,7 @@ export function pullRequestLabel(pr: ChipPullRequest): string {
 }
 
 export function PullRequestChip({ pr, stale, onOpen }: { pr: ChipPullRequest; stale: boolean; onOpen?: () => void }) {
-    const StatusIcon = pr.state === 'closed' ? MergeCancel : Merge;
+    const StatusIcon = pr.state === 'closed' ? MergeCancel : MergeInto;
 
     return (
         <GridListItem

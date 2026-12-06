@@ -27,6 +27,12 @@ const refused = (message: string): ServerResult => ({ ok: false, message });
 /** How long a start waits for the server to answer on its port before it lets go of the toast; the row goes on saying `starting`. */
 export const START_WAIT_MS = 60_000;
 
+/** What a start does besides starting. */
+export interface StartOptions {
+    /** Show the server's terminal as soon as it is made, whether or not the server has an address to wait for. */
+    showOutput?: boolean;
+}
+
 /** The place of a context as the store keys it. */
 export const serverKeyOf = ({ projectId, place }: ServerContext): ServerPlaceKey => ({
     projectId,
@@ -62,10 +68,14 @@ export function serverFailure(error: unknown, action: 'start' | 'stop'): string 
 
 /**
  * Starts a server at once, with no question asked: a toast with a bar shows the wait until the server answers on its port (or, with no port, as soon as it lives), and ends in a note that it
- * runs or in the reason it did not. While the toast is up the place is read as if a surface drew it, so the wait sees the server come up even when the surface that pressed Play has gone.
+ * runs or in the reason it did not. An entry with no address at all is a command: its terminal is shown, and nothing is waited for. While the toast is up the place is read as if a surface drew it, so the wait sees the server come up even when the surface that pressed Play has gone.
  * Nothing is asked of the daemon on a remote host. Resolves when the toast has ended; a server that is still starting after `START_WAIT_MS` leaves the toast, and its row goes on saying so.
  */
-export async function startServer(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
+export async function startServer(
+    context: ServerContext,
+    server: ServerInfo,
+    options: StartOptions = {}
+): Promise<ServerResult> {
     if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
 
     if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
@@ -90,6 +100,12 @@ export async function startServer(context: ServerContext, server: ServerInfo): P
 
             return refused(message);
         }
+
+        // A command that names no address (`bun install`) has nothing to wait for and nothing to open in the browser: what the person is waiting to see is its output, in the terminal it runs in.
+        // A surface that is the terminals' own (`showOutput`) wants it for a server with an address too, at once, while the wait for the address goes on.
+        if (started.url === null || options.showOutput) await showServerOutput(context, started);
+
+        if (started.url === null) return done;
 
         // A server with no port is alive as soon as it is started, and a daemon that says so has nothing more to wait for.
         if (started.status === 'running') {
@@ -117,6 +133,13 @@ export async function startServer(context: ServerContext, server: ServerInfo): P
             toast.success({ message: `${name} is running` });
 
             return done;
+        }
+
+        // It ran to its end before its address answered (a launcher that starts the real thing in the background): its output says what happened, and there is nothing to open.
+        if (row?.status === 'finished') {
+            await showServerOutput(context, row);
+
+            return refused(`${name} finished before it answered`);
         }
 
         if (row?.status === 'failed' || row?.status === 'external') {

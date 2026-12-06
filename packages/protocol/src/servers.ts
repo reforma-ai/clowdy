@@ -50,7 +50,9 @@ export type ServerStatus =
      * entry in a folder and in its worktree share a port): `problem` then says which.
      */
     | 'external'
-    /** The process ended on its own: `problem` says how, and the terminal still holds its output until the server is started or stopped again. */
+    /** The process ended on its own and not for a failure: it ran to its end (exit code 0), as a command such as `bun install` does, or the person stopped it with Ctrl+C (exit code 130). The terminal still holds its output until the server is started or stopped again. */
+    | 'finished'
+    /** The process ended on its own, any other way: `problem` says how, and the terminal still holds its output until the server is started or stopped again. */
     | 'failed'
     /** The entry cannot run: `problem` says why. It is never started. */
     | 'invalid';

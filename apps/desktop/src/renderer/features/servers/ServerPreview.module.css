@@ -1,0 +1,46 @@
+@reference '@clowdy/styles/rulesets';
+
+.title {
+    margin: 0;
+    font-weight: 500;
+}
+
+/* The address, or where a link leads, after its mark: the dot of the port's state, or the link icon. */
+.line {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    margin: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.mark {
+    flex: none;
+}
+
+.address {
+    font-variant-numeric: tabular-nums;
+}
+
+/* The command as a piece of text pasted into the line: its own background, in the type of code, on as many lines as it takes. */
+.command {
+    align-self: flex-start;
+    max-width: 100%;
+    padding: var(--spacing-2) var(--spacing-6);
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary-muted-light);
+    color: var(--color-text);
+    white-space: pre-wrap;
+    @ruleset typography-text-code-xs;
+}
+
+.folder {
+    margin: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+/* What the server is doing, or why it ended or cannot run: the one line that is not a detail of the entry. */
+.state {
+    margin: 0;
+}

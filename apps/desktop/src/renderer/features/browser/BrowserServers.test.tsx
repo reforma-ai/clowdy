@@ -129,36 +129,62 @@ describe('the empty tab card', () => {
         expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:6006' });
     });
 
+    it('leaves a command with no address out of the card, since Play on it shows a terminal and not a page', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], links: true, commands: true });
+        await render(<Card />);
+        await advance(0);
+
+        const types = [...container.querySelectorAll('[role="row"]')].map(row => row.getAttribute('data-server-type'));
+
+        expect(types).toEqual(['server', 'server', 'link', 'link']);
+        expect(rowOf('bun-install')).toBeUndefined();
+        expect(container.textContent).not.toContain('Add a server to run or a link to open');
+    });
+
+    it('says to add a server or a link when the project lists only commands, and still opens the file from the settings button', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], commands: true });
+        const all = (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
+
+        vi.spyOn(transport, 'listServers').mockResolvedValue({
+            servers: all.filter(server => server.name === 'bun-install'),
+            problems: [],
+        });
+        await render(<Card />);
+        await advance(0);
+
+        expect(container.querySelector('[role="row"]')).toBeNull();
+        expect(container.textContent).toBe(
+            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
+        );
+        expect(container.querySelector('button[aria-label="Edit commands and links"]')).not.toBeNull();
+    });
+
     it('opens the launch file from the settings button next to the hint', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);
         await advance(0);
 
-        await press(container.querySelector('[aria-label="Edit servers"]'));
+        await press(container.querySelector('[aria-label="Edit commands and links"]'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
 
-    it('shows the command and the folder a server runs in when its name is hovered', async () => {
+    it('opens a card with the address, the command and the state of a server when its row is hovered', async () => {
         await setup();
         await render(<Card />);
         await advance(0);
 
-        // The label's own span holds the tooltip's span, which is the one that takes the hover.
-        const name = [...container.querySelectorAll('[role="row"] span')]
-            .filter(span => span.textContent === 'buzz-api')
-            .at(-1);
+        await act(async () => void rowOf('buzz-api')?.dispatchEvent(new Event('pointerenter')));
+        await advance(500);
 
-        // React Aria opens a tooltip on hover only once it has seen a pointer move.
-        await act(async () => {
-            const mouse = { bubbles: true, pointerType: 'mouse', isPrimary: true } as const;
+        const details = document.querySelector('[role="tooltip"]');
 
-            name?.dispatchEvent(new PointerEvent('pointermove', mouse));
-            name?.dispatchEvent(new PointerEvent('pointerover', mouse));
-        });
-        await advance(1000);
-
-        expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('bun run --cwd apps/api dev');
+        expect(details?.textContent).toContain('buzz-api');
+        expect(details?.textContent).toContain('localhost:3000');
+        expect(details?.querySelector('code')?.textContent).toBe('bun run --cwd apps/api dev');
+        expect(details?.textContent).toContain('Not running');
+        // The native tooltips of a title are not used: the card is the one place of the details.
+        expect(container.querySelector('[title]')).toBeNull();
     });
 
     it('starts a server when Play is pressed and loads it in the tab once it answers', async () => {
@@ -246,16 +272,16 @@ describe('the empty tab card', () => {
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
-        expect(container.querySelector('[aria-label="Edit servers"]')).toBeNull();
+        expect(container.querySelector('[aria-label="Edit commands and links"]')).toBeNull();
         // The same hint as with servers, then the card with what to do in it, and no button of its own: the settings button at the end of the hint's line adds the first server.
         expect(container.textContent).toBe(
-            'Run a server to preview your app, or enter a URLAdd a server to run it here'
+            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
         );
         expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
-            'Add server',
+            'Add a command or link',
         ]);
 
-        await press(container.querySelector('button[aria-label="Add server"]'));
+        await press(container.querySelector('button[aria-label="Add a command or link"]'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
@@ -376,6 +402,19 @@ describe('the rows of the empty tab card', () => {
 
         expect(read).toHaveBeenCalled();
         expect(copyOf(rowOf('buzz-api'))).toEqual(['buzz-api', server.problem ?? plain]);
+    });
+
+    it('shimmer the caption of a server that is starting, with no bar in the row', async () => {
+        await setup({ states: ['starting', 'running'] });
+        await render(surface());
+        await advance(0);
+
+        const shimmering = (name: string) =>
+            [...(rowOf(name)?.querySelectorAll('[style*="--shimmer-duration"]') ?? [])].map(item => item.textContent);
+
+        expect(shimmering('buzz-api')).toEqual([SERVER_CAPTIONS.starting]);
+        expect(shimmering('buzz-web')).toEqual([]);
+        expect(container.querySelector('[role="progressbar"]')).toBeNull();
     });
 
     it('keep their one caption while Play is pressed and the server comes up', async () => {

@@ -296,7 +296,7 @@ export class ServerService {
         }
 
         if (run && session) {
-            return snapshot(entry, 'failed', run.terminalId, exitReason(session.exitCode));
+            return ended(entry, run.terminalId, session.exitCode);
         }
 
         return snapshot(entry, 'stopped');
@@ -373,7 +373,7 @@ export class ServerService {
         }
 
         if (problems.length > 0) {
-            return snapshot(run.started, 'failed', run.terminalId, exitReason(session.exitCode));
+            return ended(run.started, run.terminalId, session.exitCode);
         }
 
         this.#release(run);
@@ -531,6 +531,16 @@ const unlisted = (name: string) =>
     new CommandError('not_found', `Server ${name} does not exist`, { reason: 'unlisted' });
 
 /** How a server that ended on its own is told to the person. */
+/** The exit codes that are no failure: the program ran to its end (0), or the person stopped it with Ctrl+C (130, the code of SIGINT). */
+const CLEAN_EXIT_CODES: readonly (number | undefined)[] = [0, 130];
+
+/** The row of a server whose process has ended: `finished` when it ended without a failure, `failed` with the way it ended otherwise. The terminal holds the output either way. */
+function ended(entry: ServerEntry, terminalId: string, code: number | undefined): ServerInfo {
+    return CLEAN_EXIT_CODES.includes(code)
+        ? snapshot(entry, 'finished', terminalId)
+        : snapshot(entry, 'failed', terminalId, exitReason(code));
+}
+
 function exitReason(code: number | undefined): string {
     if (code === 127) {
         return 'The command was not found (exit code 127)';

@@ -8,6 +8,7 @@ import {
     openServer,
     type ServerContext,
     type ServerResult,
+    type StartOptions,
     showServerOutput,
     startServer,
     stopServer,
@@ -25,8 +26,8 @@ import type { ProjectId, ServerInfo } from '@clowdy/protocol';
 
 /** What a surface does with its servers, each bound to the project and place the surface shows. They never throw: a refusal is a result, and a toast where the person needs to know. */
 export interface ServerActions {
-    /** Play: starts the server and waits, in a toast with a bar, until it answers. */
-    start: (server: ServerInfo) => Promise<ServerResult>;
+    /** Play: starts the server and waits, in a toast with a bar, until it answers. A command with no address is not waited for: its terminal is shown. */
+    start: (server: ServerInfo, options?: StartOptions) => Promise<ServerResult>;
     /** Stop. */
     stop: (server: ServerInfo) => Promise<ServerResult>;
     /** Opens the server's own address: in the selected tab of the Browser panel (`navigate`, from the panel's empty tab) or in a new tab of it (`new-tab`, anywhere else). */
@@ -90,7 +91,7 @@ export function useServers(projectId: ProjectId | undefined, place: Place | unde
             Promise.resolve({ ok: false, message });
 
         return {
-            start: server => (context ? startServer(context, server) : without(NO_PROJECT)),
+            start: (server, options) => (context ? startServer(context, server, options) : without(NO_PROJECT)),
             stop: server => (context ? stopServer(context, server) : without(NO_PROJECT)),
             open: (server, mode) => openServer(root, projectId, server, mode),
             whyNotOpen: server => whyNotOpen(projectId, server, root.browserSettings.enabled),

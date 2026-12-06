@@ -79,6 +79,14 @@ const editorContext = z
     })
     .strict();
 
+/** The page the Browser tab shows beside the composer when the message is sent: its address and title, for the model to know what the person is looking at. */
+const browserContext = z
+    .object({
+        url: z.string().min(1).max(8192),
+        title: z.string().max(512),
+    })
+    .strict();
+
 export const commandSchema = z.discriminatedUnion('type', [
     /* Projects */
     /**
@@ -304,6 +312,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
         mode: queuedMode.optional(),
         editorContext: editorContext.optional(),
+        browserContext: browserContext.optional(),
         reply: replyReference.optional(),
         handoffs: z
             .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))

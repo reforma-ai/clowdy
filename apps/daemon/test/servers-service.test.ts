@@ -544,6 +544,34 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
             expect((await untilStatus('quits', 'failed')).problem).toContain('3');
         });
 
+        test.each([
+            ['exits with the code 0', 0],
+            ['is stopped with Ctrl+C (the code 130)', 130],
+        ])('lists a program that %s as finished, with its terminal kept and no problem', async (_how, code) => {
+            await setup({ terminals: { exitedTtlMs: 0, sweepMs: 20 } });
+            write(root, {
+                [CLAUDE]: launch({
+                    name: 'install',
+                    runtimeExecutable: process.execPath,
+                    runtimeArgs: ['-e', `process.exit(${code})`],
+                }),
+            });
+
+            await post('start', 'install');
+            const finished = await untilStatus('install', 'finished');
+            await Bun.sleep(300);
+
+            expect(finished.problem).toBeNull();
+            expect(await terminals()).toEqual([
+                expect.objectContaining({
+                    id: finished.terminalId,
+                    server: 'install',
+                    state: 'exited',
+                    exitCode: code,
+                }),
+            ]);
+        });
+
         test('starts it again in a new terminal and drops the old one', async () => {
             const port = await freePort();
 

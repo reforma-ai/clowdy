@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { SERVER_CAPTIONS, serverAddress, serverCaption, serverDotTone, serverNote } from './serverRows';
+import {
+    SERVER_CAPTIONS,
+    serverAddress,
+    serverCaption,
+    serverDirectory,
+    serverDotTone,
+    serverNote,
+    serverType,
+} from './serverRows';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
 import type { ServerPending } from './serversStore';
@@ -10,6 +18,7 @@ const STATUSES = [
     'starting',
     'running',
     'external',
+    'finished',
     'failed',
     'invalid',
 ] as const satisfies readonly ServerStatus[];
@@ -38,6 +47,7 @@ describe('the caption of a server row', () => {
         ['starting', 'Starting'],
         ['running', 'Running'],
         ['external', 'Running outside Clowdy'],
+        ['finished', 'Finished'],
         ['failed', 'Exited'],
         ['invalid', 'This entry can’t run'],
     ] as const)('says %s as “%s” when the daemon has nothing to add', (status, expected) => {
@@ -149,9 +159,37 @@ describe('the dot before an address', () => {
         ['starting', 'neutral'],
         ['running', 'success'],
         ['external', 'success'],
+        ['finished', 'neutral'],
         ['failed', 'danger'],
         ['invalid', 'neutral'],
     ] as const)('is %s for a server that is %s', (status, tone) => {
         expect(serverDotTone(status)).toBe(tone);
+    });
+});
+
+describe('the directory a server runs in', () => {
+    it.each([
+        ['/Users/me/app', '', '/Users/me/app'],
+        ['/Users/me/app/', '', '/Users/me/app'],
+        ['/Users/me/app', 'apps/api', '/Users/me/app/apps/api'],
+        ['/Users/me/app', './apps/api/', '/Users/me/app/apps/api'],
+        ['/Users/me/app', '.', '/Users/me/app'],
+        ['C:\\Users\\me\\app', 'apps\\api', 'C:\\Users\\me\\app\\apps\\api'],
+    ])('puts %s and %s together as %s', (folder, cwd, expected) => {
+        expect(serverDirectory(folder, cwd)).toBe(expected);
+    });
+});
+
+describe('serverType', () => {
+    it('tells a link, a command and a server apart by what the entry names', () => {
+        expect(serverType(serverOf('running', { kind: 'link', command: '' }))).toBe('link');
+        expect(serverType(serverOf('stopped'))).toBe('server');
+        expect(serverType(serverOf('stopped', { port: null, url: null }))).toBe('command');
+        expect(serverType(serverOf('running', { port: null, url: null }))).toBe('command');
+        expect(serverType(serverOf('finished', { port: null, url: null }))).toBe('command');
+    });
+
+    it('keeps the server for an entry that cannot run, which has no address to judge by', () => {
+        expect(serverType(serverOf('invalid', { port: null, url: null }))).toBe('server');
     });
 });

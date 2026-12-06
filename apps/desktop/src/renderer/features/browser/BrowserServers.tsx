@@ -9,9 +9,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
+import { serverType } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
-import { currentPlace } from '../sidePanel/currentPlace';
+import { currentPlace, placePath } from '../sidePanel/currentPlace';
 import styles from './BrowserServers.module.css';
 
 import type { ReactNode } from 'react';
@@ -21,6 +22,8 @@ import type { OpenMode } from '../servers/serverActions';
 export interface BrowserServersView extends ServersView {
     /** Opens a launch file of the place in the Files tab, to read what is wrong with it. */
     openFile: (file: string) => Promise<void>;
+    /** Where the place is on the disk, for the card of a row that says where its server runs. */
+    folder: string;
 }
 
 export function useBrowserServers(): BrowserServersView {
@@ -33,7 +36,7 @@ export function useBrowserServers(): BrowserServersView {
         if (!(await openInFiles(root, project.id, place, file))) toast.error({ message: `Couldn’t open ${file}` });
     };
 
-    return { ...view, openFile };
+    return { ...view, openFile, folder: placePath(place) };
 }
 
 /** The title of the toast when the settings button cannot open the launch file. */
@@ -63,12 +66,12 @@ function Hint({ children, action }: { children: ReactNode; action?: ReactNode })
 }
 
 /**
- * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers of the place the window works in, each with the control for its state,
- * in the middle of the page as one group. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
+ * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers and links of the place the window works in, each with the control for its
+ * state, in the middle of the page as one group. A command with no address is left out: Play on it shows a terminal, not a page, and Info and the Terminal tab are where it is run. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
  * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`new-tab`).
  */
 export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
-    const { explanation, servers, actions, openFile } = useBrowserServers();
+    const { explanation, servers, actions, openFile, folder } = useBrowserServers();
     const [refusal, setRefusal] = useState<Refusal>();
     const mounted = useRef(true);
     const refused =
@@ -127,6 +130,10 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
         );
     } else if (servers.settled) {
         const { rows, problems } = servers;
+        // What the tab can show is what opens in it: a command that names no address would answer a click with a terminal.
+        const shown = rows.filter(row => serverType(row.server) !== 'command');
+        // Nothing here to run or open: the project lists no entry, or only commands.
+        const bare = servers.isEmpty || (rows.length > 0 && shown.length === 0);
 
         body = (
             <>
@@ -146,15 +153,16 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                         </Button>
                     </div>
                 ))}
-                {rows.length > 0 && (
+                {shown.length > 0 && (
                     <div className={styles.card}>
-                        <GridList aria-label="Servers" size="sm" keyboardNavigationBehavior="tab">
-                            {rows.map(row => (
+                        <GridList aria-label="Commands and links" size="sm" keyboardNavigationBehavior="tab">
+                            {shown.map(row => (
                                 <ServerGridItem
                                     key={row.key}
                                     row={row}
                                     handlers={handlers}
                                     actions={actions}
+                                    folder={folder}
                                     caption={
                                         refusal?.name === row.server.name && row.server.status === 'stopped'
                                             ? refusal.message
@@ -165,10 +173,10 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                         </GridList>
                     </div>
                 )}
-                {servers.isEmpty && (
+                {bare && (
                     <div className={cn(styles.card, styles.emptyCard)}>
                         <Text variant="sm" color="secondary">
-                            Add a server to run it here
+                            Add a server to run or a link to open
                         </Text>
                     </div>
                 )}
@@ -192,8 +200,8 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                 color="secondary"
                 size="sm"
                 iconOnly
-                aria-label={servers.isEmpty ? 'Add server' : 'Edit servers'}
-                tooltip={servers.isEmpty ? 'Add server' : 'Edit servers'}
+                aria-label={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
+                tooltip={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
                 onPress={() => void (servers.isEmpty ? actions.addServer() : actions.addServer(EDIT_FAILURE))}
             >
                 <Settings />

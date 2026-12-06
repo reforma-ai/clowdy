@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { GridList } from '@clowdy/components/List';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
-import { Collapse, Merge } from '@clowdy/icons/14';
+import { Collapse, MergeInto } from '@clowdy/icons/14';
 
 import { useAgents, useRootStore } from '../../stores';
 import { BranchPullRequestList } from '../changes/BranchPullRequestList';
@@ -106,7 +106,7 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
 
         content = hint ? (
             <ChangesNote
-                icon={<Merge />}
+                icon={<MergeInto />}
                 title={accessHintTitle(facts.access, facts.repo)}
                 onPress={() => {
                     closeSummary();
@@ -116,9 +116,9 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
                 {hint}
             </ChangesNote>
         ) : !pullRequest.settled || git.pullRequestsReading ? (
-            <ChangesNote icon={<Merge />}>{words.reading}</ChangesNote>
+            <ChangesNote icon={<MergeInto />}>{words.reading}</ChangesNote>
         ) : (pullRequest.error !== undefined && pullRequest.value === undefined) || git.pullRequestsError ? (
-            <ChangesNote icon={<Merge />}>{words.unreadable}</ChangesNote>
+            <ChangesNote icon={<MergeInto />}>{words.unreadable}</ChangesNote>
         ) : null;
     }
 

@@ -43,7 +43,7 @@ export const BrowserLinksSettings = observer(function BrowserLinksSettings() {
     return (
         <SettingsLayout.Section title="Links">
             <SettingsLayout.Card divided>
-                <SettingsLayout.Row title="Web links" description="Where links to websites open">
+                <SettingsLayout.Row title="Web links" description="Where links to websites in chats and terminals open">
                     <DestinationSelect
                         label="Web links"
                         value={browserPreference.web}
@@ -52,7 +52,7 @@ export const BrowserLinksSettings = observer(function BrowserLinksSettings() {
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
                     title="Local development links"
-                    description="Where links to servers on this computer open, such as localhost"
+                    description="Where links to localhost and other servers on this computer open"
                 >
                     <DestinationSelect
                         label="Local development links"

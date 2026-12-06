@@ -44,7 +44,7 @@ vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn(async () => true) })
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /*
- * The Servers group of Info, on the fixture project: the chat c-9 works in the worktree wks_ab12cd34 of Car Rental, whose launch file lists buzz-api on 3000 and buzz-web on 5280. The test
+ * The commands and links group of Info, on the fixture project: the chat c-9 works in the worktree wks_ab12cd34 of Car Rental, whose launch file lists buzz-api on 3000 and buzz-web on 5280. The test
  * build has no MobX observer plugin, so the group is made an observer here, to be drawn again as the list is read.
  */
 
@@ -99,7 +99,7 @@ const press = (target: Element) =>
         (target as HTMLElement).click();
     });
 
-const group = () => container.querySelector('[role="group"][aria-label="Servers"]');
+const group = () => container.querySelector('[role="group"][aria-label="Commands and links"]');
 const rows = () => [...container.querySelectorAll<HTMLElement>('[data-testid="server-row"]')];
 const row = (name: string) => rows().find(candidate => candidate.textContent?.startsWith(name))!;
 const control = (name: string, label: string) =>
@@ -167,7 +167,7 @@ describe('what the group draws', () => {
         expect(group()).toBeNull();
     });
 
-    it('says in one phrase that servers are not available on a remote host, with no row, no control and no read', async () => {
+    it('says in one phrase that commands and links are not available on a remote host, with no row, no control and no read', async () => {
         await setup();
         remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
         const read = vi.spyOn(transport, 'listServers');
@@ -180,7 +180,7 @@ describe('what the group draws', () => {
             rows: rows().length,
             buttons: container.querySelectorAll('button').length,
             read: read.mock.calls.length,
-        }).toEqual({ text: `Servers${SERVERS_REMOTE_NOTE}`, rows: 0, buttons: 0, read: 0 });
+        }).toEqual({ text: `Commands and links${SERVERS_REMOTE_NOTE}`, rows: 0, buttons: 0, read: 0 });
     });
 
     it('offers Stop, and no Play, for a server that is starting', async () => {
@@ -193,6 +193,37 @@ describe('what the group draws', () => {
             play: control('buzz-api', 'Play') !== null,
             status: row('buzz-api').dataset.status,
         }).toEqual({ stop: true, play: false, status: 'starting' });
+    });
+
+    it('draws a server, a command and a link with their own icons, and gives each only what it can do', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], links: true, commands: true });
+
+        await draw();
+
+        const names = ['buzz-api', 'bun-install', 'Jira board'];
+        const actions = (name: string) =>
+            [...row(name).querySelectorAll<HTMLElement>('[data-action]')].map(button => button.dataset.action);
+
+        expect(names.map(name => row(name).dataset.serverType)).toEqual(['server', 'command', 'link']);
+        // A server and a command are played, a link is opened and never played, and a command has no address to show.
+        expect(names.map(actions)).toEqual([['start'], ['start'], ['open']]);
+        expect(row('bun-install').querySelector('[data-tone]')).toBeNull();
+        // The three leading icons are three different drawings.
+        expect(new Set(names.map(name => row(name).querySelector('svg')?.innerHTML)).size).toBe(3);
+    });
+
+    it('shimmers the name of a server that is starting, on one line and with no bar', async () => {
+        await setup({ states: ['starting', 'running'] });
+
+        await draw();
+
+        const shimmering = (name: string) =>
+            [...row(name).querySelectorAll('[style*="--shimmer-duration"]')].map(item => item.textContent);
+
+        expect(shimmering('buzz-api')).toEqual(['buzz-api']);
+        expect(shimmering('buzz-web')).toEqual([]);
+        expect(row('buzz-api').textContent).not.toContain('Starting');
+        expect(container.querySelector('[role="progressbar"]')).toBeNull();
     });
 
     it('gives a failed server Play again and the reason it ended', async () => {
@@ -536,14 +567,42 @@ describe('the controls of a row', () => {
         }).toEqual({ running: ['open', 'stop'], failed: ['output', 'start'], more: null, menu: null });
     });
 
-    it('are 30px buttons', async () => {
+    it('are the small buttons of the rest of the panel', async () => {
         await setup({ states: ['running', 'stopped'] });
 
         await draw();
 
         expect(
             [...container.querySelectorAll<HTMLElement>('[data-action]')].map(button => button.dataset.size)
-        ).toEqual(['sm', 'sm', 'sm']);
+        ).toEqual(['xs', 'xs', 'xs']);
+    });
+
+    it('open a card with the details of the row when it is hovered, the command and the folder for a command and the address for a link', async () => {
+        await setup({ states: ['running', 'stopped'], links: true });
+        await draw();
+
+        const details = async (name: string) => {
+            await act(async () => void row(name).dispatchEvent(new Event('pointerenter')));
+            await advance(500);
+
+            const card = document.querySelector('[role="tooltip"]');
+
+            await act(async () => void row(name).dispatchEvent(new Event('pointerleave')));
+            await advance(300);
+
+            return card;
+        };
+
+        const server = await details('buzz-api');
+        const link = await details('Jira board');
+
+        expect(server?.querySelector('code')?.textContent).toBe('bun run --cwd apps/api dev');
+        expect(server?.textContent).toContain('localhost:3000');
+        expect(server?.textContent).toContain('apps/api');
+        expect(server?.textContent).toContain(SERVER_CAPTIONS.running);
+        expect(link?.textContent).toContain('https://jira.example.com/boards/12');
+        expect(link?.querySelector('code')).toBeNull();
+        expect(container.querySelector('[title]')).toBeNull();
     });
 
     it('show the output of a failed server', async () => {
