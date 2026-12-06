@@ -24,6 +24,7 @@ import {
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { parseDownloadPreferences } from '../shared/browserDownloads';
+import { parseBrowsingDataChoice } from '../shared/browsingData';
 import { DEV_BUILD_MARKER } from '../shared/dev';
 import {
     destinationOf,
@@ -46,6 +47,7 @@ import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from 
 import { BrowserAgent } from './browser/browserAgent';
 import { parseBrowserCommand } from './browser/browserCommands';
 import { BrowserControl } from './browser/browserControl';
+import { clearBrowsingData } from './browser/browserData';
 import { BrowserDownloads } from './browser/browserDownloads';
 import { installBrowserPermissions } from './browser/browserPermissions';
 import { popupAction } from './browser/browserPopup';
@@ -348,6 +350,18 @@ function start(): void {
             )
                 throw new Error('Untrusted sender');
             return { directory: browserDownloads.configure(parsed) };
+        });
+        ipcMain.handle(IPC_CHANNELS.browserClearData, async (event, choice: unknown) => {
+            const parsed = parseBrowsingDataChoice(choice);
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                !parsed
+            )
+                throw new Error('Untrusted sender');
+            if (!browserSession) throw new Error('Browser unavailable');
+            await clearBrowsingData(browserSession, parsed);
         });
         ipcMain.handle(IPC_CHANNELS.browserShowDownload, (event, id: unknown) => {
             if (

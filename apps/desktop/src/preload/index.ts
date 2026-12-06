@@ -117,6 +117,7 @@ const desktop: DesktopBridge = {
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserDownloaded, handler);
         },
         showDownload: id => ipcRenderer.invoke(IPC_CHANNELS.browserShowDownload, id),
+        clearBrowsingData: choice => ipcRenderer.invoke(IPC_CHANNELS.browserClearData, choice),
     },
     titlePointer: () => ipcRenderer.invoke(IPC_CHANNELS.titlePointer),
     platform: process.platform as DesktopBridge['platform'],

@@ -1,6 +1,7 @@
 import type { Theme } from '@clowdy/constants';
 import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
 import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
+import type { BrowsingDataChoice } from './browsingData';
 import type { LinkDestinations } from './linkDestinations';
 import type { RemoteBridge } from './remote';
 
@@ -26,6 +27,7 @@ export const IPC_CHANNELS = {
     browserDownloads: 'desktop:browser-downloads',
     browserDownloaded: 'desktop:browser-downloaded',
     browserShowDownload: 'desktop:browser-show-download',
+    browserClearData: 'desktop:browser-clear-data',
     browserImportSources: 'desktop:browser-import-sources',
     browserImport: 'desktop:browser-import',
     titlePointer: 'desktop:title-pointer',
@@ -298,6 +300,8 @@ export interface DesktopBridge {
         onDownload?: (listener: (notice: DownloadNotice) => void) => () => void;
         /** Shows a file of such a download in its folder. */
         showDownload?: (id: string) => Promise<void>;
+        /** Deletes the cookies and site data, or the cached files, the browser stored. Optional for compatibility with older shells. */
+        clearBrowsingData?: (choice: BrowsingDataChoice) => Promise<void>;
     };
     titlePointer?: () => Promise<{ x: number; y: number } | null>;
     platform: 'darwin' | 'win32' | 'linux';
