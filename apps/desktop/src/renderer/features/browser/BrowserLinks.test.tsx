@@ -26,7 +26,7 @@ it('tells the browser which space the window shows, when it starts and each time
     (window as { desktop?: unknown }).desktop = {
         browser: {
             command,
-            setOpenLinksInternally: vi.fn(async () => undefined),
+            setLinkDestinations: vi.fn(async () => undefined),
             setActiveChat: vi.fn(async () => undefined),
             onOpenLink: () => () => undefined,
             onControlRequested: () => () => undefined,
@@ -46,5 +46,37 @@ it('tells the browser which space the window shows, when it starts and each time
         [{ type: 'space', space: null }],
     ]);
     await act(async () => tree.unmount());
+    container.remove();
+});
+
+it('gives the main process the link destinations while a space is open, and sends every link out without one', async () => {
+    const root = observable({
+        selectedProjectId: 'prj_a' as string | undefined,
+        ui: { forProject: () => ({ chatId: null, openSidePanelTab: () => undefined }) },
+    });
+    const setLinkDestinations = vi.fn(async () => undefined);
+    store.current = root;
+    (window as { desktop?: unknown }).desktop = {
+        browser: {
+            command: vi.fn(async () => ({ tabs: [], selectedId: null })),
+            setLinkDestinations,
+            setActiveChat: vi.fn(async () => undefined),
+            onOpenLink: () => () => undefined,
+            onControlRequested: () => () => undefined,
+        },
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const tree = createRoot(container);
+
+    await act(async () => tree.render(<BrowserLinks />));
+    await act(async () => runInAction(() => (root.selectedProjectId = undefined)));
+    await act(async () => tree.unmount());
+
+    expect(setLinkDestinations.mock.calls).toEqual([
+        [{ web: 'system', local: 'clowdy' }],
+        [{ web: 'system', local: 'system' }],
+        [{ web: 'system', local: 'system' }],
+    ]);
     container.remove();
 });

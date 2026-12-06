@@ -11,6 +11,7 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { type PlaceRef, TransportError } from '../../daemon/transport';
 import { RootStore } from '../../stores';
+import { browserPreference } from '../browser/browserPreference';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { chatPlace, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
@@ -325,6 +326,28 @@ describe('opening a server', () => {
 
         expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'http://localhost:3000/app' });
         expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab }).toEqual({ open: true, tab: 'browser' });
+    });
+
+    it('leaves the panel alone and hands the address to the system browser when local links go there', async () => {
+        const open = vi.spyOn(window, 'open').mockReturnValue(null);
+        browserPreference.setLocal('system');
+
+        try {
+            expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'new-tab')).toEqual({ ok: true });
+
+            expect(open).toHaveBeenCalledExactlyOnceWith('http://localhost:3000/app', '_blank', 'noopener');
+            expect({ opened: command.mock.calls.length, panel: ui().sidePanelOpen }).toEqual({
+                opened: 0,
+                panel: false,
+            });
+
+            // The servers card inside the panel loads into the panel, whatever the choice.
+            expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'navigate')).toEqual({ ok: true });
+            expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'navigate', url: 'http://localhost:3000/app' });
+        } finally {
+            browserPreference.setLocal('clowdy');
+            open.mockRestore();
+        }
     });
 
     const REMOTE = { activeId: 'server', environments: [], status: { state: 'idle' } } as const;

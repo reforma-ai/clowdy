@@ -224,7 +224,7 @@ describe('browser import settings', () => {
         await render();
         expect(bridge.importSources).toHaveBeenCalledOnce();
         expect(bridge.importData).not.toHaveBeenCalled();
-        expect(container.querySelectorAll('button[aria-haspopup="listbox"]')).toHaveLength(1);
+        expect(container.querySelectorAll('button[aria-haspopup="listbox"][aria-label$=" profile"]')).toHaveLength(0);
         await act(async () => button('Import Firefox').click());
         expect(bridge.importData).toHaveBeenCalledExactlyOnceWith('firefox');
         expect(button('Imported Firefox').disabled).toBe(true);
@@ -250,7 +250,7 @@ describe('browser import settings', () => {
         );
         await render();
         expect(container.querySelectorAll('button[aria-label^="Import "]')).toHaveLength(2);
-        expect(container.querySelectorAll('button[aria-haspopup="listbox"]')).toHaveLength(2);
+        expect(container.querySelectorAll('button[aria-haspopup="listbox"][aria-label$=" profile"]')).toHaveLength(1);
         const selector = container.querySelector('button[aria-label="Google Chrome profile"]')!;
         await press(selector);
         const work = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option =>

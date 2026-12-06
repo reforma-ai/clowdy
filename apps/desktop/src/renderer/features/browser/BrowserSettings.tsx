@@ -3,7 +3,6 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
 import { Globe } from '@clowdy/icons/14';
 import {
@@ -22,9 +21,9 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import diaIcon from './assets/dia.png';
+import { BrowserLinksSettings } from './BrowserLinksSettings';
 import styles from './BrowserSettings.module.css';
 import { dismissBrowserImportOffer } from './browserImportOffer';
-import { browserPreference } from './browserPreference';
 
 import type { BrowserSettings as BrowserSettingsValue, BrowserSiteAccess } from '@clowdy/protocol';
 import type { BrowserImportProfile, BrowserImportResult } from '../../../shared/browser';
@@ -223,20 +222,7 @@ export const BrowserSettings = observer(function BrowserSettings() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Links">
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Open links in Clowdy"
-                        description="Open links in the browser panel instead of your system browser"
-                    >
-                        <Switch
-                            size="sm"
-                            isSelected={browserPreference.internal}
-                            onChange={value => browserPreference.setInternal(value)}
-                        />
-                    </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+            <BrowserLinksSettings />
             <SettingsLayout.Section
                 title="Import browser data"
                 description="Import cookies and supported site storage on this computer. Close the source browser and all Clowdy browser tabs and popups first. Chromium site storage is limited to visited sites; some data cannot be imported. Existing cookies may be replaced, and some sites may still ask you to sign in."

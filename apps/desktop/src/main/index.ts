@@ -24,6 +24,12 @@ import {
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { DEV_BUILD_MARKER } from '../shared/dev';
+import {
+    destinationOf,
+    type LinkDestinations,
+    parseLinkDestinations,
+    SYSTEM_LINK_DESTINATIONS,
+} from '../shared/linkDestinations';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
@@ -91,7 +97,7 @@ const trustedOrigin = APP_ORIGIN;
 let browserSession: Electron.Session | undefined;
 let browserSessionGate: BrowserSessionGate | undefined;
 let browserImportService: BrowserImportService | undefined;
-let internalLinks = false;
+let linkDestinations: LinkDestinations = SYSTEM_LINK_DESTINATIONS;
 let quitRequested = false;
 let restartRequested = false;
 const closingBrowserWindows = new Set<number>();
@@ -188,7 +194,8 @@ function start(): void {
             contents,
             trustedOrigin,
             url => {
-                if (internalLinks && !contents.isDestroyed()) contents.send(IPC_CHANNELS.browserOpenLink, url);
+                if (destinationOf(linkDestinations, url) === 'clowdy' && !contents.isDestroyed())
+                    contents.send(IPC_CHANNELS.browserOpenLink, url);
                 else void shell.openExternal(url);
             },
             (url, frameName) => allowAskOverlay(contents, url, frameName)
@@ -313,15 +320,15 @@ function start(): void {
             }
             return undefined;
         });
-        ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, enabled: unknown) => {
+        ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, destinations: unknown) => {
             if (
                 !event.senderFrame ||
                 event.senderFrame !== event.sender.mainFrame ||
                 !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
-                typeof enabled !== 'boolean'
+                !parseLinkDestinations(destinations)
             )
                 throw new Error('Untrusted sender');
-            internalLinks = enabled;
+            linkDestinations = parseLinkDestinations(destinations) ?? SYSTEM_LINK_DESTINATIONS;
         });
         ipcMain.handle(IPC_CHANNELS.browserActiveChat, (event, chatId: unknown) => {
             if (

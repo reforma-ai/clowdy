@@ -3,6 +3,7 @@ import { errorMessage } from '@clowdy/lib';
 import { when } from 'mobx';
 
 import { TransportError } from '../../daemon/transport';
+import { browserPreference } from '../browser/browserPreference';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { SERVERS_REMOTE_NOTE, type ServerPlaceKey, serversAreRemote, serversOf } from './serversStore';
@@ -158,7 +159,7 @@ export async function stopServer(context: ServerContext, server: ServerInfo): Pr
     }
 }
 
-/** Where an opened server goes: into the selected tab of the Browser panel (the surface is the panel's empty tab, which the address replaces), or into a new tab, showing the panel first. */
+/** Where an opened server goes: into the selected tab of the Browser panel (the surface is the panel's empty tab, which the address replaces), or into a new tab, showing the panel first, unless the person sends such links to the system browser. */
 export type OpenMode = 'navigate' | 'new-tab';
 
 /**
@@ -197,6 +198,13 @@ export async function openServer(
 
     if (why !== undefined || !browser || projectId === undefined || server.url === null)
         return refused(why ?? 'This server has no address');
+
+    // From outside the panel the address goes where the person sends such links (Settings → Browser). The window's own `open` is a link like any other: the main process takes it to the system browser.
+    if (mode === 'new-tab' && browserPreference.destinationOf(server.url) === 'system') {
+        window.open(server.url, '_blank', 'noopener');
+
+        return done;
+    }
 
     if (mode === 'new-tab') root.ui.forProject(projectId).openSidePanelTab('browser');
 

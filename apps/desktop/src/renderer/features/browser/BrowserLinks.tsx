@@ -1,7 +1,8 @@
 import { toast } from '@clowdy/components/Toast';
-import { reaction } from 'mobx';
+import { compareStructural, reaction } from 'mobx';
 import { useEffect } from 'react';
 
+import { SYSTEM_LINK_DESTINATIONS } from '../../../shared/linkDestinations';
 import { useRootStore } from '../../stores';
 import { browserPreference } from './browserPreference';
 
@@ -11,9 +12,10 @@ export function BrowserLinks() {
         const browser = window.desktop?.browser;
         if (!browser) return;
         const stop = reaction(
-            () => browserPreference.internal && Boolean(root.selectedProjectId),
-            enabled => void browser.setOpenLinksInternally(enabled),
-            { fireImmediately: true }
+            // Without a space open there is no panel to show a link in.
+            () => (root.selectedProjectId ? browserPreference.destinations : SYSTEM_LINK_DESTINATIONS),
+            destinations => void browser.setLinkDestinations(destinations),
+            { fireImmediately: true, equals: compareStructural }
         );
         // The browser shows the tabs of the space the window shows, and a tab opened now belongs to it.
         const stopSpace = reaction(
@@ -43,7 +45,7 @@ export function BrowserLinks() {
             stopChat();
             off();
             offControl?.();
-            void browser.setOpenLinksInternally(false);
+            void browser.setLinkDestinations(SYSTEM_LINK_DESTINATIONS);
         };
     }, [root]);
     return null;

@@ -1,5 +1,6 @@
 import type { Theme } from '@clowdy/constants';
 import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
+import type { LinkDestinations } from './linkDestinations';
 import type { RemoteBridge } from './remote';
 
 /** Passed to the preload when the window draws a system material behind transparent pixels. */
@@ -285,7 +286,8 @@ export interface DesktopBridge {
         onOpenLink: (listener: (url: string) => void) => () => void;
         onControlRequested?: (listener: (chatId: string) => void) => () => void;
         setActiveChat?: (chatId: string | null) => Promise<void>;
-        setOpenLinksInternally: (enabled: boolean) => Promise<void>;
+        /** Where the app's links open: the main process sends a link to the browser panel or to the system browser by its address. */
+        setLinkDestinations: (destinations: LinkDestinations) => Promise<void>;
     };
     titlePointer?: () => Promise<{ x: number; y: number } | null>;
     platform: 'darwin' | 'win32' | 'linux';
