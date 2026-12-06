@@ -3,12 +3,3 @@
     --clowdy-button-color: var(--color-secondary-muted-text);
     --clowdy-button-color--hover: var(--color-secondary-muted-text);
 }
-
-.chevron {
-    flex-shrink: 0;
-    transition: transform var(--transition-duration-fast) var(--ease-in-out);
-}
-
-.pill[data-pressed] .chevron {
-    transform: rotate(180deg);
-}
