@@ -215,7 +215,7 @@ describe('Remove in Manage worktrees', () => {
         await act(async () => release());
         await settle();
         expect(checkbox()!.checked).toBe(false);
-        expect(confirmation().textContent).toContain('changed');
+        expect(confirmation().textContent).not.toContain('Review your choices again');
         expect(removals()).toEqual([]);
     });
 
@@ -250,7 +250,7 @@ describe('Remove in Manage worktrees', () => {
         await act(async () => release());
         await settle();
         expect(deleteChats()!.checked).toBe(false);
-        expect(confirmation().textContent).toContain('changed');
+        expect(confirmation().textContent).not.toContain('Review your choices again');
         expect(removals()).toEqual([]);
     });
 

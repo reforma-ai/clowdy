@@ -72,7 +72,6 @@ interface RemoveMessageProps {
     locked: boolean;
     checking: boolean;
     readFailure?: string;
-    changed: boolean;
 }
 
 /**
@@ -90,7 +89,6 @@ function RemoveMessage({
     locked,
     checking,
     readFailure,
-    changed,
 }: RemoveMessageProps) {
     const { deleteBranch, disposition } = choice;
     const warning = deleteBranch && plan.branch ? branchWarning(plan.branch) : undefined;
@@ -101,7 +99,6 @@ function RemoveMessage({
         <Box gap="xl">
             <PathText path={worktree.path} variant="sm" color="secondary" />
 
-            {changed && <Risk>The worktree or linked chats changed. Review your choices again</Risk>}
             {plan.kind !== 'plain' && (
                 <Box gap="xs">
                     <For each={plan.notes}>
@@ -256,7 +253,6 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     locked={false}
                     checking={!read && !readFailure}
                     readFailure={readFailure}
-                    changed={!!read && (read.drift.branch || read.drift.chats)}
                 />
             }
             confirmLabel={plan.confirmLabel}
