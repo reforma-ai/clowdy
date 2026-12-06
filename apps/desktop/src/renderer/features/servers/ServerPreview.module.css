@@ -61,15 +61,19 @@
     min-width: 0;
 }
 
-/* The command as a piece of text pasted into the line: its own background, in the type of code, and it wraps as text does. */
+/* The command as one block of code: a single background however many lines it takes, as wide as its text until it reaches the card's edge. Its padding is taken back in the margin, so the
+   block does not push the lines around it and its first line stands level with the icon. */
 .command {
+    display: inline-block;
+    max-width: 100%;
+    margin-block: calc(var(--spacing-2) * -1);
     padding: var(--spacing-2) var(--spacing-6);
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-secondary-muted-light);
     color: var(--color-text);
+    vertical-align: top;
     white-space: pre-wrap;
-    box-decoration-break: clone;
     @ruleset typography-text-code-xs;
 }
 
