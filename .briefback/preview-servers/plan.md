@@ -166,12 +166,12 @@
 
 **This stage:** Check the whole thing the way the user will meet it, in an isolated Electron with a real daemon and a temporary data folder, never the running app. Then update the docs that describe these areas and open the follow-up tasks.
 
-- [ ] Complete
-  - [ ] Real flow with the two-server example in a folder and in a worktree: start, status, open, stop, Show output; the same rows in all three places
-  - [ ] Failure cases: bad JSON, bad entry, busy port, command that fails, file edited while running, removed entry still running, worktree without the file
-  - [ ] Lifecycle: close and reopen the panel and the window, switch project and worktree, quit the daemon
-  - [ ] Remote chat shows the explanation and opens nothing on this computer
-  - [ ] Docs updated; follow-up tasks exist; independent review done
+- [ ] Complete (open: the defects under Commits go to a fix stage, then the checks below are repeated)
+  - [x] Real flow with the two-server example in a folder and in a worktree: start, status, open, stop, Show output; the same rows in all three places (real daemon over HTTP, renderer in the hidden harness, browser surfaces with a stubbed bridge; not a real Electron window)
+  - [x] Failure cases: bad JSON, bad entry, busy port, command that fails, file edited while running, removed entry still running, worktree without the file
+  - [x] Lifecycle: close and reopen the panel and the window, switch project and worktree, quit the daemon (SIGTERM and SIGKILL: orphans found, see D4)
+  - [x] Remote chat shows the explanation and opens nothing on this computer
+  - [ ] Docs updated; follow-up tasks exist; independent review done (docs updated, `CLO-600` and `CLO-601` exist, this check was run by an agent that did not write the code; the real renderer card over a real `WebContentsView` still needs a person)
 
 **Read**
 
@@ -186,4 +186,40 @@
 
 **Done when:** The recorded checks pass in an isolated Electron, every gap is named, and the docs match the code.
 **Verify:** The flows above, recorded with revision, command, environment, result and what was not checked; `bunx turbo run lint typecheck test --affected --concurrency=1` once the user agrees to the broad run.
-**Commits:** None yet.
+**Commits:** `c1555db7b` the native browser check runs again and covers the empty tab; `e48ea766e` docs: Info tab, Preview servers section, daemon layout. `spec.md` is not tracked any more (`9c9d74306`), so nothing was changed there; no `package.json` or lockfile changed since `b290a67ed~1` (checked with `git diff --name-only`).
+
+**Proof (CLO-599).** Tested revision `e04663ab7`, plus the two commits above (docs and scripts only; no product file was touched). 2026-12-06, macOS 27.2.1 (Darwin 27.2.0), Bun 1.4.4, Electron 45.2.1, zsh. Every run used a temporary data folder, its own ports (38001 to 38700, 5391 for Vite) and the hidden screenshot harness; the user's running Clowdy, its data folder and its ports were not touched, and no visible window was opened. Scripts and shots are kept outside the repo in `/tmp/preview-check/` (`lib.ts`, `a1.ts` to `a6.ts` for the daemon, `ui-daemon.ts` and `shoot.sh` for the renderer, `shots/*.png`), and are not part of the repo.
+
+Criteria, as the user's completion criteria read:
+
+1. *The two-server example appears consistently in all three places.* Passed. A real daemon with a git repo and a real worktree (`workspace.create`, `workspace.open`) listed `buzz-api` and `buzz-web` (`bun run --cwd apps/api|web dev`, ports of my own) in the Info tab, on the empty browser tab and in the Servers popover, with the same names, ports and states, for the folder chat and for the worktree chat (both worktree chats of one worktree showed one state). The worktree copy of a committed `.clowdy/launch.json` is used; an untracked one falls back to the folder's, file by file; the server runs in the worktree (`@<worktree>/apps/api`).
+2. *Start, observe, stop, open.* Passed. Play in Info went `starting` then `running` in about 1.5 s, the port answered, Stop closed the port and left no process, Open from the card sent `navigate http://localhost:38501` (the card went away) and a press on an Info row sent `new` with the address and showed the Browser tab (the popover's own Open was not pressed; its rows and Add server were listed), Show output chose the server's terminal and the Terminal tab was labelled `nope`, `boom` and `buzz-web`. Not run: a real click inside a real Electron window.
+3. *Feedback for invalid configuration, failed startup and a busy port.* Passed. A missing program reads `The command was not found (exit code 127)`, `exit 3` reads `Exited with code 3`, a kill reads `Ended by a signal (exit code 137)`, each with a toast and `Show output`; a busy port is `external`, `Running outside Clowdy`, with a start refused (409) and no Stop; bad entries read `env sets CLOWDY_TOKEN, which a server cannot set`, `url must be on this machine, at localhost`, `port must be a whole number from 1 to 65535`, `The name is used twice in .clowdy/launch.json` and so on (about 30 entries tried); bad JSON is a row `Couldn’t read .claude/launch.json` with `Open file` and the other file is still listed. See D2, D3 and D7 for the gaps in what is said.
+4. *Changes are reflected, with no stale or confusing entries.* Passed. A file rewritten through the app showed new, removed and invalid entries within the 4.5 s waited (two polls); a running server whose entry was edited or removed stays, `Edited since it started`, and stopping it removes the row; `.clowdy` replaces `.claude` for a same name, including when the replacement is invalid.
+5. *Lifecycle.* Passed with D1, D4, D5 and D6. A new window (the page reloaded) while two servers ran showed both `running` with Stop; closing and reopening the Info tab and switching chats between folder and worktree kept every server; the page polls only while a surface is drawn and the window is visible (0 reads on the Files tab, 3 in 4.5 s on Info, 0 while `document.hidden`, 1 on coming back, 0 with the panel shut). A daemon stopped by SIGTERM ended every server in the same process group (4 servers, 3.0 s when two ignored SIGTERM, 28 ms for 16 plain ones); a SIGKILL of the daemon ended those that honour the hang-up and left the others running on their ports.
+6. *Remote chats do not open this computer's localhost.* Passed. With `remoteEnvironments` set to a connected remote, Info, the empty tab and the popover each said `Preview servers aren’t available on remote hosts yet`, with no row and no button, and a spy on `fetch` saw 0 calls to `/v1/servers` in 12 s (the same spy saw 4 calls in 7 s without the remote flag). Not run: a real remote host.
+
+Break attempts and what happened (probes are in `/tmp/preview-check/a2.ts` to `a6.ts`):
+
+- A launch file symlinked out of the project, the `.clowdy` folder symlinked out, a folder in the place of the file, a 5 MB file, 300 entries: refused with a reason, listed `servers` from the other file, 0 to 15 ms, 200 entries kept.
+- Name with spaces, quotes, emoji and `$(touch ...)`; arguments with `$(...)`, backticks, `;`, `&&`, `*`, `=x`; an executable `bun; touch ...`: all typed as one quoted word each, no file made, the arguments reached the program as written.
+- Ports `"3000"`, `0`, `70000`, `3000.5` and a `url` with credentials, another host or another port: invalid. A foreign workspace or folder id of another project: 404. No token 401, a wrong Host 403.
+- 20 starts at once: 16 started and 4 refused with `This machine already runs 16 terminals` (409); 16 servers also lock the person's own Terminal tab out. Output of about 160 MB from one server: list latency 0 to 3 ms, daemon RSS flat at 147 MB.
+- Two daemons starting the same server at once: both started, the second lost the port, read `external` and kept its own failed terminal; sequentially the second is refused.
+- A daemon killed and started again while the page polled: the rows stayed `running` for the 5 s it was down, and `stopped` once it was back (D6).
+- A command that backgrounds the real server and exits 0: `failed`, `Exited with code 0`.
+
+Defects (all open; none stops a criterion, each has a repro in `/tmp/preview-check`):
+
+- **D1, medium** A server of another place that holds the port reads `external`, `Running outside Clowdy`, with no Stop. With the committed example in a folder and in a worktree, starting `buzz-api` in the folder makes `buzz-api` and `buzz-web` read `external` in the worktree chat (and the reverse): they are this daemon's own servers. Suspect `apps/daemon/src/servers/service.ts` `#row` (the port answers, and `#runs` of the other place is not asked).
+- **D2, medium** A server that listens on another port than `port`, or whose `env` sets `PORT`, stays `starting` for ever (11 s tried, 60 s is when the toast gives up), with no `failed`. Suspect `service.ts` `#alive`; there is no deadline.
+- **D3, low** `cwd: ../outside` that does not exist reads `The folder ../outside does not exist`, not `cwd leads out of the project folder` (`config.ts` `readCwd` looks for the folder before it checks containment). An empty launch file reads `Not valid JSON: Unexpected end of input`.
+- **D4, low** A child that starts its own session survives Stop and the daemon's SIGTERM (`sleep 3001`, ppid 1); a server that ignores SIGHUP survives a SIGKILL of the daemon and holds its port, so the next daemon lists it `external`, with no Stop (`killTree` signals the group only, `pty.ts`). Plain `bun run` servers end in all four cases.
+- **D5, low** A backward jump of the clock freezes the cached look at a port: `service.ts` `#answers` (`now - last.at < probeCacheMs`, no lower bound). Measured with `setSystemTime` in a test: clock back 1 hour, port freed, still `external` 4.5 s later and until the clock catches up.
+- **D6, low** Only the empty tab card says the list is `stale`; Info and the popover keep `running` and Stop when the daemon is gone (`BrowserServers.tsx:357` is the only use of `servers.stale`).
+- **D7, low** (reported earlier, confirmed) Any 404 reads `This server is no longer in the launch files`: a start in a removed worktree answers `Workspace wks_gone does not exist` and the toast says the first (`serverActions.ts` `serverFailure`).
+- **D8, low** (reported earlier, confirmed by reading `BrowserServers.tsx` `ServerCardRow`, not drawn) the refusal note stays in `refusal` and shows again whenever that server reads `stopped`. The PowerShell `|| exit 127` gap was confirmed by reading `service.ts` (no `|| exit 127` for a non-posix shell); it cannot run here.
+
+Native browser: `bun scripts/check-browser-native.ts` exits 0 twice (`Browser native check passed`), hidden window, own profile. Gaps: the card and the popover over a real `WebContentsView`, a real click, keyboard use, hover and the visual overlap of a DOM element above a native view were not seen: the smallest visible check is to open Browser on a new tab in a project that lists a server, see the card on a blank page, press Play and watch the page replace it. Not run at all: Windows, Linux, a remote host, the packaged app, the full repo suite (the user has not agreed to it).
+
+Checks at the end (focused): `cd apps/daemon && bun test test/servers-config.test.ts test/servers-service.test.ts --timeout 20000`; `cd apps/desktop && bunx vitest run src/renderer/features/servers src/renderer/features/browser src/renderer/features/chats/SummaryServers.test.tsx src/renderer/features/chats/SummaryBlocks.test.tsx`; `bun run typecheck` in `apps/desktop`, `apps/daemon`, `packages/protocol`, `packages/components`; `bunx biome check` on the changed scripts.
