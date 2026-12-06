@@ -100,12 +100,35 @@ describe('the empty tab card', () => {
             { action: 'output', disabled: false },
             { action: 'start', disabled: false },
         ]);
+        // Every control is a 30px button, and each address is written with its host after a dot.
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-action]')].every(button => button.dataset.size === 'sm')
+        ).toBe(true);
+        expect(rowOf('buzz-api')?.textContent).toContain('localhost:3000');
+        expect(rowOf('buzz-api')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('success');
+        expect(rowOf('buzz-web')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('danger');
         // The hint comes first, with nothing about files in it and nothing under the list.
         expect(container.textContent?.startsWith('Run a server to preview your app, or enter a URL')).toBe(true);
         expect(container.textContent).not.toContain('launch.json');
         expect(
             container.querySelector('section > div')?.lastElementChild?.querySelector('[role="row"]')
         ).not.toBeNull();
+    });
+
+    it('lists a link with its address under the name and Open alone, that opens it whether or not its port answers', async () => {
+        await setup({ states: ['stopped', 'stopped'], links: true });
+        await render(<Card />);
+        await advance(0);
+
+        expect(controls('Jira board')).toEqual([{ action: 'open', disabled: false }]);
+        expect(controls('Storybook')).toEqual([{ action: 'open', disabled: false }]);
+        expect(rowOf('Jira board')?.textContent).toContain('jira.example.com/boards/12');
+        // A link has no dot and no second address at its end: what it says is under its name.
+        expect(rowOf('Storybook')?.querySelector('[data-tone]')).toBeNull();
+
+        await press(control('Storybook', 'open'));
+
+        expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:6006' });
     });
 
     it('opens the launch file from the settings button next to the hint', async () => {
@@ -219,16 +242,22 @@ describe('the empty tab card', () => {
         expect([overlay?.textContent, container.querySelector('[data-action]')]).toEqual(['', null]);
     });
 
-    it('offers to add a server to a project that lists none, and opens the launch file it makes', async () => {
+    it('says in a card as tall as one row to add a server to a project that lists none, and adds it from the settings button', async () => {
         await setup({ none: true });
         await render(<Card />);
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
         expect(container.querySelector('[aria-label="Edit servers"]')).toBeNull();
-        expect(container.textContent?.startsWith('Add a server to preview your app, or enter a URL')).toBe(true);
+        // The same hint as with servers, then the card with what to do in it, and no button of its own: the settings button at the end of the hint's line adds the first server.
+        expect(container.textContent).toBe(
+            'Run a server to preview your app, or enter a URLAdd a server to run it here'
+        );
+        expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
+            'Add server',
+        ]);
 
-        await press([...container.querySelectorAll('button')].find(button => button.textContent === 'Add server'));
+        await press(container.querySelector('button[aria-label="Add server"]'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });

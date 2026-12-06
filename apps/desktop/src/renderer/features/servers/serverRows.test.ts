@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { SERVER_CAPTIONS, serverCaption } from './serverRows';
+import { SERVER_CAPTIONS, serverAddress, serverCaption, serverDotTone } from './serverRows';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
 import type { ServerPending } from './serversStore';
@@ -51,6 +51,19 @@ describe('the caption of a server row', () => {
         }
     );
 
+    it.each([
+        ['stopped', 'http://localhost:6006', 'localhost:6006'],
+        ['running', 'https://jira.example.com/boards/12', 'jira.example.com/boards/12'],
+    ] as const)('says where a link that is %s leads, as its address is written', (status, url, expected) => {
+        expect(caption(status, { kind: 'link', url, command: '' })).toBe(expected);
+    });
+
+    it('says why a link cannot be used, not where it leads', () => {
+        expect(
+            caption('invalid', { kind: 'link', url: 'http://localhost:6006', problem: 'The port of url is not port' })
+        ).toBe('The port of url is not port');
+    });
+
     it('says that a running server was edited after it started, on the same line', () => {
         expect(caption('running', { changed: true })).toBe('Running, edited since it started');
     });
@@ -76,4 +89,29 @@ describe('the caption of a server row', () => {
             expect(lines.filter(line => line === '' || line.includes('\n') || line.endsWith('.'))).toEqual([]);
         }
     );
+});
+
+describe('the address of a server row', () => {
+    it.each([
+        ['http://localhost:3000', 'localhost:3000'],
+        ['http://localhost:3000/', 'localhost:3000'],
+        ['https://app.localhost:8443/admin?x=1', 'app.localhost:8443/admin?x=1'],
+        ['', undefined],
+        [null, undefined],
+    ])('writes %s as %s', (url, expected) => {
+        expect(serverAddress({ url })).toBe(expected);
+    });
+});
+
+describe('the dot before an address', () => {
+    it.each([
+        ['stopped', 'neutral'],
+        ['starting', 'neutral'],
+        ['running', 'success'],
+        ['external', 'success'],
+        ['failed', 'danger'],
+        ['invalid', 'neutral'],
+    ] as const)('is %s for a server that is %s', (status, tone) => {
+        expect(serverDotTone(status)).toBe(tone);
+    });
 });

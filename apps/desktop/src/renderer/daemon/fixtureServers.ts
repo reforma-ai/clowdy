@@ -13,9 +13,10 @@ import type { PlaceRef } from './transport';
 
 /**
  * The words the page's `&servers=` switch knows besides the states of a server: `none` leaves the project with no servers and no launch file, `problem` adds a launch file that cannot be
- * read, `silent` makes a server that starts `starting` say that nothing answers on its port.
+ * read, `silent` makes a server that starts `starting` say that nothing answers on its port, `links` adds two links (an entry with a `url` and no command) after the servers: one off this machine
+ * and one on it whose port answers nothing.
  */
-const SWITCH_WORDS = ['none', 'problem', 'silent'] as const;
+const SWITCH_WORDS = ['none', 'problem', 'silent', 'links'] as const;
 
 const STATES = [
     'stopped',
@@ -36,6 +37,8 @@ export interface FixtureServersOptions {
     problem?: true;
     /** A server that is `starting` when the place is first asked about has waited past the daemon's 30 seconds: its row says that nothing answers. */
     silent?: true;
+    /** Two links follow the servers: the board of a tracker, and a Storybook on this machine that nothing answers for. */
+    links?: true;
     /** How long a server that was started takes to answer on its port; 1.2 seconds unless set. */
     startDelayMs?: number;
 }
@@ -43,19 +46,20 @@ export interface FixtureServersOptions {
 /**
  * The words of the page's `&servers=` switch, joined by commas: the state of `buzz-api` and then that of `buzz-web` (`stopped`, `starting`, `running`, `external`, `failed`, `invalid`;
  * `servers=running,failed` is one of each, `servers=running` leaves `buzz-web` stopped), and, anywhere in the list, `none` (no server at all), `problem` (a launch file the daemon could not read)
- * and `silent` (a server that starts as `starting` says that nothing answers on its port).
+ * `silent` (a server that starts as `starting` says that nothing answers on its port) and `links` (two links after the servers).
  * A word the switch does not know is left out.
  */
 export function fixtureServersOptions(value: string): FixtureServersOptions {
     const words = value.split(',').map(word => word.trim());
     const states = words.flatMap(word => STATES.find(state => state === word) ?? []);
-    const [none, problem, silent] = SWITCH_WORDS.map(word => words.includes(word));
+    const [none, problem, silent, links] = SWITCH_WORDS.map(word => words.includes(word));
 
     return {
         ...(states.length > 0 && { states }),
         ...(none && { none: true as const }),
         ...(problem && { problem: true as const }),
         ...(silent && { silent: true as const }),
+        ...(links && { links: true as const }),
     };
 }
 
@@ -66,6 +70,12 @@ const ENTRIES = [
 ] as const;
 
 const FILE = '.clowdy/launch.json';
+
+/** The links of the `links` switch: an address off this machine, and one on it that nothing answers for. */
+const LINKS = [
+    { name: 'Jira board', url: 'https://jira.example.com/boards/12', port: null, status: 'running' },
+    { name: 'Storybook', url: 'http://localhost:6006', port: 6006, status: 'stopped' },
+] as const;
 
 /** The launch file the fixture folders have when they list servers, as a person writes it: comments allowed, the way `.claude/launch.json` of Claude Desktop is. */
 const LAUNCH_FILE = `{
@@ -130,7 +140,9 @@ export class FixtureServers {
 
         if (!this.#lists(projectId)) return { servers: [], problems };
 
-        return { servers: this.#of(projectId, place).map((running, index) => this.#row(index, running)), problems };
+        const servers = this.#of(projectId, place).map((running, index) => this.#row(index, running));
+
+        return { servers: [...servers, ...(this.options.links ? LINKS.map(link => this.#link(link)) : [])], problems };
     }
 
     start(projectId: string, place: PlaceRef, name: string): ServerInfo {
@@ -230,6 +242,22 @@ export class FixtureServers {
         }
 
         return running;
+    }
+
+    #link({ name, url, port, status }: (typeof LINKS)[number]): ServerInfo {
+        return {
+            name,
+            command: '',
+            cwd: '',
+            port,
+            url,
+            file: FILE,
+            status,
+            problem: null,
+            terminalId: null,
+            kind: 'link',
+            changed: false,
+        };
     }
 
     #row(index: number, { status, terminalId, problem }: Running): ServerInfo {

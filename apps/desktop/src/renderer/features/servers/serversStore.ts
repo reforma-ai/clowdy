@@ -102,7 +102,9 @@ export class PlaceServers {
         return (this.list.value?.servers ?? []).map((server, index) => {
             // An entry that cannot run takes no action, so a name it shares with the entry that can is not what it is waiting for.
             const pending = server.status === 'invalid' ? undefined : this.pending.get(server.name);
-            const idle = pending === undefined;
+            // A link is an address the list keeps: nothing starts or stops, and it opens whether or not its port answers.
+            const link = server.kind === 'link';
+            const idle = pending === undefined && !link;
 
             return {
                 key: serverRowKey(server, index),
@@ -110,7 +112,9 @@ export class PlaceServers {
                 pending,
                 canStart: idle && (server.status === 'stopped' || server.status === 'failed'),
                 canStop: idle && (server.status === 'starting' || server.status === 'running'),
-                canOpen: server.url !== null && (server.status === 'running' || server.status === 'external'),
+                canOpen:
+                    server.url !== null &&
+                    (link ? server.status !== 'invalid' : server.status === 'running' || server.status === 'external'),
                 canShowOutput: server.terminalId !== null,
             };
         });

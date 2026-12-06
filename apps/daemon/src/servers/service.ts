@@ -195,8 +195,11 @@ export class ServerService {
             throw unlisted(name);
         }
 
+        // A link is an address the project keeps, not a program: there is nothing to run.
         if (entry.problem !== null || !entry.command) {
-            throw invalid(entry.problem ?? 'The entry has no command');
+            throw invalid(
+                entry.problem ?? (entry.kind === 'link' ? 'A link cannot be started' : 'The entry has no command')
+            );
         }
 
         const { port, command } = entry;
@@ -280,6 +283,10 @@ export class ServerService {
             return snapshot(entry, 'invalid', null, entry.problem);
         }
 
+        if (entry.kind === 'link') {
+            return this.#link(entry, run);
+        }
+
         // A look that was made before the process ended says nothing of the port now.
         const { port } = entry;
         const sinceEnded = session?.endedAt === undefined ? undefined : Date.now() - session.endedAt;
@@ -293,6 +300,15 @@ export class ServerService {
         }
 
         return snapshot(entry, 'stopped');
+    }
+
+    /** A link: it has no process, so it is running while its port answers (or when it has none to look at) and stopped when the port does not. A server of this name that ended is let go. */
+    async #link(entry: ServerEntry, run: ServerRun | undefined): Promise<ServerInfo> {
+        if (run) {
+            this.#release(run);
+        }
+
+        return snapshot(entry, entry.port === null || (await this.#answers(entry.port)) ? 'running' : 'stopped');
     }
 
     /** A server that runs: its row is what runs, not what the file says now. */
@@ -486,7 +502,7 @@ function launchPlace(place: Place): LaunchPlace {
 
 /** What the file said about an entry that matters to a running server: when it differs from what it said at the start, the server is out of date. */
 function fingerprint(entry: ServerEntry): string {
-    return JSON.stringify([entry.command, entry.cwd, entry.port, entry.url, entry.env, entry.problem]);
+    return JSON.stringify([entry.kind, entry.command, entry.cwd, entry.port, entry.url, entry.env, entry.problem]);
 }
 
 function snapshot(
@@ -505,7 +521,7 @@ function snapshot(
         status,
         problem,
         terminalId,
-        kind: 'server',
+        kind: entry.kind,
         changed: false,
     };
 }

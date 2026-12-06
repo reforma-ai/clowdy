@@ -174,6 +174,9 @@ export function whyNotOpen(projectId: ProjectId | undefined, server: ServerInfo)
 
     if (server.url === null) return 'This server has no address';
 
+    // A link opens whether or not its port answers: the page it leads to says so.
+    if (server.kind === 'link') return server.status === 'invalid' ? 'This link can’t be used' : undefined;
+
     if (server.status !== 'running' && server.status !== 'external') return 'This server is not answering yet';
 
     return undefined;

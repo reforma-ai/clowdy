@@ -50,7 +50,7 @@ describe('GET /v1/skills', () => {
         const { entries, tokens, warnings } = await catalogOf(h);
 
         expect(entries.map(entry => entry.name)).toEqual(
-            ['orchestrate', 'thread', 'workflows'].map(name => `clowdy:${name}`)
+            ['computer-use', 'orchestrate', 'servers', 'thread', 'workflows'].map(name => `clowdy:${name}`)
         );
         expect(
             entries.every(

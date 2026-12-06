@@ -208,7 +208,7 @@ describe('what the group draws', () => {
         }).toEqual({ play: true, reason: true });
     });
 
-    it('draws an entry that cannot run with its reason and no control', async () => {
+    it('draws an entry that cannot run with its reason and a Play that is off', async () => {
         await setup({ states: ['invalid'] });
 
         await draw();
@@ -218,8 +218,8 @@ describe('what the group draws', () => {
         expect({
             status: row('buzz-api').dataset.status,
             reason: row('buzz-api').textContent?.includes(invalid.problem!),
-            controls: row('buzz-api').querySelectorAll('button').length,
-        }).toEqual({ status: 'invalid', reason: true, controls: 0 });
+            controls: [...row('buzz-api').querySelectorAll('button')].map(button => button.disabled),
+        }).toEqual({ status: 'invalid', reason: true, controls: [true] });
     });
 
     it('offers no Stop for a server that something else runs', async () => {
@@ -497,25 +497,9 @@ describe('what the controls do', () => {
     });
 });
 
-describe('the menu of a row', () => {
-    const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-
-    it('shows the output of a running server', async () => {
-        await setup({ states: ['running'] });
-
-        await draw();
-        await press(row('buzz-api').querySelector('button[aria-label="More for buzz-api"]')!);
-        await advance(0);
-        // Open, Show output, Stop.
-        await press(menuItems()[1]);
-        await advance(0);
-
-        expect(ui().sidePanelTab).toBe('terminal');
-    });
-
-    it('stops a running server from the menu a right click opens', async () => {
-        await setup({ states: ['running'] });
-        const stop = vi.spyOn(transport, 'stopServer');
+describe('the controls of a row', () => {
+    it('are the buttons of its state and no menu that repeats them, on a click or a right click', async () => {
+        await setup({ states: ['running', 'failed'] });
 
         await draw();
         await act(async () => {
@@ -524,18 +508,47 @@ describe('the menu of a row', () => {
             );
         });
         await advance(0);
-        await press(menuItems()[menuItems().length - 1]);
-        await advance(0);
 
-        expect(stop).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, PLACE, 'buzz-api');
+        expect({
+            running: [...row('buzz-api').querySelectorAll<HTMLElement>('[data-action]')].map(
+                button => button.dataset.action
+            ),
+            failed: [...row('buzz-web').querySelectorAll<HTMLElement>('[data-action]')].map(
+                button => button.dataset.action
+            ),
+            more: container.querySelector('button[aria-label^="More for"]'),
+            menu: document.querySelector('[role="menu"]'),
+        }).toEqual({ running: ['open', 'stop'], failed: ['output', 'start'], more: null, menu: null });
     });
 
-    it('has no menu for an entry that cannot run', async () => {
-        await setup({ states: ['invalid'] });
+    it('are 30px buttons', async () => {
+        await setup({ states: ['running', 'stopped'] });
 
         await draw();
 
-        expect(row('buzz-api').querySelector('button[aria-label^="More for"]')).toBeNull();
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-action]')].map(button => button.dataset.size)
+        ).toEqual(['sm', 'sm', 'sm']);
+    });
+
+    it('show the output of a failed server', async () => {
+        await setup({ states: ['failed'] });
+
+        await draw();
+        await press(control('buzz-api', 'Show output of')!);
+        await advance(0);
+
+        expect(ui().sidePanelTab).toBe('terminal');
+    });
+
+    it('put a dot before the address that is green while the port answers, red once the server failed and grey otherwise', async () => {
+        await setup({ states: ['running', 'failed'] });
+
+        await draw();
+
+        const tone = (name: string) => row(name).querySelector('[data-tone]')?.getAttribute('data-tone');
+
+        expect([tone('buzz-api'), tone('buzz-web')]).toEqual(['success', 'danger']);
     });
 });
 

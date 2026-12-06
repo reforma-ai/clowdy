@@ -1,0 +1,45 @@
+/* A row has the pointer of a press only when its press does something. */
+.row:not([data-pressable]) {
+    cursor: default;
+}
+
+/* An entry that cannot run: its mark and name are dimmed as a disabled row's, its reason is not, so it can be read. */
+.row[data-status='invalid'] {
+    cursor: default;
+}
+
+.row[data-status='invalid'] .name,
+.row[data-status='invalid'] svg {
+    opacity: var(--opacity-disabled);
+}
+
+.name {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* A dot of the port's state, then the address (`localhost:3000`). It keeps its width: the name and the caption are what give way. */
+.address {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--spacing-6);
+    font-variant-numeric: tabular-nums;
+}
+
+.progress {
+    width: var(--spacing-36);
+}
+
+.controls {
+    gap: var(--spacing-4);
+}
+
+/* Room for the most buttons a row has (two 30px buttons and the gap between them), so the addresses of all the rows end at one line. */
+.reserved {
+    justify-content: flex-end;
+    min-width: calc(var(--spacing-30) * 2 + var(--spacing-4));
+}

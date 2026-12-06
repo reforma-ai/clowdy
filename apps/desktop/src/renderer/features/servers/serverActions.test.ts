@@ -363,6 +363,13 @@ describe('opening a server', () => {
 
     it('can be opened when the daemon says the port is held by another program, since that is the server', async () => {
         expect(whyNotOpen(FIXTURE_PROJECT_ID, { ...(await running()), status: 'external' })).toBeUndefined();
+        // A link opens whether or not its port answers, and not while it cannot be used.
+        expect(
+            whyNotOpen(FIXTURE_PROJECT_ID, { ...(await running()), kind: 'link', status: 'stopped' })
+        ).toBeUndefined();
+        expect(whyNotOpen(FIXTURE_PROJECT_ID, { ...(await running()), kind: 'link', status: 'invalid' })).toBe(
+            'This link can’t be used'
+        );
     });
 
     it('says so, and gives a result, when the browser refuses the address', async () => {

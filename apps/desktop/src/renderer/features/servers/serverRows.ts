@@ -1,6 +1,8 @@
 import { SERVERS_EXTERNAL_NOTE, type ServerRow } from './serversStore';
 
-/** The icon size of every control of a row (Play, Stop, Open, Show output, the menu): Play and Stop come in 12 and are drawn at the 14 of the others, so the buttons of a row line up. */
+import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
+
+/** The icon size of every control of a row (Play, Stop, Open, Show output): Play and Stop come in 12 and are drawn at the 14 of the others, so the buttons of a row line up. */
 export const SERVER_CONTROL_GLYPH = 14;
 
 /**
@@ -15,6 +17,7 @@ export const SERVER_CAPTIONS = {
     running: 'Running',
     failed: 'Exited',
     invalid: 'This entry can’t run',
+    link: 'Link',
 } as const;
 
 /** What follows the state of a server whose entry was edited or removed after it started: what runs is no longer what the file says. */
@@ -31,6 +34,9 @@ export function serverCaption({ server, pending }: Pick<ServerRow, 'server' | 'p
 
     if (pending === 'start') return SERVER_CAPTIONS.starting;
 
+    // A link says where it leads, as the address is written without its scheme; an entry that cannot be used says why.
+    if (server.kind === 'link' && server.status !== 'invalid') return serverAddress(server) ?? SERVER_CAPTIONS.link;
+
     switch (server.status) {
         case 'stopped':
             return SERVER_CAPTIONS.stopped;
@@ -45,4 +51,20 @@ export function serverCaption({ server, pending }: Pick<ServerRow, 'server' | 'p
         case 'invalid':
             return server.problem ?? SERVER_CAPTIONS.invalid;
     }
+}
+
+/** What a server's address looks like in a row: the daemon's `url` without its scheme (`localhost:3000`). The window never builds an address from the port. */
+export function serverAddress({ url }: Pick<ServerInfo, 'url'>): string | undefined {
+    if (url === null) return undefined;
+
+    const text = url.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').replace(/\/$/, '');
+
+    return text === '' ? undefined : text;
+}
+
+/** The tone of the dot before an address: green while the port answers (the server runs, or something else holds the port), red when the server ended on its own, grey otherwise. */
+export function serverDotTone(status: ServerStatus): 'success' | 'danger' | 'neutral' {
+    if (status === 'running' || status === 'external') return 'success';
+
+    return status === 'failed' ? 'danger' : 'neutral';
 }
