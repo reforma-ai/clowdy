@@ -9,10 +9,12 @@
     color: var(--color-text-secondary);
 }
 
-/* Reserve the editor slot when entering comment mode, before any capture.
- * Opening the form must not resize the native guest between Shift selections. */
+.activeToggle[aria-pressed='true'] {
+    --clowdy-button-color: var(--color-primary);
+    --clowdy-button-color--hover: var(--color-primary);
+}
+
 .editor[data-enabled] {
-    flex: 0 0 180px;
     max-height: 35%;
     overflow-y: auto;
 }

@@ -237,9 +237,11 @@ function guestController(): Controller {
             });
             overlay.append(button);
         }
-        if (current) anchorRects(current.anchor).forEach(r => box(r, 'selected'));
+        const nativeText = hasOwnedSelection();
+        if (current && !(current.anchor.kind === 'text' && nativeText))
+            anchorRects(current.anchor).forEach(r => box(r, 'selected'));
         if (preview.length) preview.forEach(r => box(r, 'selected'));
-        else if (hover && hover.isConnected && !gesture) box(rect(hover.getBoundingClientRect()));
+        else if (!nativeText && hover && hover.isConnected && !gesture) box(rect(hover.getBoundingClientRect()));
     }
     const suppress = (event: Event) => {
         event.preventDefault();
@@ -259,19 +261,22 @@ function guestController(): Controller {
             return undefined;
         return { node: caret.offsetNode, offset: caret.offset };
     }
-    function clearOwnedSelection() {
+    function hasOwnedSelection() {
         const native = getSelection();
         const owned = nativeOwned;
-        nativeOwned = undefined;
-        if (
+        return Boolean(
             owned &&
-            native &&
-            native.anchorNode === owned.anchor &&
-            native.focusNode === owned.focus &&
-            native.anchorOffset === owned.anchorOffset &&
-            native.focusOffset === owned.focusOffset
-        )
-            native.removeAllRanges();
+                native &&
+                !native.isCollapsed &&
+                native.anchorNode === owned.anchor &&
+                native.focusNode === owned.focus &&
+                native.anchorOffset === owned.anchorOffset &&
+                native.focusOffset === owned.focusOffset
+        );
+    }
+    function clearOwnedSelection() {
+        if (hasOwnedSelection()) getSelection()?.removeAllRanges();
+        nativeOwned = undefined;
     }
     function drawRange(start: { node: Node; offset: number }, end: { node: Node; offset: number }) {
         try {
@@ -291,22 +296,27 @@ function guestController(): Controller {
         width: Math.abs(e.clientX - start.x),
         height: Math.abs(e.clientY - start.y),
     });
-    function setCursor(cursor: 'crosshair' | 'text' | null) {
+    function setCursor(cursor: 'comment' | 'text' | null) {
         if (currentCursor === (cursor ?? '')) return;
         currentCursor = cursor ?? '';
+        // Match Reforma's white comment glyph (rounded droplet with a bottom-left hotspot).
+        const svg =
+            '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M10 1a9 9 0 0 1 0 18H3.5A2.5 2.5 0 0 1 1 16.5V10a9 9 0 0 1 9-9Z" fill="white" stroke="#3d3b39" stroke-width="1.25"/></svg>';
+        const value =
+            cursor === 'comment' ? `url("data:image/svg+xml,${encodeURIComponent(svg)}") 1 19, default` : cursor;
         // A site can specify cursor on its own elements. Apply a temporary sheet rather
         // than changing each page element; remove only this sheet on Space or mode exit.
         try {
             if (cursor) {
                 cursorSheet ??= new CSSStyleSheet();
-                cursorSheet.replaceSync(`* { cursor: ${cursor} !important; }`);
+                cursorSheet.replaceSync(`* { cursor: ${value} !important; }`);
                 if (!document.adoptedStyleSheets.includes(cursorSheet))
                     document.adoptedStyleSheets = [...document.adoptedStyleSheets, cursorSheet];
             } else if (cursorSheet) {
                 document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== cursorSheet);
             }
         } catch {
-            document.documentElement.style.cursor = cursor ?? cursorStyle;
+            document.documentElement.style.cursor = value ?? cursorStyle;
         }
     }
     function begin(e: PointerEvent) {
@@ -330,15 +340,15 @@ function guestController(): Controller {
         if (!e.isTrusted || suspended || ownTarget(e)) return;
         if (!gesture) {
             hover = elementAt(e.clientX, e.clientY);
-            setCursor(position(e.clientX, e.clientY) && !e.shiftKey ? 'text' : 'crosshair');
+            setCursor(position(e.clientX, e.clientY) && !e.shiftKey ? 'text' : 'comment');
         } else {
             // Do not hand a synthetic drag to the site. Hover remains native when not dragging.
             suppress(e);
             const start = gesture;
             const end = start.text && position(e.clientX, e.clientY);
             if (start.text && end) {
-                const range = drawRange(start.text, end);
-                preview = range ? Array.from(range.getClientRects(), rect).filter(positive).slice(0, 32) : [];
+                drawRange(start.text, end);
+                preview = [];
             } else {
                 preview = [region(start, e)].filter(positive);
             }
@@ -451,7 +461,7 @@ function guestController(): Controller {
         markerPressed = undefined;
         preview = [];
         hover = undefined;
-        setCursor(suspended ? null : 'crosshair');
+        setCursor(suspended ? null : 'comment');
         paint();
     }
     function pointer(input: AnnotationGuestPointer) {
@@ -495,7 +505,7 @@ function guestController(): Controller {
         gesture = undefined;
         preview = [];
         hover = undefined;
-        setCursor('crosshair');
+        setCursor('comment');
         paint();
     }
     function layoutChanged(e: Event) {
@@ -562,7 +572,7 @@ function guestController(): Controller {
         overlay.append(style);
         document.documentElement.append(root);
         cursorStyle = document.documentElement.style.cursor;
-        setCursor('crosshair');
+        setCursor('comment');
         observer ??= new MutationObserver(checkMutations);
         observer.observe(document.documentElement, {
             subtree: true,
