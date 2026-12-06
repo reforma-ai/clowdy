@@ -1,3 +1,10 @@
+/* How far the end of a label has faded under the close button of a tab with `overlayClose`; it animates, so the label goes out smoothly. */
+@property --tab-fade {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
 @layer components {
     /* TabStrip.module.css */
 
@@ -91,6 +98,47 @@
         opacity: 1;
     }
 
+    /*
+     * The close button over the label: the tab is as wide as its label, the button sits in the tab's end and shows while the pointer or the keyboard is on the tab, and
+     * the end of the label fades out under it (a mask, so the tab's own translucent colour stays whole).
+     */
+    .tab[data-overlay-close] {
+        position: relative;
+        /* Room for the button under a short label, so it does not cover the words; a long label keeps all of its width. */
+        min-width: calc(var(--spacing-40) * 2 + var(--spacing-8));
+        padding-inline-end: 0;
+    }
+
+    .tab[data-overlay-close] .name {
+        /* As wide as the tab, so the fade is at the tab's end where the button is, not at the end of a short label. */
+        flex: 1;
+        padding-inline-end: var(--spacing-10);
+        transition: --tab-fade var(--transition-duration-fast) var(--ease-in-out);
+        mask-image: linear-gradient(
+            to right,
+            #000 calc(100% - var(--tab-fade)),
+            transparent calc(100% - var(--tab-fade) * 0.4)
+        );
+    }
+
+    .tab[data-overlay-close] .close,
+    .tab[data-overlay-close][data-active] .close,
+    .tab[data-overlay-close][data-dirty] .close {
+        position: absolute;
+        inset-inline-end: 3px;
+        top: 50%;
+        translate: 0 -50%;
+        opacity: 0;
+    }
+
+    .tab[data-overlay-close]:is(:hover, :has(:focus-visible)) .name {
+        --tab-fade: 40px;
+    }
+
+    .tab[data-overlay-close]:is(:hover, :has(:focus-visible)) .close {
+        opacity: 1;
+    }
+
     .dirtyDot {
         display: none;
         width: var(--spacing-8);
@@ -99,11 +147,11 @@
         background-color: currentColor;
     }
 
-    .tab[data-dirty]:not(:hover) .closeIcon {
+    .tab[data-dirty]:not([data-overlay-close], :hover) .closeIcon {
         display: none;
     }
 
-    .tab[data-dirty]:not(:hover) .dirtyDot {
+    .tab[data-dirty]:not([data-overlay-close], :hover) .dirtyDot {
         display: block;
     }
 }

@@ -140,6 +140,7 @@ export default function BrowserTab() {
                         tooltip={tab.url}
                         icon={tab.favicon && <img className={styles.favicon} src={tab.favicon} alt="" />}
                         active={tab.id === state.selectedId}
+                        overlayClose
                         closeLabel={`Close ${tab.title || 'tab'}`}
                         onSelect={() => send({ type: 'select', id: tab.id })}
                         onClose={() => send({ type: 'close', id: tab.id })}

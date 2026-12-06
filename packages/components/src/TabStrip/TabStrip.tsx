@@ -51,6 +51,11 @@ export interface TabProps {
     dirty?: boolean;
     /** What the tab shows is gone: the label is struck through. */
     deleted?: boolean;
+    /**
+     * The close button takes no room: it shows over the end of the label while the pointer or the keyboard is on the tab, and the label fades out under it. The active
+     * tab shows no close button until then, and a `dirty` tab has no dot in this mode.
+     */
+    overlayClose?: boolean;
     /** Names the close button, as `Close name.txt`. */
     closeLabel: string;
     className?: string;
@@ -67,6 +72,7 @@ export function Tab({
     active,
     dirty,
     deleted,
+    overlayClose,
     closeLabel,
     className,
     onSelect,
@@ -87,6 +93,7 @@ export function Tab({
             data-active={active || undefined}
             data-dirty={dirty || undefined}
             data-deleted={deleted || undefined}
+            data-overlay-close={overlayClose || undefined}
             onMouseDown={event => {
                 // Middle click closes instead of starting autoscroll.
                 if (event.button === 1) {

@@ -24,6 +24,30 @@ afterEach(() => {
 const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
 const closeButton = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
 
+describe('Tab with overlayClose', () => {
+    it('marks the tab, so its close button takes no room, and keeps the close button reachable by name', () => {
+        const onClose = vi.fn();
+
+        act(() =>
+            root.render(
+                <TabStrip>
+                    <Tab label="one" overlayClose closeLabel="Close one" onSelect={() => undefined} onClose={onClose} />
+                    <Tab label="two" closeLabel="Close two" onSelect={() => undefined} onClose={() => undefined} />
+                </TabStrip>
+            )
+        );
+
+        const marked = [...host.querySelectorAll('[data-overlay-close]')];
+
+        expect(marked).toHaveLength(1);
+        expect(marked[0].contains(closeButton('Close one'))).toBe(true);
+
+        act(() => closeButton('Close one').click());
+
+        expect(onClose).toHaveBeenCalledOnce();
+    });
+});
+
 describe('TabStrip', () => {
     it('lists the tabs under a named tab list, with the end after it', () => {
         act(() =>
