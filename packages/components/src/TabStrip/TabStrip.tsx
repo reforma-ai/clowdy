@@ -22,9 +22,6 @@ export interface TabStripProps {
     afterTabs?: ReactNode;
 }
 
-/** How far from the tab's end the close button of an `overlayClose` tab begins: its 24px and the 3px it is set in. */
-const CLOSE_ZONE = 27;
-
 /**
  * A row of tabs over a body, as the file manager's editor has it and the side panel's terminals do: 40px tall with the panel header beside it, a rule under it,
  * the tabs scrolling sideways with faded edges, and `end` kept at the right.
@@ -55,8 +52,9 @@ export interface TabProps {
     /** What the tab shows is gone: the label is struck through. */
     deleted?: boolean;
     /**
-     * The close button takes no room from a long label: it shows over the end of the label while the pointer or the keyboard is on the tab, and the label fades out
-     * under it. A short label keeps a place for the button, so it is not covered. The active tab shows no close button until then, and a `dirty` tab has no dot.
+     * The close button takes no room: the tab is as wide as its label, and the button shows over the end of the label while the pointer or the keyboard is on the tab,
+     * the label fading out in front of it. A label too long for the tab fades at its end all the time, with no ellipsis. The active tab shows no close button until
+     * then, and a `dirty` tab has no dot.
      */
     overlayClose?: boolean;
     /** Names the close button, as `Close name.txt`. */
@@ -82,8 +80,8 @@ export function Tab({
     onClose,
 }: TabProps) {
     const tab = useRef<HTMLDivElement>(null);
-    // The label reaches the place of the close button, so the label has to fade out under it. A short label stops before it and stays whole.
-    const [fade, setFade] = useState(false);
+    // A label that does not fit is cut short, and its end fades out where it is cut.
+    const [overflow, setOverflow] = useState(false);
 
     useEffect(() => {
         if (active) {
@@ -97,16 +95,12 @@ export function Tab({
         const text = element?.querySelector<HTMLElement>('[data-tab-label]');
 
         if (!overlayClose || !element || !text) {
-            setFade(false);
+            setOverflow(false);
 
             return;
         }
 
-        const measure = () =>
-            setFade(
-                text.scrollWidth > text.clientWidth ||
-                    text.getBoundingClientRect().right > element.getBoundingClientRect().right - CLOSE_ZONE
-            );
+        const measure = () => setOverflow(text.scrollWidth > text.clientWidth);
 
         measure();
 
@@ -126,7 +120,7 @@ export function Tab({
             data-dirty={dirty || undefined}
             data-deleted={deleted || undefined}
             data-overlay-close={overlayClose || undefined}
-            data-fade={fade || undefined}
+            data-overflow={overflow || undefined}
             onMouseDown={event => {
                 // Middle click closes instead of starting autoscroll.
                 if (event.button === 1) {
@@ -148,10 +142,13 @@ export function Tab({
                     onClick={onSelect}
                 >
                     {icon}
-                    <Text truncate data-tab-label="">
+                    <Text
+                        truncate={!overlayClose}
+                        className={overlayClose ? styles.label : undefined}
+                        data-tab-label=""
+                    >
                         {label}
                     </Text>
-                    {overlayClose && <span className={styles.reserve} aria-hidden />}
                 </button>
             </Tooltip>
             <Button

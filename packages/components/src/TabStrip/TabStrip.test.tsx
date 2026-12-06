@@ -48,57 +48,49 @@ describe('Tab with overlayClose', () => {
     });
 });
 
-describe('Tab fade under the close button', () => {
+describe('Tab label that does not fit', () => {
     const tabOf = (name: string) => host.querySelector(`[aria-label="${name}"]`)!.closest('[data-overlay-close]')!;
-    // happy-dom has no layout: the label ends at `labelEnd` in a tab that ends at 200, and is cut short when it is wider than its box.
-    const sizes = (scroll: number, client: number, labelEnd: number) => {
+    // happy-dom has no layout: the label is cut short when it is wider than its box.
+    const sizes = (scroll: number, client: number) => {
         Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => scroll });
         Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => client });
-        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-            const right = this.hasAttribute('data-tab-label') ? labelEnd : 200;
-
-            return { left: 0, top: 0, right, bottom: 0, width: right, height: 0, x: 0, y: 0, toJSON: () => ({}) };
-        });
     };
 
     afterEach(() => {
-        vi.restoreAllMocks();
         Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
         Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
     });
 
-    it('fades a label that is cut short, and leaves one that fits whole', () => {
-        const render = () =>
-            act(() =>
-                root.render(
-                    <TabStrip>
-                        <Tab
-                            label="a long title"
-                            overlayClose
-                            closeLabel="Close it"
-                            onSelect={vi.fn()}
-                            onClose={vi.fn()}
-                        />
-                    </TabStrip>
-                )
-            );
+    const render = () =>
+        act(() =>
+            root.render(
+                <TabStrip>
+                    <Tab label="a long title" overlayClose closeLabel="Close it" onSelect={vi.fn()} onClose={vi.fn()} />
+                </TabStrip>
+            )
+        );
 
-        sizes(100, 100, 100);
+    it('marks a label that is cut short, so its end fades out, and leaves one that fits whole', () => {
+        sizes(100, 100);
         render();
-        expect(tabOf('Close it').hasAttribute('data-fade')).toBe(false);
-
-        // It stops short of the place of the button, but only just over it: it is still covered.
-        act(() => root.unmount());
-        root = createRoot(host);
-        sizes(100, 100, 190);
-        render();
-        expect(tabOf('Close it').hasAttribute('data-fade')).toBe(true);
+        expect(tabOf('Close it').hasAttribute('data-overflow')).toBe(false);
 
         act(() => root.unmount());
         root = createRoot(host);
-        sizes(220, 100, 100);
+        sizes(220, 100);
         render();
-        expect(tabOf('Close it').hasAttribute('data-fade')).toBe(true);
+        expect(tabOf('Close it').hasAttribute('data-overflow')).toBe(true);
+    });
+
+    it('keeps no place for the close button after the label, and no ellipsis on it', () => {
+        sizes(100, 100);
+        render();
+
+        const tab = tabOf('Close it');
+        const label = tab.querySelector('[data-tab-label]')!;
+
+        expect(tab.querySelector('span[aria-hidden]')).toBeNull();
+        expect(label.classList.contains('truncate')).toBe(false);
     });
 });
 

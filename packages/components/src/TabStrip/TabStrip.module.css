@@ -1,5 +1,14 @@
-/* How far the end of a label has faded under the close button of a tab with `overlayClose`; it animates, so the label goes out smoothly. */
-@property --tab-fade {
+/*
+ * Where the end of a label of a tab with `overlayClose` fades out, counted from the tab's end: it is whole up to `--tab-fade-from` and gone at `--tab-fade-to`. Both animate, so the
+ * fade slides left when the close button shows and the label goes out smoothly.
+ */
+@property --tab-fade-from {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+@property --tab-fade-to {
     syntax: '<length>';
     inherits: false;
     initial-value: 0px;
@@ -104,8 +113,9 @@
     }
 
     /*
-     * The close button over the label: the tab is as wide as its label, the button sits in the tab's end and shows while the pointer or the keyboard is on the tab, and
-     * the end of the label fades out under it (a mask, so the tab's own translucent colour stays whole).
+     * The close button over the label: the tab is as wide as its label, with the label's own padding at both ends, and the button sits in the tab's end over it. The end of the
+     * label fades out (a mask, so the tab's own translucent colour stays whole): a little where a long label is cut short, and further in, clear of the button, while the
+     * pointer or the keyboard is on the tab and the button shows.
      */
     .tab[data-overlay-close] {
         position: relative;
@@ -113,15 +123,38 @@
     }
 
     .tab[data-overlay-close] .name {
-        /* As wide as the tab, so the fade is at the tab's end where the button is, not at the end of a short label. */
+        /* As wide as the tab, so the label ends where the button is. */
         flex: 1;
-        padding-inline-end: var(--spacing-4);
-        transition: --tab-fade var(--transition-duration-fast) var(--ease-in-out);
+        padding-inline-end: var(--spacing-10);
+    }
+
+    /*
+     * The fade is on the label alone, so the icon stays whole in a short tab. The label ends 10px short of the tab's end, so every distance below is the tab's own less 10px.
+     * A label that is cut short has no ellipsis: it fades out where it is cut.
+     */
+    .label {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        transition:
+            --tab-fade-from var(--transition-duration-fast) var(--ease-in-out),
+            --tab-fade-to var(--transition-duration-fast) var(--ease-in-out);
         mask-image: linear-gradient(
             to right,
-            #000 calc(100% - var(--tab-fade)),
-            transparent calc(100% - var(--tab-fade) * 0.4)
+            #000 calc(100% - var(--tab-fade-from)),
+            transparent calc(100% - var(--tab-fade-to))
         );
+    }
+
+    .tab[data-overlay-close][data-overflow] .label {
+        --tab-fade-from: 22px;
+        --tab-fade-to: 0px;
+    }
+
+    /* The button is 24px and 3px in from the tab's end: the label is gone 4px before it, and fades over the 24px before that. */
+    .tab[data-overlay-close]:is(:hover, :has(:focus-visible)) .label {
+        --tab-fade-from: 45px;
+        --tab-fade-to: 21px;
     }
 
     .tab[data-overlay-close] .close,
@@ -132,19 +165,6 @@
         top: 50%;
         translate: 0 -50%;
         opacity: 0;
-    }
-
-    /* The place of the close button after a short label. It is the first thing to give way when the label needs the room, so a long label gets the whole tab. */
-    .reserve {
-        /* A width and not a basis: the tab is as wide as its contents, and only a width is counted in that. */
-        flex: 0 1000 auto;
-        width: var(--spacing-24);
-        min-width: 0;
-    }
-
-    /* The label fades only when it reaches the button: a short one is left whole. */
-    .tab[data-overlay-close][data-fade]:is(:hover, :has(:focus-visible)) .name {
-        --tab-fade: 40px;
     }
 
     .tab[data-overlay-close]:is(:hover, :has(:focus-visible)) .close {
