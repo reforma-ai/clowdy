@@ -7,6 +7,7 @@ import {
     serverDirectory,
     serverDotTone,
     serverNote,
+    serverStateLabel,
     serverType,
 } from './serverRows';
 
@@ -99,6 +100,33 @@ describe('the caption of a server row', () => {
             expect(lines.filter(line => line === '' || line.includes('\n') || line.endsWith('.'))).toEqual([]);
         }
     );
+});
+
+const label = (status: ServerStatus, extra: Partial<ServerInfo> = {}, pending?: ServerPending) =>
+    serverStateLabel({ server: serverOf(status, extra), pending });
+
+describe('the state of a server in a word', () => {
+    it.each([
+        ['stopped', 'Not running'],
+        ['starting', 'Starting'],
+        ['running', 'Running'],
+        ['external', 'External'],
+        ['finished', 'Finished'],
+        ['failed', 'Exited'],
+        ['invalid', 'Invalid'],
+    ] as const)('says %s as “%s”, whatever the daemon adds to it', (status, expected) => {
+        expect(label(status, { problem: 'Exited with code 1', changed: true })).toBe(expected);
+    });
+
+    it('says that a start or a stop on its way is what the server is doing', () => {
+        expect(label('stopped', {}, 'start')).toBe('Starting');
+        expect(label('running', {}, 'stop')).toBe('Stopping');
+    });
+
+    it('is none for a link that works, which is not run, and Invalid for one that cannot be used', () => {
+        expect(label('stopped', { kind: 'link', url: 'https://example.com', command: '' })).toBeUndefined();
+        expect(label('invalid', { kind: 'link', url: 'https://example.com', command: '' })).toBe('Invalid');
+    });
 });
 
 const note = (status: ServerStatus, extra: Partial<ServerInfo> = {}, pending?: ServerPending) =>

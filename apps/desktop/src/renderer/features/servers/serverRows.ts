@@ -21,6 +21,35 @@ export const SERVER_CAPTIONS = {
     link: 'Link',
 } as const;
 
+/**
+ * The state of a server in a word, for the corner of its card: the plain state the caption starts with, without the reason or the note that may follow it (the card says those below).
+ * A link that works has none, as it is not run.
+ */
+export function serverStateLabel({ server, pending }: Pick<ServerRow, 'server' | 'pending'>): string | undefined {
+    if (pending === 'stop') return SERVER_CAPTIONS.stopping;
+
+    if (pending === 'start') return SERVER_CAPTIONS.starting;
+
+    if (server.kind === 'link' && server.status !== 'invalid') return undefined;
+
+    switch (server.status) {
+        case 'stopped':
+            return SERVER_CAPTIONS.stopped;
+        case 'finished':
+            return SERVER_CAPTIONS.finished;
+        case 'starting':
+            return SERVER_CAPTIONS.starting;
+        case 'running':
+            return SERVER_CAPTIONS.running;
+        case 'external':
+            return 'External';
+        case 'failed':
+            return SERVER_CAPTIONS.failed;
+        case 'invalid':
+            return 'Invalid';
+    }
+}
+
 /** What follows the state of a server whose entry was edited or removed after it started: what runs is no longer what the file says. */
 export const SERVER_CHANGED_NOTE = 'edited since it started';
 

@@ -1,46 +1,79 @@
 @reference '@clowdy/styles/rulesets';
 
+/* The icon of the kind of entry, the name, and the state in a word at the end. */
+.header {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-8);
+}
+
+/* A separator under the header when there is anything under it. */
+.header[data-separated] {
+    padding-bottom: var(--spacing-8);
+    border-bottom: var(--spacing-1) solid var(--color-surface-border);
+}
+
+.icon {
+    display: inline-flex;
+    flex: none;
+}
+
 .title {
+    flex: 0 1 auto;
+    min-width: 0;
     margin: 0;
     font-weight: 500;
 }
 
-/* The address, or where a link leads, after its mark: the dot of the port's state, or the link icon. */
-.line {
-    display: flex;
+/* The state in a word with the dot of the port before it: quiet, and green while the port answers. */
+.status {
+    display: inline-flex;
+    flex: none;
     align-items: center;
     gap: var(--spacing-6);
+    margin-inline-start: auto;
+    color: var(--color-secondary-muted-text);
+    white-space: nowrap;
+    @ruleset typography-text-xs;
+}
+
+.status[data-tone='success'] {
+    color: var(--color-success-text);
+}
+
+/* A detail of the entry: its icon, then its value on as many lines as it takes, the icon level with the first. */
+.detail {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-8);
     margin: 0;
     color: var(--color-secondary-muted-text);
 }
 
 .mark {
+    display: inline-flex;
     flex: none;
+    align-items: center;
+    block-size: 1lh;
 }
 
-.address {
-    font-variant-numeric: tabular-nums;
+.value {
+    min-width: 0;
 }
 
-/* The command as a piece of text pasted into the line: its own background, in the type of code, on as many lines as it takes. */
+/* The command as a piece of text pasted into the line: its own background, in the type of code, and it wraps as text does. */
 .command {
-    align-self: flex-start;
-    max-width: 100%;
     padding: var(--spacing-2) var(--spacing-6);
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-secondary-muted-light);
     color: var(--color-text);
     white-space: pre-wrap;
+    box-decoration-break: clone;
     @ruleset typography-text-code-xs;
 }
 
-.folder {
-    margin: 0;
-    color: var(--color-secondary-muted-text);
-}
-
-/* What the server is doing, or why it ended or cannot run: the one line that is not a detail of the entry. */
-.state {
+/* What the row says of the state beyond the word: why a server ended or cannot run, that it was edited after it started. */
+.note {
     margin: 0;
 }
