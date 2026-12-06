@@ -235,7 +235,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
         };
     }, [target, previewChats]);
 
-    const worktree = read?.forgotten
+    const worktree: ShownWorktree = read?.forgotten
         ? (target.preview ?? { path: target.path, branch: target.previewLabel })
         : (read?.worktree ?? target.preview ?? { path: target.path, branch: target.previewLabel });
     const plan = read?.plan ?? (target.preview ? removalPlan(target.preview) : READING_PLAN);
