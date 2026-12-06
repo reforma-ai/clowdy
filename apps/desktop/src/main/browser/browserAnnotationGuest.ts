@@ -237,9 +237,11 @@ function guestController(): Controller {
             });
             overlay.append(button);
         }
-        if (current) anchorRects(current.anchor).forEach(r => box(r, 'selected'));
+        const nativeText = hasOwnedSelection();
+        if (current && !(current.anchor.kind === 'text' && nativeText))
+            anchorRects(current.anchor).forEach(r => box(r, 'selected'));
         if (preview.length) preview.forEach(r => box(r, 'selected'));
-        else if (hover && hover.isConnected && !gesture) box(rect(hover.getBoundingClientRect()));
+        else if (!nativeText && hover && hover.isConnected && !gesture) box(rect(hover.getBoundingClientRect()));
     }
     const suppress = (event: Event) => {
         event.preventDefault();
@@ -259,19 +261,22 @@ function guestController(): Controller {
             return undefined;
         return { node: caret.offsetNode, offset: caret.offset };
     }
-    function clearOwnedSelection() {
+    function hasOwnedSelection() {
         const native = getSelection();
         const owned = nativeOwned;
-        nativeOwned = undefined;
-        if (
+        return Boolean(
             owned &&
-            native &&
-            native.anchorNode === owned.anchor &&
-            native.focusNode === owned.focus &&
-            native.anchorOffset === owned.anchorOffset &&
-            native.focusOffset === owned.focusOffset
-        )
-            native.removeAllRanges();
+                native &&
+                !native.isCollapsed &&
+                native.anchorNode === owned.anchor &&
+                native.focusNode === owned.focus &&
+                native.anchorOffset === owned.anchorOffset &&
+                native.focusOffset === owned.focusOffset
+        );
+    }
+    function clearOwnedSelection() {
+        if (hasOwnedSelection()) getSelection()?.removeAllRanges();
+        nativeOwned = undefined;
     }
     function drawRange(start: { node: Node; offset: number }, end: { node: Node; offset: number }) {
         try {
@@ -342,8 +347,8 @@ function guestController(): Controller {
             const start = gesture;
             const end = start.text && position(e.clientX, e.clientY);
             if (start.text && end) {
-                const range = drawRange(start.text, end);
-                preview = range ? Array.from(range.getClientRects(), rect).filter(positive).slice(0, 32) : [];
+                drawRange(start.text, end);
+                preview = [];
             } else {
                 preview = [region(start, e)].filter(positive);
             }
