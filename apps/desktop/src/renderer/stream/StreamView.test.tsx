@@ -639,6 +639,26 @@ describe('runs of tool calls', () => {
         expect(container.textContent).toContain('pwd');
     });
 
+    it("says what Clowdy's own commands did to threads and tasks, not that commands ran", async () => {
+        await act(async () =>
+            root.render(
+                <StreamView
+                    items={[
+                        asked,
+                        bash(1, 'clowdy thread tell abc "Go on"'),
+                        bash(2, 'clowdy thread spawn --title "Check"'),
+                        bash(3, 'pwd'),
+                        said(4, 'Sent.', false),
+                    ]}
+                    active
+                />
+            )
+        );
+
+        expect(group('Messaged 1 thread, started 1 thread, ran 1 command')).toBeDefined();
+        expect(container.textContent).not.toContain('Ran 3 commands');
+    });
+
     it('shows only the running call of a live run until a call has finished, with no heading yet', async () => {
         await act(async () => root.render(<StreamView items={[asked, bash(1, 'pwd', 'running')]} active working />));
 

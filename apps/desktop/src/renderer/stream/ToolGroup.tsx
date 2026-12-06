@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
 import { ReasoningLine } from './ReasoningLine';
-import { TOOL_ICONS, ToolCard } from './ToolCard';
-import { summarizeTools, toolGroupIcon } from './toolGroups';
+import { activityIcon, TOOL_ICONS, ToolCard } from './ToolCard';
+import { clowdyGroupOf, summarizeTools, toolGroupIcon } from './toolGroups';
 import { Worked } from './Worked';
 import { WorkingLine } from './WorkingLine';
 
@@ -24,7 +24,9 @@ export function ToolGroup({ items, live = false }: ToolGroupProps) {
     const [open, setOpen] = useState(false);
     const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
     const running = live && !open ? calls.findLast(call => call.state === 'running') : undefined;
-    const Icon = TOOL_ICONS[toolGroupIcon(calls)];
+    // Clowdy's own commands (`clowdy thread tell`) have the icon of their group, as their rows do, and not the terminal's.
+    const clowdyGroup = clowdyGroupOf(calls);
+    const Icon = clowdyGroup ? activityIcon(clowdyGroup) : TOOL_ICONS[toolGroupIcon(calls)];
 
     if (live && calls.every(call => call.state === 'running')) return <WorkingLine tool={calls.at(-1)} />;
 
