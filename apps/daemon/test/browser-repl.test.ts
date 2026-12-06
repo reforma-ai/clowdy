@@ -615,6 +615,20 @@ test('stopping the broker interrupts a computer wait without a browser lease', a
     await expect(pending).rejects.toThrow('Computer daemon stopped');
 });
 
+test('a call reports what it did and the page it opened', async () => {
+    const { repl } = setup();
+    const opened = await repl.execute(
+        'await tab.goto("https://example.test/"); await tab.click(2); await tab.scroll([5, 5], "down")',
+        signal(),
+        'Open and act'
+    );
+    expect(opened.operations).toEqual(['navigate', 'click', 'scroll', 'read']);
+    expect(opened.navigation).toEqual({ url: 'https://example.test/', title: 'Example' });
+    const read = await repl.execute('await tab.getAXState()', signal(), 'Read');
+    expect(read.operations).toEqual(['read']);
+    expect(read.navigation).toBeUndefined();
+});
+
 test('a failed computer call keeps its context, and a name that failed to initialise can be declared again', async () => {
     const { repl } = setup();
     await repl.execute('let saved = 9', signal(), 'First', true);

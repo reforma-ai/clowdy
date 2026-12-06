@@ -328,10 +328,71 @@ function windowHint(text: string): string {
         : text;
 }
 
+/** What a call did, in the few words the stream draws an icon for: `navigate`, `click`, `drag`, `type`, `scroll`, `hover`, `select`, `app`, `read`, `wait`. */
+export type BrowserOperation =
+    | 'navigate'
+    | 'click'
+    | 'drag'
+    | 'type'
+    | 'scroll'
+    | 'hover'
+    | 'select'
+    | 'app'
+    | 'read'
+    | 'wait';
+
+const BROWSER_OPERATIONS: Partial<Record<BrowserAction['type'], BrowserOperation>> = {
+    open: 'navigate',
+    navigate: 'navigate',
+    click: 'click',
+    hover: 'hover',
+    drag: 'drag',
+    type: 'type',
+    paste: 'type',
+    key: 'type',
+    setValue: 'type',
+    selectText: 'type',
+    select: 'select',
+    scroll: 'scroll',
+    observe: 'read',
+    find: 'read',
+    logs: 'read',
+    screenshot: 'read',
+};
+
+const NATIVE_OPERATIONS: Record<string, BrowserOperation> = {
+    click: 'click',
+    window_click: 'click',
+    secondary_action: 'click',
+    window_drag: 'drag',
+    scroll: 'scroll',
+    window_scroll: 'scroll',
+    type_text: 'type',
+    press_key: 'type',
+    paste: 'type',
+    set_value: 'type',
+    select_text_exact: 'type',
+    launch_app: 'app',
+    activate_app: 'app',
+    list_apps: 'read',
+    list_apps_structured: 'read',
+    get_app_state: 'read',
+    screenshot: 'read',
+    window_screenshot: 'read',
+    list_app_windows: 'read',
+    select_app_window: 'read',
+};
+
 export interface BrowserReplResult {
     text: string;
+    /** What the script returned and logged, without the guide that the first call of a run carries: what the chat shows as the call's output. */
+    display: string;
     image?: BrowserImage;
     uiImage?: BrowserImage;
+    /** The distinct things the call did, in the order it first did them. */
+    operations: BrowserOperation[];
+    /** The page the call opened last, when it opened one: where the chat offers to open the site. */
+    navigation?: { url: string; title: string };
 }
 
 /** Authorize every document whose content an action could expose, never an opaque or embedded file document. */
@@ -419,6 +480,11 @@ export class BrowserRepl {
         let handedOff = false;
         let handoffText = '';
         let timedOut = false;
+        const operations: BrowserOperation[] = [];
+        let navigation: BrowserReplResult['navigation'];
+        const note = (operation: BrowserOperation | undefined) => {
+            if (operation && !operations.includes(operation) && operations.length < 10) operations.push(operation);
+        };
         let leaseStop: string | undefined;
         const manual =
             (persistent ? this.computerManual : this.manual) || computerSkillAvailable
@@ -799,6 +865,7 @@ ${MANUAL.replace(
                     if (args.window !== undefined && (!Number.isInteger(args.window) || (args.window as number) < 0))
                         throw new Error('Window must be a nonnegative index');
                 }
+                note(NATIVE_OPERATIONS[raw.name]);
                 const response = await this.broker.native(
                     this.owner,
                     raw.name as (typeof names)[number],
@@ -830,6 +897,7 @@ ${MANUAL.replace(
                 return windowHint(text);
             }
             if (raw.type === 'wait') {
+                note('wait');
                 if (typeof raw.ms !== 'number' || !Number.isFinite(raw.ms) || raw.ms < 0 || raw.ms > 10_000)
                     throw new Error('wait takes milliseconds from 0 to 10000');
                 await new Promise<void>((resolve, reject) => {
@@ -893,6 +961,7 @@ ${MANUAL.replace(
             const parsed = browserActionSchema.safeParse(candidate);
             if (!parsed.success) throw new Error('Invalid browser action');
             const request: BrowserAction = parsed.data;
+            if (!resume && !attach && !blank) note(BROWSER_OPERATIONS[request.type]);
             if (
                 (request.type === 'open' &&
                     !attach &&
@@ -1017,6 +1086,7 @@ ${MANUAL.replace(
                 return '';
             }
             if (blankId && goto) session?.entry.blankTabs.delete(blankId);
+            if (goto) navigation = { url: result.url, title: result.title };
             if (result.uiImage || (historyOnly && result.image)) uiImage = result.uiImage ?? result.image;
             this.currentUrl = result.url;
             this.currentTabId = result.tabId ?? this.currentTabId;
@@ -1127,10 +1197,22 @@ ${MANUAL.replace(
             }
             const value = result === null ? '' : typeof result === 'string' ? result : JSON.stringify(result);
             const text = output([manual, value, logs.trimEnd(), diff], true);
-            return { text, ...(image && { image }), ...(uiImage && { uiImage }) };
+            return {
+                text,
+                display: output([value, logs.trimEnd(), diff], true),
+                ...(image && { image }),
+                ...(uiImage && { uiImage }),
+                operations,
+                ...(navigation && { navigation }),
+            };
         } catch (error) {
             if (refused) throw new Error(output([refusal, manual]));
-            if (handedOff) return { text: output([manual, handoffText, logs.trimEnd()]) };
+            if (handedOff)
+                return {
+                    text: output([manual, handoffText, logs.trimEnd()]),
+                    display: output([handoffText, logs.trimEnd()]),
+                    operations,
+                };
             let diff = '';
             if (
                 !signal.aborted &&

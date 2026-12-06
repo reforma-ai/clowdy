@@ -29,7 +29,16 @@ export function finishBrowserCall(
     store: Store,
     started: StreamItem,
     result:
-        | { state: 'done'; output?: string; screenshot?: ToolImageData; navigationUrl?: string }
+        | {
+              state: 'done';
+              output?: string;
+              screenshot?: ToolImageData;
+              navigationUrl?: string;
+              /** The title of the page that was opened, to name its card. */
+              pageTitle?: string;
+              /** What the call did (`click`, `scroll`, ...), for the icon of its row. */
+              operations?: string[];
+          }
         | { state: 'error'; reason: 'denied' | 'cancelled' | 'timed_out' | 'paused' | 'failed' }
 ): StreamItem {
     const images =
@@ -61,6 +70,9 @@ export function finishBrowserCall(
         )
             throw new Error('Browser call is no longer running');
         const input = current.body.input as { title: string; code?: string };
+        const pageTitle =
+            result.state === 'done' ? result.pageTitle?.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined;
+        const operations = result.state === 'done' ? result.operations?.slice(0, 10) : undefined;
         if (images) replaceToolImages(store.db, current.id, images);
         return updateItem(store, current.runId, current.seq, {
             ...current.body,
@@ -68,6 +80,8 @@ export function finishBrowserCall(
                 title: input.title,
                 ...(input.code !== undefined && { code: input.code }),
                 ...(result.state === 'done' && result.navigationUrl && { url: result.navigationUrl }),
+                ...(result.state === 'done' && result.navigationUrl && pageTitle && { pageTitle }),
+                ...(operations?.length && { operations }),
             },
             state: result.state,
             ...(result.state === 'done' && result.output !== undefined && { output: result.output }),

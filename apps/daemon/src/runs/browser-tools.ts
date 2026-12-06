@@ -12,6 +12,13 @@ import type { ToolDefinition } from '../engine/types';
 import type { Store } from '../store';
 import type { RunService } from './service';
 
+/** The address of a site a call opened, as a plain http or https link the chat can offer to open; anything else gets no card. */
+function openedSiteUrl(value: string | undefined): string | undefined {
+    const url = value ? URL.parse(value) : null;
+    if (!url || !['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return;
+    return url.href;
+}
+
 export function browserTools(
     broker: BrowserBroker,
     run: Run,
@@ -37,12 +44,16 @@ export function browserTools(
                 const result = await repl.execute(code, signal, title, cli, computerSkillAvailable);
                 if (signal.aborted) throw new Error('Browser call was cancelled');
                 const outgoing = result.image ? withResultImage(new String(result.text), result.image) : result.text;
-                if (store && started)
+                if (store && started) {
+                    const navigationUrl = openedSiteUrl(result.navigation?.url);
                     finishBrowserCall(store, started, {
                         state: 'done',
-                        ...(cli && { output: result.text }),
+                        ...(cli && { output: result.display }),
                         ...((result.uiImage ?? result.image) && { screenshot: result.uiImage ?? result.image }),
+                        ...(navigationUrl && { navigationUrl, pageTitle: result.navigation?.title }),
+                        operations: result.operations,
                     });
+                }
                 return outgoing;
             } catch (error) {
                 const message = error instanceof Error ? error.message : '';

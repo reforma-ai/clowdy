@@ -334,6 +334,8 @@ test('a browser call updates one row and publishes its approved JPEG atomically'
         state: 'done',
         output: 'Done',
         navigationUrl: 'https://example.test/',
+        pageTitle: '  Example\n page ',
+        operations: ['navigate', 'click'],
         screenshot: { mimeType: 'image/jpeg', data },
     });
     unsubscribe();
@@ -344,7 +346,12 @@ test('a browser call updates one row and publishes its approved JPEG atomically'
     expect(imagePresentAtEvent).toBe(true);
     expect(settled.body).toMatchObject({
         state: 'done',
-        input: { title: 'Inspect the form', url: 'https://example.test/' },
+        input: {
+            title: 'Inspect the form',
+            url: 'https://example.test/',
+            pageTitle: 'Example page',
+            operations: ['navigate', 'click'],
+        },
         images: [{ mimeType: 'image/jpeg' }],
     });
     expect(
