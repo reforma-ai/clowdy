@@ -227,7 +227,7 @@ export const BrowserSettings = observer(function BrowserSettings() {
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Open links in Clowdy"
-                        description="Open links in the browser panel instead of your system browser"
+                        description="Open links from chats and terminals in the browser panel"
                     >
                         <Switch
                             size="sm"
