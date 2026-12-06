@@ -1,6 +1,6 @@
 import { Close, Plus } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { Button } from '../Button';
 import { Scrollable } from '../Scrollable';
@@ -47,16 +47,10 @@ export interface TabProps {
     /** Before the label, 14px. */
     icon?: ReactNode;
     active?: boolean;
-    /** Unsaved changes: a dot takes the place of the close button until the pointer is over the tab. */
+    /** Unsaved changes: a dot appears after the label. */
     dirty?: boolean;
     /** What the tab shows is gone: the label is struck through. */
     deleted?: boolean;
-    /**
-     * The close button takes no room: the tab is as wide as its label, and the button shows over the end of the label while the pointer or the keyboard is on the tab,
-     * the label fading out in front of it. A label too long for the tab fades at its end all the time, with no ellipsis. The active tab shows no close button until
-     * then, and a `dirty` tab has no dot.
-     */
-    overlayClose?: boolean;
     /** Names the close button, as `Close name.txt`. */
     closeLabel: string;
     className?: string;
@@ -65,7 +59,7 @@ export interface TabProps {
     onClose: () => void;
 }
 
-/** One tab of a `TabStrip`: the whole of it up to the close button selects it, and an opened or chosen one scrolls into view. */
+/** One tab of a `TabStrip`: its label selects it, and an opened or chosen one scrolls into view. */
 export function Tab({
     label,
     tooltip,
@@ -73,44 +67,18 @@ export function Tab({
     active,
     dirty,
     deleted,
-    overlayClose,
     closeLabel,
     className,
     onSelect,
     onClose,
 }: TabProps) {
     const tab = useRef<HTMLDivElement>(null);
-    // A label that does not fit is cut short, and its end fades out where it is cut.
-    const [overflow, setOverflow] = useState(false);
 
     useEffect(() => {
         if (active) {
             tab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
     }, [active]);
-
-    // The label and the icon change what is measured, so a change of either measures again.
-    useLayoutEffect(() => {
-        const element = tab.current;
-        const text = element?.querySelector<HTMLElement>('[data-tab-label]');
-
-        if (!overlayClose || !element || !text) {
-            setOverflow(false);
-
-            return;
-        }
-
-        const measure = () => setOverflow(text.scrollWidth > text.clientWidth);
-
-        measure();
-
-        const observer = new ResizeObserver(measure);
-
-        observer.observe(element);
-        observer.observe(text);
-
-        return () => observer.disconnect();
-    }, [overlayClose, label, icon]);
 
     return (
         <div
@@ -119,8 +87,6 @@ export function Tab({
             data-active={active || undefined}
             data-dirty={dirty || undefined}
             data-deleted={deleted || undefined}
-            data-overlay-close={overlayClose || undefined}
-            data-overflow={overflow || undefined}
             onMouseDown={event => {
                 // Middle click closes instead of starting autoscroll.
                 if (event.button === 1) {
@@ -141,14 +107,10 @@ export function Tab({
                     className={styles.name}
                     onClick={onSelect}
                 >
-                    {icon}
-                    <Text
-                        truncate={!overlayClose}
-                        className={overlayClose ? styles.label : undefined}
-                        data-tab-label=""
-                    >
-                        {label}
-                    </Text>
+                    <span className={styles.icon} aria-hidden="true">
+                        {icon}
+                    </span>
+                    <Text truncate>{label}</Text>
                 </button>
             </Tooltip>
             <Button
@@ -160,9 +122,9 @@ export function Tab({
                 aria-label={closeLabel}
                 onPress={onClose}
             >
-                <Close className={styles.closeIcon} />
-                <span className={styles.dirtyDot} />
+                <Close />
             </Button>
+            {dirty && <span className={styles.dirtyDot} role="img" aria-label="Unsaved changes" />}
         </div>
     );
 }

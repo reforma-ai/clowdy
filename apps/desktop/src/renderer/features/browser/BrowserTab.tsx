@@ -189,7 +189,6 @@ export default function BrowserTab() {
                         tooltip={tab.url}
                         icon={<BrowserFavicon src={tab.favicon} />}
                         active={!drafting && tab.id === state.selectedId}
-                        overlayClose
                         closeLabel={`Close ${tab.title || 'tab'}`}
                         onSelect={() => {
                             setDraft(null);
