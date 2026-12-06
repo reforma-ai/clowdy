@@ -1,0 +1,406 @@
+// @vitest-environment happy-dom
+import { toast } from '@clowdy/components/Toast';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { type PlaceRef, TransportError } from '../../daemon/transport';
+import { RootStore } from '../../stores';
+import { remoteEnvironments } from '../remote/remoteStore';
+import { chatPlace, type Place } from '../sidePanel/currentPlace';
+import { terminalsStoreOf } from '../terminal/useTerminalsStore';
+import {
+    openServer,
+    type ServerContext,
+    START_WAIT_MS,
+    serverFailure,
+    showServerOutput,
+    startServer,
+    stopServer,
+    whyNotOpen,
+} from './serverActions';
+import { SERVERS_POLL_MS, serversOf } from './serversStore';
+
+import type { ServerInfo, ServerList } from '@clowdy/protocol';
+import type { FixtureServersOptions } from '../../daemon/fixtureServers';
+
+vi.mock('@clowdy/components/Toast', () => ({
+    toast: {
+        progress: vi.fn(() => ({ update: vi.fn(), close: vi.fn() })),
+        error: vi.fn(),
+        success: vi.fn(),
+    },
+}));
+
+let transport: FixtureTransport;
+let root: RootStore;
+let folder: Place;
+let worktree: Place;
+
+const memoryStorage = () => {
+    const data: Record<string, string> = {};
+
+    return {
+        getItem: (key: string) => data[key] ?? null,
+        setItem: (key: string, value: string) => void (data[key] = value),
+    };
+};
+
+async function setup(servers?: FixtureServersOptions) {
+    transport = new FixtureTransport({
+        data: withFixtureWorkspace(createFixtureData()),
+        servers: { startDelayMs: 500, ...servers },
+    });
+    root = new RootStore(transport, { storage: memoryStorage() });
+    await root.load();
+    root.selectProject(FIXTURE_PROJECT_ID);
+
+    const project = root.selectedProject!;
+    const { folders } = project.project;
+
+    folder = { folder: folders[0] };
+    worktree = chatPlace(folders, project.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!);
+}
+
+const context = (where: Place): ServerContext => ({ root, projectId: FIXTURE_PROJECT_ID, place: where });
+const FOLDER = { folderId: 'fld_car_rental' };
+const place = { ...FOLDER, workspaceId: 'wks_ab12cd34' };
+const serverOf = async (name: string, where: PlaceRef = place): Promise<ServerInfo> =>
+    (await transport.listServers(FIXTURE_PROJECT_ID, where)).servers.find(candidate => candidate.name === name)!;
+const ui = () => root.ui.forProject(FIXTURE_PROJECT_ID);
+const toasts = () => ({
+    progress: vi.mocked(toast.progress),
+    error: vi.mocked(toast.error),
+    success: vi.mocked(toast.success),
+});
+
+beforeEach(async () => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    await setup();
+});
+
+afterEach(() => {
+    serversOf(transport).dispose();
+    root.dispose();
+    remoteEnvironments.state = undefined;
+    window.desktop = undefined;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    localStorage.clear();
+});
+
+describe('starting a server', () => {
+    it('starts it in the chat’s worktree and waits, in a toast with a bar of unknown length, until the port answers, then says it runs and stops reading', async () => {
+        vi.useFakeTimers();
+
+        const start = vi.spyOn(transport, 'startServer');
+        const read = vi.spyOn(transport, 'listServers');
+        const finished = startServer(context(worktree), await serverOf('buzz-api'));
+
+        await vi.advanceTimersByTimeAsync(SERVERS_POLL_MS);
+
+        expect(await finished).toEqual({ ok: true });
+        expect(start).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, place, 'buzz-api');
+        expect(toasts().progress).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ initialValue: null }));
+        expect(vi.mocked(toasts().progress).mock.results[0].value.close).toHaveBeenCalledOnce();
+        expect(toasts().success).toHaveBeenCalledOnce();
+        expect(toasts().error).not.toHaveBeenCalled();
+        expect((await serverOf('buzz-api')).status).toBe('running');
+
+        // Nothing draws the place now, so nothing reads it.
+        read.mockClear();
+        await vi.advanceTimersByTimeAsync(SERVERS_POLL_MS * 5);
+        expect(read).not.toHaveBeenCalled();
+    });
+
+    it('refuses a port that something else holds, with a toast and the port in the message, and starts nothing', async () => {
+        await setup({ states: ['external'] });
+
+        const result = await startServer(context(folder), await serverOf('buzz-api', FOLDER));
+
+        expect(result).toEqual({ ok: false, message: expect.stringContaining('3000') });
+        expect(toasts().error).toHaveBeenCalledOnce();
+        expect(toasts().success).not.toHaveBeenCalled();
+        expect(vi.mocked(toasts().progress).mock.results[0].value.close).toHaveBeenCalledOnce();
+    });
+
+    it('ends in the server’s own reason, with a way to its output, when the server dies while the toast waits', async () => {
+        vi.useFakeTimers();
+
+        let reads = 0;
+
+        const row = (status: ServerInfo['status']): ServerInfo => ({
+            name: 'buzz-api',
+            command: 'bun dev',
+            cwd: '',
+            port: 3000,
+            url: 'http://localhost:3000',
+            file: '.clowdy/launch.json',
+            status,
+            problem: status === 'failed' ? 'Exited with code 1' : null,
+            terminalId: status === 'stopped' ? null : 'trm_1',
+            changed: false,
+        });
+        const lists: ServerList[] = ['stopped', 'starting', 'failed'].map(status => ({
+            servers: [row(status as ServerInfo['status'])],
+            problems: [],
+        }));
+
+        vi.spyOn(transport, 'startServer').mockResolvedValue(row('starting'));
+        vi.spyOn(transport, 'listServers').mockImplementation(async () => lists[Math.min(lists.length - 1, reads++)]);
+
+        const finished = startServer(context(folder), row('stopped'));
+
+        await vi.advanceTimersByTimeAsync(SERVERS_POLL_MS * 2);
+
+        expect(await finished).toEqual({ ok: false, message: 'Exited with code 1' });
+        expect(toasts().error).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                message: 'Exited with code 1',
+                action: expect.objectContaining({ onPress: expect.any(Function) }),
+            })
+        );
+    });
+
+    it('lets go of the toast after a minute of waiting and leaves the row saying it is still starting', async () => {
+        vi.useFakeTimers();
+
+        vi.spyOn(transport, 'startServer').mockResolvedValue({ ...(await serverOf('buzz-api')), status: 'starting' });
+
+        const list = await transport.listServers(FIXTURE_PROJECT_ID, place);
+
+        vi.spyOn(transport, 'listServers').mockResolvedValue({
+            ...list,
+            servers: list.servers.map(server => ({ ...server, status: 'starting' as const })),
+        });
+
+        const finished = startServer(context(worktree), list.servers[0]);
+
+        await vi.advanceTimersByTimeAsync(START_WAIT_MS + SERVERS_POLL_MS);
+
+        expect(await finished).toMatchObject({ ok: false });
+        expect(toasts().error).not.toHaveBeenCalled();
+        expect(toasts().success).not.toHaveBeenCalled();
+        expect(vi.mocked(toasts().progress).mock.results[0].value.close).toHaveBeenCalledOnce();
+    });
+
+    it('does not wait for a server the daemon already answers as running, as one with no port is', async () => {
+        const server = await serverOf('buzz-api');
+
+        vi.spyOn(transport, 'startServer').mockResolvedValue({ ...server, port: null, url: null, status: 'running' });
+
+        expect(await startServer(context(worktree), server)).toEqual({ ok: true });
+        expect(toasts().success).toHaveBeenCalledOnce();
+    });
+
+    it('asks nothing of the daemon on a remote host, or for a worktree that is not made yet', async () => {
+        const server = await serverOf('buzz-api');
+        const start = vi.spyOn(transport, 'startServer');
+        const read = vi.spyOn(transport, 'listServers');
+        const unmade = { folder: worktree.folder, workspace: { ...worktree.workspace!, ready: false } };
+
+        expect(await startServer(context(unmade), server)).toMatchObject({ ok: false });
+
+        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
+
+        expect(await startServer(context(worktree), server)).toMatchObject({ ok: false });
+        expect(await stopServer(context(worktree), server)).toMatchObject({ ok: false });
+        expect([start, read, toasts().progress].map(call => call.mock.calls.length)).toEqual([0, 0, 0]);
+    });
+});
+
+describe('stopping a server', () => {
+    it('ends it in its own place and reads the place again, so its row says stopped', async () => {
+        const stop = vi.spyOn(transport, 'stopServer');
+        const key = { projectId: FIXTURE_PROJECT_ID, folderId: 'fld_car_rental', workspaceId: 'wks_ab12cd34' };
+        const store = serversOf(transport);
+
+        store.observe(key);
+        await store.start(key, 'buzz-web');
+
+        expect(await stopServer(context(worktree), await serverOf('buzz-web'))).toEqual({ ok: true });
+        expect(stop).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, place, 'buzz-web');
+        expect(store.of(key).rows[1].server.status).toBe('stopped');
+    });
+
+    it('tells, with a toast and in the result, that a program it did not start is not its to stop', async () => {
+        await setup({ states: ['external'] });
+
+        const result = await stopServer(context(folder), await serverOf('buzz-api', FOLDER));
+
+        expect(result).toEqual({ ok: false, message: expect.stringContaining('3000') });
+        expect(toasts().error).toHaveBeenCalledOnce();
+    });
+});
+
+describe('why a start or a stop was refused', () => {
+    const refusal = (status: number, details?: unknown, message = 'The daemon’s own words') =>
+        new TransportError(message, status, undefined, details);
+
+    it('names the port of a busy one, whichever of the two was asked', () => {
+        const busy = refusal(409, { reason: 'external', port: 3000 });
+
+        expect([serverFailure(busy, 'start'), serverFailure(busy, 'stop')]).toEqual([
+            expect.stringContaining('3000'),
+            expect.stringContaining('3000'),
+        ]);
+        expect(serverFailure(busy, 'start')).not.toBe(serverFailure(busy, 'stop'));
+    });
+
+    it('gives the entry’s problem as the daemon words it, and the limit and a missing entry a phrase of their own', () => {
+        expect(serverFailure(refusal(400, undefined, 'No command: set runtimeExecutable or program'), 'start')).toBe(
+            'No command: set runtimeExecutable or program'
+        );
+
+        const limit = serverFailure(refusal(409, { reason: 'limit' }), 'start');
+        const gone = serverFailure(refusal(404), 'start');
+
+        expect(new Set([limit, gone, 'The daemon’s own words']).size).toBe(3);
+    });
+
+    it('passes on the message of a failure that is not a refusal of the daemon', () => {
+        expect(serverFailure(new Error('fetch failed'), 'start')).toBe('fetch failed');
+    });
+});
+
+describe('opening a server', () => {
+    const command = vi.fn();
+    const bridge = () => {
+        command.mockReset().mockResolvedValue({});
+        window.desktop = { browser: { command } } as unknown as typeof window.desktop;
+    };
+    const running = async (): Promise<ServerInfo> => ({
+        ...(await serverOf('buzz-api')),
+        status: 'running',
+        url: 'http://localhost:3000/app',
+    });
+
+    beforeEach(bridge);
+
+    it('loads the address the daemon gave, as it gave it, in the selected tab of the browser panel the surface is in', async () => {
+        expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'navigate')).toEqual({ ok: true });
+
+        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'navigate', url: 'http://localhost:3000/app' });
+        expect(ui().sidePanelOpen).toBe(false);
+    });
+
+    it('shows the browser panel and opens a new tab there, from a surface that is not the panel', async () => {
+        expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'new-tab')).toEqual({ ok: true });
+
+        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'http://localhost:3000/app' });
+        expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab }).toEqual({ open: true, tab: 'browser' });
+    });
+
+    const REMOTE = { activeId: 'server', environments: [], status: { state: 'idle' } } as const;
+
+    it.each([
+        ['a server with no address', (server: ServerInfo) => ({ server: { ...server, url: null } })],
+        [
+            'a server that does not answer yet',
+            (server: ServerInfo) => ({ server: { ...server, status: 'starting' as const } }),
+        ],
+        ['no project', (server: ServerInfo) => ({ server, projectId: null })],
+        [
+            'a window with no browser',
+            (server: ServerInfo) => ({ server, prepare: () => void (window.desktop = undefined) }),
+        ],
+        [
+            'a remote host',
+            (server: ServerInfo) => ({
+                server,
+                prepare: () => void (remoteEnvironments.state = { ...REMOTE, environments: [] }),
+            }),
+        ],
+    ])('is a no-op with a reason for %s', async (_name, refuse) => {
+        const refusal: { server: ServerInfo; projectId?: null; prepare?: () => void } = refuse(await running());
+        const { server, prepare } = refusal;
+        const projectId = refusal.projectId === null ? undefined : FIXTURE_PROJECT_ID;
+
+        prepare?.();
+
+        const reason = whyNotOpen(projectId, server);
+
+        expect(reason).toEqual(expect.any(String));
+        expect(await openServer(root, projectId, server, 'new-tab')).toEqual({ ok: false, message: reason });
+        expect({ opened: command.mock.calls.length, panel: ui().sidePanelOpen }).toEqual({ opened: 0, panel: false });
+    });
+
+    it('can be opened when the daemon says the port is held by another program, since that is the server', async () => {
+        expect(whyNotOpen(FIXTURE_PROJECT_ID, { ...(await running()), status: 'external' })).toBeUndefined();
+    });
+
+    it('says so, and gives a result, when the browser refuses the address', async () => {
+        command.mockRejectedValue(new Error('refused'));
+
+        expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'navigate')).toMatchObject({ ok: false });
+        expect(toasts().error).toHaveBeenCalledOnce();
+    });
+});
+
+describe('showing a server’s output', () => {
+    it('chooses its terminal in the Terminal tab of its place and shows the tab, though the window read its shells before the server started', async () => {
+        const terminals = terminalsStoreOf(transport);
+
+        await terminals.load(FIXTURE_PROJECT_ID);
+        await transport.startServer(FIXTURE_PROJECT_ID, place, 'buzz-api');
+
+        const server = await serverOf('buzz-api');
+
+        expect(terminals.sessions).toEqual([]);
+        expect(await showServerOutput(context(worktree), server)).toEqual({ ok: true });
+
+        expect(terminals.activeOf(FIXTURE_PROJECT_ID, place.folderId, place.workspaceId)?.id).toBe(server.terminalId);
+        expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab, place: ui().sidePanelPlace?.workspace?.id }).toEqual(
+            {
+                open: true,
+                tab: 'terminal',
+                place: 'wks_ab12cd34',
+            }
+        );
+    });
+
+    it('chooses the server’s terminal even when the place has a shell of its own, which was chosen before', async () => {
+        const terminals = terminalsStoreOf(transport);
+        const shell = await terminals.start(FIXTURE_PROJECT_ID, place.folderId, undefined, place.workspaceId);
+
+        await transport.startServer(FIXTURE_PROJECT_ID, place, 'buzz-web');
+
+        const server = await serverOf('buzz-web');
+
+        expect(terminals.activeOf(FIXTURE_PROJECT_ID, place.folderId, place.workspaceId)).toBe(shell);
+
+        await showServerOutput(context(worktree), server);
+
+        expect(terminals.activeOf(FIXTURE_PROJECT_ID, place.folderId, place.workspaceId)?.id).toBe(server.terminalId);
+    });
+
+    it('does nothing for a server with no terminal, and says so with a toast for one whose terminal is gone', async () => {
+        const stopped = await serverOf('buzz-api');
+
+        expect(await showServerOutput(context(worktree), stopped)).toMatchObject({ ok: false });
+        expect(ui().sidePanelOpen).toBe(false);
+
+        const gone = { ...stopped, status: 'running' as const, terminalId: 'trm_gone' };
+
+        expect(await showServerOutput(context(worktree), gone)).toMatchObject({ ok: false });
+        expect(toasts().error).toHaveBeenCalledOnce();
+        expect(ui().sidePanelOpen).toBe(false);
+    });
+
+    it('asks nothing of the daemon on a remote host', async () => {
+        const list = vi.spyOn(transport, 'listTerminals');
+
+        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
+
+        expect(
+            await showServerOutput(context(worktree), { ...(await serverOf('buzz-api')), terminalId: 'trm_1' })
+        ).toMatchObject({ ok: false });
+        expect(list).not.toHaveBeenCalled();
+    });
+});
