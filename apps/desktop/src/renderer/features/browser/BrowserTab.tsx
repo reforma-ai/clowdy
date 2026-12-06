@@ -37,7 +37,8 @@ export default function BrowserTab() {
     const seenTabCount = useRef(0);
     const tabCount = state.tabs.length;
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
-    const isEmptyTab = !selected || selected.url === 'about:blank';
+    // A blank tab the agent controls is not ours to fill or to load a server into.
+    const isEmptyTab = (!selected || selected.url === 'about:blank') && !selected?.control;
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) =>
@@ -312,7 +313,7 @@ export default function BrowserTab() {
                         setWelcomeOpen(false);
                     }}
                 />
-                {initialized && !welcomeOpen && isEmptyTab && !selected?.control && (
+                {initialized && !welcomeOpen && isEmptyTab && (
                     // A tab of its own for each empty tab, so a start that was pressed in one never loads in another.
                     <BrowserServersCard key={selected?.id} />
                 )}

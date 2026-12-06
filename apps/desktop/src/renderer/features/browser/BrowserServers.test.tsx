@@ -266,6 +266,33 @@ describe('the Servers popover', () => {
         expect([close.mock.calls.length, controls('buzz-api').map(({ action }) => action)]).toEqual([0, ['start']]);
     });
 
+    it('names an unreadable launch file with its reason and opens it', async () => {
+        await setup({ problem: true });
+
+        await rendered(true);
+        await advance(0);
+
+        const item = rowOf('.claude/launch.json');
+
+        expect(item?.textContent).toContain('Couldn’t read .claude/launch.json');
+
+        await press(item);
+
+        expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.claude/launch.json']);
+    });
+
+    it('turns Open off for a running server when the window has no browser', async () => {
+        await setup({ states: ['running', 'stopped'] });
+        delete (window as { desktop?: unknown }).desktop;
+        await rendered(true);
+        await advance(0);
+
+        expect(controls('buzz-api')).toEqual([
+            { action: 'open', disabled: true },
+            { action: 'stop', disabled: false },
+        ]);
+    });
+
     it('says what a remote host cannot do in place of the rows, and offers no Add server', async () => {
         await setup();
         remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };

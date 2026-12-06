@@ -196,13 +196,11 @@ export function ServerEnd({
             {starting && (
                 <ProgressBar isIndeterminate aria-label={`Starting ${server.name}`} className={styles.progress} />
             )}
-            {(kinds.length > 0 || withPort) && (
-                <RowControls className={cn(styles.controls, withPort && styles.reserved)}>
-                    {kinds.map(kind => (
-                        <Control key={kind} kind={kind} row={row} handlers={handlers} actions={actions} />
-                    ))}
-                </RowControls>
-            )}
+            <RowControls className={cn(styles.controls, withPort && styles.reserved)}>
+                {kinds.map(kind => (
+                    <Control key={kind} kind={kind} row={row} handlers={handlers} actions={actions} />
+                ))}
+            </RowControls>
         </>
     );
 }

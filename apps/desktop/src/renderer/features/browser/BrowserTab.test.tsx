@@ -405,7 +405,8 @@ describe('the empty tab', () => {
             tabs: [tab('one', 'about:blank', { control: { phase: 'active', callTitle: 'Open the app' } })],
         });
 
-        expect(card()).toBeNull();
+        // The popover's Play must not load a server into it either, so it counts as a tab that holds a page.
+        expect([card(), serversButton()?.dataset.emptyTab]).toEqual([null, 'false']);
     });
 
     it('waits for the import offer to be answered before it draws the servers', async () => {
