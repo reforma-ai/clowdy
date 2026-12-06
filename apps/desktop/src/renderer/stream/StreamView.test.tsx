@@ -43,6 +43,8 @@ const draw = (props: { active?: boolean; working?: boolean }) =>
     act(async () => root.render(<StreamView items={items} {...props} />));
 const worked = () =>
     [...container.querySelectorAll('button')].find(button => button.textContent?.startsWith('Worked for'));
+const groupLine = (label: string) =>
+    [...container.querySelectorAll('button')].find(button => button.textContent === label);
 
 describe('message navigation', () => {
     it('opens the source of a sent reply card', async () => {
@@ -497,7 +499,7 @@ describe("the agent's reasoning", () => {
         expect(container.querySelector('[role="status"] #progress-loader-a')).not.toBeNull();
     });
 
-    it('leaves a thought and a single call as two rows of the fold, with no group around them', async () => {
+    it('puts a thought and a single call in one group of the fold', async () => {
         await act(async () =>
             root.render(
                 <StreamView
@@ -510,11 +512,14 @@ describe("the agent's reasoning", () => {
 
         await act(async () => worked()!.click());
 
+        expect(line('Thought 2s')).toBeUndefined();
+        expect(line('Ran 1 command')).toBeDefined();
+        expect(container.textContent).not.toContain('pwd');
+
+        await act(async () => line('Ran 1 command')!.click());
+
         expect(line('Thought 2s')).toBeDefined();
         expect(container.textContent).toContain('pwd');
-        expect([...container.querySelectorAll('button')].some(button => button.textContent?.startsWith('Ran'))).toBe(
-            false
-        );
     });
 
     it('takes a thought that trails the answer into the fold: no loose line under the answer', async () => {
@@ -621,15 +626,30 @@ describe('runs of tool calls', () => {
         expect(container.textContent).toContain('whoami');
     });
 
-    it('leaves a call alone as it is', async () => {
+    it('draws a call alone as a group of its own, closed', async () => {
         await act(async () =>
             root.render(<StreamView items={[asked, bash(1, 'pwd'), said(2, 'Fine.', false)]} active />)
         );
 
+        expect(group('Ran 1 command')!.getAttribute('aria-expanded')).toBe('false');
+        expect(container.textContent).not.toContain('pwd');
+
+        await act(async () => group('Ran 1 command')!.click());
+
         expect(container.textContent).toContain('pwd');
-        expect([...container.querySelectorAll('button')].some(button => button.textContent?.startsWith('Ran'))).toBe(
-            false
-        );
+    });
+
+    it('shows only the running call of a live run until a call has finished, with no heading yet', async () => {
+        await act(async () => root.render(<StreamView items={[asked, bash(1, 'pwd', 'running')]} active working />));
+
+        expect(group('Tools')).toBeUndefined();
+        expect(group('Ran 1 command')).toBeUndefined();
+        expect(status()?.getAttribute('aria-label')).toBe('Running command pwd');
+
+        await act(async () => root.render(<StreamView items={[asked, bash(1, 'pwd')]} active working />));
+
+        expect(group('Ran 1 command')!.getAttribute('aria-expanded')).toBe('false');
+        expect(status()?.getAttribute('aria-label')).toBe('Working…');
     });
 
     it('starts the live phase closed and moves a finished edit from the loader into the summary', async () => {
@@ -673,7 +693,7 @@ describe('runs of tool calls', () => {
             );
 
         await drawCalls('running');
-        expect(group('Tools')!.getAttribute('aria-expanded')).toBe('false');
+        expect(group('Tools')).toBeUndefined();
         expect(status()?.getAttribute('aria-label')).toBe('Running command date');
         expect(container.textContent).not.toContain('whoami');
 
@@ -923,11 +943,15 @@ describe('StreamView', () => {
         expect(container.textContent).not.toContain('src/form.tsx');
     });
 
-    it('shows the work when the line is opened', async () => {
+    it('shows the work when the line is opened, a single call as a group of its own that opens in turn', async () => {
         await draw({ active: false });
         await act(async () => worked()!.click());
 
         expect(container.textContent).toContain('Looking at it.');
+        expect(container.textContent).not.toContain('src/form.tsx');
+
+        await act(async () => groupLine('Explored 1 file')!.click());
+
         expect(container.textContent).toContain('src/form.tsx');
     });
 
@@ -1067,12 +1091,13 @@ describe('StreamView', () => {
         expect(alert?.textContent).toContain('Compact');
     });
 
-    it('shows all of it while the run is going', async () => {
+    it('shows all of it while the run is going, the call as a closed line that says what it did', async () => {
         await draw({ active: true });
 
         expect(worked()).toBeUndefined();
         expect(container.textContent).toContain('Looking at it.');
-        expect(container.textContent).toContain('src/form.tsx');
+        expect(groupLine('Explored 1 file')!.getAttribute('aria-expanded')).toBe('false');
+        expect(container.textContent).not.toContain('src/form.tsx');
     });
 
     it('keeps the message rail away until the seventh message', async () => {

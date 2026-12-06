@@ -8,7 +8,7 @@ import type { ToolIcon } from './toolView';
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
 /** What a summary says one verb of: `ran 18 commands`, `explored 3 files, 2 searches`. */
-type Clause = 'explore' | 'run' | 'edit' | 'other';
+type Clause = 'explore' | 'run' | 'edit' | 'browse' | 'other';
 
 interface Tally {
     files: Set<string>;
@@ -63,7 +63,8 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
         if (call.state === 'running') continue;
 
         const { activity, target } = classifyTool(call.name, call.input);
-        const clause = CLAUSE_OF[activity];
+        // Every call of the browser is one kind of work, whatever it did: the rows inside say how.
+        const clause = isBrowserCall(call.name) ? 'browse' : CLAUSE_OF[activity];
         const tally = tallies.get(clause) ?? {
             files: new Set<string>(),
             folders: new Set<string>(),
@@ -94,6 +95,8 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
 
                 return `explored ${parts.filter(Boolean).join(', ')}`;
             }
+            case 'browse':
+                return 'used the browser';
             case 'other':
                 return `used ${plural(tally.calls, 'tool', 'tools')}`;
         }

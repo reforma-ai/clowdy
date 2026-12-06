@@ -63,7 +63,7 @@ describe('viewed image calls', () => {
         if (work.kind !== 'worked') throw new Error('Expected folded work');
         expect(groupToolRuns(work.items.map(item => ({ kind: 'item', item })))).toMatchObject([
             { kind: 'imageViews', items: [first, second] },
-            { kind: 'item', item: command },
+            { kind: 'tools', items: [command] },
             { kind: 'imageViews', items: [last] },
         ]);
     });
@@ -220,14 +220,15 @@ describe('viewed image calls', () => {
         ]);
     });
 
-    it('groups adjacent views from different tools and keeps other calls separate', () => {
+    it('groups adjacent views from different tools and puts other calls in groups of their own', () => {
         const first = view(1, 'view_image', '/attachments/att_a/a.png');
         const second = view(2, 'Read', '/tmp/b.png', [{ id: 'image', mimeType: 'image/png' }]);
         const command = view(3, 'Bash', '/tmp/run');
         const last = view(4, 'view_image', '/tmp/c.png');
         const blocks = streamBlocks([first, second, command, last], true);
-        expect(blocks.map(block => block.kind)).toEqual(['imageViews', 'item', 'imageViews']);
+        expect(blocks.map(block => block.kind)).toEqual(['imageViews', 'tools', 'imageViews']);
         expect(blocks[0]).toMatchObject({ items: [first, second] });
+        expect(blocks[1]).toMatchObject({ items: [command] });
     });
 
     it('keeps a failed image read without an image filename in the image phase', () => {

@@ -218,9 +218,8 @@ const isRunItem = (item: StreamItem, childCalls: ReadonlySet<string>) =>
 
 /**
  * Puts tool calls that follow one another under one block, with the thoughts of the agent before, between and after them (thoughts that follow one another
- * are one thought first: `mergeThoughts`): a run of two or more calls
- * becomes one `tools` block; a call alone stays as it is, since a line with nothing more to say than the call is no gain, and so do thoughts that have
- * fewer than two calls in their run. Anything else (a message, a note, a card of a sub-agent) ends the run.
+ * are one thought first: `mergeThoughts`): a run of one call or more becomes one `tools` block, a single call too, since the person reads what was done
+ * and not the call itself. Thoughts with no call in their run stay as they are. Anything else (a message, a note, a card of a sub-agent) ends the run.
  */
 export function groupToolRuns(
     blocks: readonly ItemBlock[],
@@ -242,7 +241,7 @@ export function groupToolRuns(
     };
 
     const flush = () => {
-        if (run.filter(block => block.item.body.kind === 'tool').length >= 2)
+        if (run.some(block => block.item.body.kind === 'tool'))
             grouped.push({ kind: 'tools', key: `tools-${run[0].item.id}`, items: run.map(block => block.item) });
         else grouped.push(...run);
 
@@ -259,11 +258,6 @@ export function groupToolRuns(
 
         flushViews();
         if (block.kind === 'item' && !block.answer && isRunItem(block.item, childCalls)) {
-            if (block.item.body.kind === 'tool') {
-                const previous = run.findLast(entry => entry.item.body.kind === 'tool')?.item.body;
-                if (previous?.kind === 'tool' && isBrowserCall(previous.name) !== isBrowserCall(block.item.body.name))
-                    flush();
-            }
             run.push(block);
 
             continue;

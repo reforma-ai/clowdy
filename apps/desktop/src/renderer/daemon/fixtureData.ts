@@ -2089,6 +2089,18 @@ export function withFixtureBrowser(data: FixtureData, now = Date.now()): Fixture
                 operations: ['scroll'],
             }),
         ],
+        // A command among the browser's calls: the run is one group, not a group for the browser and another for the rest.
+        [
+            9.75,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-build',
+                name: 'Bash',
+                state: 'done',
+                input: { command: 'bun run preview', description: 'Start the preview build' },
+                output: 'Local: http://localhost:5280/',
+            },
+        ],
         [
             9.5,
             call(

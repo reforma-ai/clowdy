@@ -347,7 +347,7 @@ describe('groupToolRuns', () => {
     const named = (name: string, at: number) =>
         item({ kind: 'tool', toolCallId: `t-${at}`, name, input: {}, state: 'done' }, at);
 
-    it('puts two or more calls in a row under one block, in order, and leaves a call alone as it is', () => {
+    it('puts the calls in a row under one block, in order, a single call too', () => {
         const items = [
             user(0),
             tool(1000),
@@ -359,7 +359,7 @@ describe('groupToolRuns', () => {
         ];
         const blocks = groupToolRuns(foldFinishedWork(items, true));
 
-        expect(shape(blocks)).toEqual(['user', 'tools(3)', 'assistant', 'tool', 'assistant']);
+        expect(shape(blocks)).toEqual(['user', 'tools(3)', 'assistant', 'tools(1)', 'assistant']);
         expect(blocks[1]).toEqual({
             kind: 'tools',
             key: `tools-${items[1].id}`,
@@ -398,7 +398,7 @@ describe('groupToolRuns', () => {
         expect(blocks[1]).toMatchObject({ kind: 'tools', items: items.slice(1) });
     });
 
-    it('leaves a thought alone as it is, and with a single call: a group is for two calls or more', () => {
+    it('leaves a thought with no call in its run as it is, and takes the thoughts beside even a single call', () => {
         expect(
             shape(
                 groupToolRuns(
@@ -418,7 +418,7 @@ describe('groupToolRuns', () => {
                     )
                 )
             )
-        ).toEqual(['user', 'reasoning', 'tool', 'assistant', 'tool', 'reasoning']);
+        ).toEqual(['user', 'tools(2)', 'assistant', 'tools(2)']);
     });
 
     it('reads thoughts that follow one another as one thought, with the words joined and the times added, going on while its last piece is', () => {
@@ -544,11 +544,11 @@ describe('groupToolRuns', () => {
 
         expect(shape(groupToolRuns(foldFinishedWork(items, true)))).toEqual([
             'user',
-            'tool',
+            'tools(1)',
             'tool',
             'tools(2)',
             'tool',
-            'tool',
+            'tools(1)',
         ]);
     });
 
@@ -570,7 +570,7 @@ describe('groupToolRuns', () => {
         const items = [tool(1000), tool(2000), said(3000, 'Half way.'), tool(4000)];
         const blocks = groupToolRuns(items.map((entry): ItemBlock => ({ kind: 'item', item: entry })));
 
-        expect(shape(blocks)).toEqual(['tools(2)', 'assistant', 'tool']);
+        expect(shape(blocks)).toEqual(['tools(2)', 'assistant', 'tools(1)']);
     });
 
     it('does not take the final answer of a turn, which is an item with no tool in it', () => {
@@ -637,7 +637,7 @@ describe('streamBlocks', () => {
     });
 });
 
-it('keeps browser calls in a separate group from other consecutive tools', () => {
+it('puts browser calls and other consecutive tools in one group', () => {
     const browser = (at: number) =>
         item(
             {
@@ -653,5 +653,5 @@ it('keeps browser calls in a separate group from other consecutive tools', () =>
     const blocks = groupToolRuns(
         foldFinishedWork([user(0), browser(1), browser(2), tool(3), tool(4), browser(5), browser(6)], true)
     );
-    expect(shape(blocks)).toEqual(['user', 'tools(2)', 'tools(2)', 'tools(2)']);
+    expect(shape(blocks)).toEqual(['user', 'tools(6)']);
 });

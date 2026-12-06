@@ -16,14 +16,17 @@ export interface ToolGroupProps {
 }
 
 /**
- * A run of tool calls, and the thoughts between them, behind one line that says what the calls did (`Ran 18 commands, explored 3 files`), so a turn reads as
- * its phases and not as a list of commands. A closed live group previews the most recent call still running.
+ * A run of tool calls, and the thoughts between them, behind one line that says what the calls did (`Ran 18 commands, explored 3 files`; `Ran 1 command` for a
+ * single call), so a turn reads as its phases and not as a list of commands. A closed live group previews the most recent call still running. Until a call of a
+ * live group has finished there is nothing to say yet (a heading of `Tools` for each first call would be noise), so only the running call shows.
  */
 export function ToolGroup({ items, live = false }: ToolGroupProps) {
     const [open, setOpen] = useState(false);
     const calls = items.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
     const running = live && !open ? calls.findLast(call => call.state === 'running') : undefined;
     const Icon = TOOL_ICONS[toolGroupIcon(calls)];
+
+    if (live && calls.every(call => call.state === 'running')) return <WorkingLine tool={calls.at(-1)} />;
 
     return (
         <>

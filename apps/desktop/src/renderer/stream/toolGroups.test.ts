@@ -100,6 +100,17 @@ describe('summarizeTools', () => {
         );
     });
 
+    it('says the browser calls of a mixed run as one clause, whatever each of them did', () => {
+        const click = call('browser', { title: 'Click', operations: ['click'] });
+        const look = call('browser', { title: 'Look', operations: ['read'] });
+
+        expect(summarizeTools([run(), click, look, read('a.ts')])).toBe(
+            'Ran 1 command, used the browser, explored 1 file'
+        );
+        expect(summarizeTools([click, look])).toBe('Used the browser');
+        expect(toolGroupIcon([run(), click])).toBe('tool');
+    });
+
     it('says the other tools it cannot tell apart as used', () => {
         expect(summarizeTools([call('create_task'), call('task_list'), run()])).toBe('Used 2 tools, ran 1 command');
     });
