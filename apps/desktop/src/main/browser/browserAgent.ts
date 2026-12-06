@@ -363,6 +363,8 @@ export class BrowserAgent {
         this.#quarantined.delete(lease);
         lease.cleanup();
         lease.snapshot.detached();
+        // The overrides of a size ended with the session that carried them: the tab takes the debugger back and sets them again.
+        lease.view.restoreEmulation?.(lease.tab);
         lease.view.agentChanged();
     }
     async #dismissOnEnd(lease: Lease): Promise<void> {
@@ -377,10 +379,25 @@ export class BrowserAgent {
     #send(lease: Lease, method: string, params: object): Promise<unknown> {
         lease.input = true;
         try {
-            return lease.contents.debugger.sendCommand(method, params);
+            return lease.contents.debugger.sendCommand(method, this.#inView(lease, method, params));
         } finally {
             lease.input = false;
         }
+    }
+    /**
+     * A page drawn at a size larger than the area is scaled down to fit, and the debugger takes the position of a pointer in the view's pixels, not the page's. A point in
+     * the page's own pixels (what an agent, a ref's box and a screenshot say) is moved to the view by the same factor the page was scaled by.
+     */
+    #viewScale(lease: Lease): number {
+        return lease.view.agentInputScale?.(lease.tab) ?? 1;
+    }
+    #inView(lease: Lease, method: string, params: object): object {
+        if (method !== 'Input.dispatchMouseEvent' && method !== 'Input.dispatchDragEvent') return params;
+        const scale = this.#viewScale(lease);
+        const point = params as { x?: unknown; y?: unknown };
+        return scale === 1 || typeof point.x !== 'number' || typeof point.y !== 'number'
+            ? params
+            : { ...params, x: point.x * scale, y: point.y * scale };
     }
     async #pair(lease: Lease, method: string, press: object, release: object): Promise<void> {
         lease.pairPending = true;
@@ -422,6 +439,20 @@ export class BrowserAgent {
             if (outcome) throw outcome.error;
         } finally {
             lease.pairPending = false;
+        }
+    }
+    /** Waits for the page to draw two frames, so what was set through another channel is in place; a page that draws none (hidden, or stalled) is not waited for long. */
+    async #frame(lease: Lease): Promise<void> {
+        try {
+            await Promise.race([
+                lease.contents.debugger.sendCommand('Runtime.evaluate', {
+                    expression: 'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))',
+                    awaitPromise: true,
+                }),
+                new Promise<void>(resolve => setTimeout(resolve, 500)),
+            ]);
+        } catch {
+            // A page that cannot answer has nothing to wait for.
         }
     }
     #check(lease: Lease, epoch: number): void {
@@ -820,8 +851,16 @@ export class BrowserAgent {
                 throw new Error('This browser tab belongs to another chat');
             if (request.action.tabId && tab.contents.getURL().startsWith('file:') && !previous?.local)
                 throw new Error('Local pages require an existing selected-file attachment');
-            if (tab.contents.debugger.isAttached()) throw new Error('Browser debugger is unavailable');
-            tab.contents.debugger.attach('1.3');
+            // A page drawn at a chosen size is carried by the tab's own debugger session. That session makes room for this lease's, and the size goes through the new one.
+            view.lendDebugger?.(tab.id);
+            try {
+                if (tab.contents.debugger.isAttached()) throw new Error('Browser debugger is unavailable');
+                tab.contents.debugger.attach('1.3');
+            } catch (error) {
+                view.restoreEmulation?.(tab.id);
+                throw error;
+            }
+            view.restoreEmulation?.(tab.id);
             let snapshot = this.#snapshots.get(tab.contents);
             if (!snapshot) {
                 snapshot = new BrowserSnapshot();
@@ -1115,10 +1154,19 @@ export class BrowserAgent {
                     lease.interrupts.add(interrupt);
                     const wait = <T>(operation: Promise<T>) =>
                         Promise.race([inputAcknowledgement(operation), interrupted]);
+                    const viewScale = this.#viewScale(lease);
                     const mouse = (event: Electron.MouseInputEvent) => {
                         lease.input = true;
                         try {
-                            contents.sendInputEvent(event);
+                            contents.sendInputEvent(
+                                viewScale === 1
+                                    ? event
+                                    : {
+                                          ...event,
+                                          x: Math.round(event.x * viewScale),
+                                          y: Math.round(event.y * viewScale),
+                                      }
+                            );
                         } finally {
                             lease.input = false;
                         }
@@ -1476,6 +1524,43 @@ export class BrowserAgent {
                         deltaY: action.direction === 'up' ? -amount : action.direction === 'down' ? amount : 0,
                     });
                     break;
+                }
+                case 'viewport': {
+                    const read = action.width === undefined && !action.reset;
+                    if (!read)
+                        lease.view.agentSetViewport(
+                            lease.tab,
+                            action.reset
+                                ? undefined
+                                : {
+                                      width: action.width!,
+                                      height: action.height!,
+                                      mobile: action.mobile ?? false,
+                                      deviceScaleFactor: action.deviceScaleFactor ?? 1,
+                                  }
+                        );
+                    // The size reaches the page through another channel than the debugger's: a frame must pass before the next read sees it.
+                    if (!read) await this.#frame(lease);
+                    this.#check(lease, epoch);
+                    const now = lease.view.agentViewport(lease.tab);
+                    const size = `${now.width}x${now.height} at ${now.deviceScaleFactor}x${now.viewport?.mobile ? ', mobile' : ''}`;
+                    return {
+                        url: contents.getURL(),
+                        title: contents.getTitle(),
+                        generation: lease.snapshot.generation,
+                        text: read
+                            ? JSON.stringify({
+                                  width: now.width,
+                                  height: now.height,
+                                  deviceScaleFactor: now.deviceScaleFactor,
+                                  mobile: now.viewport?.mobile ?? false,
+                                  emulated: now.viewport !== undefined,
+                              })
+                            : action.reset
+                              ? `Viewport follows the panel, ${size}`
+                              : `Viewport set to ${size}`,
+                        ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
+                    };
                 }
                 case 'screenshot':
                     // Keep the lease busy until capture and cursor restoration finish.

@@ -15,6 +15,13 @@
     margin-inline-end: var(--spacing-6);
 }
 
+/* The commands button and the one that closes the panel, side by side at the end of the strip. */
+.close {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+}
+
 .stage {
     position: relative;
     display: flex;

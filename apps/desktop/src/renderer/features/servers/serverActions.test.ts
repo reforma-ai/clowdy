@@ -11,6 +11,7 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { type PlaceRef, TransportError } from '../../daemon/transport';
 import { RootStore } from '../../stores';
+import { browserPreference } from '../browser/browserPreference';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { chatPlace, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
@@ -145,6 +146,7 @@ describe('starting a server', () => {
             status,
             problem: status === 'failed' ? 'Exited with code 1' : null,
             terminalId: status === 'stopped' ? null : 'trm_1',
+            kind: 'server',
             changed: false,
         });
         const lists: ServerList[] = ['stopped', 'starting', 'failed'].map(status => ({
@@ -211,13 +213,59 @@ describe('starting a server', () => {
         expect(vi.mocked(toasts().progress).mock.results[0].value.close).toHaveBeenCalledOnce();
     });
 
-    it('does not wait for a server the daemon already answers as running, as one with no port is', async () => {
+    it('shows the terminal of a command that names no address, with no wait and no toast about it', async () => {
         const server = await serverOf('buzz-api');
+        const start = transport.startServer.bind(transport);
 
-        vi.spyOn(transport, 'startServer').mockResolvedValue({ ...server, port: null, url: null, status: 'running' });
+        vi.spyOn(transport, 'startServer').mockImplementation(async (...args) => ({
+            ...(await start(...args)),
+            port: null,
+            url: null,
+        }));
 
         expect(await startServer(context(worktree), server)).toEqual({ ok: true });
+
+        const started = await serverOf('buzz-api');
+
+        expect(terminalsStoreOf(transport).activeOf(FIXTURE_PROJECT_ID, place.folderId, place.workspaceId)?.id).toBe(
+            started.terminalId
+        );
+        expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab }).toEqual({ open: true, tab: 'terminal' });
+        expect(toasts().success).not.toHaveBeenCalled();
+        expect(toasts().error).not.toHaveBeenCalled();
+    });
+
+    it('shows the terminal at once for a server with an address too when the surface asks, and goes on waiting for the address', async () => {
+        const server = await serverOf('buzz-api');
+        const finished = startServer(context(worktree), server, { showOutput: true });
+
+        await vi.waitFor(() => expect(ui().sidePanelTab).toBe('terminal'));
+        expect(toasts().success).not.toHaveBeenCalled();
+
+        expect(await finished).toEqual({ ok: true });
         expect(toasts().success).toHaveBeenCalledOnce();
+    });
+
+    it('shows the output and says that it finished when a server with an address ends before it answers', async () => {
+        const list = transport.listServers.bind(transport);
+
+        vi.spyOn(transport, 'listServers').mockImplementation(async (...args) => {
+            const result = await list(...args);
+
+            return {
+                ...result,
+                servers: result.servers.map(row =>
+                    row.name === 'buzz-api' && row.status === 'starting' ? { ...row, status: 'finished' } : row
+                ),
+            };
+        });
+
+        expect(await startServer(context(worktree), await serverOf('buzz-api'))).toEqual({
+            ok: false,
+            message: 'buzz-api finished before it answered',
+        });
+        expect(ui().sidePanelTab).toBe('terminal');
+        expect(toasts().error).not.toHaveBeenCalled();
     });
 
     it('asks nothing of the daemon on a remote host, or for a worktree that is not made yet', async () => {
@@ -326,6 +374,28 @@ describe('opening a server', () => {
         expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab }).toEqual({ open: true, tab: 'browser' });
     });
 
+    it('leaves the panel alone and hands the address to the system browser when local links go there', async () => {
+        const open = vi.spyOn(window, 'open').mockReturnValue(null);
+        browserPreference.setLocal('system');
+
+        try {
+            expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'new-tab')).toEqual({ ok: true });
+
+            expect(open).toHaveBeenCalledExactlyOnceWith('http://localhost:3000/app', '_blank', 'noopener');
+            expect({ opened: command.mock.calls.length, panel: ui().sidePanelOpen }).toEqual({
+                opened: 0,
+                panel: false,
+            });
+
+            // The servers card inside the panel loads into the panel, whatever the choice.
+            expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'navigate')).toEqual({ ok: true });
+            expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'navigate', url: 'http://localhost:3000/app' });
+        } finally {
+            browserPreference.setLocal('clowdy');
+            open.mockRestore();
+        }
+    });
+
     const REMOTE = { activeId: 'server', environments: [], status: { state: 'idle' } } as const;
 
     it.each([
@@ -362,6 +432,13 @@ describe('opening a server', () => {
 
     it('can be opened when the daemon says the port is held by another program, since that is the server', async () => {
         expect(whyNotOpen(FIXTURE_PROJECT_ID, { ...(await running()), status: 'external' })).toBeUndefined();
+        // A link opens whether or not its port answers, and not while it cannot be used.
+        expect(
+            whyNotOpen(FIXTURE_PROJECT_ID, { ...(await running()), kind: 'link', status: 'stopped' })
+        ).toBeUndefined();
+        expect(whyNotOpen(FIXTURE_PROJECT_ID, { ...(await running()), kind: 'link', status: 'invalid' })).toBe(
+            'This link can’t be used'
+        );
     });
 
     it('says so, and gives a result, when the browser refuses the address', async () => {
@@ -369,6 +446,53 @@ describe('opening a server', () => {
 
         expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'navigate')).toMatchObject({ ok: false });
         expect(toasts().error).toHaveBeenCalledOnce();
+    });
+
+    describe('while the built-in browser is turned off', () => {
+        const open = vi.fn();
+
+        beforeEach(async () => {
+            open.mockReset();
+            vi.spyOn(window, 'open').mockImplementation(open);
+            expect(await root.browserSettings.setEnabled(false)).toBe(true);
+        });
+
+        afterEach(() => vi.restoreAllMocks());
+
+        it.each(['navigate', 'new-tab'] as const)(
+            'opens the address in the system browser, as the window opens any link, for %s',
+            async mode => {
+                expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), mode)).toEqual({ ok: true });
+
+                expect(open).toHaveBeenCalledExactlyOnceWith('http://localhost:3000/app', '_blank', 'noopener');
+                expect(command).not.toHaveBeenCalled();
+                expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab }).toEqual({ open: false, tab: 'files' });
+            }
+        );
+
+        it('does not need a browser in the window, and keeps every other reason', async () => {
+            window.desktop = undefined;
+
+            const server = await running();
+
+            expect(whyNotOpen(FIXTURE_PROJECT_ID, server, false)).toBeUndefined();
+            expect(whyNotOpen(FIXTURE_PROJECT_ID, server, true)).toBe('The browser is available in the desktop app');
+            expect(whyNotOpen(FIXTURE_PROJECT_ID, { ...server, url: null }, false)).toBe('This server has no address');
+            expect(whyNotOpen(undefined, server, false)).toBe('No project is open');
+            expect(await openServer(root, FIXTURE_PROJECT_ID, server, 'new-tab')).toEqual({ ok: true });
+            expect(open).toHaveBeenCalledOnce();
+        });
+
+        it('opens nothing for a server that cannot be opened, and nothing on a remote host', async () => {
+            const server = await running();
+
+            expect(
+                await openServer(root, FIXTURE_PROJECT_ID, { ...server, status: 'starting' }, 'new-tab')
+            ).toMatchObject({ ok: false });
+            remoteEnvironments.state = { ...REMOTE, environments: [] };
+            expect(await openServer(root, FIXTURE_PROJECT_ID, server, 'new-tab')).toMatchObject({ ok: false });
+            expect(open).not.toHaveBeenCalled();
+        });
     });
 });
 

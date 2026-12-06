@@ -87,7 +87,7 @@ export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>
     app: Desktop,
 };
 
-function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElement>> {
+export function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElement>> {
     switch (group) {
         case 'task':
             return List;

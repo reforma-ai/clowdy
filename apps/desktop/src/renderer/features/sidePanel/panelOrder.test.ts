@@ -55,4 +55,27 @@ describe('panel order', () => {
         const task = shortcutEntries('darwin').find(entry => entry.command.id === 'sidePanel.tab.tasks')!;
         expect(task.sequences).toEqual([[['meta', '1']]]);
     });
+    it('leaves a hidden tab out of the order and its digits, and keeps its place for when it comes back', () => {
+        const storage = memory();
+        const order = new PanelOrder(storage);
+        order.setHidden(['browser']);
+        expect(order.order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks']);
+        order.setOrder(['info', 'tasks', 'files', 'changes', 'docs', 'terminal']);
+        // The saved order still has the tab, after the one it followed (Tasks).
+        expect(new PanelOrder(storage).order).toEqual([
+            'info',
+            'tasks',
+            'browser',
+            'files',
+            'changes',
+            'docs',
+            'terminal',
+        ]);
+        order.setHidden([]);
+        expect(order.order).toEqual(['info', 'tasks', 'browser', 'files', 'changes', 'docs', 'terminal']);
+        order.setHidden(['browser']);
+        order.reset();
+        order.setHidden([]);
+        expect(order.order).toEqual(['info', 'files', 'changes', 'docs', 'terminal', 'tasks', 'browser']);
+    });
 });

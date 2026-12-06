@@ -16,6 +16,7 @@ import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { remoteEnvironments } from '../remote/remoteStore';
+import { SERVER_CAPTIONS, SERVER_CHANGED_NOTE, SERVER_CONTROL_GLYPH } from '../servers/serverRows';
 import {
     SERVERS_EXTERNAL_NOTE,
     SERVERS_POLL_MS,
@@ -43,7 +44,7 @@ vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn(async () => true) })
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /*
- * The Servers group of Info, on the fixture project: the chat c-9 works in the worktree wks_ab12cd34 of Car Rental, whose launch file lists buzz-api on 3000 and buzz-web on 5280. The test
+ * The commands and links group of Info, on the fixture project: the chat c-9 works in the worktree wks_ab12cd34 of Car Rental, whose launch file lists buzz-api on 3000 and buzz-web on 5280. The test
  * build has no MobX observer plugin, so the group is made an observer here, to be drawn again as the list is read.
  */
 
@@ -98,7 +99,7 @@ const press = (target: Element) =>
         (target as HTMLElement).click();
     });
 
-const group = () => container.querySelector('[role="group"][aria-label="Servers"]');
+const group = () => container.querySelector('[role="group"][aria-label="Commands and links"]');
 const rows = () => [...container.querySelectorAll<HTMLElement>('[data-testid="server-row"]')];
 const row = (name: string) => rows().find(candidate => candidate.textContent?.startsWith(name))!;
 const control = (name: string, label: string) =>
@@ -128,7 +129,7 @@ afterEach(() => {
 });
 
 describe('what the group draws', () => {
-    it('lists the servers of the chat’s worktree, each with its address without the scheme and Play when it is stopped', async () => {
+    it('lists the servers of the chat’s worktree, each with the dot of its state and no address, and Play when it is stopped', async () => {
         await setup();
         const read = vi.spyOn(transport, 'listServers');
 
@@ -138,13 +139,13 @@ describe('what the group draws', () => {
         expect(
             rows().map(item => ({
                 name: item.textContent?.match(/^buzz-(?:api|web)/)?.[0],
-                address: item.textContent?.match(/localhost:\d+/)?.[0],
-                scheme: item.textContent?.includes('http'),
+                address: item.textContent?.includes('localhost'),
+                dot: item.querySelector('[data-tone]')?.getAttribute('data-tone'),
                 play: item.querySelector(`button[aria-label^="Play"]`)?.getAttribute('aria-label'),
             }))
         ).toEqual([
-            { name: 'buzz-api', address: 'localhost:3000', scheme: false, play: 'Play buzz-api' },
-            { name: 'buzz-web', address: 'localhost:5280', scheme: false, play: 'Play buzz-web' },
+            { name: 'buzz-api', address: false, dot: 'neutral', play: 'Play buzz-api' },
+            { name: 'buzz-web', address: false, dot: 'neutral', play: 'Play buzz-web' },
         ]);
     });
 
@@ -166,7 +167,7 @@ describe('what the group draws', () => {
         expect(group()).toBeNull();
     });
 
-    it('says in one phrase that servers are not available on a remote host, with no row, no control and no read', async () => {
+    it('says in one phrase that commands and links are not available on a remote host, with no row, no control and no read', async () => {
         await setup();
         remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
         const read = vi.spyOn(transport, 'listServers');
@@ -179,7 +180,7 @@ describe('what the group draws', () => {
             rows: rows().length,
             buttons: container.querySelectorAll('button').length,
             read: read.mock.calls.length,
-        }).toEqual({ text: `Servers${SERVERS_REMOTE_NOTE}`, rows: 0, buttons: 0, read: 0 });
+        }).toEqual({ text: `Commands and links${SERVERS_REMOTE_NOTE}`, rows: 0, buttons: 0, read: 0 });
     });
 
     it('offers Stop, and no Play, for a server that is starting', async () => {
@@ -192,6 +193,37 @@ describe('what the group draws', () => {
             play: control('buzz-api', 'Play') !== null,
             status: row('buzz-api').dataset.status,
         }).toEqual({ stop: true, play: false, status: 'starting' });
+    });
+
+    it('draws a server, a command and a link with their own icons, and gives each only what it can do', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], links: true, commands: true });
+
+        await draw();
+
+        const names = ['buzz-api', 'bun-install', 'Jira board'];
+        const actions = (name: string) =>
+            [...row(name).querySelectorAll<HTMLElement>('[data-action]')].map(button => button.dataset.action);
+
+        expect(names.map(name => row(name).dataset.serverType)).toEqual(['server', 'command', 'link']);
+        // A server and a command are played, a link is opened and never played, and a command has no address to show.
+        expect(names.map(actions)).toEqual([['start'], ['start'], ['open']]);
+        expect(row('bun-install').querySelector('[data-tone]')).toBeNull();
+        // The three leading icons are three different drawings.
+        expect(new Set(names.map(name => row(name).querySelector('svg')?.innerHTML)).size).toBe(3);
+    });
+
+    it('shimmers the name of a server that is starting, on one line and with no bar', async () => {
+        await setup({ states: ['starting', 'running'] });
+
+        await draw();
+
+        const shimmering = (name: string) =>
+            [...row(name).querySelectorAll('[style*="--shimmer-duration"]')].map(item => item.textContent);
+
+        expect(shimmering('buzz-api')).toEqual(['buzz-api']);
+        expect(shimmering('buzz-web')).toEqual([]);
+        expect(row('buzz-api').textContent).not.toContain('Starting');
+        expect(container.querySelector('[role="progressbar"]')).toBeNull();
     });
 
     it('gives a failed server Play again and the reason it ended', async () => {
@@ -207,7 +239,7 @@ describe('what the group draws', () => {
         }).toEqual({ play: true, reason: true });
     });
 
-    it('draws an entry that cannot run with its reason and no control', async () => {
+    it('draws an entry that cannot run with its reason and a Play that is off', async () => {
         await setup({ states: ['invalid'] });
 
         await draw();
@@ -217,8 +249,8 @@ describe('what the group draws', () => {
         expect({
             status: row('buzz-api').dataset.status,
             reason: row('buzz-api').textContent?.includes(invalid.problem!),
-            controls: row('buzz-api').querySelectorAll('button').length,
-        }).toEqual({ status: 'invalid', reason: true, controls: 0 });
+            controls: [...row('buzz-api').querySelectorAll('button')].map(button => button.disabled),
+        }).toEqual({ status: 'invalid', reason: true, controls: [true] });
     });
 
     it('offers no Stop for a server that something else runs', async () => {
@@ -231,6 +263,98 @@ describe('what the group draws', () => {
             play: control('buzz-api', 'Play') !== null,
             status: row('buzz-api').dataset.status,
         }).toEqual({ stop: false, play: false, status: 'external' });
+    });
+});
+
+/** The lines of text a row draws for its server, name first: what is left of the row once its address and its controls are taken away. */
+function copyOf(item: Element): string[] {
+    const start = item.querySelector('[role="gridcell"]')?.firstElementChild;
+
+    return [...(start?.querySelectorAll('*') ?? [])]
+        .filter(element => [...element.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim()))
+        .map(element => element.textContent ?? '');
+}
+
+describe('the rows of the group', () => {
+    it.each([
+        ['stopped', undefined],
+        ['starting', undefined],
+        ['running', undefined],
+        ['external', SERVERS_EXTERNAL_NOTE],
+        ['failed', SERVER_CAPTIONS.failed],
+        ['invalid', SERVER_CAPTIONS.invalid],
+    ] as const)(
+        'draw the name alone for a plain server and a caption only for one with something to say: %s',
+        async (state, plain) => {
+            await setup({ states: [state] });
+
+            await draw();
+
+            // What the daemon says of a server that cannot run, or ended, or is held, is its own phrase; the plain caption stands where it has none.
+            const [server] = (await listed()).servers;
+
+            expect(copyOf(row('buzz-api'))).toEqual(
+                plain === undefined && server.problem === null ? ['buzz-api'] : ['buzz-api', server.problem ?? plain!]
+            );
+        }
+    );
+
+    it('stay on one line while Play is pressed and the server comes up', async () => {
+        await setup();
+        await draw();
+
+        const lines = [copyOf(row('buzz-api'))];
+
+        await press(control('buzz-api', 'Play')!);
+        lines.push(copyOf(row('buzz-api')));
+        await advance(SERVERS_POLL_MS + 600);
+        lines.push(copyOf(row('buzz-api')));
+
+        expect(lines).toEqual([['buzz-api'], ['buzz-api'], ['buzz-api']]);
+    });
+
+    it('draw a link with no address, no dot and Open alone', async () => {
+        await setup({ states: ['stopped', 'stopped'], links: true });
+        await draw();
+
+        const jira = row('Jira board');
+
+        expect(copyOf(jira)).toEqual(['Jira board']);
+        expect(jira.textContent).not.toContain('jira.example.com');
+        expect(jira.querySelector('[data-tone]')).toBeNull();
+        expect([...jira.querySelectorAll('[data-action]')].map(button => button.getAttribute('data-action'))).toEqual([
+            'open',
+        ]);
+    });
+
+    it('say that a running server was edited since it started on the same line', async () => {
+        await setup({ states: ['running'] }, base =>
+            overrideTransport(base, {
+                listServers: async (...args) => {
+                    const list = await base.listServers(...args);
+
+                    return { ...list, servers: list.servers.map(server => ({ ...server, changed: true })) };
+                },
+            })
+        );
+
+        await draw();
+
+        expect(copyOf(row('buzz-api'))).toEqual(['buzz-api', `${SERVER_CAPTIONS.running}, ${SERVER_CHANGED_NOTE}`]);
+    });
+
+    it('draw Play and Stop at the size of the other icons of a row', async () => {
+        await setup({ states: ['running', 'stopped'] });
+
+        await draw();
+
+        const glyph = (name: string, label: string) =>
+            control(name, label)?.querySelector('svg')?.getAttribute('width');
+
+        expect([glyph('buzz-api', 'Stop'), glyph('buzz-web', 'Play')]).toEqual([
+            `${SERVER_CONTROL_GLYPH}`,
+            `${SERVER_CONTROL_GLYPH}`,
+        ]);
     });
 });
 
@@ -419,25 +543,9 @@ describe('what the controls do', () => {
     });
 });
 
-describe('the menu of a row', () => {
-    const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-
-    it('shows the output of a running server', async () => {
-        await setup({ states: ['running'] });
-
-        await draw();
-        await press(row('buzz-api').querySelector('button[aria-label="More for buzz-api"]')!);
-        await advance(0);
-        // Open, Show output, Stop.
-        await press(menuItems()[1]);
-        await advance(0);
-
-        expect(ui().sidePanelTab).toBe('terminal');
-    });
-
-    it('stops a running server from the menu a right click opens', async () => {
-        await setup({ states: ['running'] });
-        const stop = vi.spyOn(transport, 'stopServer');
+describe('the controls of a row', () => {
+    it('are the buttons of its state and no menu that repeats them, on a click or a right click', async () => {
+        await setup({ states: ['running', 'failed'] });
 
         await draw();
         await act(async () => {
@@ -446,18 +554,75 @@ describe('the menu of a row', () => {
             );
         });
         await advance(0);
-        await press(menuItems()[menuItems().length - 1]);
-        await advance(0);
 
-        expect(stop).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, PLACE, 'buzz-api');
+        expect({
+            running: [...row('buzz-api').querySelectorAll<HTMLElement>('[data-action]')].map(
+                button => button.dataset.action
+            ),
+            failed: [...row('buzz-web').querySelectorAll<HTMLElement>('[data-action]')].map(
+                button => button.dataset.action
+            ),
+            more: container.querySelector('button[aria-label^="More for"]'),
+            menu: document.querySelector('[role="menu"]'),
+        }).toEqual({ running: ['output', 'stop'], failed: ['output', 'start'], more: null, menu: null });
     });
 
-    it('has no menu for an entry that cannot run', async () => {
-        await setup({ states: ['invalid'] });
+    it('are the small buttons of the rest of the panel', async () => {
+        await setup({ states: ['running', 'stopped'] });
 
         await draw();
 
-        expect(row('buzz-api').querySelector('button[aria-label^="More for"]')).toBeNull();
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-action]')].map(button => button.dataset.size)
+        ).toEqual(['xs', 'xs', 'xs']);
+    });
+
+    it('open a card with the details of the row when it is hovered, the command and the folder for a command and the address for a link', async () => {
+        await setup({ states: ['running', 'stopped'], links: true });
+        await draw();
+
+        const details = async (name: string) => {
+            await act(async () => void row(name).dispatchEvent(new Event('pointerenter')));
+            await advance(500);
+
+            const card = document.querySelector('[role="tooltip"]');
+
+            await act(async () => void row(name).dispatchEvent(new Event('pointerleave')));
+            await advance(300);
+
+            return card;
+        };
+
+        const server = await details('buzz-api');
+        const link = await details('Jira board');
+
+        expect(server?.querySelector('code')?.textContent).toBe('bun run --cwd apps/api dev');
+        expect(server?.textContent).toContain('localhost:3000');
+        expect(server?.textContent).toContain('apps/api');
+        expect(server?.textContent).toContain(SERVER_CAPTIONS.running);
+        expect(link?.textContent).toContain('https://jira.example.com/boards/12');
+        expect(link?.querySelector('code')).toBeNull();
+        expect(container.querySelector('[title]')).toBeNull();
+    });
+
+    it('show the output of a failed server', async () => {
+        await setup({ states: ['failed'] });
+
+        await draw();
+        await press(control('buzz-api', 'Show output of')!);
+        await advance(0);
+
+        expect(ui().sidePanelTab).toBe('terminal');
+    });
+
+    it('put a dot before the address that is green while the port answers, red once the server failed and grey otherwise', async () => {
+        await setup({ states: ['running', 'failed'] });
+
+        await draw();
+
+        const tone = (name: string) => row(name).querySelector('[data-tone]')?.getAttribute('data-tone');
+
+        expect([tone('buzz-api'), tone('buzz-web')]).toEqual(['success', 'danger']);
     });
 });
 

@@ -8,6 +8,7 @@ import {
     openServer,
     type ServerContext,
     type ServerResult,
+    type StartOptions,
     showServerOutput,
     startServer,
     stopServer,
@@ -25,8 +26,8 @@ import type { ProjectId, ServerInfo } from '@clowdy/protocol';
 
 /** What a surface does with its servers, each bound to the project and place the surface shows. They never throw: a refusal is a result, and a toast where the person needs to know. */
 export interface ServerActions {
-    /** Play: starts the server and waits, in a toast with a bar, until it answers. */
-    start: (server: ServerInfo) => Promise<ServerResult>;
+    /** Play: starts the server and waits, in a toast with a bar, until it answers. A command with no address is not waited for: its terminal is shown. */
+    start: (server: ServerInfo, options?: StartOptions) => Promise<ServerResult>;
     /** Stop. */
     stop: (server: ServerInfo) => Promise<ServerResult>;
     /** Opens the server's own address: in the selected tab of the Browser panel (`navigate`, from the panel's empty tab) or in a new tab of it (`new-tab`, anywhere else). */
@@ -35,8 +36,11 @@ export interface ServerActions {
     whyNotOpen: (server: ServerInfo) => string | undefined;
     /** Show output: the server's terminal, chosen in the Terminal tab, which is shown. */
     showOutput: (server: ServerInfo) => Promise<ServerResult>;
-    /** Add server: opens the launch file of the place in the Files tab, making `.clowdy/launch.json` with one example when there is none. */
-    addServer: () => Promise<AddServerResult>;
+    /**
+     * Add server: opens the launch file of the place in the Files tab, making `.clowdy/launch.json` with one example when there is none. A list that has servers opens its file the same
+     * way from its settings button, with a `failure` that names that instead.
+     */
+    addServer: (failure?: string) => Promise<AddServerResult>;
 }
 
 /** What a surface draws of the servers of a place. */
@@ -47,7 +51,7 @@ export interface ServersView {
      */
     explanation: string | undefined;
     /**
-     * The place's servers: its rows, its file problems, the file to name in a hint (`launchFile`) and whether the last read failed (`stale`). Not there while there is nothing to read: on a
+     * The place's servers: its rows, its file problems and whether the last read failed (`stale`). Not there while there is nothing to read: on a
      * remote host, with no project, and for a worktree that is not made yet.
      */
     servers: PlaceServers | undefined;
@@ -87,12 +91,12 @@ export function useServers(projectId: ProjectId | undefined, place: Place | unde
             Promise.resolve({ ok: false, message });
 
         return {
-            start: server => (context ? startServer(context, server) : without(NO_PROJECT)),
+            start: (server, options) => (context ? startServer(context, server, options) : without(NO_PROJECT)),
             stop: server => (context ? stopServer(context, server) : without(NO_PROJECT)),
             open: (server, mode) => openServer(root, projectId, server, mode),
-            whyNotOpen: server => whyNotOpen(projectId, server),
+            whyNotOpen: server => whyNotOpen(projectId, server, root.browserSettings.enabled),
             showOutput: server => (context ? showServerOutput(context, server) : without(NO_PROJECT)),
-            addServer: () => (context ? addServer(context) : without(NO_PROJECT)),
+            addServer: failure => (context ? addServer(context, failure) : without(NO_PROJECT)),
         };
     }, [root, projectId, folder, workspace]);
 

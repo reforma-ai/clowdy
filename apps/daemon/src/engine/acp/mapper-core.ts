@@ -135,6 +135,17 @@ const KIND_NAMES: Record<string, string> = {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * Whether `text` is the name an agent shows for the runtime's tool `tool`, and nothing more: `mcp__clowdy__task_list`, `mcp.clowdy.browser`, `clowdy/task_list`, `Tool: clowdy.task_list`, with its arguments in brackets after it at most.
+ * A shell command that has `clowdy` in a path and the tool's word in another is not that tool, and a call must not take its name.
+ */
+export function namesRuntimeTool(text: string, tool: string): boolean {
+    return new RegExp(
+        `^(?:[a-z]+:\\s*)?(?:mcp(?:__|[./:]))?clowdy(?:__|[/.:]\\s*)${escape(tool)}(?:\\s*[({\\[][\\s\\S]*)?$`,
+        'i'
+    ).test(text.trim());
+}
+
 /** The name every agent's compaction call gets, so the stream draws it as one line whatever agent ran it: Claude's adapter already calls it this. */
 export const COMPACT_TOOL = 'compact';
 
@@ -248,9 +259,7 @@ export class ToolLedger {
         // `clowdy/task_list`, `Tool: clowdy.task_list` and so on.
         for (const tool of this.toolNames) {
             // `mcp__clowdy__task_list` has the name behind a double underscore; `my_task_list` is another tool.
-            const pattern = new RegExp(`(?:^|[^a-z0-9_]|__)${escape(tool)}(?:$|[^a-z0-9_])`, 'i');
-
-            if (candidates.some(text => text === tool || (/clowdy/i.test(text) && pattern.test(text)))) {
+            if (candidates.some(text => text === tool || namesRuntimeTool(text, tool))) {
                 return tool;
             }
         }
@@ -322,18 +331,12 @@ export class ToolLedger {
         // The outer tool owns its own row only when its lifecycle is wired. Keep the ledger entry for updates and approvals.
         const claude = (update._meta?.claudeCode as { toolName?: unknown } | undefined)?.toolName;
         const candidates = [update.name, update.title, typeof claude === 'string' ? claude : undefined];
-        const pattern = new RegExp(`(?:^|[^a-z0-9_]|__)${escape(tool.name)}(?:$|[^a-z0-9_])`, 'i');
         const input = isRecord(update.rawInput) ? update.rawInput : undefined;
         // When a provider identifies the server explicitly, do not trust an inconsistent title to override it.
         const qualified =
             typeof input?.server === 'string'
                 ? input.server === 'clowdy' && input.tool === tool.name
-                : candidates.some(
-                      value =>
-                          typeof value === 'string' &&
-                          /(?:^|__|[/. :])clowdy(?:__|[/. :])/i.test(value) &&
-                          pattern.test(value)
-                  );
+                : candidates.some(value => typeof value === 'string' && namesRuntimeTool(value, tool.name));
         if (
             agentId === undefined &&
             !tool.sent &&

@@ -6,7 +6,13 @@ import type { TerminalId } from './terminals';
  * lists them in `.clowdy/launch.json` and `.claude/launch.json` (JSON with comments, `configurations[]`); the daemon reads both on every list, merges them (an entry of
  * `.clowdy/launch.json` replaces the same-named entry of `.claude/launch.json`) and answers one list. A worktree reads its own copy of each file and, where it has none, the
  * folder's checkout copy; the server always runs in the worktree. Nothing runs until `servers/start`: reading the list, opening a project, making a worktree and editing
- * the file never start a command.
+ * the file never start a command. An entry with a `url` and no command is a link, an address the list keeps (`ServerKind`).
+ *
+ * A `port` (a number, or a text such as `"${env:PORT}"`) and a `url` may name a variable, `${env:NAME}`, which the daemon fills in from the entry's own `env` and then from its `envFile`
+ * (a dotenv file, `KEY=value`, relative to the place). The daemon's own environment is not asked, and `${env:NAME}` in any other field is left as it is. The `envFile` is the place's
+ * own: a worktree reads its own `.env` and never the folder's, so each worktree can keep a port of its own, while its launch files still fall back to the folder's copy. The row's `port`
+ * and `url` are the filled-in ones. A name that nothing sets, or an `envFile` that is not there or leads out of the place, makes the entry `invalid`: its `problem` names the variable
+ * or the file (`PORT is not set in .env`, `.env does not exist`) and never a value.
  *
  * A server is told apart by its place (`folderId` with `workspaceId` for a worktree) and its `name`, not by a chat: every chat of a place sees the same server. It runs as
  * a terminal of the daemon (`TerminalInfo.server` carries its name), so its output is the terminal's, it survives a window that closes and it ends when the daemon stops.
@@ -21,13 +27,14 @@ import type { TerminalId } from './terminals';
  *                                            made yet or is gone from the disk.
  * POST /v1/servers/start                  -> ServerInfo. Body `ServerStartRequest`. Starts the entry named `name` at once, with no question asked. A server that is
  *                                            already `starting` or `running` is answered as it is, nothing is started twice. `not_found` for a name that no file lists,
- *                                            `invalid` (the entry's `problem`) for an entry that cannot run, `conflict` (`details.reason: 'external'`, `details.port`) when
+ *                                            `invalid` (the entry's `problem`) for an entry that cannot run, and for a link (`A link cannot be started`), `conflict` (`details.reason: 'external'`, `details.port`) when
  *                                            the port already answers and the program is not this server's: the port is never changed. `conflict` (`details.reason: 'limit'`)
  *                                            past `MAX_TERMINALS` running terminals, and `unavailable` as `GET` says. A `not_found` that carries `details.reason: 'unlisted'`
  *                                            is the name no file lists; any other `not_found` is the project, folder or worktree that is not there.
  * POST /v1/servers/stop                   -> ServerInfo. Body `ServerStopRequest`. Ends the server's process tree (the terminal ends and is forgotten). A server that
  *                                            is not running is answered as it is, so a second stop is nothing; one that is `external` is not this daemon's to stop
- *                                            (`conflict`, `details.reason: 'external'`). `not_found` for a name no file lists and no server of the daemon has.
+ *                                            (`conflict`, `details.reason: 'external'`); a link is answered as it is, as it has no process. `not_found` for a name no file lists and
+ *                                            no server of the daemon has.
  */
 
 /** What a server is doing now. */
@@ -43,20 +50,35 @@ export type ServerStatus =
      * entry in a folder and in its worktree share a port): `problem` then says which.
      */
     | 'external'
-    /** The process ended on its own: `problem` says how, and the terminal still holds its output until the server is started or stopped again. */
+    /** The process ended on its own and not for a failure: it ran to its end (exit code 0), as a command such as `bun install` does, or the person stopped it with Ctrl+C (exit code 130). The terminal still holds its output until the server is started or stopped again. */
+    | 'finished'
+    /** The process ended on its own, any other way: `problem` says how, and the terminal still holds its output until the server is started or stopped again. */
     | 'failed'
     /** The entry cannot run: `problem` says why. It is never started. */
     | 'invalid';
 
+/**
+ * What an entry is. A `server` has a command the daemon runs. A `link` has none: it is an address the project keeps in its list, a bookmark (an entry with a `url` and no command, as
+ * Claude's launch.json has it for a server the person runs themselves). A link is never started or stopped: `command` is `''`, `cwd` is `''`, `terminalId` is `null`, `changed` is `false`,
+ * `url` is its address (any `http` or `https` address without a user name or password, on this machine or not, with its path and query), `port` is the port of an address on this machine
+ * (the address's own, the scheme's default when it has none; a `port` the entry names must be that one) and `null` for any other (a `port` the entry names is then ignored), and `status`
+ * is `running` when that port answers or there is no port to look at, `stopped` when the port does not answer, and `invalid` when the entry cannot be used (`problem` says why); it is
+ * never `starting`, `failed` or `external`. A link and a server share one name space. Starting one is refused as an entry that cannot run (`invalid`: `A link cannot be started`);
+ * stopping one answers its row as it is.
+ */
+export type ServerKind = 'server' | 'link';
+
 /** One server of a place. The same row serves every surface that shows servers; nothing in it assumes how the server was named beyond `file`. */
 export interface ServerInfo {
+    /** A server the daemon runs, or a link it only lists. */
+    kind: ServerKind;
     /** The entry's `name`. Unique among the rows that can run; an `invalid` row may repeat the name of an earlier row of its own file. */
     name: string;
     /** The command as a person would read it, `bun run --cwd apps/api dev`: what a tooltip shows. Empty for an entry that has none. */
     command: string;
     /** The folder it runs in, relative to the place with `/` separators, `''` for the place itself. For an entry whose `cwd` is refused, what the file says. */
     cwd: string;
-    /** The port it listens on (`PORT` is given to it), `null` when the entry names none. */
+    /** The port it listens on (`PORT` is given to it), `null` when the entry names none; for a link, the port of its address when that is on this machine. */
     port: number | null;
     /**
      * The address to open: `http://localhost:<port>`, or the entry's own `url`. `null` when the entry has neither. A client opens this and never builds an address of its

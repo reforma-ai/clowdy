@@ -185,6 +185,33 @@ test('site settings are authenticated and change subsequent decisions', async ()
     }
 });
 
+test('a page named only in the visible browser note is not a site the person named', async () => {
+    const h = await startHarness({}, { engines: gateEngines(new GateEngine()) });
+    try {
+        const project = h.openRepo();
+        const chat = h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat;
+        const { runId } = h.ok('chat.send', {
+            chatId: chat.id,
+            text: 'Summarise this page',
+            browserContext: { url: 'https://seen.test/account', title: 'Account' },
+        });
+        await waitFor(() => h.run(runId).status === 'running', 'run');
+        const run = h.run(runId);
+        const service = h.daemon.services.runs;
+        const approvals = () =>
+            listItems(h.store.db, runId, 0).flatMap(item =>
+                item.body.kind === 'approval' && item.body.state === 'open' ? [item.body] : []
+            );
+        const pending = service.approveSite(run, 'https://seen.test', new AbortController().signal);
+        await waitFor(() => approvals().length === 1, 'approval for a site only the note names');
+        expect(approvals()[0]!.subject).toEqual({ kind: 'site', origin: 'https://seen.test' });
+        service.decide(runId, approvals()[0]!.approvalId, 'reject');
+        expect(await pending).toBe(false);
+    } finally {
+        await h.stop();
+    }
+});
+
 test('once approvals do not grant concurrent requests or another chat', async () => {
     const h = await startHarness({}, { engines: gateEngines(new GateEngine()) });
     try {

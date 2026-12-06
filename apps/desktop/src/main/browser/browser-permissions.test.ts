@@ -69,6 +69,31 @@ describe('browser permissions', () => {
         expect(setSavePath).toHaveBeenCalledWith('/tmp/report.csv');
     });
 
+    it('saves a download without the dialog when the downloads say so', () => {
+        const methods = {
+            setPermissionCheckHandler: vi.fn(),
+            setPermissionRequestHandler: vi.fn(),
+            setDevicePermissionHandler: vi.fn(),
+            setDisplayMediaRequestHandler: vi.fn(),
+            on: vi.fn(),
+        };
+        const window = { isDestroyed: () => false } as BaseWindow;
+        const save = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
+        installBrowserPermissions(methods as unknown as Session, () => window, { save } as never);
+        const listener = methods.on.mock.calls.find(([name]) => name === 'will-download')![1];
+        const preventDefault = vi.fn();
+        const item = { getFilename: () => 'report.csv', setSavePath: vi.fn() };
+        vi.mocked(dialog.showSaveDialogSync).mockReset().mockReturnValue('/tmp/asked.csv');
+
+        listener({ preventDefault }, item, { id: 1 });
+        expect(dialog.showSaveDialogSync).not.toHaveBeenCalled();
+        expect(item.setSavePath).not.toHaveBeenCalled();
+
+        listener({ preventDefault }, item, { id: 1 });
+        expect(item.setSavePath).toHaveBeenCalledExactlyOnceWith('/tmp/asked.csv');
+        expect(save).toHaveBeenCalledWith(item, window);
+    });
+
     it('keeps a newer page registration when an earlier lease cleans up', () => {
         const browser = setup();
         const notices: string[] = [];

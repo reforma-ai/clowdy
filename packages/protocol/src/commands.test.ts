@@ -16,6 +16,24 @@ describe('agent.maintain installation mode', () => {
     });
 });
 
+describe('chat.send browserContext', () => {
+    const send = { ...base, type: 'chat.send', chatId: 'c1', text: 'Hello' };
+
+    test('takes the address and title of the page on show and nothing else', () => {
+        const page = { url: 'https://example.com/pricing', title: 'Pricing' };
+
+        expect(commandSchema.safeParse({ ...send, browserContext: page }).success).toBe(true);
+        expect(commandSchema.safeParse({ ...send, browserContext: { ...page, title: '' } }).success).toBe(true);
+        expect(commandSchema.safeParse({ ...send, browserContext: { ...page, text: 'page text' } }).success).toBe(
+            false
+        );
+        expect(commandSchema.safeParse({ ...send, browserContext: { url: '', title: 'x' } }).success).toBe(false);
+        expect(commandSchema.safeParse({ ...send, browserContext: { ...page, title: 'x'.repeat(513) } }).success).toBe(
+            false
+        );
+    });
+});
+
 describe('run.answer', () => {
     const answer = { ...base, type: 'run.answer', runId: 'r1', questionId: 'q1' };
 

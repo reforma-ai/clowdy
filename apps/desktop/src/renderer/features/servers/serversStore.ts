@@ -1,4 +1,3 @@
-import { SERVER_FILES } from '@clowdy/protocol';
 import { makeAutoObservable } from 'mobx';
 
 import { type PlaceRef, type Transport, TransportError } from '../../daemon/transport';
@@ -103,15 +102,20 @@ export class PlaceServers {
         return (this.list.value?.servers ?? []).map((server, index) => {
             // An entry that cannot run takes no action, so a name it shares with the entry that can is not what it is waiting for.
             const pending = server.status === 'invalid' ? undefined : this.pending.get(server.name);
-            const idle = pending === undefined;
+            // A link is an address the list keeps: nothing starts or stops, and it opens whether or not its port answers.
+            const link = server.kind === 'link';
+            const idle = pending === undefined && !link;
 
             return {
                 key: serverRowKey(server, index),
                 server,
                 pending,
-                canStart: idle && (server.status === 'stopped' || server.status === 'failed'),
+                canStart:
+                    idle && (server.status === 'stopped' || server.status === 'failed' || server.status === 'finished'),
                 canStop: idle && (server.status === 'starting' || server.status === 'running'),
-                canOpen: server.url !== null && (server.status === 'running' || server.status === 'external'),
+                canOpen:
+                    server.url !== null &&
+                    (link ? server.status !== 'invalid' : server.status === 'running' || server.status === 'external'),
                 canShowOutput: server.terminalId !== null,
             };
         });
@@ -125,16 +129,6 @@ export class PlaceServers {
     /** A read has answered, and the place lists nothing and has nothing wrong: the surfaces say how to add a server, or say nothing. A place that could not be read is not empty, it is unknown. */
     get isEmpty(): boolean {
         return this.list.value !== undefined && this.rows.length === 0 && this.problems.length === 0;
-    }
-
-    /**
-     * The launch file a hint names: the first of `.clowdy/launch.json` and `.claude/launch.json` that the daemon found something in (an entry, or a problem), else `.clowdy/launch.json`, the
-     * file Add server makes. A file that exists and lists nothing is not known from here, so a hint may name `.clowdy/launch.json` where Add server opens `.claude/launch.json`.
-     */
-    get launchFile(): string {
-        const found = new Set([...(this.list.value?.servers ?? []), ...this.problems].map(({ file }) => file));
-
-        return SERVER_FILES.find(file => found.has(file)) ?? SERVER_FILES[0];
     }
 
     begin(name: string, kind: ServerPending): void {

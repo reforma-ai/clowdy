@@ -9,6 +9,11 @@
     background-color: var(--clowdy-dot-color);
 }
 
+.dot[data-size='sm'] {
+    width: var(--spacing-6);
+    height: var(--spacing-6);
+}
+
 .dot[data-tone='success'] {
     --clowdy-dot-color: var(--color-success);
 }

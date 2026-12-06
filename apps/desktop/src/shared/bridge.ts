@@ -1,5 +1,8 @@
 import type { Theme } from '@clowdy/constants';
 import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
+import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
+import type { BrowsingDataChoice } from './browsingData';
+import type { LinkDestinations } from './linkDestinations';
 import type { RemoteBridge } from './remote';
 
 /** Passed to the preload when the window draws a system material behind transparent pixels. */
@@ -15,11 +18,16 @@ export const IPC_CHANNELS = {
     browserCommand: 'desktop:browser-command',
     browserState: 'desktop:browser-state',
     browserFocusAddress: 'desktop:browser-focus-address',
+    browserNewTab: 'desktop:browser-new-tab',
     browserPagePointer: 'desktop:browser-page-pointer',
     browserOpenLink: 'desktop:browser-open-link',
     browserControlRequested: 'desktop:browser-control-requested',
     browserActiveChat: 'desktop:browser-active-chat',
     browserLinkPreference: 'desktop:browser-link-preference',
+    browserDownloads: 'desktop:browser-downloads',
+    browserDownloaded: 'desktop:browser-downloaded',
+    browserShowDownload: 'desktop:browser-show-download',
+    browserClearData: 'desktop:browser-clear-data',
     browserImportSources: 'desktop:browser-import-sources',
     browserImport: 'desktop:browser-import',
     titlePointer: 'desktop:title-pointer',
@@ -278,11 +286,22 @@ export interface DesktopBridge {
         importData: (id: string) => Promise<BrowserImportResult>;
         onState: (listener: (state: BrowserState) => void) => () => void;
         onFocusAddress: (listener: () => void) => () => void;
+        /** A page asked for a new tab (Cmd or Ctrl+T): the panel shows its new tab page and focuses the address. */
+        onNewTab?: (listener: () => void) => () => void;
         onPagePointer?: (listener: () => void) => () => void;
         onOpenLink: (listener: (url: string) => void) => () => void;
         onControlRequested?: (listener: (chatId: string) => void) => () => void;
         setActiveChat?: (chatId: string | null) => Promise<void>;
-        setOpenLinksInternally: (enabled: boolean) => Promise<void>;
+        /** Where the app's links open: the main process sends a link to the browser panel or to the system browser by its address. */
+        setLinkDestinations: (destinations: LinkDestinations) => Promise<void>;
+        /** Where the browser saves downloads. Answers with the folder files go to when the person is not asked. Optional for compatibility with older shells. */
+        setDownloads?: (preferences: DownloadPreferences) => Promise<{ directory: string }>;
+        /** A download saved without asking has ended. */
+        onDownload?: (listener: (notice: DownloadNotice) => void) => () => void;
+        /** Shows a file of such a download in its folder. */
+        showDownload?: (id: string) => Promise<void>;
+        /** Deletes the cookies and site data, or the cached files, the browser stored. Optional for compatibility with older shells. */
+        clearBrowsingData?: (choice: BrowsingDataChoice) => Promise<void>;
     };
     titlePointer?: () => Promise<{ x: number; y: number } | null>;
     platform: 'darwin' | 'win32' | 'linux';

@@ -9,6 +9,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { remoteEnvironments } from '../remote/remoteStore';
+import { SERVER_CAPTIONS, SERVER_CHANGED_NOTE, SERVER_CONTROL_GLYPH } from '../servers/serverRows';
 import {
     SERVERS_EXTERNAL_NOTE,
     SERVERS_POLL_MS,
@@ -17,7 +18,7 @@ import {
     serversOf,
 } from '../servers/serversStore';
 import { BrowserServersCard } from './BrowserServers';
-import { ServersMenuContent } from './BrowserServersMenu';
+import { siteIcons } from './siteIcons';
 
 import type { FixtureServersOptions } from '../../daemon/fixtureServers';
 
@@ -28,7 +29,6 @@ vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn().mockResolvedValue(
 
 // The babel plugin that makes the app's components observers does not run under Vitest.
 const Card = observer(BrowserServersCard);
-const Menu = observer(ServersMenuContent);
 
 const FOLDER = { folderId: 'fld_car_rental' };
 
@@ -52,9 +52,9 @@ const render = (content: React.ReactNode) =>
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const press = (element: Element | null | undefined) => act(async () => (element as HTMLElement).click());
 
-/** The row of a server, in the card (`row`) or the menu (`menuitem`). */
+/** The row of a server, or of a launch file that could not be read, in the card. */
 const rowOf = (name: string) =>
-    [...container.querySelectorAll('[role="row"], [role="menuitem"]')].find(row => row.textContent?.includes(name));
+    [...container.querySelectorAll('[role="row"]')].find(row => row.textContent?.includes(name));
 /** The buttons a row offers, by what they do, in the order they are drawn. */
 const controls = (name: string) =>
     [...(rowOf(name)?.querySelectorAll<HTMLButtonElement>('[data-action]') ?? [])].map(button => ({
@@ -86,42 +86,144 @@ afterEach(() => {
 });
 
 describe('the empty tab card', () => {
-    it('gives each server the controls of its state, and the hint names the launch file', async () => {
+    it('gives each server the controls of its state, under a hint that says what the tab is for', async () => {
         await setup({ states: ['running', 'failed'] });
         await render(<Card />);
         await advance(0);
 
+        // Show output comes first for every server that has a terminal; no Open button, the row itself opens a server that answers.
         expect(controls('buzz-api')).toEqual([
-            { action: 'open', disabled: false },
+            { action: 'output', disabled: false },
             { action: 'stop', disabled: false },
         ]);
         expect(controls('buzz-web')).toEqual([
             { action: 'output', disabled: false },
             { action: 'start', disabled: false },
         ]);
-        expect(container.textContent).toContain('.clowdy/launch.json');
+        // Every control is a 30px button, and each address is written with its host after a dot.
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-action]')].every(button => button.dataset.size === 'sm')
+        ).toBe(true);
+        expect(rowOf('buzz-api')?.textContent).toContain('localhost:3000');
+        expect(rowOf('buzz-api')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('success');
+        expect(rowOf('buzz-web')?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('danger');
+        // The hint comes first, with nothing about files in it and nothing under the list.
+        expect(container.textContent?.startsWith('Run a server to preview your app, or enter a URL')).toBe(true);
+        expect(container.textContent).not.toContain('launch.json');
+        expect(
+            container.querySelector('section > div')?.lastElementChild?.querySelector('[role="row"]')
+        ).not.toBeNull();
     });
 
-    it('shows the command and the folder a server runs in when its name is hovered', async () => {
+    it('opens a server that answers by a press on its row, with no Open button of its own', async () => {
+        await setup({ states: ['running', 'external'] });
+        await render(<Card />);
+        await advance(0);
+
+        // A server held by another program has nothing to show or stop, so its row has no button at all.
+        expect(controls('buzz-web')).toEqual([]);
+
+        await press(rowOf('buzz-api'));
+
+        expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:3000' });
+
+        await press(rowOf('buzz-web'));
+
+        expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:5280' });
+    });
+
+    it('lists a link with its address under the name and Open alone, that opens it whether or not its port answers', async () => {
+        await setup({ states: ['stopped', 'stopped'], links: true });
+        await render(<Card />);
+        await advance(0);
+
+        expect(controls('Jira board')).toEqual([{ action: 'open', disabled: false }]);
+        expect(controls('Storybook')).toEqual([{ action: 'open', disabled: false }]);
+        expect(rowOf('Jira board')?.textContent).toContain('jira.example.com/boards/12');
+        // A link has no dot and no second address at its end: what it says is under its name.
+        expect(rowOf('Storybook')?.querySelector('[data-tone]')).toBeNull();
+
+        await press(control('Storybook', 'open'));
+
+        expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:6006' });
+    });
+
+    it('draws a link with the icon of its site once that site was opened, and the link mark for a site that was not', async () => {
+        siteIcons.clear();
+        siteIcons.remember('https://jira.example.com/anything', 'data:image/png;base64,iVBORw0KGgo=');
+        await setup({ states: ['stopped', 'stopped'], links: true });
+        await render(<Card />);
+        await advance(0);
+
+        const icon = (name: string) => rowOf(name)?.querySelector('img[data-site-icon]')?.getAttribute('src');
+
+        expect(['Jira board', 'Storybook', 'buzz-api'].map(icon)).toEqual([
+            'data:image/png;base64,iVBORw0KGgo=',
+            undefined,
+            undefined,
+        ]);
+        // The one that has no icon yet still has its own mark, so every row has one.
+        expect(rowOf('Storybook')?.querySelector('svg')).not.toBeNull();
+
+        siteIcons.clear();
+    });
+
+    it('leaves a command with no address out of the card, since Play on it shows a terminal and not a page', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], links: true, commands: true });
+        await render(<Card />);
+        await advance(0);
+
+        const types = [...container.querySelectorAll('[role="row"]')].map(row => row.getAttribute('data-server-type'));
+
+        expect(types).toEqual(['server', 'server', 'link', 'link']);
+        expect(rowOf('bun-install')).toBeUndefined();
+        expect(container.textContent).not.toContain('Add a server to run or a link to open');
+    });
+
+    it('says to add a server or a link when the project lists only commands, and still opens the file from the settings button', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], commands: true });
+        const all = (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
+
+        vi.spyOn(transport, 'listServers').mockResolvedValue({
+            servers: all.filter(server => server.name === 'bun-install'),
+            problems: [],
+        });
+        await render(<Card />);
+        await advance(0);
+
+        expect(container.querySelector('[role="row"]')).toBeNull();
+        expect(container.textContent).toBe(
+            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
+        );
+        expect(container.querySelector('button[aria-label="Edit commands and links"]')).not.toBeNull();
+    });
+
+    it('opens the launch file from the settings button next to the hint', async () => {
+        await setup({ states: ['stopped', 'stopped'] });
+        await render(<Card />);
+        await advance(0);
+
+        await press(container.querySelector('[aria-label="Edit commands and links"]'));
+
+        expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+    });
+
+    it('opens a card with the address, the command and the state of a server when its row is hovered', async () => {
         await setup();
         await render(<Card />);
         await advance(0);
 
-        // The label's own span holds the tooltip's span, which is the one that takes the hover.
-        const name = [...container.querySelectorAll('[role="row"] span')]
-            .filter(span => span.textContent === 'buzz-api')
-            .at(-1);
+        await act(async () => void rowOf('buzz-api')?.dispatchEvent(new Event('pointerenter')));
+        await advance(500);
 
-        // React Aria opens a tooltip on hover only once it has seen a pointer move.
-        await act(async () => {
-            const mouse = { bubbles: true, pointerType: 'mouse', isPrimary: true } as const;
+        const details = document.querySelector('[role="tooltip"]');
 
-            name?.dispatchEvent(new PointerEvent('pointermove', mouse));
-            name?.dispatchEvent(new PointerEvent('pointerover', mouse));
-        });
-        await advance(1000);
-
-        expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('bun run --cwd apps/api dev');
+        expect(details?.textContent).toContain('buzz-api');
+        expect(details?.textContent).toContain('localhost:3000');
+        expect(details?.querySelector('code')?.textContent).toBe('bun run --cwd apps/api dev');
+        expect(details?.textContent).toContain('Not running');
+        // The native tooltips of a title are not used: the card is the one place of the details.
+        expect(container.querySelector('[title]')).toBeNull();
     });
 
     it('starts a server when Play is pressed and loads it in the tab once it answers', async () => {
@@ -203,14 +305,22 @@ describe('the empty tab card', () => {
         expect([overlay?.textContent, container.querySelector('[data-action]')]).toEqual(['', null]);
     });
 
-    it('offers to add a server to a project that lists none, and opens the launch file it makes', async () => {
+    it('says in a card as tall as one row to add a server to a project that lists none, and adds it from the settings button', async () => {
         await setup({ none: true });
         await render(<Card />);
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
+        expect(container.querySelector('[aria-label="Edit commands and links"]')).toBeNull();
+        // The same hint as with servers, then the card with what to do in it, and no button of its own: the settings button at the end of the hint's line adds the first server.
+        expect(container.textContent).toBe(
+            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
+        );
+        expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
+            'Add a command or link',
+        ]);
 
-        await press([...container.querySelectorAll('button')].find(button => button.textContent === 'Add server'));
+        await press(container.querySelector('button[aria-label="Add a command or link"]'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
@@ -241,10 +351,8 @@ describe('the empty tab card', () => {
     });
 });
 
-describe.each([
-    ['the empty tab card', () => <Card />],
-    ['the Servers popover', () => <Menu isEmptyTab={() => true} close={vi.fn()} />],
-])('what %s says under a name', (_surface, surface) => {
+describe('what the empty tab card says under a name', () => {
+    const surface = () => <Card />;
     const listed = async () => (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
 
     it('says what the daemon names as the holder of the port of a server it cannot stop', async () => {
@@ -281,7 +389,7 @@ describe.each([
         const [silent] = await listed();
 
         expect(rowOf('buzz-api')?.textContent).toContain(silent.problem!);
-        expect(controls('buzz-api').map(({ action }) => action)).toEqual(['stop']);
+        expect(controls('buzz-api').map(({ action }) => action)).toEqual(['output', 'stop']);
     });
 
     it('keeps the rows and says that the list could not be refreshed once a read fails', async () => {
@@ -301,95 +409,105 @@ describe.each([
     });
 });
 
-describe('the Servers popover', () => {
-    const rendered = (isEmptyTab: boolean, close = vi.fn()) =>
-        render(<Menu isEmptyTab={() => isEmptyTab} close={close} />);
+/** The lines of text a row draws for its server, name first: what is left of the row once its controls and its port are taken away. */
+function copyOf(row: Element | null | undefined): string[] {
+    const start = (row?.querySelector('[role="gridcell"]') ?? row)?.firstElementChild;
 
-    it('lists the same servers with the controls of their states, and Add server', async () => {
+    return [...(start?.querySelectorAll('*') ?? [])]
+        .filter(element => [...element.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim()))
+        .map(element => element.textContent ?? '');
+}
+
+describe('the rows of the empty tab card', () => {
+    const surface = () => <Card />;
+    const listed = async () => (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
+
+    it.each([
+        ['stopped', SERVER_CAPTIONS.stopped],
+        ['starting', SERVER_CAPTIONS.starting],
+        ['running', SERVER_CAPTIONS.running],
+        ['external', SERVERS_EXTERNAL_NOTE],
+        ['failed', SERVER_CAPTIONS.failed],
+        ['invalid', SERVER_CAPTIONS.invalid],
+    ] as const)('draw the name and one caption, and nothing more, for a server that is %s', async (state, plain) => {
+        await setup({ states: [state] });
+        const read = vi.spyOn(transport, 'listServers');
+
+        await render(surface());
+        await advance(0);
+
+        // What the daemon says of a server that cannot run, or ended, or is held, is its own phrase; the plain caption stands where it has none.
+        const [server] = await listed();
+
+        expect(read).toHaveBeenCalled();
+        expect(copyOf(rowOf('buzz-api'))).toEqual(['buzz-api', server.problem ?? plain]);
+    });
+
+    it('shimmer the caption of a server that is starting, with no bar in the row', async () => {
+        await setup({ states: ['starting', 'running'] });
+        await render(surface());
+        await advance(0);
+
+        const shimmering = (name: string) =>
+            [...(rowOf(name)?.querySelectorAll('[style*="--shimmer-duration"]') ?? [])].map(item => item.textContent);
+
+        expect(shimmering('buzz-api')).toEqual([SERVER_CAPTIONS.starting]);
+        expect(shimmering('buzz-web')).toEqual([]);
+        expect(container.querySelector('[role="progressbar"]')).toBeNull();
+    });
+
+    it('keep their one caption while Play is pressed and the server comes up', async () => {
+        await setup();
+        await render(surface());
+        await advance(0);
+
+        const lines = [copyOf(rowOf('buzz-api'))];
+
+        await press(control('buzz-api', 'start'));
+        lines.push(copyOf(rowOf('buzz-api')));
+        await advance(SERVERS_POLL_MS + 600);
+        lines.push(copyOf(rowOf('buzz-api')));
+
+        expect(lines).toEqual([
+            ['buzz-api', SERVER_CAPTIONS.stopped],
+            ['buzz-api', SERVER_CAPTIONS.starting],
+            ['buzz-api', SERVER_CAPTIONS.running],
+        ]);
+    });
+
+    it('say that a running server was edited since it started on the same line', async () => {
+        await setup({ states: ['running'] });
+        const list = transport.listServers.bind(transport);
+
+        vi.spyOn(transport, 'listServers').mockImplementation(async (...args) => {
+            const result = await list(...args);
+
+            return { ...result, servers: result.servers.map(server => ({ ...server, changed: true })) };
+        });
+        await render(surface());
+        await advance(0);
+
+        expect(copyOf(rowOf('buzz-api'))).toEqual(['buzz-api', `${SERVER_CAPTIONS.running}, ${SERVER_CHANGED_NOTE}`]);
+    });
+
+    it('hold the icon level with the middle of both lines, and draw every control at one size', async () => {
         await setup({ states: ['running', 'failed'] });
-        await rendered(true);
+        await render(surface());
         await advance(0);
 
-        expect(controls('buzz-api').map(({ action }) => action)).toEqual(['open', 'stop']);
-        expect(controls('buzz-web').map(({ action }) => action)).toEqual(['output', 'start']);
-        expect(container.querySelector('[role="menu"]')?.lastElementChild?.textContent).toBe('Add server');
-    });
+        const glyphs = (name: string) =>
+            [...(rowOf(name)?.querySelectorAll('[data-action] svg') ?? [])].map(svg => svg.getAttribute('width'));
 
-    it('closes, starts the server and loads it in the empty tab', async () => {
-        await setup();
-        const close = vi.fn();
-
-        await rendered(true, close);
-        await advance(0);
-        await press(control('buzz-api', 'start'));
-        await advance(SERVERS_POLL_MS + 600);
-
-        expect(close).toHaveBeenCalledOnce();
-        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'navigate', url: 'http://localhost:3000' });
-    });
-
-    it('loads a started server in a new tab when the tab shows a page, so the page stays', async () => {
-        await setup();
-        await rendered(false);
-        await advance(0);
-        await press(control('buzz-api', 'start'));
-        await advance(SERVERS_POLL_MS + 600);
-
-        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'http://localhost:3000' });
-    });
-
-    it('stops a server without closing, and gives an entry that cannot run a Play that is off', async () => {
-        await setup({ states: ['running', 'invalid'] });
-        const close = vi.fn();
-
-        await rendered(true, close);
-        await advance(0);
-
-        expect(control('buzz-web', 'start')?.disabled).toBe(true);
-
-        await press(control('buzz-api', 'stop'));
-        await advance(0);
-
-        expect([close.mock.calls.length, controls('buzz-api').map(({ action }) => action)]).toEqual([0, ['start']]);
-    });
-
-    it('names an unreadable launch file with its reason and opens it', async () => {
-        await setup({ problem: true });
-
-        await rendered(true);
-        await advance(0);
-
-        const item = rowOf('.claude/launch.json');
-
-        expect(item?.textContent).toContain('Couldn’t read .claude/launch.json');
-
-        await press(item);
-
-        expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.claude/launch.json']);
-    });
-
-    it('turns Open off for a running server when the window has no browser', async () => {
-        await setup({ states: ['running', 'stopped'] });
-        delete (window as { desktop?: unknown }).desktop;
-        await rendered(true);
-        await advance(0);
-
-        expect(controls('buzz-api')).toEqual([
-            { action: 'open', disabled: true },
-            { action: 'stop', disabled: false },
-        ]);
-    });
-
-    it('says what a remote host cannot do in place of the rows, and offers no Add server', async () => {
-        await setup();
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-        await rendered(true);
-        await advance(0);
-
-        // Nothing else is in the menu: no server, no button, no Add server.
-        expect([container.textContent, container.querySelector('button, [data-action]')]).toEqual([
-            SERVERS_REMOTE_NOTE,
-            null,
-        ]);
+        expect({
+            centered: rowOf('buzz-api')?.getAttribute('data-align'),
+            icon: rowOf('buzz-api')?.querySelector('svg:not([data-action] svg)') !== null,
+            running: glyphs('buzz-api'),
+            failed: glyphs('buzz-web'),
+        }).toEqual({
+            centered: 'center',
+            icon: true,
+            running: [`${SERVER_CONTROL_GLYPH}`, `${SERVER_CONTROL_GLYPH}`],
+            failed: [`${SERVER_CONTROL_GLYPH}`, `${SERVER_CONTROL_GLYPH}`],
+        });
     });
 });

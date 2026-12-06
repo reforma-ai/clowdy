@@ -1,0 +1,17 @@
+@reference '@clowdy/styles/rulesets';
+
+.options {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.option {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.hint {
+    padding-left: 24px;
+}

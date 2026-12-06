@@ -13,8 +13,9 @@ import { useProjectState, useProjectUi } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
 import { quoteIntoComposer, useHasComposer } from '../chats/composerBridge';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
-import { isPlaceReady, panelPlace } from '../sidePanel/currentPlace';
+import { isPlaceReady, type Place, panelPlace } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
+import { TerminalCommandsButton } from './TerminalCommands';
 import { TerminalHost } from './TerminalHost';
 import styles from './TerminalTab.module.css';
 import { TerminalView } from './TerminalView';
@@ -102,11 +103,13 @@ function TerminalBar({
     projectId,
     folderId,
     workspaceId,
+    place,
     onEmptied,
 }: {
     projectId: ProjectId;
     folderId: FolderId;
     workspaceId?: WorkspaceId;
+    place: Place;
     onEmptied: () => void;
 }) {
     const store = useTerminalsStore();
@@ -119,6 +122,7 @@ function TerminalBar({
             aria-label="Terminals"
             end={
                 <div className={styles.close}>
+                    <TerminalCommandsButton place={place} />
                     <ClosePanelButton />
                 </div>
             }
@@ -207,7 +211,13 @@ export default function TerminalTab() {
 
     return (
         <div className={styles.root}>
-            <TerminalBar projectId={projectId} folderId={folderId} workspaceId={workspaceId} onEmptied={shutIfEmpty} />
+            <TerminalBar
+                projectId={projectId}
+                folderId={folderId}
+                workspaceId={workspaceId}
+                place={place}
+                onEmptied={shutIfEmpty}
+            />
             <div className={styles.stage}>
                 <Show when={active} fallback={<PanelLoadingState />}>
                     {session => <TerminalShell key={session.id} session={session} onEmptied={shutIfEmpty} />}

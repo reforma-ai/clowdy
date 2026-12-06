@@ -1993,17 +1993,24 @@ export class FixtureTransport implements Transport {
     #globalPermission: GlobalPermissionPresetId = DEFAULT_GLOBAL_PERMISSION;
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
     #browserSiteAccess: BrowserSiteAccess = 'ask';
+    #browserEnabled = true;
     #browserRevision = crypto.randomUUID();
 
     async getBrowserSettings(): Promise<BrowserSettings> {
         this.#browserRevision = crypto.randomUUID();
-        return { siteAccess: this.#browserSiteAccess, revision: this.#browserRevision };
+        return { siteAccess: this.#browserSiteAccess, enabled: this.#browserEnabled, revision: this.#browserRevision };
     }
     async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
         if (revision !== this.#browserRevision) throw new Error('Browser settings changed, reload and try again');
         this.#browserSiteAccess = siteAccess;
         this.#browserRevision = crypto.randomUUID();
-        return { siteAccess, revision: this.#browserRevision };
+        return { siteAccess, enabled: this.#browserEnabled, revision: this.#browserRevision };
+    }
+    async setBrowserEnabled(enabled: boolean, revision: string): Promise<BrowserSettings> {
+        if (revision !== this.#browserRevision) throw new Error('Browser settings changed, reload and try again');
+        this.#browserEnabled = enabled;
+        this.#browserRevision = crypto.randomUUID();
+        return { siteAccess: this.#browserSiteAccess, enabled, revision: this.#browserRevision };
     }
     #pullRequestAttribution: boolean | undefined;
     #pullRequestAttributionConflict = false;

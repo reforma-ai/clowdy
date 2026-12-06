@@ -108,6 +108,7 @@ const unconfigured: Transport = {
     getPowerSettings: noDaemon,
     getBrowserSettings: noDaemon,
     setBrowserSiteAccess: noDaemon,
+    setBrowserEnabled: noDaemon,
     getPullRequestAttribution: noDaemon,
     previewArchiveRetention: noDaemon,
     setArchiveRetention: noDaemon,

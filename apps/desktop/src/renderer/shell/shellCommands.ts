@@ -15,7 +15,7 @@ import {
     TERMINAL_KEYS,
 } from '../features/sidePanel';
 import { panelTabBeforeAsk } from '../features/sidePanel/infoSelection';
-import { SIDE_PANEL_TABS } from '../stores';
+import { panelOrder } from '../features/sidePanel/panelOrder';
 import {
     PROJECT_SLOTS,
     projectAtSlot,
@@ -152,7 +152,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             },
         },
         // The tabs of the panel, one key to open the panel on a tab and the same key to shut it, as a click on the tab's item in the rail does, from a text field too, and from the terminal, which hands the keys on (`isAppShortcut`).
-        ...SIDE_PANEL_TABS.filter(tab => tab !== 'sideChats').map(tab => ({
+        ...panelOrder.order.map(tab => ({
             id: sidePanelTabCommand(tab),
             title: `Toggle ${SIDE_PANEL_TAB_LABELS[tab]} in the side panel`,
             group: 'General',

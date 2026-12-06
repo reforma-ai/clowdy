@@ -290,6 +290,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             attachmentIds: command.attachmentIds,
             mode: command.mode,
             editorContext: command.editorContext,
+            browserContext: command.browserContext,
             reply: command.reply,
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,

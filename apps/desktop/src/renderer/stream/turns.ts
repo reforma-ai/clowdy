@@ -216,10 +216,16 @@ const isRunItem = (item: StreamItem, childCalls: ReadonlySet<string>) =>
         !isSubagentTool(item.body.name) &&
         !childCalls.has(`${item.runId}:${item.body.toolCallId}`));
 
+/** A call that looks at an image: a call of the run like the others, but a run of nothing else is a phase of its own (`ViewedImages`). */
+const isView = (block: StreamBlock) =>
+    block.kind === 'item' && !block.answer && block.item.body.kind === 'tool' && isImageView(block.item.body);
+
 /**
  * Puts tool calls that follow one another under one block, with the thoughts of the agent before, between and after them (thoughts that follow one another
- * are one thought first: `mergeThoughts`): a run of one call or more becomes one `tools` block, a single call too, since the person reads what was done
- * and not the call itself. Thoughts with no call in their run stay as they are. Anything else (a message, a note, a card of a sub-agent) ends the run.
+ * are one thought first: `mergeThoughts`): a run of two or more calls, of any kind, becomes one `tools` block; a call alone stays as it is, since a line with
+ * nothing more to say than the call is no gain, and so do thoughts that have fewer than two calls in their run. A look at an image is a call of the run, too;
+ * looks at images and nothing else are the phase `ViewedImages` draws (one line for the looks that follow one another), in a run too short for a block or not.
+ * Anything else (a message, a note, a card of a sub-agent) ends the run.
  */
 export function groupToolRuns(
     blocks: readonly ItemBlock[],
@@ -232,32 +238,43 @@ export function groupToolRuns(
 ): StreamBlock[] {
     const grouped: StreamBlock[] = [];
     let run: ItemBlock[] = [];
-    let views: ItemBlock[] = [];
-
-    const flushViews = () => {
-        if (views.length)
-            grouped.push({ kind: 'imageViews', key: `images-${views[0].item.id}`, items: views.map(v => v.item) });
-        views = [];
-    };
 
     const flush = () => {
-        if (run.some(block => block.item.body.kind === 'tool'))
+        const calls = run.filter(block => block.item.body.kind === 'tool');
+
+        if (calls.length >= 2 && calls.some(block => !isView(block)))
             grouped.push({ kind: 'tools', key: `tools-${run[0].item.id}`, items: run.map(block => block.item) });
-        else grouped.push(...run);
+        else {
+            let views: ItemBlock[] = [];
+            const flushViews = () => {
+                if (views.length)
+                    grouped.push({
+                        kind: 'imageViews',
+                        key: `images-${views[0].item.id}`,
+                        items: views.map(view => view.item),
+                    });
+                views = [];
+            };
+
+            for (const block of run) {
+                if (isView(block)) {
+                    if (views.length && block.item.seq !== views[views.length - 1].item.seq + 1) flushViews();
+                    views.push(block);
+                    continue;
+                }
+
+                flushViews();
+                grouped.push(block);
+            }
+
+            flushViews();
+        }
 
         run = [];
     };
 
     for (const block of mergeThoughts(blocks)) {
-        if (block.kind === 'item' && !block.answer && block.item.body.kind === 'tool' && isImageView(block.item.body)) {
-            flush();
-            if (views.length && block.item.seq !== views[views.length - 1].item.seq + 1) flushViews();
-            views.push(block);
-            continue;
-        }
-
-        flushViews();
-        if (block.kind === 'item' && !block.answer && isRunItem(block.item, childCalls)) {
+        if (block.kind === 'item' && (isView(block) || (!block.answer && isRunItem(block.item, childCalls)))) {
             run.push(block);
 
             continue;
@@ -268,7 +285,6 @@ export function groupToolRuns(
     }
 
     flush();
-    flushViews();
 
     return grouped;
 }

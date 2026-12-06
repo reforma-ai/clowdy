@@ -1,10 +1,11 @@
-import { watch } from 'node:fs';
+import { existsSync, mkdirSync, watch } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
 import { BROWSER_ERROR, PROTOCOL_VERSION } from '@clowdy/protocol';
 import {
     app,
+    type BaseWindow,
     BrowserWindow,
     ClipboardItem,
     clipboard,
@@ -19,11 +20,20 @@ import {
     safeStorage,
     session,
     shell,
+    type WebContents,
 } from 'electron';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
+import { parseDownloadPreferences } from '../shared/browserDownloads';
+import { parseBrowsingDataChoice } from '../shared/browsingData';
 import { DEV_BUILD_MARKER } from '../shared/dev';
+import {
+    destinationOf,
+    type LinkDestinations,
+    parseLinkDestinations,
+    SYSTEM_LINK_DESTINATIONS,
+} from '../shared/linkDestinations';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
@@ -39,6 +49,8 @@ import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from 
 import { BrowserAgent } from './browser/browserAgent';
 import { parseBrowserCommand } from './browser/browserCommands';
 import { BrowserControl } from './browser/browserControl';
+import { clearBrowsingData } from './browser/browserData';
+import { BrowserDownloads } from './browser/browserDownloads';
 import { installBrowserPermissions } from './browser/browserPermissions';
 import { popupAction } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
@@ -92,7 +104,21 @@ const trustedOrigin = APP_ORIGIN;
 let browserSession: Electron.Session | undefined;
 let browserSessionGate: BrowserSessionGate | undefined;
 let browserImportService: BrowserImportService | undefined;
-let internalLinks = false;
+let linkDestinations: LinkDestinations = SYSTEM_LINK_DESTINATIONS;
+const browserDownloads = new BrowserDownloads({
+    defaultDirectory: () => app.getPath('downloads'),
+    exists: existsSync,
+    makeDirectory: directory => void mkdirSync(directory, { recursive: true }),
+    notify: (window, notice) => {
+        // A popup of the browser is a plain window with no page of the app: its parent shows the notice. A popup that closed since the download began has no parent left to ask, so
+        // the window the browser is in tells.
+        let owner: BaseWindow | null = window.isDestroyed() ? null : window;
+        while (owner && !browsers.has(owner.id)) owner = owner.getParentWindow();
+        const id = owner?.id ?? [...browsers.keys()][0];
+        const target = id === undefined ? null : BrowserWindow.fromId(id);
+        if (target && !target.isDestroyed()) target.webContents.send(IPC_CHANNELS.browserDownloaded, notice);
+    },
+});
 let quitRequested = false;
 let restartRequested = false;
 const closingBrowserWindows = new Set<number>();
@@ -109,6 +135,17 @@ function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
     Menu.setApplicationMenu(
         createAppMenu({ ...menuOptions, viewOwner: focused && owner && owner !== focused ? owner : undefined })
     );
+}
+
+/**
+ * The page that shows a link the app opens in its browser: the window's own. A link in the Ask overlay, a child window that has no page of the app (nothing listens there), goes to the
+ * window that owns it.
+ */
+function appPageOf(contents: WebContents): WebContents | undefined {
+    const window = BrowserWindow.fromWebContents(contents);
+    const page = window && !window.isDestroyed() ? askOverlayOwner(window).webContents : contents;
+
+    return page.isDestroyed() ? undefined : page;
 }
 
 function saveBrowserState(browser: BrowserViews): void {
@@ -189,11 +226,13 @@ function start(): void {
             contents,
             trustedOrigin,
             (url, frameName) => {
+                // Only a link in the person's own content (a chat, a terminal) follows the choice of Settings → Browser; the app's own actions open outside.
+                const page = appPageOf(contents);
                 routeAppLink(
                     url,
                     frameName,
-                    internalLinks && !contents.isDestroyed(),
-                    target => contents.send(IPC_CHANNELS.browserOpenLink, target),
+                    destinationOf(linkDestinations, url) === 'clowdy' && !!page,
+                    target => page?.send(IPC_CHANNELS.browserOpenLink, target),
                     target => void shell.openExternal(target)
                 );
             },
@@ -312,22 +351,64 @@ function start(): void {
                 return url && browserUrl(url);
             })
         );
-        installBrowserPermissions(browserSession, id => {
-            for (const browser of browsers.values()) {
-                const window = browser.windowFor(id);
-                if (window) return window;
-            }
-            return undefined;
-        });
-        ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, enabled: unknown) => {
+        installBrowserPermissions(
+            browserSession,
+            id => {
+                for (const browser of browsers.values()) {
+                    const window = browser.windowFor(id);
+                    if (window) return window;
+                }
+                return undefined;
+            },
+            browserDownloads
+        );
+        ipcMain.handle(IPC_CHANNELS.browserDownloads, (event, preferences: unknown) => {
+            const parsed = parseDownloadPreferences(preferences);
             if (
                 !event.senderFrame ||
                 event.senderFrame !== event.sender.mainFrame ||
                 !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
-                typeof enabled !== 'boolean'
+                !parsed ||
+                (parsed.directory !== null && !path.isAbsolute(parsed.directory))
             )
                 throw new Error('Untrusted sender');
-            internalLinks = enabled;
+            return { directory: browserDownloads.configure(parsed) };
+        });
+        ipcMain.handle(IPC_CHANNELS.browserClearData, async (event, choice: unknown) => {
+            const parsed = parseBrowsingDataChoice(choice);
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                !parsed
+            )
+                throw new Error('Untrusted sender');
+            if (!browserSession) throw new Error('Browser unavailable');
+            // A site-data import is writing into the same session: deleting under it would leave a half import.
+            if (browserImportService?.busy || browserSessionGate?.busy) throw new Error('Browser is busy');
+            await clearBrowsingData(browserSession, parsed);
+        });
+        ipcMain.handle(IPC_CHANNELS.browserShowDownload, (event, id: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                typeof id !== 'string'
+            )
+                throw new Error('Untrusted sender');
+            const file = browserDownloads.pathOf(id);
+            if (file) shell.showItemInFolder(file);
+        });
+        ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, destinations: unknown) => {
+            const parsed = parseLinkDestinations(destinations);
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                !parsed
+            )
+                throw new Error('Untrusted sender');
+            linkDestinations = parsed;
         });
         ipcMain.handle(IPC_CHANNELS.browserActiveChat, (event, chatId: unknown) => {
             if (

@@ -34,9 +34,13 @@ const refused = (message: string): AddServerResult => ({ ok: false, message });
  * Opens a launch file of the place in the Files tab, to be edited: the first of `.clowdy/launch.json` and `.claude/launch.json` that exists there. With neither it makes
  * `.clowdy/launch.json` (and its folder) with one example entry, and opens that. No program writes into a file that is there: the file is made only where the file system says nothing
  * is, and refuses to replace one that appeared since (`expectedVersion: null`), in which case that one is opened. A file that cannot be read is not guessed to be missing.
- * Nothing happens on a remote host, where the explanation stands in the place of the button.
+ * Nothing happens on a remote host, where the explanation stands in the place of the button. `failure` titles the toast of a file that cannot be read, written or opened: the
+ * settings button of a list that has servers reuses this to open the file for editing.
  */
-export async function addServer({ root, projectId, place }: ServerContext): Promise<AddServerResult> {
+export async function addServer(
+    { root, projectId, place }: ServerContext,
+    failure = 'Couldn’t add a command or link'
+): Promise<AddServerResult> {
     if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
 
     if (!isPlaceReady(place)) return refused('The worktree is not made yet');
@@ -73,13 +77,13 @@ export async function addServer({ root, projectId, place }: ServerContext): Prom
             }
         }
     } catch {
-        toast.error({ title: 'Couldn’t add a server', message: `Couldn’t read or write ${at}` });
+        toast.error({ title: failure, message: `Couldn’t read or write ${at}` });
 
         return refused('Couldn’t read or write the launch file');
     }
 
     if (!(await openInFiles(root, projectId, place, file))) {
-        toast.error({ title: 'Couldn’t add a server', message: `Couldn’t open ${file}` });
+        toast.error({ title: failure, message: `Couldn’t open ${file}` });
 
         return refused(`Couldn’t open ${file}`);
     }

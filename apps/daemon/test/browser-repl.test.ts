@@ -14,6 +14,7 @@ afterEach(async () => {
     for (const broker of brokers.splice(0)) broker.stop();
     await Promise.resolve();
 });
+const VIEWPORT_READ = '{"width":393,"height":852,"deviceScaleFactor":3,"mobile":true,"emulated":true}';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
 function setup(silentActions = false, approved = true, selectedFile = false) {
     const broker = new BrowserBroker();
@@ -106,9 +107,13 @@ function setup(silentActions = false, approved = true, selectedFile = false) {
                     tabId: leases.get(message.leaseId) ?? lastTab,
                     ...(message.action.type === 'observe'
                         ? { text: '+ 2 button "Done"' }
-                        : silentActions
-                          ? {}
-                          : { text: message.action.type }),
+                        : message.action.type === 'viewport' &&
+                            message.action.width === undefined &&
+                            !message.action.reset
+                          ? { text: VIEWPORT_READ }
+                          : silentActions
+                            ? {}
+                            : { text: message.action.type }),
                     ...(message.action.type === 'screenshot' ? { image: { mimeType: 'image/png', data: png } } : {}),
                     uiImage: { mimeType: 'image/png', data: png },
                 })
@@ -1440,4 +1445,87 @@ test('the sandbox exposes no host filesystem, process, network or dynamic constr
         'undefined',
     ]);
     await expect(repl.execute('return (async function(){}).constructor("return 1")()', signal())).rejects.toThrow();
+});
+
+test('a tab draws its page at a chosen size, back to the panel, and reads the size without a read of the page', async () => {
+    const { repl, messages } = setup();
+    await repl.execute(
+        'await tab.goto("https://example.test/"); await tab.setViewport({width:393,height:852,mobile:true,deviceScaleFactor:3}); await tab.setViewport({width:1000,height:700}); await tab.resetViewport()',
+        signal(),
+        'Size',
+        true
+    );
+    const actions = browserActions(messages);
+    expect(actions).toContainEqual({ type: 'viewport', width: 393, height: 852, mobile: true, deviceScaleFactor: 3 });
+    expect(actions).toContainEqual({ type: 'viewport', width: 1000, height: 700 });
+    expect(actions).toContainEqual({ type: 'viewport', reset: true });
+    // A change of size is an action: the page is read after it, as after a click.
+    expect(actions.at(-1)?.type).toBe('observe');
+    const before = actions.length;
+    const read = await repl.execute('return await tab.getViewport()', signal(), 'Read size', true);
+    expect(read.text).toContain('"width":393');
+    expect(read.text).toContain('"emulated":true');
+    expect(browserActions(messages).slice(before)).toEqual([{ type: 'viewport' }]);
+});
+
+test('a bound tab and the tab of cua.getTab carry the same viewport methods', async () => {
+    const { repl, messages } = setup();
+    await repl.execute('let a=await cua.createBrowserTab("iab","https://example.test/a")', signal(), 'Create', true);
+    await repl.execute(
+        'await a.setViewport({width:412,height:915,mobile:true,deviceScaleFactor:2.625}); await a.resetViewport()',
+        signal(),
+        'Size',
+        true
+    );
+    expect(browserActions(messages)).toContainEqual({
+        type: 'viewport',
+        width: 412,
+        height: 915,
+        mobile: true,
+        deviceScaleFactor: 2.625,
+    });
+    expect(browserActions(messages)).toContainEqual({ type: 'viewport', reset: true });
+    const viewport = await repl.execute('let view=await a.getViewport(); view.height', signal(), 'Read', true);
+    expect(viewport.text).toContain('852');
+    const compat = await repl.execute(
+        'let page=await cua.getTab(); await page.setViewport({width:800,height:600}); await page.getViewport()',
+        signal(),
+        'Legacy',
+        true
+    );
+    expect(compat.text).toContain('393');
+    expect(browserActions(messages)).toContainEqual({ type: 'viewport', width: 800, height: 600 });
+});
+
+test('a size that is not a whole number in range is refused before it leaves the script', async () => {
+    const { repl, messages } = setup();
+    await repl.execute('await tab.goto("https://example.test/")', signal(), 'Open', true);
+    const before = browserActions(messages).length;
+    const refused: [string, string][] = [
+        ['{width:100,height:800}', 'Viewport width must be a whole number from 200 to 3840'],
+        ['{width:800,height:3841}', 'Viewport height must be a whole number from 200 to 3840'],
+        ['{width:800.5,height:600}', 'Viewport width'],
+        ['{width:"800",height:600}', 'Viewport width'],
+        ['{width:800}', 'Viewport height'],
+        ['{width:800,height:600,mobile:"yes"}', 'Viewport mobile must be true or false'],
+        ['{width:800,height:600,deviceScaleFactor:5}', 'Viewport deviceScaleFactor must be a number from 1 to 4'],
+        ['{width:800,height:600,deviceScaleFactor:NaN}', 'Viewport deviceScaleFactor'],
+        ['{width:800,height:600,orientation:"landscape"}', 'Invalid viewport options'],
+        ['undefined', 'Invalid viewport options'],
+        ['[800,600]', 'Invalid viewport options'],
+    ];
+    for (const [options, message] of refused)
+        await expect(repl.execute(`await tab.setViewport(${options})`, signal(), 'Size', true)).rejects.toThrow(
+            message
+        );
+    expect(browserActions(messages)).toHaveLength(before);
+});
+
+test('a blank tab has no size to set until it is navigated', async () => {
+    const { repl, messages } = setup();
+    await repl.execute('let blank=await cua.createBrowserTab("iab")', signal(), 'Blank', true);
+    await expect(
+        repl.execute('await blank.setViewport({width:800,height:600})', signal(), 'Size', true)
+    ).rejects.toThrow('Blank tabs expose no content');
+    expect(browserActions(messages).some(action => action.type === 'viewport')).toBe(false);
 });

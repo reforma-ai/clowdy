@@ -44,7 +44,7 @@ function decodeImages() {
 }
 
 describe('viewed image calls', () => {
-    it('folds viewed images into finished work while keeping intervening actions in order', () => {
+    it('folds viewed images into finished work, in one group with the actions between them, in order', () => {
         const user: StreamItem = { id: 'user', runId: 'run', seq: 0, at: 0, body: { kind: 'user', text: 'Look' } };
         const first = view(1, 'view_image', '/a.png');
         const second = view(2, 'Read', '/b.png', [{ id: 'image', mimeType: 'image/png' }]);
@@ -62,10 +62,48 @@ describe('viewed image calls', () => {
         const work = blocks[1];
         if (work.kind !== 'worked') throw new Error('Expected folded work');
         expect(groupToolRuns(work.items.map(item => ({ kind: 'item', item })))).toMatchObject([
-            { kind: 'imageViews', items: [first, second] },
-            { kind: 'tools', items: [command] },
-            { kind: 'imageViews', items: [last] },
+            { kind: 'tools', items: [first, second, command, last] },
         ]);
+    });
+
+    it('draws a look at an image, and the thought after it, inside the group of the commands before', async () => {
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        const items: StreamItem[] = [
+            { id: 'user', runId: 'run', seq: 0, at: 0, body: { kind: 'user', text: 'Build it' } },
+            view(1, 'Bash', '/tmp/run'),
+            view(2, 'view_image', '/a.png'),
+            {
+                id: 'thought',
+                runId: 'run',
+                seq: 3,
+                at: 3,
+                body: { kind: 'reasoning', text: 'Looks fine.', done: true, durationMs: 2000 },
+            },
+            { id: 'answer', runId: 'run', seq: 4, at: 4, body: { kind: 'assistant', text: 'Built', done: false } },
+        ];
+        const button = (label: string) =>
+            [...container.querySelectorAll('button')].find(entry => entry.textContent === label);
+
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <StreamView items={items} active />
+                </RootStoreProvider>
+            )
+        );
+
+        expect(button('Ran 1 command, viewed 1 image')?.getAttribute('aria-expanded')).toBe('false');
+        expect(container.textContent).not.toContain('Viewed image');
+        expect(container.textContent).not.toContain('Thought 2s');
+
+        await act(async () => button('Ran 1 command, viewed 1 image')!.click());
+
+        expect(container.textContent).toContain('Viewed image');
+        expect(container.textContent).toContain('Thought 2s');
+        act(() => root.unmount());
+        store.dispose();
     });
 
     it('shows image phases only inside the finished work fold', async () => {
@@ -220,15 +258,47 @@ describe('viewed image calls', () => {
         ]);
     });
 
-    it('groups adjacent views from different tools and puts other calls in groups of their own', () => {
+    it('groups adjacent views from different tools as one phase when nothing else is called', () => {
         const first = view(1, 'view_image', '/attachments/att_a/a.png');
         const second = view(2, 'Read', '/tmp/b.png', [{ id: 'image', mimeType: 'image/png' }]);
-        const command = view(3, 'Bash', '/tmp/run');
-        const last = view(4, 'view_image', '/tmp/c.png');
-        const blocks = streamBlocks([first, second, command, last], true);
-        expect(blocks.map(block => block.kind)).toEqual(['imageViews', 'tools', 'imageViews']);
+        const blocks = streamBlocks([first, second], true);
+        expect(blocks.map(block => block.kind)).toEqual(['imageViews']);
         expect(blocks[0]).toMatchObject({ items: [first, second] });
-        expect(blocks[1]).toMatchObject({ items: [command] });
+    });
+
+    it('takes the views and the thought around them into the group of the calls they follow', () => {
+        const edit = view(1, 'Edit', '/tmp/a.ts');
+        const command = view(2, 'Bash', '/tmp/run');
+        const image = view(3, 'view_image', '/tmp/c.png');
+        const thought: StreamItem = {
+            id: 'thought',
+            runId: 'run',
+            seq: 4,
+            at: 4,
+            body: { kind: 'reasoning', text: 'Looks right', done: true, durationMs: 2000 },
+        };
+        const blocks = streamBlocks([edit, command, image, thought], true);
+
+        expect(blocks).toMatchObject([{ kind: 'tools', items: [edit, command, image, thought] }]);
+    });
+
+    it('keeps a view alone as its phase, and groups it with one other call: a group is for two calls or more', () => {
+        const image = view(1, 'view_image', '/tmp/c.png');
+        const command = view(2, 'Bash', '/tmp/run');
+        const said: StreamItem = {
+            id: 'said',
+            runId: 'run',
+            seq: 3,
+            at: 3,
+            body: { kind: 'assistant', text: 'Next', done: true },
+        };
+
+        expect(streamBlocks([image, said, command], true).map(block => block.kind)).toEqual([
+            'imageViews',
+            'item',
+            'item',
+        ]);
+        expect(streamBlocks([image, command], true).map(block => block.kind)).toEqual(['tools']);
     });
 
     it('keeps a failed image read without an image filename in the image phase', () => {

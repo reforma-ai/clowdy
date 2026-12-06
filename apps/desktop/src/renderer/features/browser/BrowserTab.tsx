@@ -1,24 +1,40 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
-import { Tab, TabStrip } from '@clowdy/components/TabStrip';
+import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Plus, Refresh } from '@clowdy/icons/14';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
 import { useProjectUi, useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { BrowserFavicon } from './BrowserFavicon';
+import { BrowserFindBar } from './BrowserFindBar';
+import { PageMenuButton } from './BrowserMenu';
 import { BrowserServersCard } from './BrowserServers';
-import { ServersMenuButton } from './BrowserServersMenu';
 import styles from './BrowserTab.module.css';
+import { ViewportButton } from './BrowserViewport';
 import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
 import { shouldOfferBrowserImport } from './browserImportOffer';
+import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
+import { siteIcons } from './siteIcons';
 
 import type { BrowserCommand, BrowserState } from '../../../shared/browser';
 
 const empty: BrowserState = { tabs: [], selectedId: null };
+
+/**
+ * The new tab the person has asked for with [+] and has not filled yet. No tab exists for it: the panel shows its new tab page, with no tab selected, and the address bar waits for an address. The
+ * tab opens when one is entered. It ends when another tab is chosen or opened, or when the agent takes the tab that was selected, which is what `selectedId` and `control` say here.
+ */
+interface Draft {
+    /** Tells one draft from the next, so the new tab page starts over. */
+    key: number;
+    selectedId: string | null;
+    control: string | undefined;
+}
 
 export default function BrowserTab() {
     const { ui } = useRootStore();
@@ -33,12 +49,34 @@ export default function BrowserTab() {
     const addressInput = useRef<HTMLInputElement>(null);
     const selectAddressOnFocus = useRef(false);
     const warnedAboutRestore = useRef(false);
-    const initialTabPending = useRef(true);
     const seenTabCount = useRef(0);
+    const draftKeys = useRef(0);
+    // The latest `startDraft`, for the shortcut that reaches the panel from a page.
+    const startDraftRef = useRef<() => void>(() => undefined);
+    const [draft, setDraft] = useState<Draft | null>(null);
+    // The page area, as the main process was last told it: what a tab with no size of its own is drawn at. It keeps its last size while a menu hides the page.
+    const [area, setArea] = useState({ width: 0, height: 0 });
     const tabCount = state.tabs.length;
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
+    const draftHolds =
+        draft !== null && draft.selectedId === state.selectedId && draft.control === selected?.control?.phase;
+
+    // A draft that no longer holds is gone for good: choosing the same tab again later does not bring it back.
+    if (draft && !draftHolds) setDraft(null);
+
+    // With no tabs at all the panel is on its new tab page, as it is on a draft: nothing is opened until an address is entered. Before the first state is read nothing is known.
+    const drafting = initialized && (tabCount === 0 || draftHolds);
+    // The tab the toolbar and the address belong to. A draft has none.
+    const current = drafting ? undefined : selected;
     // A blank tab the agent controls is not ours to fill or to load a server into.
-    const isEmptyTab = (!selected || selected.url === 'about:blank') && !selected?.control;
+    const blankTab = current?.url === 'about:blank' && !current.control;
+    // The page on show, for the message the person sends beside it: not the new tab page, a blank page or the offer that covers the panel.
+    const shownUrl = current && !welcomeOpen && current.url !== 'about:blank' ? current.url : null;
+    const shownTitle = current?.title ?? '';
+    useEffect(() => {
+        projectUi.setBrowserPage(shownUrl ? { url: shownUrl, title: shownTitle } : null);
+        return () => projectUi.setBrowserPage(null);
+    }, [projectUi, shownUrl, shownTitle]);
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) =>
@@ -50,7 +88,7 @@ export default function BrowserTab() {
         const off = bridge.onState(next => {
             if (active) {
                 setState(next);
-                if (next.tabs.length > 0) initialTabPending.current = false;
+                siteIcons.rememberTabs(next.tabs);
                 if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                     warnedAboutRestore.current = true;
                     toast.error({ message: 'Browser tabs couldn’t be saved or restored' });
@@ -69,17 +107,19 @@ export default function BrowserTab() {
         void bridge.command({ type: 'state' }).then(next => {
             if (!active) return;
             setState(next);
-            if (next.tabs.length > 0) initialTabPending.current = false;
+            siteIcons.rememberTabs(next.tabs);
             setInitialized(true);
             if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                 warnedAboutRestore.current = true;
                 toast.error({ message: 'Browser tabs couldn’t be saved or restored' });
             }
         });
+        const offNewTab = bridge.onNewTab?.(() => startDraftRef.current());
         return () => {
             active = false;
             off();
             offFocus();
+            offNewTab?.();
             void bridge.command({ type: 'bounds', bounds: null });
         };
     }, [bridge]);
@@ -91,11 +131,6 @@ export default function BrowserTab() {
         if (previous > 0 && tabCount === 0) projectUi.closeSidePanel();
     }, [tabCount, projectUi]);
     useEffect(() => {
-        if (!bridge || !initialized || welcomeOpen || ui.settingsOpen || !initialTabPending.current) return;
-        initialTabPending.current = false;
-        void bridge.command({ type: 'new' }).catch(() => toast.error({ message: 'Couldn’t open a browser tab' }));
-    }, [bridge, initialized, welcomeOpen, ui.settingsOpen]);
-    useEffect(() => {
         if (!ui.settingsOpen && welcomeOpen && !shouldOfferBrowserImport()) setWelcomeOpen(false);
     }, [ui.settingsOpen, welcomeOpen]);
     useLayoutEffect(() => {
@@ -105,14 +140,32 @@ export default function BrowserTab() {
         }
     }, [editing]);
     useEffect(() => {
-        if (!editing) setValue(selected?.url === 'about:blank' ? '' : (selected?.url ?? ''));
-    }, [selected?.url, editing]);
+        if (!editing) setValue(current?.url === 'about:blank' ? '' : (current?.url ?? ''));
+    }, [current?.url, editing]);
     useEffect(() => {
         if (!bridge || !host.current) return;
         return watchBrowserBounds(host.current, bounds => {
+            if (bounds)
+                setArea(previous =>
+                    previous.width === bounds.width && previous.height === bounds.height
+                        ? previous
+                        : { width: bounds.width, height: bounds.height }
+                );
             void bridge.command({ type: 'bounds', bounds }).catch(console.error);
         });
     }, [bridge]);
+
+    // [+] and Cmd+T: the address bar is put in front of the new tab page, empty and ready for the address.
+    const startDraft = () => {
+        if (!drafting) {
+            setDraft({ key: ++draftKeys.current, selectedId: state.selectedId, control: selected?.control?.phase });
+            setValue('');
+        }
+
+        selectAddressOnFocus.current = true;
+        addressInput.current?.focus();
+    };
+    startDraftRef.current = startDraft;
 
     if (!bridge) return <div className={styles.message}>Browser is available in the desktop app</div>;
     return (
@@ -125,16 +178,8 @@ export default function BrowserTab() {
                     </div>
                 }
                 afterTabs={
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="xs"
-                        iconOnly
-                        aria-label="New tab"
-                        onPress={() => send({ type: 'new' })}
-                    >
-                        <Plus />
-                    </Button>
+                    // The place of a tab that is not opened yet: it is the active one while the new tab page shows, and with no tab at all it says what it is.
+                    <AddTab label="New tab" active={drafting} showLabel={tabCount === 0} onPress={startDraft} />
                 }
             >
                 {state.tabs.map(tab => (
@@ -142,11 +187,14 @@ export default function BrowserTab() {
                         key={tab.id}
                         label={tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url || 'New tab'}
                         tooltip={tab.url}
-                        icon={tab.favicon && <img className={styles.favicon} src={tab.favicon} alt="" />}
-                        active={tab.id === state.selectedId}
+                        icon={<BrowserFavicon src={tab.favicon} />}
+                        active={!drafting && tab.id === state.selectedId}
                         overlayClose
                         closeLabel={`Close ${tab.title || 'tab'}`}
-                        onSelect={() => send({ type: 'select', id: tab.id })}
+                        onSelect={() => {
+                            setDraft(null);
+                            send({ type: 'select', id: tab.id });
+                        }}
                         onClose={() => send({ type: 'close', id: tab.id })}
                     />
                 ))}
@@ -158,7 +206,7 @@ export default function BrowserTab() {
                     size="sm"
                     iconOnly
                     aria-label="Back"
-                    isDisabled={!selected?.canGoBack}
+                    isDisabled={!current?.canGoBack}
                     onPress={() => send({ type: 'back' })}
                 >
                     <ArrowLeft />
@@ -169,7 +217,7 @@ export default function BrowserTab() {
                     size="sm"
                     iconOnly
                     aria-label="Forward"
-                    isDisabled={!selected?.canGoForward}
+                    isDisabled={!current?.canGoForward}
                     onPress={() => send({ type: 'forward' })}
                 >
                     <ArrowRight />
@@ -179,18 +227,18 @@ export default function BrowserTab() {
                     color="secondary"
                     size="sm"
                     iconOnly
-                    aria-label={selected?.loading ? 'Stop loading' : 'Reload'}
-                    isDisabled={!selected}
-                    onPress={() => send({ type: selected?.loading ? 'stop' : 'reload' })}
+                    aria-label={current?.loading ? 'Stop loading' : 'Reload'}
+                    isDisabled={!current}
+                    onPress={() => send({ type: current?.loading ? 'stop' : 'reload' })}
                 >
-                    {selected?.loading ? <Close /> : <Refresh />}
+                    {current?.loading ? <Close /> : <Refresh />}
                 </Button>
                 <div className={styles.addressContainer}>
                     <Input
                         type="text"
                         variant="transparent"
                         size="sm"
-                        className={`${styles.address} ${!editing && addressParts && selected?.control?.phase !== 'active' ? styles.addressPreview : ''}`}
+                        className={`${styles.address} ${!editing && addressParts && current?.control?.phase !== 'active' ? styles.addressPreview : ''}`}
                         aria-label="Address or search"
                         inputRef={addressInput}
                         placeholder="Search or enter address"
@@ -210,12 +258,18 @@ export default function BrowserTab() {
                         onSubmit={() => {
                             const url = browserAddress(value);
                             if (url) {
-                                send({ type: 'navigate', url });
+                                if (drafting)
+                                    // The tab opens now, and the draft is over even when the tab that is shown again was the one selected before it.
+                                    void bridge
+                                        .command({ type: 'new', url })
+                                        .then(() => setDraft(null))
+                                        .catch(() => toast.error({ message: 'Couldn’t open a browser tab' }));
+                                else send({ type: 'navigate', url });
                                 addressInput.current?.blur();
                             } else if (value.trim()) toast.error({ message: 'Enter a valid address' });
                         }}
                     >
-                        {selected?.control?.phase === 'active' && (
+                        {current?.control?.phase === 'active' && (
                             <Chip slot="suffix" tone="neutral" icon={<CursorClick />} className={styles.controlBadge}>
                                 <span role="status" aria-live="polite">
                                     Agent controls this tab
@@ -231,11 +285,11 @@ export default function BrowserTab() {
                             iconOnly
                             aria-label="Open in external browser"
                             tooltip="Open in external browser"
-                            isDisabled={!selected || !canOpenExternally(selected.url)}
+                            isDisabled={!current || !canOpenExternally(current.url)}
                             onPress={() => {
-                                if (selected)
+                                if (current)
                                     void bridge
-                                        .command({ type: 'openExternal', id: selected.id })
+                                        .command({ type: 'openExternal', id: current.id })
                                         .catch(() =>
                                             toast.error({ message: 'Couldn’t open the page in the external browser' })
                                         );
@@ -244,37 +298,53 @@ export default function BrowserTab() {
                             <ArrowUpRight aria-hidden />
                         </Button>
                     </Input>
-                    {!editing && addressParts && selected?.control?.phase !== 'active' && (
+                    {!editing && addressParts && current?.control?.phase !== 'active' && (
                         <div className={styles.addressText} aria-hidden="true">
                             <span>{addressParts[1]}</span>
                             <span className={styles.addressRemainder}>{addressParts[2]}</span>
                         </div>
                     )}
                 </div>
-                <ServersMenuButton isEmptyTab={isEmptyTab} />
+                <ViewportButton hasPage={!!current} viewport={current?.viewport} area={area} send={send} />
+                <PageMenuButton
+                    hasPage={!!current}
+                    zoom={current?.zoom ?? 100}
+                    send={send}
+                    onClearData={canClearBrowsingData() ? openClearBrowsingData : undefined}
+                    onOpenSettings={() => ui.openSettings('browser')}
+                />
             </div>
-            {selected?.control && selected.control.phase !== 'active' && (
+            {current?.find && (
+                // One bar for each tab, so a tab that is chosen starts from its own search.
+                <BrowserFindBar
+                    key={current.id}
+                    find={current.find}
+                    onFind={(text, options) => send({ type: 'find', text, ...options })}
+                    onClose={() => send({ type: 'stopFind' })}
+                />
+            )}
+            {current?.control && current.control.phase !== 'active' && (
                 <div className={styles.toolbar}>
                     <span role="status" aria-live="polite">
-                        {selected.control.phase === 'paused'
+                        {current.control.phase === 'paused'
                             ? 'Paused'
-                            : selected.control.phase === 'isolated'
-                              ? selected.control.isolation === 'dialog'
+                            : current.control.phase === 'isolated'
+                              ? current.control.isolation === 'dialog'
                                   ? 'A page dialog is keeping this tab isolated'
-                                  : selected.control.isolation === 'cleanup'
+                                  : current.control.isolation === 'cleanup'
                                     ? 'Browser control could not finish safely'
                                     : 'This tab is isolated while browser control is ending'
                               : 'Handed off to you'}
                     </span>
-                    {selected.control.phase === 'isolated' ? (
+                    {current.control.phase === 'isolated' ? (
                         <>
-                            {selected.control.isolation === 'dialog' && (
+                            {current.control.isolation === 'dialog' && (
                                 <Button
                                     size="xs"
                                     variant="filling"
                                     color="secondary"
-                                    isDisabled={!selected.control.retryAvailable}
-                                    onPress={() => send({ type: 'agentRetry', id: selected.id })}
+                                    isDisabled={!current.control.retryAvailable}
+                                    onPress={() => send({ type: 'agentRetry', id: current.id })}
                                 >
                                     Retry dismissal
                                 </Button>
@@ -283,7 +353,7 @@ export default function BrowserTab() {
                                 size="xs"
                                 variant="filling"
                                 color="secondary"
-                                onPress={() => send({ type: 'agentClose', id: selected.id })}
+                                onPress={() => send({ type: 'agentClose', id: current.id })}
                             >
                                 Close tab
                             </Button>
@@ -295,16 +365,16 @@ export default function BrowserTab() {
                             color="secondary"
                             onPress={() =>
                                 send({
-                                    type: selected.control?.phase === 'paused' ? 'agentResume' : 'agentDone',
+                                    type: current.control?.phase === 'paused' ? 'agentResume' : 'agentDone',
                                 })
                             }
                         >
-                            {selected.control.phase === 'paused' ? 'Resume' : 'Done'}
+                            {current.control.phase === 'paused' ? 'Resume' : 'Done'}
                         </Button>
                     )}
                 </div>
             )}
-            <div className={styles.page} ref={host}>
+            <div className={`${styles.page} ${current?.viewport ? styles.pageSized : ''}`} ref={host}>
                 <BrowserWelcome
                     isOpen={welcomeOpen}
                     onLater={() => setWelcomeOpen(false)}
@@ -313,11 +383,14 @@ export default function BrowserTab() {
                         setWelcomeOpen(false);
                     }}
                 />
-                {initialized && !welcomeOpen && isEmptyTab && (
-                    // A tab of its own for each empty tab, so a start that was pressed in one never loads in another.
-                    <BrowserServersCard key={selected?.id} />
+                {initialized && !welcomeOpen && (drafting || blankTab) && (
+                    // A card of its own for each empty tab and each draft, so a start that was pressed in one never loads in another. A draft has no tab to load into: its server opens a new one.
+                    <BrowserServersCard
+                        key={drafting ? `draft-${draft?.key ?? 'first'}` : current?.id}
+                        mode={drafting ? 'new-tab' : 'navigate'}
+                    />
                 )}
-                {selected?.error && <div className={styles.message}>Couldn't load this page</div>}
+                {current?.error && <div className={styles.message}>Couldn't load this page</div>}
             </div>
         </div>
     );

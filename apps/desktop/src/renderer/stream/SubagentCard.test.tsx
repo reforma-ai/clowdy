@@ -166,11 +166,6 @@ describe("the card of an agent's own sub-agent", () => {
         expect(text()).toContain(child.result);
         await act(async () => opener()!.click());
         expect(opened).toHaveBeenCalledWith(child.id);
-        // The call that is no agent's card is a group of its own, closed.
-        expect(container.textContent).not.toContain('Task: unrelated');
-        await act(async () =>
-            [...container.querySelectorAll('button')].find(button => button.textContent === 'Used 1 tool')!.click()
-        );
         expect(container.textContent).toContain('Task: unrelated');
     });
 

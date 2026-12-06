@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { readPullRequestAttribution } from '../db/appSettings';
+import { readBrowserEnabled, readPullRequestAttribution } from '../db/appSettings';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
@@ -51,7 +51,8 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
                   run,
                   deps.runs,
                   deps.store,
-                  computerSkillAvailable(deps.config.systemSkillsDir)
+                  computerSkillAvailable(deps.config.systemSkillsDir),
+                  () => readBrowserEnabled(deps.store.db)
               ).filter(tool => tool.name !== 'browser' || deps.browser?.connected)
             : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),

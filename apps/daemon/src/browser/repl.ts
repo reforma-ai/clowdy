@@ -1,4 +1,11 @@
-import { BROWSER_ERROR, browserActionSchema, browserContextSchema, browserTabInventorySchema } from '@clowdy/protocol';
+import {
+    BROWSER_DISABLED_MESSAGE,
+    BROWSER_ERROR,
+    BROWSER_VIEWPORT_LIMITS,
+    browserActionSchema,
+    browserContextSchema,
+    browserTabInventorySchema,
+} from '@clowdy/protocol';
 
 import { cut } from '../runs/tool-kit';
 import { BRIDGE_SOURCE } from '../sandbox/bridge';
@@ -23,6 +30,7 @@ Methods (all async; optional arguments marked ?):
   tab.typeText(refOrNull, text), tab.pressKey(refOrNull, key), tab.setValue(ref, value), tab.selectOption(ref, option)
   tab.scroll(target, direction, pages?), tab.back(), tab.forward(), tab.reload()
   tab.screenshot({clip?: {x,y,width,height}, fullPage?: boolean}?), tab.wait(ms), tab.logs({levels?, limit?}?)
+  tab.setViewport({width, height, mobile?, deviceScaleFactor?}), tab.resetViewport(), tab.getViewport() // draw the page at a device size (${BROWSER_VIEWPORT_LIMITS.minSize}-${BROWSER_VIEWPORT_LIMITS.maxSize} px, ratio ${BROWSER_VIEWPORT_LIMITS.minRatio}-${BROWSER_VIEWPORT_LIMITS.maxRatio}; mobile adds touch and a mobile user agent), back to the panel's size, or read {width, height, deviceScaleFactor, mobile, emulated}
   tab.dialog.accept(text?), tab.dialog.dismiss(), tab.requestUserTakeover(reason, message?)
 Targets are ref numbers, {x,y}, or [x,y]; coordinates are viewport CSS pixels. Null for typeText or pressKey targets the focused element. Click buttons: left, middle, right; modifiers: alt, control, meta, shift. Scroll direction: up, down, left, right. Takeover reasons: authentication, captcha, user_requested, other. Wait accepts 0–10000 ms. Scripts are limited to 32 KiB, 200 actions and 45 seconds per call; text output is capped at 24000 characters. At most one requested screenshot per call is returned as an image; use it when visual detail helps. Do not combine screenshot clip and fullPage.
 
@@ -33,6 +41,14 @@ const RUNTIME = `(host) => {
 const then = Promise.prototype.then;
 const call = async (action) => parse(await host.action(toText(action, 'action')));
 const target = value => typeof value === 'number' ? {ref:value} : Array.isArray(value) ? {x:value[0],y:value[1]} : value;
+const viewportSide = (value,name) => { if(!Number.isInteger(value)||value<${BROWSER_VIEWPORT_LIMITS.minSize}||value>${BROWSER_VIEWPORT_LIMITS.maxSize})throw new Error('Viewport '+name+' must be a whole number from ${BROWSER_VIEWPORT_LIMITS.minSize} to ${BROWSER_VIEWPORT_LIMITS.maxSize}'); return value; };
+const viewportOptions = options => {
+  if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['width','height','mobile','deviceScaleFactor'].includes(k)))throw new Error('Invalid viewport options');
+  const result={width:viewportSide(options.width,'width'),height:viewportSide(options.height,'height')};
+  if(options.mobile!==undefined){ if(typeof options.mobile!=='boolean')throw new Error('Viewport mobile must be true or false'); result.mobile=options.mobile; }
+  if(options.deviceScaleFactor!==undefined){ const ratio=options.deviceScaleFactor; if(typeof ratio!=='number'||!isFinite(ratio)||ratio<${BROWSER_VIEWPORT_LIMITS.minRatio}||ratio>${BROWSER_VIEWPORT_LIMITS.maxRatio})throw new Error('Viewport deviceScaleFactor must be a number from ${BROWSER_VIEWPORT_LIMITS.minRatio} to ${BROWSER_VIEWPORT_LIMITS.maxRatio}'); result.deviceScaleFactor=ratio; }
+  return result;
+};
 const tab = {
  attachSelected: () => call({type:'attachSelected'}),
  goto: url => call({type:'goto',url}),
@@ -45,7 +61,9 @@ const tab = {
  scroll: (value,direction,pages) => call({type:'scroll',target:target(value),direction,pages}),
  screenshot: (options={}) => call({...options,type:'screenshot'}), wait: ms => call({type:'wait',ms}), logs: (options={}) => call({...options,type:'logs'}),
  dialog: {accept: text => call({type:'dialog',action:'accept',text}), dismiss: () => call({type:'dialog',action:'dismiss'})},
- requestUserTakeover: (reason,message) => call({type:'handoff',reason,message})
+ requestUserTakeover: (reason,message) => call({type:'handoff',reason,message}),
+ setViewport: options => call({...viewportOptions(options),type:'viewport'}), resetViewport: () => call({type:'viewport',reset:true}),
+ getViewport: async () => parse(await call({type:'viewport'}))
 };
 const log = value => host.log(typeof value === 'string' ? value : toText(value,'log'));
 const unsupported = name => { throw new Error(name+' is not supported by the embedded browser'); };
@@ -137,6 +155,8 @@ const boundTab = id => {
     selectText:async (ref,text,options={})=>{if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!['prefix','suffix','selectionType'].includes(k)))throw new Error('Invalid text selection options');await on({type:'selectText',ref,text,...options});}, performSecondaryAction:compatibleTab.performSecondaryAction,
     goto:async url=>{await on({type:'goto',url});}, back:async ()=>{await on({type:'navigate',history:'back'});},
     forward:async ()=>{await on({type:'navigate',history:'forward'});}, reload:async ()=>{await on({type:'navigate',history:'reload'});},
+    setViewport:async options=>{await on({...viewportOptions(options),type:'viewport'});}, resetViewport:async ()=>{await on({type:'viewport',reset:true});},
+    getViewport:async ()=>parse(await on({type:'viewport'})),
     close:async ()=>{await call({type:'cuaCloseTab',tabId:id}); if(currentTabId===id)currentTabId=undefined;}, markDeliverable:async ()=>{await on({type:'markTab',marker:'deliverable'});}, markHandoff:async ()=>{await on({type:'markTab',marker:'handoff'});}});
 };
 const browser = {browserId:'iab',documentation:async ()=>'Clowdy embedded browser supports space-scoped tab inventory, creation and selection. Only tabs created by this chat can be closed. Tab markers keep the tab open and do not transfer control.'};
@@ -395,6 +415,9 @@ export interface BrowserReplResult {
     navigation?: { url: string; title: string };
 }
 
+/** The sandbox actions that never touch the built-in browser: what `computer_js` keeps when the browser is turned off. */
+const BROWSER_FREE_ACTIONS = new Set(['cuaEmitImage', 'native', 'wait']);
+
 /** Authorize every document whose content an action could expose, never an opaque or embedded file document. */
 export async function approveBrowserContext(
     context: BrowserContext,
@@ -429,7 +452,9 @@ export class BrowserRepl {
         private readonly owner: BrowserOwner,
         private readonly approveSite: (origin: string, signal: AbortSignal) => Promise<boolean> = async () => false,
         private readonly computerIdleMs = COMPUTER_IDLE_MS,
-        private readonly computerMaxSessions = COMPUTER_MAX_SESSIONS
+        private readonly computerMaxSessions = COMPUTER_MAX_SESSIONS,
+        /** Read at every call: the switch of Settings → Browser can change while a chat keeps its tools. */
+        private readonly browserEnabled: () => boolean = () => true
     ) {}
 
     async execute(
@@ -486,6 +511,7 @@ export class BrowserRepl {
             if (operation && !operations.includes(operation) && operations.length < 10) operations.push(operation);
         };
         let leaseStop: string | undefined;
+        const browserOn = this.browserEnabled();
         const manual =
             (persistent ? this.computerManual : this.manual) || computerSkillAvailable
                 ? ''
@@ -493,7 +519,13 @@ export class BrowserRepl {
                   ? `Computer JavaScript on macOS:
 Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder'). Call await app.getAXState() for numbered elements, or await app.getScreenshot() for window screenshot bytes even when accessibility is unavailable. Click an index with app.click(index), or click a screenshot pixel with app.click([x,y]); use app.drag([x1,y1],[x2,y2]) and app.scroll([x,y], direction, distance) for coordinate input. Capture the current window before coordinate input; it must remain unchanged and frontmost. app.typeText(text, index?) and app.pressKey(key) require a verified focused element or index. Re-read after a stale-reference error and verify unconfirmed input. Open an installed app with await cua.launchApp(name, {waitSeconds?}) and bring a running one forward with await app.activate(); activating can switch the user's desktop, and the user's app policy can refuse either.
 
-Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Right and middle native clicks and pixel scrolling require screenshot coordinates. The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; tab markers do not transfer control.
+Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Right and middle native clicks and pixel scrolling require screenshot coordinates.${
+                        browserOn
+                            ? ` The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; tab markers do not transfer control.`
+                            : ''
+                    }${
+                        browserOn
+                            ? `
 
 The embedded browser facade is available as await cua.getTab() and uses the same site approvals as the browser tool.
 
@@ -507,6 +539,8 @@ ${MANUAL.replace(
         ' A successful navigation or input normally gets an automatic accessibility diff if no later observation was made.',
         ''
     )}`
+                            : ''
+                    }`
                   : MANUAL;
         if (persistent) this.computerManual = true;
         else this.manual = true;
@@ -587,6 +621,9 @@ ${MANUAL.replace(
             historyOnly = false
         ): Promise<string> => {
             if (handedOff) throw new Error('Browser control was handed to the user');
+            // Native apps, screenshots of them and a plain delay do not need the browser; every other action does.
+            if (!BROWSER_FREE_ACTIONS.has(raw.type as string) && !this.browserEnabled())
+                throw new Error(BROWSER_DISABLED_MESSAGE);
             if (raw.type === 'cuaEmitImage') {
                 if (
                     typeof raw.data !== 'string' ||
@@ -642,6 +679,7 @@ ${MANUAL.replace(
                     'markTab',
                     'setValue',
                     'selectText',
+                    'viewport',
                     'goto',
                     'navigate',
                 ];
@@ -1097,7 +1135,11 @@ ${MANUAL.replace(
                 if (!historyOnly && (!cuaScreenshot || raw.emit !== false)) image = result.image;
             }
             if (request.type === 'observe') observed = true;
-            else if (!['screenshot', 'logs', 'find'].includes(request.type)) {
+            else if (
+                !['screenshot', 'logs', 'find'].includes(request.type) &&
+                // Reading the size changes nothing on the page; setting or resetting it does, so it is followed by a read like any other action.
+                !(request.type === 'viewport' && request.width === undefined && !request.reset)
+            ) {
                 acted = true;
                 observed = false;
             }
