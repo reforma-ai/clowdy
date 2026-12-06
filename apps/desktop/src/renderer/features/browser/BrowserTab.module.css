@@ -75,7 +75,7 @@
 }
 
 .addressRemainder {
-    color: var(--color-text-secondary);
+    color: var(--color-secondary-muted-text);
 }
 
 .address:hover,
