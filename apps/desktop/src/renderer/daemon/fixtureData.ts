@@ -1999,6 +1999,50 @@ export function withFixtureBrowser(data: FixtureData, now = Date.now()): Fixture
                 text: 'Open the booking page, close its menu and move the price slider, then open the preview build.',
             },
         ],
+        // The first calls are the ones of any turn that starts with a look at the code: commands and a file, with the thoughts between them, so the folded run shows every kind of row.
+        [
+            11.9,
+            {
+                kind: 'reasoning',
+                done: true,
+                durationMs: 4000,
+                text: 'The page lives in the booking package. I will read its entry first, then open it in the browser.',
+            },
+        ],
+        [
+            11.8,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-ls',
+                name: 'Bash',
+                state: 'done',
+                input: { command: 'ls src/booking', description: 'List the booking package' },
+                output: 'Booking.tsx\nSlider.tsx',
+            },
+        ],
+        [
+            11.75,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-grep',
+                name: 'Bash',
+                state: 'done',
+                input: { command: 'rg "price" src/booking', description: 'Find where the price is drawn' },
+                output: 'src/booking/Slider.tsx: price',
+            },
+        ],
+        [11.7, { kind: 'reasoning', done: true, durationMs: 2000, text: 'The slider is in its own file.' }],
+        [
+            11.6,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-read',
+                name: 'Read',
+                state: 'done',
+                input: { file_path: '/Users/dev/car-rental/src/booking/Slider.tsx' },
+                output: 'export function Slider() {}',
+            },
+        ],
         [
             11.5,
             call(
