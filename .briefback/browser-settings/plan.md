@@ -14,6 +14,7 @@
 - **Downloads.** Two rows: `Location` (the folder, default the system Downloads folder, `Change` opens a folder picker) and a switch `Ask where to save downloads` (default off, as in ChatGPT and Chrome). Off: the file goes into the folder under its own name (a free name when taken) and a toast says `Downloaded <name>` with `Show in folder`. On: the save dialog, as now. The agent's downloads are unchanged.
 - **Clear browsing data.** A row `Clear browsing data` with a button opens a dialog with `Cookies and site data` and `Cached images and files` (both on) and `Cancel` / `Delete data`. There is no time range, Electron cannot clear by period, and the dialog says it clears everything. No history, download list or autofill exist, so none are offered.
 - **Page menu.** A `…` button after Servers in the address bar toolbar opens: `Zoom` (− 100% + and a reset), `Find in page`, `Print`, `Clear browsing data…`, `Browser settings` (opens Settings → Browser). Zoom is remembered per site (Chromium's host zoom). Cmd/Ctrl +, −, 0 over the browser panel zoom the page, not the window.
+- **Device size.** A button in the address bar toolbar, left of Servers, shows the width the page has now (`Responsive` until one is chosen). It opens a list like Reforma's width picker: at the top two inputs, width and height (`W × H`), then `Responsive`, then devices in groups (phones, tablets, laptops and desktops) each with its size, and a rotate button that swaps width and height. A phone or tablet also gets touch, a mobile user agent and its pixel ratio; a custom size changes the viewport only. It belongs to the tab. The page is drawn at its size, centered in the panel and scaled down to fit when it is larger. The agent controls the same state: the `browser` tool gets a `viewport` action (`width`, `height`, optional `mobile`; or `reset`), its screenshots and clicks follow the emulated size, and the toolbar shows what it set.
 - **Not building:** a site permissions list, WebMCP and site tools, passwords and autofill, extensions, device toolbar, history page, CAPTCHA, CDP developer mode, annotation screenshots (Clowdy has no page annotation; a feature of its own if wanted).
 - UI text: a phrase or one sentence has no period; two sentences or more keep theirs. Menus and rows use the shared `@clowdy/components` (`List`, `SettingsLayout`, `Select`, `Switch`, `Dialog`), never hand-built rows.
 
@@ -46,6 +47,14 @@
 ## Stage 5 — Page menu
 
 **Owns:** `BrowserTab.tsx` (toolbar), a new `BrowserMenu.tsx` and a find bar component, `src/shared/browser.ts` (`BrowserCommand`, `BrowserTabState`), `main/browser/browserCommands.ts`, `main/browser/browser.ts` (zoom, find, print). It does not touch the bridge or preload (commands and state carry everything). The `Clear browsing data…` item is wired by the integrator once Stage 4's dialog exists.
+
+- [ ] Complete
+
+## Stage 6 — Device size
+
+**Needs:** Stage 5 and Stage 1 merged (same files: `BrowserTab.tsx`, `src/shared/browser.ts`, `main/browser/browser.ts`, `browserCommands.ts`, the daemon's browser tool).
+**Owns:** a new `BrowserViewport.tsx` (button and list) and its device list (`src/shared/browserDevices.ts`), the toolbar slot left of Servers, `BrowserCommand` `viewport` and `BrowserTabState.viewport`, emulation and layout of the native view in `main/browser/browser.ts`, the agent's `viewport` action (`browserAgent.ts`, the daemon's `browser-tools.ts` schema and description).
+**Contract:** `viewport: { width, height, mobile } | null` per tab (`null` is Responsive); one mechanism applies it for the person and the agent.
 
 - [ ] Complete
 
