@@ -75,11 +75,11 @@
 
 **This stage:** Give the three surfaces one shared base so they stay consistent: transport methods, an observed per-place store that polls while mounted and visible, actions (start, stop, open, Show output, Add server) and the remote explanation. It encodes the Add server, remote and polling decisions. Fixtures carry the two buzz servers so the surfaces can be checked without a daemon.
 
-- [ ] Complete
-  - [ ] Transport methods in the HTTP and fixture transports, fixtures with the two example servers in the states stopped, starting, running, external and failed
-  - [ ] A store keyed by place that polls only while observed and visible and keeps the last good list on a failed poll
-  - [ ] Actions: Play, Stop, Open (navigate the empty tab, or open a tab and show the Browser panel), Show output (open the server's terminal), Add server
-  - [ ] A remote rule used by every surface: one explanation, no rows and no calls
+- [x] Complete
+  - [x] Transport methods in the HTTP and fixture transports, fixtures with the two example servers in the states stopped, starting, running, external and failed
+  - [x] A store keyed by place that polls only while observed and visible and keeps the last good list on a failed poll
+  - [x] Actions: Play, Stop, Open (navigate the empty tab, or open a tab and show the Browser panel), Show output (open the server's terminal), Add server
+  - [x] A remote rule used by every surface: one explanation, no rows and no calls
 
 **Read**
 
@@ -100,7 +100,7 @@
 
 **Done when:** With fixtures, the store lists the example servers for the right place, polls only while observed, and each action calls the right transport or bridge method; for a remote environment it returns the explanation and makes no call.
 **Verify:** `cd apps/desktop && bunx vitest run src/renderer/features/servers`, then `bun run typecheck` and `bun run lint`.
-**Commits:** None yet.
+**Commits:** `3bd451699` transport methods and fixtures; `28ca4800e` store, actions, Add server; `7dfc57606` Terminal tab titled with the server name; `6b3b7b5e7` start waits for the runnable entry. Checked: servers, transport and terminal tests 130 pass, biome exit 0; typecheck has only the older BrowserTab.test.tsx error, fixed by Stage 3. Not checked: real daemon over HTTP, real Electron, the Terminal tab drawn.
 
 ## Stage 3 — Browser: empty tab card and toolbar popover
 
