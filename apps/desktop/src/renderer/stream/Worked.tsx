@@ -46,7 +46,7 @@ export interface WorkedProps {
     /** Open or closed, when controlled by the caller. Defaults to closed. */
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
-    /** What is inside is set in under a thin rule, as the input and output of an opened call are (`ToolGroup`): it is a part of the work above, not a turn of its own. */
+    /** What is inside is set on a plate, a rounded tile a shade under the page (`ToolGroup`): it is a part of the work above, not a turn of its own. */
     ruled?: boolean;
 }
 
