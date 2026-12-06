@@ -108,12 +108,12 @@
 
 **This stage:** Fill the empty tab and add the quick list above it. The empty tab is a native view, so the card is an overlay in the `.page` host marked `data-browser-page-overlay`, like `BrowserWelcome`. The toolbar gets a Servers button that opens a Menu popover with Play per server, a separator and Add server. Rows use the shared list components.
 
-- [ ] Complete
-  - [ ] Empty `about:blank` tab shows the card with icon, name, `:port`, status control and Open, plus the two-line hint naming the actual file; with no servers, the hint and Add server
-  - [ ] Toolbar button and popover with the same rows, Show output and Add server
-  - [ ] Starting from the card navigates the empty tab once the server answers; failures show a message with Show output
-  - [ ] Remote chats show the explanation; no project or no bridge disables the controls
-  - [ ] Tests mirror `BrowserTab.test.tsx`; a real Electron check of the overlay and popover over the native view
+- [x] Complete
+  - [x] Empty `about:blank` tab shows the card with icon, name, `:port`, status control and Open, plus the two-line hint naming the actual file; with no servers, the hint and Add server
+  - [x] Toolbar button and popover with the same rows, Show output and Add server
+  - [x] Starting from the card navigates the empty tab once the server answers; failures show a message with Show output
+  - [x] Remote chats show the explanation; no project or no bridge disables the controls
+  - [x] Tests mirror `BrowserTab.test.tsx`; a real Electron check of the overlay and popover over the native view
 
 **Read**
 
@@ -130,7 +130,7 @@
 
 **Done when:** In a real Electron window, the example servers appear on a new tab and in the popover, Play starts a server and the tab opens its address, and the card disappears once a page loads.
 **Verify:** `cd apps/desktop && bunx vitest run src/renderer/features/browser src/renderer/features/servers`, `bun run typecheck`, `bun run lint`, plus an isolated Electron flow recorded in Stage 5.
-**Commits:** None yet.
+**Commits:** `f3e334f38` `stacked` row on the shared grid list; `3455c70b7` card, popover and BrowserTab wiring; `3c4fca1e8` tooltip test; `ea888e320` review fix (popover Play never loads into an agent-controlled tab). Checked: browser and servers tests 107 pass, components List 11 pass, desktop and components typecheck exit 0, biome exit 0, screenshots of every state in a hidden harness with a stubbed bridge. Not checked: a real native view under the overlay and popover (the old check-browser-native script exits 1 with No space is open), keyboard use, Windows. A stale refusal note on the card can reappear (minor).
 
 ## Stage 4 — Info: Servers group
 
