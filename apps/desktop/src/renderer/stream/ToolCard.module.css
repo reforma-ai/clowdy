@@ -166,13 +166,13 @@
 }
 
 /*
- * The rule under the icon runs alongside what the call shows and ends with it. It belongs to the content, which exists only while the call
- * is open, so a closed call has no rule at all (and none that reaches into the call below).
+ * The rule under the icon runs alongside what the call shows and ends with it, 3px under the icon like the rule a closed row draws to the next one (`Activity.module.css`). It belongs
+ * to the content, which exists only while the call is open; the call below carries it on across the gap.
  */
 .content::before {
     content: '';
     position: absolute;
-    top: calc(26px - var(--spacing-20));
+    top: 0;
     bottom: 0;
     left: 0;
     width: 1px;

@@ -372,10 +372,13 @@ describe('browser activity in chat', () => {
             expect(fetch).toHaveBeenCalledOnce();
             const buttons = container.querySelectorAll<HTMLButtonElement>('button');
             // The title is the card's press and its one tab stop; the arrow is a button of its own that does the same.
-            const [title, arrow] = [...buttons].filter(button => !button.closest('[aria-label^="View"]'));
+            const [title, arrow, bare] = [...buttons].filter(button => !button.closest('[aria-label^="View"]'));
             expect(title.getAttribute('aria-label')).toBe('Open localhost');
             expect(arrow.tabIndex).toBe(-1);
             expect(arrow.textContent).toBe('Open in Browser');
+            // The same press without its words, for a card too narrow to hold them (the stylesheet picks one).
+            expect(bare.textContent).toBe('');
+            expect(bare.tabIndex).toBe(-1);
             await act(async () => title.click());
             expect(command).toHaveBeenCalledTimes(1);
             expect(command).toHaveBeenLastCalledWith({ type: 'new', url: 'http://localhost:3000/dashboard' });

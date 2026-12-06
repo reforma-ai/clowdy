@@ -63,17 +63,31 @@ export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; u
                 {remoteLoopback && <span>Local address on the remote server</span>}
             </div>
             {/* The title is the card's one stop for the keyboard and the screen reader; this button is the same press, set above the card's stretched title. */}
-            <span className={styles.arrow}>
+            <span className={styles.arrow} aria-hidden>
                 <Button
+                    className={styles.labelled}
                     size="sm"
                     variant="filled"
                     color="secondary"
-                    aria-hidden
                     excludeFromTabOrder
                     isDisabled={unavailable}
                     onPress={open}
                 >
                     Open in Browser
+                    <ArrowUpRight />
+                </Button>
+                {/* Where the card is too narrow for the words, the arrow alone stands in. */}
+                <Button
+                    className={styles.bare}
+                    aria-label="Open in Browser"
+                    iconOnly
+                    size="sm"
+                    variant="filled"
+                    color="secondary"
+                    excludeFromTabOrder
+                    isDisabled={unavailable}
+                    onPress={open}
+                >
                     <ArrowUpRight />
                 </Button>
             </span>
