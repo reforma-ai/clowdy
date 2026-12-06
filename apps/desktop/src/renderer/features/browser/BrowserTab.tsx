@@ -10,6 +10,8 @@ import { browserAddress, canOpenExternally } from '../../../shared/browser';
 import { useProjectUi, useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { BrowserFavicon } from './BrowserFavicon';
+import { BrowserFindBar } from './BrowserFindBar';
+import { PageMenuButton } from './BrowserMenu';
 import { BrowserServersCard } from './BrowserServers';
 import { ServersMenuButton } from './BrowserServersMenu';
 import styles from './BrowserTab.module.css';
@@ -285,7 +287,22 @@ export default function BrowserTab() {
                     )}
                 </div>
                 <ServersMenuButton isEmptyTab={blankTab} />
+                <PageMenuButton
+                    hasPage={!!current}
+                    zoom={current?.zoom ?? 100}
+                    send={send}
+                    onOpenSettings={() => ui.openSettings('browser')}
+                />
             </div>
+            {current?.find && (
+                // One bar for each tab, so a tab that is chosen starts from its own search.
+                <BrowserFindBar
+                    key={current.id}
+                    find={current.find}
+                    onFind={(text, options) => send({ type: 'find', text, ...options })}
+                    onClose={() => send({ type: 'stopFind' })}
+                />
+            )}
             {current?.control && current.control.phase !== 'active' && (
                 <div className={styles.toolbar}>
                     <span role="status" aria-live="polite">
