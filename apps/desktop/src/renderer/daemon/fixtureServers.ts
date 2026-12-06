@@ -246,6 +246,7 @@ export class FixtureServers {
             status,
             problem: problem ?? problemOf(status, name, port),
             terminalId,
+            kind: 'server',
             changed: false,
         };
     }

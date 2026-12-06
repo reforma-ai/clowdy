@@ -87,7 +87,7 @@ afterEach(() => {
 });
 
 describe('the empty tab card', () => {
-    it('gives each server the controls of its state, and the hint names the launch file', async () => {
+    it('gives each server the controls of its state, under a hint that says what the tab is for', async () => {
         await setup({ states: ['running', 'failed'] });
         await render(<Card />);
         await advance(0);
@@ -100,7 +100,22 @@ describe('the empty tab card', () => {
             { action: 'output', disabled: false },
             { action: 'start', disabled: false },
         ]);
-        expect(container.textContent).toContain('.clowdy/launch.json');
+        // The hint comes first, with nothing about files in it and nothing under the list.
+        expect(container.textContent?.startsWith('Run a server to preview your app, or enter a URL')).toBe(true);
+        expect(container.textContent).not.toContain('launch.json');
+        expect(
+            container.querySelector('section > div')?.lastElementChild?.querySelector('[role="row"]')
+        ).not.toBeNull();
+    });
+
+    it('opens the launch file from the settings button next to the hint', async () => {
+        await setup({ states: ['stopped', 'stopped'] });
+        await render(<Card />);
+        await advance(0);
+
+        await press(container.querySelector('[aria-label="Edit servers"]'));
+
+        expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
 
     it('shows the command and the folder a server runs in when its name is hovered', async () => {
@@ -210,6 +225,8 @@ describe('the empty tab card', () => {
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
+        expect(container.querySelector('[aria-label="Edit servers"]')).toBeNull();
+        expect(container.textContent?.startsWith('Add a server to preview your app, or enter a URL')).toBe(true);
 
         await press([...container.querySelectorAll('button')].find(button => button.textContent === 'Add server'));
 

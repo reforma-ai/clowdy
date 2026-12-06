@@ -48,8 +48,18 @@ export type ServerStatus =
     /** The entry cannot run: `problem` says why. It is never started. */
     | 'invalid';
 
+/**
+ * What an entry is. A `server` has a command the daemon runs. A `link` has none: it is an address the project keeps in its list, a bookmark (an entry with a `url` and no command, as
+ * Claude's launch.json has it for a server the person runs themselves). A link is never started or stopped: `command` is `''`, `cwd` is `''`, `url` is its address (any `http` or `https`
+ * address without credentials, on this machine or not, with its path and query), `port` is the port of an address on this machine and `null` for any other, and `status` is `running`
+ * when that port answers or there is no port to look at, `stopped` when the port does not answer. Starting or stopping one is refused as an entry that cannot run.
+ */
+export type ServerKind = 'server' | 'link';
+
 /** One server of a place. The same row serves every surface that shows servers; nothing in it assumes how the server was named beyond `file`. */
 export interface ServerInfo {
+    /** A server the daemon runs, or a link it only lists. */
+    kind: ServerKind;
     /** The entry's `name`. Unique among the rows that can run; an `invalid` row may repeat the name of an earlier row of its own file. */
     name: string;
     /** The command as a person would read it, `bun run --cwd apps/api dev`: what a tooltip shows. Empty for an entry that has none. */

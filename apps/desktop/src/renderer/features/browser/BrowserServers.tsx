@@ -5,7 +5,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Play, Stop } from '@clowdy/icons/12';
-import { Globe, Server, Terminal } from '@clowdy/icons/14';
+import { Globe, Server, Settings, Terminal } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useEffect, useRef, useState } from 'react';
 
@@ -186,6 +186,9 @@ export function ServerEnd({
     );
 }
 
+/** The title of the toast when the settings button cannot open the launch file. */
+const EDIT_FAILURE = 'Couldn’t open the launch file';
+
 /** A refusal of a start that the row would not show by itself: the server is where it was, and a toast alone is gone in a moment. */
 interface Refusal {
     name: string;
@@ -235,17 +238,21 @@ function ServerCaption({ children }: { children: string }) {
     return <span title={children}>{children}</span>;
 }
 
-function Hint({ children }: { children: ReactNode }) {
+/** The line that says what the tab is for, with its own control at the end when it has one. The text keeps the middle of the column: both sides are kept free for the control. */
+function Hint({ children, action }: { children: ReactNode; action?: ReactNode }) {
     return (
-        <Text variant="sm" color="secondary" className={styles.hint}>
-            {children}
-        </Text>
+        <div className={styles.hint}>
+            <Text variant="sm" color="secondary" className={styles.hintText}>
+                {children}
+            </Text>
+            {action}
+        </div>
     );
 }
 
 /**
- * What an empty browser tab shows in place of the blank page: the servers of the place the window works in, each with the control for its state, and a hint under them. A card drawn
- * over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
+ * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers of the place the window works in, each with the control for its state,
+ * in the middle of the page as one group. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
  * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`new-tab`).
  */
 export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
@@ -364,9 +371,23 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
 
         hint =
             rows.length > 0 ? (
-                <Hint>
-                    <span>Run a server to preview your app, or enter a URL.</span>
-                    <span>Edit this list in {servers.launchFile}.</span>
+                <Hint
+                    action={
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            iconOnly
+                            className={styles.settings}
+                            aria-label="Edit servers"
+                            tooltip="Edit servers"
+                            onPress={() => void actions.addServer(EDIT_FAILURE)}
+                        >
+                            <Settings />
+                        </Button>
+                    }
+                >
+                    Run a server to preview your app, or enter a URL
                 </Hint>
             ) : servers.isEmpty ? (
                 <Hint>Add a server to preview your app, or enter a URL</Hint>
@@ -379,8 +400,10 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
 
     return (
         <section className={styles.overlay} data-browser-page-overlay aria-label="New tab">
-            <div className={styles.body}>{body}</div>
-            {hint}
+            <div className={styles.body}>
+                {hint}
+                {body}
+            </div>
         </section>
     );
 }
