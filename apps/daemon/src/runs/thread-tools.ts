@@ -147,7 +147,7 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
 
         defineTool(
             'thread_output',
-            `Reads what a chat of your thread tree said in its latest turn (its final answer, cut at 4,000 characters), how it stands, what it still has open in the background (then its answer is not final yet), and for a failed one the error. It does not wait. Use it when you need an answer again, or one that never reached you. Reading one of your own threads while it is idle, failed or interrupted replaces the message about it that has not reached you yet. ${STATES}`,
+            `Reads what a chat of your thread tree said in its latest turn (its complete final answer), how it stands, what it still has open in the background (then its answer is not final yet), and for a failed one the error. It does not wait. Use it when you need an answer again, or one that never reached you. Reading one of your own threads while it is idle, failed or interrupted replaces the message about it that has not reached you yet. ${STATES}`,
             z.object({
                 thread,
             }),

@@ -3,7 +3,6 @@ import { getRun } from '../db/runs';
 import { queueOf } from '../domain/queue';
 import { errorMessage } from '../errors';
 import { sendMessage } from './messages';
-import { clipOutput } from './threads';
 
 import type { Run, ThreadNotice, ThreadOutcome } from '@clowdy/protocol';
 import type { Config } from '../config';
@@ -173,7 +172,7 @@ export class ThreadNotices {
             chatId: thread.id,
             title: thread.title,
             outcome: 'finished',
-            ...(text && { text: clipOutput(text) }),
+            ...(text && { text }),
             ...(background.length > 0 && { background }),
         });
     }
@@ -198,7 +197,7 @@ export class ThreadNotices {
             chatId: thread.id,
             title: thread.title,
             outcome: run.status,
-            ...(run.status === 'failed' && { text: clipOutput(run.error ?? 'It failed without saying why') }),
+            ...(run.status === 'failed' && { text: run.error ?? 'It failed without saying why' }),
         });
     }
 
