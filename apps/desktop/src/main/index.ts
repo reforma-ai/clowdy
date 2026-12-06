@@ -71,6 +71,7 @@ import {
     isTrustedUrl,
     lockNavigation,
     restrictPermissions,
+    routeAppLink,
     windowOptions,
     windowsBuild,
 } from './security';
@@ -187,9 +188,14 @@ function start(): void {
         lockNavigation(
             contents,
             trustedOrigin,
-            url => {
-                if (internalLinks && !contents.isDestroyed()) contents.send(IPC_CHANNELS.browserOpenLink, url);
-                else void shell.openExternal(url);
+            (url, frameName) => {
+                routeAppLink(
+                    url,
+                    frameName,
+                    internalLinks && !contents.isDestroyed(),
+                    target => contents.send(IPC_CHANNELS.browserOpenLink, target),
+                    target => void shell.openExternal(target)
+                );
             },
             (url, frameName) => allowAskOverlay(contents, url, frameName)
         );
