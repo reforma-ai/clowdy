@@ -149,6 +149,9 @@ export interface ResolvedPath {
     relative: string | null;
 }
 
+export type AnnotationDraftState = { revision: number; annotations: import('@clowdy/protocol').BrowserAnnotation[] };
+export type AnnotationDraftStatus = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
+
 /** The only way the UI talks to a daemon. */
 export interface Transport {
     /** Optional diagnostics for a live HTTP connection. */
@@ -454,6 +457,30 @@ export interface Transport {
     getToolImage: (runId: RunId, itemId: string, imageId: string, signal?: AbortSignal) => Promise<Blob>;
     /** Removes a file that was uploaded and not sent. */
     deleteAttachment: (projectId: ProjectId, attachmentId: string) => Promise<void>;
+    getAnnotationDraftState: (projectId: ProjectId, draftId: string) => Promise<AnnotationDraftState>;
+    replaceAnnotationDraftState: (
+        projectId: ProjectId,
+        draftId: string,
+        state: AnnotationDraftState
+    ) => Promise<AnnotationDraftState>;
+    deleteAnnotationDraft: (projectId: ProjectId, draftId: string) => Promise<void>;
+    getAnnotationDraft: (projectId: ProjectId, draftId: string) => Promise<AnnotationDraftStatus>;
+    acquireAnnotationCapture: (projectId: ProjectId, draftId: string, pinId: string) => Promise<void>;
+    getAnnotationCaptureStatus: (
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string
+    ) => Promise<'active' | 'inactive' | 'missing'>;
+    getAnnotationCapture: (projectId: ProjectId, draftId: string, pinId: string) => Promise<Attachment | null>;
+    releaseAnnotationCapture: (
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string,
+        discard?: boolean
+    ) => Promise<void>;
+    cancelAnnotationCapture: (projectId: ProjectId, draftId: string, pinId: string) => Promise<void>;
+    uploadAnnotationImage: (projectId: ProjectId, draftId: string, pinId: string, file: File) => Promise<Attachment>;
+    getAnnotationImage: (projectId: ProjectId, draftId: string, imageId: string) => Promise<Blob>;
     /** The icon the daemon finds in the project's main folder (a favicon, an app icon), or `undefined` when there is none. */
     getProjectIcon: (projectId: ProjectId) => Promise<Blob | undefined>;
     /** The skills agents get: system and user ones, and with a project also that project's. */

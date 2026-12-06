@@ -62,13 +62,23 @@ export async function promptImages(
     capable: boolean
 ): Promise<(TextContent | ImageContent)[]> {
     const content: (TextContent | ImageContent)[] = [{ type: 'text', text }];
+    const annotations = files.filter(file => file.annotation);
+    if (annotations.length && !capable) throw new Error('This provider cannot receive browser comment images');
+    if (annotations.length && Buffer.byteLength(JSON.stringify(text)) > MAX_PROMPT_TEXT_BYTES)
+        throw new Error('The message is too large to send browser comment images');
     if (!capable || Buffer.byteLength(JSON.stringify(text)) > MAX_PROMPT_TEXT_BYTES) return content;
     let total = 0;
     let count = 0;
-    for (const file of files) {
-        if (count >= MAX_ATTACHMENTS_PER_MESSAGE || total + file.size > MAX_IMAGE_TOTAL) continue;
+    for (const file of [...annotations, ...files.filter(file => !file.annotation)]) {
+        if (count >= MAX_ATTACHMENTS_PER_MESSAGE || total + file.size > MAX_IMAGE_TOTAL) {
+            if (file.annotation) throw new Error('Browser comment images exceed the provider image limit');
+            continue;
+        }
         const image = await readImage(file);
-        if (!image) continue;
+        if (!image) {
+            if (file.annotation) throw new Error('A browser comment image could not be read');
+            continue;
+        }
         total += file.size;
         count++;
         content.push({ type: 'text', text: `Attached image (attachment path: ${JSON.stringify(file.path)})` }, image);

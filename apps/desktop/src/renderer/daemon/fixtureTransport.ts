@@ -15,6 +15,7 @@ import {
     isTerminalRunStatus,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
+    MAX_BROWSER_COMMENT_IMAGE_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
     STOPPED_TOOL,
@@ -260,6 +261,7 @@ function userBody(item: QueuedMessage): StreamItemBody {
         text,
         ...(item.reply && { reply: item.reply }),
         ...(item.attachments && { attachments: item.attachments }),
+        ...(item.annotations && { annotations: item.annotations }),
         ...(item.from && { from: item.from }),
     };
 }
@@ -323,6 +325,11 @@ export class FixtureTransport implements Transport {
     #idCounter = 100;
     #timelineStarted = false;
     readonly #files = new Map<string, StoredFile>();
+    readonly #annotationPins = new Map<string, 'active' | 'released'>();
+    readonly #annotationPinImages = new Map<string, string>();
+    readonly #annotationUploads = new Map<string, Promise<Attachment>>();
+    readonly #annotationImageDraft = new Map<string, string>();
+    readonly #discardedAnnotationDrafts = new Set<string>();
     /** The file system of each folder, made when the file manager first asks and kept, so what the person edits stays for the session. */
     readonly #fileSystems = new Map<string, MemoryFileSystem>();
     /** The turn each run is on, so the end of an older turn does not end a newer one. */
@@ -1953,6 +1960,142 @@ export class FixtureTransport implements Transport {
         this.#files.delete(attachmentId);
     }
 
+    readonly #annotationBindings = new Map<string, string>();
+    readonly #annotationDraftStates = new Map<string, import('./transport').AnnotationDraftState>();
+
+    async getAnnotationDraftState(
+        projectId: ProjectId,
+        draftId: string
+    ): Promise<import('./transport').AnnotationDraftState> {
+        this.#project(projectId);
+        return structuredClone(
+            this.#annotationDraftStates.get(
+                JSON.stringify([projectId, this.#annotationBindings.get(draftId) ?? draftId])
+            ) ?? { revision: 0, annotations: [] }
+        );
+    }
+
+    async replaceAnnotationDraftState(
+        projectId: ProjectId,
+        draftId: string,
+        state: import('./transport').AnnotationDraftState
+    ): Promise<import('./transport').AnnotationDraftState> {
+        this.#project(projectId);
+        const key = JSON.stringify([projectId, this.#annotationBindings.get(draftId) ?? draftId]);
+        const current = this.#annotationDraftStates.get(key);
+        if ((current?.revision ?? 0) !== state.revision) throw new TransportError('Draft changed', 409);
+        const next = structuredClone({ ...state, revision: state.revision + 1 });
+        this.#annotationDraftStates.set(key, next);
+        return structuredClone(next);
+    }
+
+    async deleteAnnotationDraft(projectId: ProjectId, draftId: string): Promise<void> {
+        this.#project(projectId);
+        if ((await this.getAnnotationDraftState(projectId, draftId)).annotations.length)
+            throw new TransportError('This draft has browser comments', 409);
+        const prefix = `${projectId}\0${draftId}\0`;
+        if ([...this.#annotationPins].some(([key, state]) => key.startsWith(prefix) && state === 'active'))
+            throw new TransportError('A capture is still in progress', 409);
+        this.#discardedAnnotationDrafts.add(`${projectId}\0${draftId}`);
+    }
+
+    async getAnnotationDraft(projectId: ProjectId, draftId: string): Promise<{ state: 'unbound' | 'discarded' }> {
+        this.#project(projectId);
+        return { state: this.#discardedAnnotationDrafts.has(`${projectId}\0${draftId}`) ? 'discarded' : 'unbound' };
+    }
+
+    async acquireAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
+        this.#project(projectId);
+        if (this.#discardedAnnotationDrafts.has(`${projectId}\0${draftId}`))
+            throw new TransportError('Draft was discarded', 409);
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationPins.get(key) === 'released') throw new TransportError('Capture was released', 409);
+        this.#annotationPins.set(key, 'active');
+    }
+
+    async releaseAnnotationCapture(
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string,
+        discard = false
+    ): Promise<void> {
+        this.#project(projectId);
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationUploads.has(key)) throw new TransportError('This capture is still uploading', 409);
+        if (discard && this.#annotationPins.get(key) === 'active') {
+            const image = this.#annotationPinImages.get(key);
+            if (image) this.#files.delete(image);
+        }
+        this.#annotationPins.set(key, 'released');
+    }
+
+    async getAnnotationCaptureStatus(
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string
+    ): Promise<'active' | 'inactive' | 'missing'> {
+        this.#project(projectId);
+        const status = this.#annotationPins.get(`${projectId}\0${draftId}\0${pinId}`);
+        return status === 'released' ? 'inactive' : (status ?? 'missing');
+    }
+
+    async getAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<Attachment | null> {
+        this.#project(projectId);
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationPins.get(key) !== 'active') throw new TransportError('Capture is not active', 409);
+        const image = this.#annotationPinImages.get(key);
+        return image ? structuredClone(this.#files.get(image)!.attachment) : null;
+    }
+
+    async cancelAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
+        this.#project(projectId);
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationUploads.has(key)) throw new TransportError('This capture is still uploading', 409);
+        if (this.#annotationPinImages.has(key)) throw new TransportError('This capture already has an image', 409);
+        this.#annotationPins.set(key, 'released');
+    }
+
+    async uploadAnnotationImage(projectId: ProjectId, draftId: string, pinId: string, file: File): Promise<Attachment> {
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationPins.get(key) !== 'active') throw new TransportError('Capture is not active', 409);
+        if (file.size > MAX_BROWSER_COMMENT_IMAGE_BYTES) throw new TransportError('Image exceeds the size limit', 413);
+        const verify = async (id: string): Promise<Attachment> => {
+            const stored = this.#files.get(id)!;
+            if (
+                file.name !== stored.attachment.name ||
+                (file.type || 'application/octet-stream') !== stored.attachment.mediaType ||
+                file.size !== stored.attachment.size
+            )
+                throw new TransportError('This capture already has a different image', 409);
+            const current = new Uint8Array(await file.arrayBuffer());
+            const previous = new Uint8Array(await stored.blob.arrayBuffer());
+            if (!current.every((byte, index) => byte === previous[index]))
+                throw new TransportError('This capture already has a different image', 409);
+            return structuredClone(stored.attachment);
+        };
+        const imageId = this.#annotationPinImages.get(key);
+        if (imageId) return verify(imageId);
+        const existing = this.#annotationUploads.get(key);
+        if (existing) return verify((await existing).id);
+        const upload = this.uploadAttachment(projectId, file).then(image => {
+            this.#annotationPinImages.set(key, image.id);
+            this.#annotationImageDraft.set(image.id, `${projectId}\0${draftId}`);
+            return image;
+        });
+        this.#annotationUploads.set(key, upload);
+        try {
+            return await upload;
+        } finally {
+            this.#annotationUploads.delete(key);
+        }
+    }
+
+    async getAnnotationImage(projectId: ProjectId, draftId: string, imageId: string): Promise<Blob> {
+        if (this.#annotationImageDraft.get(imageId) !== `${projectId}\0${draftId}`)
+            throw new TransportError('No such image', 404);
+        return this.getAttachment(projectId, imageId);
+    }
+
     async getSkills(projectId?: ProjectId): Promise<SkillCatalog> {
         if (projectId !== undefined) this.#project(projectId);
 
@@ -2902,6 +3045,20 @@ export class FixtureTransport implements Transport {
                     this.#emit(chat.projectId, { type: 'link.chatTask', link, present: true });
                 }
 
+                if (command.annotationDraft) {
+                    const draft = command.annotationDraft.draftId;
+                    const key = JSON.stringify([chat.projectId, draft]);
+                    const state = this.#annotationDraftStates.get(key);
+                    this.#annotationBindings.set(draft, id);
+                    if (state)
+                        this.#annotationDraftStates.set(JSON.stringify([chat.projectId, id]), {
+                            revision: state.revision + 1,
+                            annotations: state.annotations.map(item => ({
+                                ...item,
+                                owner: { ...item.owner, draftId: id },
+                            })),
+                        });
+                }
                 // Like the daemon: `{ chat }`.
                 return ok({ chat: structuredClone(chat) });
             }
@@ -3096,7 +3253,9 @@ export class FixtureTransport implements Transport {
                     command.text,
                     command.attachmentIds ?? [],
                     command.mode ?? 'queue',
-                    command.reply
+                    command.reply,
+                    command.annotations,
+                    command.annotationRevision
                 );
             case 'chat.removeQueued':
                 return this.#removeQueued(command.chatId, command.itemId, command.keepFiles === true);
@@ -3564,7 +3723,9 @@ export class FixtureTransport implements Transport {
         rawText: string,
         attachmentIds: string[],
         mode: QueuedMessageMode,
-        reply?: ReplyReference
+        reply?: ReplyReference,
+        annotations: import('@clowdy/protocol').BrowserAnnotation[] = [],
+        annotationRevision?: number
     ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
@@ -3572,7 +3733,15 @@ export class FixtureTransport implements Transport {
 
         if (!chat) return fail('not_found', 'No such chat');
 
-        if (!text && attachmentIds.length === 0) return fail('invalid', 'The message is empty');
+        if (!text && attachmentIds.length === 0 && !annotations.length) return fail('invalid', 'The message is empty');
+        const annotationKey = JSON.stringify([chat.projectId, chatId]);
+        const annotationState = this.#annotationDraftStates.get(annotationKey) ?? { revision: 0, annotations: [] };
+        if (
+            annotationRevision !== undefined &&
+            (annotationState.revision !== annotationRevision ||
+                JSON.stringify(annotationState.annotations) !== JSON.stringify(annotations))
+        )
+            return fail('conflict', 'Browser comments changed');
 
         const files: StoredFile[] = [];
 
@@ -3590,6 +3759,8 @@ export class FixtureTransport implements Transport {
             return fail('invalid', 'The files are over the size limit of one message');
 
         for (const stored of files) stored.sent = true;
+        if (annotations.length)
+            this.#annotationDraftStates.set(annotationKey, { revision: annotationState.revision + 1, annotations: [] });
 
         const attachments = files.map(stored => structuredClone(stored.attachment));
         const existing = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
@@ -3604,6 +3775,7 @@ export class FixtureTransport implements Transport {
                 text,
                 ...(reply && { reply }),
                 ...(attachments.length > 0 && { attachments }),
+                ...(annotations.length && { annotations }),
                 content: text,
                 createdAt: Date.now(),
             };
@@ -3648,6 +3820,7 @@ export class FixtureTransport implements Transport {
             text,
             ...(reply && { reply }),
             ...(attachments.length > 0 && { attachments }),
+            ...(annotations.length && { annotations }),
         });
 
         return ok({ chatId: chat.id, runId: run.id });
@@ -4048,6 +4221,14 @@ export class FixtureTransport implements Transport {
 
     #removeQueued(chatId: string, itemId: string, keepFiles: boolean): Outcome {
         return this.#changeQueued(chatId, itemId, (chat, item) => {
+            if (keepFiles && item.annotations?.length) {
+                const key = JSON.stringify([chat.projectId, chat.id]);
+                const current = this.#annotationDraftStates.get(key) ?? { revision: 0, annotations: [] };
+                this.#annotationDraftStates.set(key, {
+                    revision: current.revision + 1,
+                    annotations: [...item.annotations, ...current.annotations],
+                });
+            }
             for (const attachment of item.attachments ?? []) {
                 const stored = this.#files.get(attachment.id);
 

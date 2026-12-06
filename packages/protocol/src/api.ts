@@ -16,6 +16,8 @@ export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 
+export type AnnotationDraftState = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
+
 /** A volatile prediction for the successful completion of one run. Never part of its stream or event log. */
 export interface RunPromptSuggestion {
     finishedAt: number;
@@ -147,6 +149,12 @@ export interface RunPromptSuggestion {
  *                                            it until the message it is sent with is deleted. Refused above `MAX_ATTACHMENT_BYTES`.
  *                                            A file that is never sent is removed after a day)
  * GET  /v1/projects/:id/attachments/:attachmentId -> the file's bytes, with its media type
+ * GET, PUT, DELETE /v1/projects/:id/annotation-capture-pins/:pinId?draftId= -> read its image, acquire, or cancel an empty pin
+ *                                            DELETE refuses an uploading pin or one that already has an image
+ * POST /v1/projects/:id/annotation-images?draftId=&pinId=&name= -> Attachment; durable marked screenshot for that draft
+ * GET, DELETE /v1/projects/:id/annotation-images/:attachmentId?draftId= -> bytes or removal, scoped to that draft
+ * DELETE /v1/projects/:id/annotation-drafts?draftId= -> discard an unbound draft's images and cancel unfinished uploads
+ * GET /v1/projects/:id/annotation-drafts?draftId= -> the draft's binding or discard state
  * GET  /v1/projects/:id/icon              -> the icon found in the project's main folder (a favicon, an app icon: SVG, PNG or ICO, at most
  *                                            512 KB), with its media type; `not_found` when there is none, and for the personal space. The
  *                                            icon the person uploaded is `ProjectSettings.icon`, which the app shows first
@@ -234,6 +242,14 @@ export const ROUTES = {
     projectAttachments: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/attachments`,
     projectAttachment: (projectId: string, attachmentId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}`,
+    projectAnnotationImages: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/annotation-images`,
+    projectAnnotationDraftState: (projectId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/annotation-draft-state`,
+    projectAnnotationDrafts: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/annotation-drafts`,
+    projectAnnotationCapturePin: (projectId: string, pinId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/annotation-capture-pins/${encodeURIComponent(pinId)}`,
+    projectAnnotationImage: (projectId: string, attachmentId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/annotation-images/${encodeURIComponent(attachmentId)}`,
     projectIcon: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/icon`,
     projectFs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/fs`,
     terminals: '/v1/terminals',

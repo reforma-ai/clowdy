@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { GLOBAL_PERMISSION_PRESETS, MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
+import { browserAnnotationSchema, MAX_BROWSER_COMMENTS } from './browserAnnotations';
 import {
     LAST_USED,
     MAX_TASK_LABEL_NAME,
@@ -263,6 +264,13 @@ export const commandSchema = z.discriminatedUnion('type', [
         type: z.literal('chat.create'),
         projectId: z.string(),
         sideChat: z.boolean().optional(),
+        annotationDraft: z
+            .object({
+                draftId: z.string().min(1).max(200),
+                screenshotIds: z.array(z.string().min(1).max(200)).max(MAX_BROWSER_COMMENTS),
+            })
+            .strict()
+            .optional(),
         taskId: z.string().min(1).optional(),
         title: z.string().optional(),
         mode: chatMode.optional(),
@@ -313,6 +321,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         chatId: z.string(),
         text: z.string(),
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+        annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
+        annotationRevision: z.number().int().nonnegative().optional(),
         mode: queuedMode.optional(),
         editorContext: editorContext.optional(),
         browserContext: browserContext.optional(),

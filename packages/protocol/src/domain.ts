@@ -461,6 +461,7 @@ export interface QueuedMessage {
     text: string;
     /** The files of the message. The daemon keeps them for it from the moment it was queued. */
     attachments?: Attachment[];
+    annotations?: import('./browserAnnotations').BrowserAnnotation[];
     /** What the agent is told: the text and, after a blank line, where the files are (as `chat.send` tells it). */
     content: string;
     reply?: ReplyReference;
@@ -868,6 +869,7 @@ export type StreamItemBody =
           text: string;
           reply?: ReplyReference;
           attachments?: Attachment[];
+          annotations?: import('./browserAnnotations').BrowserAnnotation[];
           from?: MessageSource;
           handoffs?: { chatId: string; through: string; checkpoint: string }[];
           handoffDoc?: unknown;

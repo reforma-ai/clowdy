@@ -44,6 +44,8 @@ export interface QueueInput {
     text: string;
     /** The files, claimed already; the queue keeps them for the message. */
     files: readonly AttachmentRecord[];
+    annotationFiles?: readonly AttachmentRecord[];
+    annotations?: QueuedMessage['annotations'];
     /** What the agent is told. */
     content: string;
     reply?: QueuedMessage['reply'];
@@ -128,6 +130,7 @@ export class ChatQueue {
             mode: input.mode,
             text: input.text,
             ...(input.files.length > 0 && { attachments: input.files.map(toAttachment) }),
+            ...(input.annotations?.length && { annotations: input.annotations }),
             content: input.content,
             ...(input.reply && { reply: input.reply }),
             ...(input.handoffs?.length && { handoffs: input.handoffs }),
@@ -137,7 +140,7 @@ export class ChatQueue {
         };
 
         // The files belong to the chat from now on, so the message box can let go of them and the sweep of unsent files leaves them alone.
-        attachments.markSent(input.files, chat.id, run.id);
+        attachments.markSent([...(input.annotationFiles ?? []), ...input.files], chat.id, run.id);
         saveChat(store, withQueue(chat, placeQueued(queueOf(chat), item), chat.queuePaused));
 
         if (item.mode === 'steer') {
@@ -265,7 +268,10 @@ export class ChatQueue {
         return store.tx(() => {
             const chat = requireChat(store, chatId);
             const item = this.requireItem(chat, itemId);
-            const ids = (item.attachments ?? []).map(file => file.id);
+            const ids = [
+                ...(item.attachments ?? []).map(file => file.id),
+                ...(item.annotations ?? []).map(annotation => annotation.screenshotId),
+            ];
 
             // The agent may be reading it already; its answer decides whether it stays.
             if (this.steering.has(itemId)) {
@@ -274,6 +280,7 @@ export class ChatQueue {
 
             if (keepFiles) {
                 attachments.release(ids);
+                attachments.restoreQueuedAnnotations(chat.projectId, chatId, item.annotations ?? []);
             } else {
                 attachments.discard(ids);
             }
@@ -495,11 +502,10 @@ export class ChatQueue {
         // A turn that stop and send ended: the agent is told it did not end it itself.
         const stopped = run.status === 'cancelled' && run.statusReason === STOPPED_TO_SEND_REASON && !isCompact(item);
 
-        runs.resume(
-            run.id,
-            stopped ? `${STOPPED_TURN_MESSAGE}\n\n${item.content}` : item.content,
-            item.attachments?.map(file => file.id)
-        );
+        runs.resume(run.id, stopped ? `${STOPPED_TURN_MESSAGE}\n\n${item.content}` : item.content, [
+            ...(item.annotations ?? []).map(annotation => annotation.screenshotId),
+            ...(item.attachments ?? []).map(file => file.id),
+        ]);
         driver.launch(run.id);
     }
 
@@ -561,12 +567,10 @@ export class ChatQueue {
             const target = runId;
 
             try {
-                taken = await driver.steer(
-                    target,
-                    item.content,
-                    () => this.taken(chatId, target, item),
-                    item.attachments?.map(file => file.id)
-                );
+                taken = await driver.steer(target, item.content, () => this.taken(chatId, target, item), [
+                    ...(item.annotations ?? []).map(annotation => annotation.screenshotId),
+                    ...(item.attachments ?? []).map(file => file.id),
+                ]);
             } finally {
                 this.steering.delete(item.id);
                 this.steeringChats.delete(chatId);

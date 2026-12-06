@@ -622,6 +622,24 @@ describe('the new-chat row', () => {
             field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         });
 
+    it('keeps a bound recovery draft and opens its existing chat without sending', async () => {
+        await draw(() => ui().openDraft());
+        const id = ui().draftId!;
+        await draw(() => {
+            expect(ui().newChatDrafts.beginDiscard(id)).toBe(true);
+            expect(ui().newChatDrafts.preserveBoundDraft(id, 'c-1', false)).toBe(true);
+        });
+        type('Unsent work');
+        const command = vi.spyOn(store, 'command');
+        await pressEnter();
+        expect(command).not.toHaveBeenCalled();
+        const button = [...container.querySelectorAll('button')].find(item => item.textContent === 'Open chat');
+        expect(button).toBeDefined();
+        await press(button!);
+        expect(ui().chatId).toBe('c-1');
+        expect(ui().newChatDrafts.get(id)).toBeDefined();
+    });
+
     it('opens a page with a message box, and makes no chat by being opened', async () => {
         const before = project().chats.size;
 
@@ -3573,6 +3591,61 @@ describe('worktree cards', () => {
         await draw();
         expect(rowKeys()).not.toContain(`@draft:${first}`);
         expect(isSelected(`@draft:${second}`)).toBe(true);
+    });
+
+    it('allows a pending capture to be explicitly abandoned before closing its draft', async () => {
+        await restart();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().openDraft([], null, { mode: 'existing', path: '/first' });
+        });
+        const id = ui().draftId!;
+        const pin = crypto.randomUUID();
+        await draw(() => {
+            ui().newChatDrafts.updateAnnotations(id, [], undefined, [pin]);
+        });
+        const row = () => rowOf(`@draft:${id}`);
+        expect(row().querySelector('button[aria-label="Close draft"]')).toBeNull();
+        const release = vi
+            .spyOn(store.transport, 'releaseAnnotationCapture')
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce(undefined);
+        try {
+            await press(row().querySelector<HTMLElement>('button[aria-label="Cancel pending captures"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)?.annotationCaptures).toEqual([pin]);
+            await press(row().querySelector<HTMLElement>('button[aria-label="Cancel pending captures"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)?.annotationCaptures).toEqual([]);
+            expect(release).toHaveBeenLastCalledWith(project().id, `@new-chat:${project().id}:${id}`, pin, true);
+            expect(row().querySelector('button[aria-label="Close draft"]')).not.toBeNull();
+        } finally {
+            release.mockRestore();
+        }
+    });
+
+    it('keeps an uncertain draft deletion available for retry', async () => {
+        await restart();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().openDraft([], null, { mode: 'existing', path: '/first' });
+        });
+        const id = ui().draftId!;
+        const remove = vi
+            .spyOn(store.transport, 'deleteAnnotationDraft')
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce(undefined);
+        try {
+            await press(rowOf(`@draft:${id}`).querySelector<HTMLElement>('button[aria-label="Close draft"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)?.deleting).toBe(true);
+            await press(rowOf(`@draft:${id}`).querySelector<HTMLElement>('button[aria-label="Close draft"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)).toBeUndefined();
+            expect(remove).toHaveBeenCalledTimes(2);
+        } finally {
+            remove.mockRestore();
+        }
     });
 
     it('disables the shortcut while a worktree is still being prepared', async () => {

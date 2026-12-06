@@ -1227,11 +1227,12 @@ export class RunDriver {
 
     private promptFiles(runId: string, ids: readonly string[]) {
         const run = this.deps.runs.require(runId);
-        return ids.flatMap(id => {
+        return ids.map(id => {
             const file = getAttachment(this.deps.store.db, id);
-            return file && file.projectId === run.projectId && file.runId === runId
-                ? [this.deps.attachments.agentFile(file)]
-                : [];
+            if (!file || file.projectId !== run.projectId || file.runId !== runId) {
+                throw new EngineFailure('A message attachment is unavailable');
+            }
+            return this.deps.attachments.agentFile(file);
         });
     }
 

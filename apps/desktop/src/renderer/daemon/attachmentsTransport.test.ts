@@ -8,6 +8,71 @@ import { TransportError } from './transport';
 const URL_BASE = 'http://127.0.0.1:4310';
 
 describe('HttpTransport attachments', () => {
+    it('uses an authenticated pin to upload a marked screenshot', async () => {
+        const fetchImpl = vi.fn(
+            async (_url: RequestInfo | URL, init?: RequestInit) =>
+                new Response(
+                    init?.method === 'POST'
+                        ? JSON.stringify({ id: 'image', name: 'shot.png', mediaType: 'image/png', size: 1 })
+                        : !init?.method
+                          ? JSON.stringify({
+                                image: { id: 'image', name: 'shot.png', mediaType: 'image/png', size: 1 },
+                            })
+                          : '{"ok":true}'
+                )
+        );
+        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
+        const file = new File(['x'], 'shot.png', { type: 'image/png' });
+        await transport.acquireAnnotationCapture('p', 'draft', 'pin');
+        await transport.cancelAnnotationCapture('p', 'draft', 'other');
+        await transport.uploadAnnotationImage('p', 'draft', 'pin', file);
+        expect(await transport.getAnnotationCapture('p', 'draft', 'pin')).toMatchObject({ id: 'image' });
+        expect(fetchImpl.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+            [`${URL_BASE}/v1/projects/p/annotation-capture-pins/pin?draftId=draft`, 'PUT'],
+            [`${URL_BASE}/v1/projects/p/annotation-capture-pins/other?draftId=draft&onlyEmpty=1`, 'DELETE'],
+            [`${URL_BASE}/v1/projects/p/annotation-images?draftId=draft&pinId=pin&name=shot.png`, 'POST'],
+            [`${URL_BASE}/v1/projects/p/annotation-capture-pins/pin?draftId=draft`, undefined],
+        ]);
+        expect(fetchImpl.mock.calls[2]?.[1]).toMatchObject({
+            body: file,
+            headers: { authorization: 'Bearer t', 'content-type': 'image/png' },
+        });
+    });
+    it('distinguishes inactive capture pins from missing or active ones with an authenticated status request', async () => {
+        const fetchImpl = vi.fn(async () => new Response('{"status":"inactive"}', { status: 200 }));
+        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
+        expect(await transport.getAnnotationCaptureStatus('p', 'draft', 'pin')).toBe('inactive');
+        expect(fetchImpl).toHaveBeenCalledWith(
+            `${URL_BASE}/v1/projects/p/annotation-capture-pins/pin?draftId=draft&status=1`,
+            expect.objectContaining({ headers: expect.objectContaining({ authorization: 'Bearer t' }) })
+        );
+    });
+
+    it('sends an authenticated draft tombstone request with an encoded draft id', async () => {
+        const fetchImpl = vi.fn(async () => new Response('{"ok":true}', { status: 200 }));
+        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
+        await transport.deleteAnnotationDraft('project 1', '@new-chat:project 1:id');
+        expect(fetchImpl).toHaveBeenCalledWith(
+            `${URL_BASE}/v1/projects/project%201/annotation-drafts?draftId=%40new-chat%3Aproject%201%3Aid`,
+            expect.objectContaining({
+                method: 'DELETE',
+                headers: expect.objectContaining({ authorization: 'Bearer t' }),
+            })
+        );
+    });
+
+    it('reads a bound draft from the authenticated project route', async () => {
+        const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ state: 'bound', chatId: 'chat-1' })));
+        const transport = new HttpTransport({ url: URL_BASE, token: 't', fetch: fetchImpl as typeof fetch });
+        expect(await transport.getAnnotationDraft('project 1', '@new-chat:project 1:id')).toEqual({
+            state: 'bound',
+            chatId: 'chat-1',
+        });
+        expect(fetchImpl).toHaveBeenCalledWith(
+            `${URL_BASE}/v1/projects/project%201/annotation-drafts?draftId=%40new-chat%3Aproject%201%3Aid`,
+            expect.objectContaining({ headers: expect.objectContaining({ authorization: 'Bearer t' }) })
+        );
+    });
     it('reads a tool image through the authenticated, encoded item route', async () => {
         const fetchImage = vi.fn(async () => new Response('image', { headers: { 'content-type': 'image/png' } }));
         const transport = new HttpTransport({ url: URL_BASE, token: 'secret', fetch: fetchImage as typeof fetch });
@@ -94,6 +159,39 @@ describe('HttpTransport attachments', () => {
 });
 
 describe('FixtureTransport attachments', () => {
+    it('refuses cancellation after an image was uploaded and keeps repeated uploads associated', async () => {
+        const transport = new FixtureTransport();
+        await transport.acquireAnnotationCapture(FIXTURE_PROJECT_ID, 'draft', 'pin');
+        const file = new File(['image'], 'shot.png', { type: 'image/png' });
+        const first = await transport.uploadAnnotationImage(FIXTURE_PROJECT_ID, 'draft', 'pin', file);
+        expect(await transport.uploadAnnotationImage(FIXTURE_PROJECT_ID, 'draft', 'pin', file)).toEqual(first);
+        expect(await transport.getAnnotationCapture(FIXTURE_PROJECT_ID, 'draft', 'pin')).toEqual(first);
+        await expect(
+            transport.uploadAnnotationImage(
+                FIXTURE_PROJECT_ID,
+                'draft',
+                'pin',
+                new File(['other'], 'shot.png', { type: 'image/png' })
+            )
+        ).rejects.toMatchObject({ status: 409 });
+        await expect(transport.cancelAnnotationCapture(FIXTURE_PROJECT_ID, 'draft', 'pin')).rejects.toMatchObject({
+            status: 409,
+        });
+        expect(await (await transport.getAnnotationImage(FIXTURE_PROJECT_ID, 'draft', first.id)).text()).toBe('image');
+    });
+    it('refuses draft deletion while a capture pin is held and will not reacquire a released pin', async () => {
+        const transport = new FixtureTransport();
+        await transport.acquireAnnotationCapture(FIXTURE_PROJECT_ID, 'draft', 'pin');
+        await expect(transport.deleteAnnotationDraft(FIXTURE_PROJECT_ID, 'draft')).rejects.toMatchObject({
+            status: 409,
+        });
+        await transport.releaseAnnotationCapture(FIXTURE_PROJECT_ID, 'draft', 'pin');
+        await expect(transport.acquireAnnotationCapture(FIXTURE_PROJECT_ID, 'draft', 'pin')).rejects.toMatchObject({
+            status: 409,
+        });
+        await transport.deleteAnnotationDraft(FIXTURE_PROJECT_ID, 'draft');
+        expect(await transport.getAnnotationDraft(FIXTURE_PROJECT_ID, 'draft')).toEqual({ state: 'discarded' });
+    });
     // A chat whose orchestrator has finished, so a message reaches it at once instead of waiting in its queue.
     const chatOf = async (transport: FixtureTransport) =>
         (await transport.getProjectSnapshot(FIXTURE_PROJECT_ID)).chats.find(chat => chat.id === 'c-2')!;

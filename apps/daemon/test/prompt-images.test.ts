@@ -40,6 +40,27 @@ describe('native image prompt blocks', () => {
         expect(await promptImages('read the file', [file], false)).toEqual([{ type: 'text', text: 'read the file' }]);
     });
 
+    test('refuses a browser comment when the provider cannot receive its image', async () => {
+        const file = { ...(await fixture()), annotation: true };
+        await expect(promptImages('comment', [file], false)).rejects.toThrow('cannot receive browser comment images');
+    });
+
+    test('sends browser comment images before ordinary attachments', async () => {
+        const ordinary = await fixture();
+        const comment = { ...(await fixture()), annotation: true };
+        const blocks = await promptImages('comment', [...Array(10).fill(ordinary), comment], true);
+        expect(blocks[1]).toEqual({
+            type: 'text',
+            text: `Attached image (attachment path: ${JSON.stringify(comment.path)})`,
+        });
+        expect(blocks[2]).toEqual({ type: 'image', mimeType: 'image/png', data: png.toString('base64') });
+    });
+
+    test('refuses a browser comment whose image was replaced', async () => {
+        const file = { ...(await fixture(Buffer.from('invalid'))), annotation: true };
+        await expect(promptImages('comment', [file], true)).rejects.toThrow('could not be read');
+    });
+
     test('keeps the path fallback for invalid, changed and unsupported files', async () => {
         const file = await fixture(Buffer.from('not an image'));
         expect(
