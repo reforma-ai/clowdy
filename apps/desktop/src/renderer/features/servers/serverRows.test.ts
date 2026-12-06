@@ -17,6 +17,7 @@ const STATUSES = [
     'starting',
     'running',
     'external',
+    'finished',
     'failed',
     'invalid',
 ] as const satisfies readonly ServerStatus[];
@@ -45,6 +46,7 @@ describe('the caption of a server row', () => {
         ['starting', 'Starting'],
         ['running', 'Running'],
         ['external', 'Running outside Clowdy'],
+        ['finished', 'Finished'],
         ['failed', 'Exited'],
         ['invalid', 'This entry can’t run'],
     ] as const)('says %s as “%s” when the daemon has nothing to add', (status, expected) => {
@@ -156,6 +158,7 @@ describe('the dot before an address', () => {
         ['starting', 'neutral'],
         ['running', 'success'],
         ['external', 'success'],
+        ['finished', 'neutral'],
         ['failed', 'danger'],
         ['invalid', 'neutral'],
     ] as const)('is %s for a server that is %s', (status, tone) => {

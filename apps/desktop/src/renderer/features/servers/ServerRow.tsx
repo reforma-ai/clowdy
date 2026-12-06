@@ -36,6 +36,7 @@ const CONTROLS = {
     starting: ['stop'],
     running: ['open', 'stop'],
     external: ['open'],
+    finished: ['output', 'start'],
     failed: ['output', 'start'],
     invalid: ['start'],
 } as const satisfies Record<ServerStatus, readonly ControlKind[]>;

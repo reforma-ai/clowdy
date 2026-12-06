@@ -59,6 +59,23 @@ describe('the servers of a place', () => {
         ]);
     });
 
+    it('offers Play again and the output of a server that finished, as of one that failed', async () => {
+        const daemon = new FixtureTransport({
+            data: withFixtureWorkspace(createFixtureData()),
+            servers: { states: ['finished', 'failed'] },
+        });
+        const own = new ServersStore(daemon, () => false);
+
+        own.observe(FOLDER);
+        await settle();
+
+        const [done, failed] = own.of(FOLDER).rows;
+
+        expect(done).toMatchObject({ canStart: true, canStop: false, canOpen: false, canShowOutput: true });
+        expect(failed).toMatchObject({ canStart: true, canStop: false, canOpen: false, canShowOutput: true });
+        own.dispose();
+    });
+
     it('gives a row what can be done with the server now, by its status', async () => {
         const daemon = new FixtureTransport({
             data: withFixtureWorkspace(createFixtureData()),

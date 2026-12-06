@@ -15,6 +15,7 @@ export const SERVER_CAPTIONS = {
     starting: 'Starting',
     stopping: 'Stopping',
     running: 'Running',
+    finished: 'Finished',
     failed: 'Exited',
     invalid: 'This entry can’t run',
     link: 'Link',
@@ -40,6 +41,8 @@ export function serverCaption({ server, pending }: Pick<ServerRow, 'server' | 'p
     switch (server.status) {
         case 'stopped':
             return SERVER_CAPTIONS.stopped;
+        case 'finished':
+            return SERVER_CAPTIONS.finished;
         case 'starting':
             return server.problem ?? withChange(SERVER_CAPTIONS.starting, server.changed);
         case 'running':
@@ -65,6 +68,7 @@ export function serverNote(row: Pick<ServerRow, 'server' | 'pending'>): string |
 
     switch (server.status) {
         case 'stopped':
+        case 'finished':
             return undefined;
         case 'starting':
         case 'running':

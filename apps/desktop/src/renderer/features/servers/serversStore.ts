@@ -110,7 +110,8 @@ export class PlaceServers {
                 key: serverRowKey(server, index),
                 server,
                 pending,
-                canStart: idle && (server.status === 'stopped' || server.status === 'failed'),
+                canStart:
+                    idle && (server.status === 'stopped' || server.status === 'failed' || server.status === 'finished'),
                 canStop: idle && (server.status === 'starting' || server.status === 'running'),
                 canOpen:
                     server.url !== null &&

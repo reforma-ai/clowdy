@@ -24,6 +24,7 @@ const STATES = [
     'running',
     'external',
     'failed',
+    'finished',
     'invalid',
 ] as const satisfies readonly ServerStatus[];
 
@@ -223,7 +224,8 @@ export class FixtureServers {
         if (!running) {
             running = ENTRIES.map(({ name, command }, index) => {
                 const status = this.options.states?.[index] ?? 'stopped';
-                const has = status === 'starting' || status === 'running' || status === 'failed';
+                const has =
+                    status === 'starting' || status === 'running' || status === 'failed' || status === 'finished';
 
                 return {
                     status,
@@ -234,6 +236,7 @@ export class FixtureServers {
                               name,
                               command,
                               ...(status === 'failed' && { exitCode: 1 }),
+                              ...(status === 'finished' && { exitCode: 0 }),
                           })
                         : null,
                 };

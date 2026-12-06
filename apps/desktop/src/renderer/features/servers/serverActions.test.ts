@@ -213,13 +213,59 @@ describe('starting a server', () => {
         expect(vi.mocked(toasts().progress).mock.results[0].value.close).toHaveBeenCalledOnce();
     });
 
-    it('does not wait for a server the daemon already answers as running, as one with no port is', async () => {
+    it('shows the terminal of a command that names no address, with no wait and no toast about it', async () => {
         const server = await serverOf('buzz-api');
+        const start = transport.startServer.bind(transport);
 
-        vi.spyOn(transport, 'startServer').mockResolvedValue({ ...server, port: null, url: null, status: 'running' });
+        vi.spyOn(transport, 'startServer').mockImplementation(async (...args) => ({
+            ...(await start(...args)),
+            port: null,
+            url: null,
+        }));
 
         expect(await startServer(context(worktree), server)).toEqual({ ok: true });
+
+        const started = await serverOf('buzz-api');
+
+        expect(terminalsStoreOf(transport).activeOf(FIXTURE_PROJECT_ID, place.folderId, place.workspaceId)?.id).toBe(
+            started.terminalId
+        );
+        expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab }).toEqual({ open: true, tab: 'terminal' });
+        expect(toasts().success).not.toHaveBeenCalled();
+        expect(toasts().error).not.toHaveBeenCalled();
+    });
+
+    it('shows the terminal at once for a server with an address too when the surface asks, and goes on waiting for the address', async () => {
+        const server = await serverOf('buzz-api');
+        const finished = startServer(context(worktree), server, { showOutput: true });
+
+        await vi.waitFor(() => expect(ui().sidePanelTab).toBe('terminal'));
+        expect(toasts().success).not.toHaveBeenCalled();
+
+        expect(await finished).toEqual({ ok: true });
         expect(toasts().success).toHaveBeenCalledOnce();
+    });
+
+    it('shows the output and says that it finished when a server with an address ends before it answers', async () => {
+        const list = transport.listServers.bind(transport);
+
+        vi.spyOn(transport, 'listServers').mockImplementation(async (...args) => {
+            const result = await list(...args);
+
+            return {
+                ...result,
+                servers: result.servers.map(row =>
+                    row.name === 'buzz-api' && row.status === 'starting' ? { ...row, status: 'finished' } : row
+                ),
+            };
+        });
+
+        expect(await startServer(context(worktree), await serverOf('buzz-api'))).toEqual({
+            ok: false,
+            message: 'buzz-api finished before it answered',
+        });
+        expect(ui().sidePanelTab).toBe('terminal');
+        expect(toasts().error).not.toHaveBeenCalled();
     });
 
     it('asks nothing of the daemon on a remote host, or for a worktree that is not made yet', async () => {
