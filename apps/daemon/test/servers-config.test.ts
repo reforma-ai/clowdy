@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { readServerEntries } from '../src/servers/config';
@@ -165,6 +165,17 @@ describe('reading the launch files of a place', () => {
     test.each([
         ['a folder in the place of the file', (root: string) => mkdirSync(join(root, CLOWDY), { recursive: true })],
         ['a file too large to be one', (root: string) => writeFileSync(join(root, CLOWDY), `${' '.repeat(300_000)}{}`)],
+        [
+            'a folder that is a link out of the place',
+            (root: string) => {
+                const outside = folderWith({
+                    '.clowdy/launch.json': launch({ name: 'api', runtimeExecutable: 'bun' }),
+                });
+
+                rmSync(join(root, '.clowdy'), { recursive: true });
+                symlinkSync(join(outside, '.clowdy'), join(root, '.clowdy'));
+            },
+        ],
         [
             'a link that leaves the place',
             (root: string) => {

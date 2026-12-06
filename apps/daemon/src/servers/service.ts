@@ -4,7 +4,7 @@ import { SERVER_TERMINAL_COLS, SERVER_TERMINAL_ROWS } from '@clowdy/protocol';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { conflict, invalid, notFound } from '../errors';
-import { killTree } from '../process/kill';
+import { killTree, processGroupAlive } from '../process/kill';
 import { shellFamily, typedCommand } from '../terminals/commandLine';
 import { readServerEntries } from './config';
 
@@ -12,7 +12,7 @@ import type { Project, ServerFileProblem, ServerInfo, ServerList } from '@clowdy
 import type { Place } from '../domain/places';
 import type { Store } from '../store';
 import type { TerminalService } from '../terminals/service';
-import type { ServerEntry } from './config';
+import type { LaunchPlace, ServerEntry } from './config';
 
 /** The timings of the service; a test shortens them. */
 export interface ServerTuning {
@@ -105,7 +105,7 @@ export class ServerService {
 
     /** Starts the server named `name` and answers how it is now. One that is already starting or running is answered as it is. */
     start(project: Project, place: Place, name: string): Promise<ServerInfo> {
-        const key = `${placeKey(project.id, place)}\0${name}`;
+        const key = startKey(project, place, name);
         const pending = this.#starting.get(key);
 
         if (pending) {
@@ -123,6 +123,9 @@ export class ServerService {
 
     /** Ends the server named `name`, its process tree and its terminal, and answers how it is now. One that is not running is answered as it is. */
     async stop(project: Project, place: Place, name: string): Promise<ServerInfo> {
+        // A start that is under way finishes first, so the stop ends what it started.
+        await this.#starting.get(startKey(project, place, name))?.catch(() => undefined);
+
         const run = this.#runsOf(project.id, place)?.get(name);
 
         if (run) {
@@ -334,18 +337,23 @@ export class ServerService {
         run.ending ??= (async () => {
             const session = this.#terminals.find(run.terminalId);
 
-            if (session?.isRunning) {
-                if (session.pid !== undefined) {
-                    killTree(session.pid, 'SIGTERM');
-                }
+            // A server that ended already left its group to the system: its number may be anyone's now.
+            if (session?.isRunning && session.pid !== undefined) {
+                const { pid } = session;
+                // What the server started is in its group, and outlives a leader that ended on the signal.
+                const over = () => !session.isRunning && !processGroupAlive(pid);
 
-                // The hang-up reaches what the group signal did not (a shell that is still the leader); the kill follows when the grace is over.
+                killTree(pid, 'SIGTERM');
+                // The hang-up reaches what the group signal did not (a shell that is still the leader).
                 session.kill();
 
-                if (!(await waitUntil(() => !session.isRunning, this.#stopGraceMs)) && session.pid !== undefined) {
-                    killTree(session.pid, 'SIGKILL');
-                    await waitUntil(() => !session.isRunning, this.#stopGraceMs);
+                if (!(await waitUntil(over, this.#stopGraceMs))) {
+                    killTree(pid, 'SIGKILL');
+                    await waitUntil(over, this.#stopGraceMs);
                 }
+            } else if (session?.isRunning) {
+                session.kill();
+                await waitUntil(() => !session.isRunning, this.#stopGraceMs);
             }
 
             this.#release(run);
@@ -411,8 +419,10 @@ export class ServerService {
 const placeKey = (projectId: string, place: Place): string =>
     `${projectId}\0${place.folder.id}\0${place.workspace?.id ?? ''}`;
 
+const startKey = (project: Project, place: Place, name: string): string => `${placeKey(project.id, place)}\0${name}`;
+
 /** Where the files of a place are read: its own directory, and for a worktree the folder's own checkout in place of a file the worktree has not. */
-function launchPlace(place: Place): { path: string; checkoutPath?: string } {
+function launchPlace(place: Place): LaunchPlace {
     return place.workspace ? { path: place.path, checkoutPath: place.folder.path } : { path: place.path };
 }
 

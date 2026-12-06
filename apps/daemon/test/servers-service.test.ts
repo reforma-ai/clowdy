@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { resolvePlace } from '../src/domain/places';
+import { requireProject } from '../src/domain/projects';
 import { TerminalService } from '../src/terminals/service';
 import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
 
@@ -253,6 +255,71 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
         await post('stop', 'tree');
 
         await until(async () => (await served(port)) === undefined, 'the child to stop answering');
+    });
+
+    test('kills what a server left behind when the server itself ends on the signal', async () => {
+        harnesses.pop();
+        await h.stop();
+        await setup({ servers: { stopGraceMs: 300 } });
+
+        const port = await freePort();
+
+        write(root, {
+            'child.ts': `process.on('SIGTERM', () => {}); process.on('SIGHUP', () => {}); ${SERVER_SCRIPT}`,
+            'parent.ts': `Bun.spawn([process.execPath, 'child.ts'], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] }); setInterval(() => {}, 1_000_000);`,
+            [CLAUDE]: launch({
+                name: 'stubborn',
+                runtimeExecutable: process.execPath,
+                runtimeArgs: ['parent.ts'],
+                port,
+            }),
+        });
+
+        await post('start', 'stubborn');
+        await until(async () => (await served(port)) !== undefined, 'the child to answer');
+        await post('stop', 'stubborn');
+
+        await until(async () => (await served(port)) === undefined, 'the stubborn child to stop answering');
+    });
+
+    test('ends a server that is asked to stop while its start is still under way', async () => {
+        const port = await freePort();
+
+        writeBuzz(root);
+        write(root, { [CLAUDE]: launch(bunDev('api', 'apps/api', port)) });
+
+        const { servers } = h.daemon.services;
+        const found = requireProject(h.store, project.id);
+        const where = resolvePlace(h.store, found, folderId(), undefined);
+        const starting = servers.start(found, where, 'api');
+        const stopped = await servers.stop(found, where, 'api');
+
+        await starting;
+
+        expect(stopped.status).toBe('stopped');
+        expect(await terminals()).toEqual([]);
+        await until(async () => (await served(port)) === undefined, 'the server to stop answering');
+    });
+
+    test('refuses a start past the number of terminals the machine may run, and leaves what runs alone', async () => {
+        harnesses.pop();
+        await h.stop();
+        await setup({ terminals: { maxTerminals: 1 } });
+
+        const [first, second] = [await freePort(), await freePort()];
+
+        writeBuzz(root);
+        write(root, { [CLAUDE]: launch(bunDev('one', 'apps/api', first), bunDev('two', 'apps/web', second)) });
+        await post('start', 'one');
+
+        const refused = await post('start', 'two');
+
+        expect([refused.status, ((await refused.json()) as { error: { details: unknown } }).error.details]).toEqual([
+            409,
+            { reason: 'limit' },
+        ]);
+        await untilStatus('one', 'running');
+        expect((await row('two'))?.status).toBe('stopped');
     });
 
     test('stops a server again without a fault and says it is stopped', async () => {
