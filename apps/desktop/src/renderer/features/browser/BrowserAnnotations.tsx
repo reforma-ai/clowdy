@@ -415,13 +415,19 @@ export function useBrowserAnnotations(
     return {
         button: bridge && (
             <Button
-                variant={enabled ? 'filled' : 'filling'}
-                color={enabled ? 'primary' : 'secondary'}
+                variant="filling"
+                color="secondary"
+                className={styles.activeToggle}
                 size="sm"
                 iconOnly
                 aria-label="Browser comments"
                 aria-pressed={enabled}
-                tooltip="Browser comments"
+                tooltip={
+                    enabled
+                        ? 'Click to comment or drag to select. Hold Shift to add areas and Space to use the page'
+                        : 'Point at elements to add comments'
+                }
+                tooltipPlacement="bottom"
                 isDisabled={!valid && !createDraft}
                 onPress={() => {
                     if (!valid && createDraft) createDraft();
@@ -431,14 +437,10 @@ export function useBrowserAnnotations(
                 <Editor aria-hidden />
             </Button>
         ),
-        editor: valid && (enabled || error) && (
+        editor: valid && ((enabled && (edit || annotations.length > 0)) || error) && (
             <div className={styles.editor} data-enabled={enabled || undefined}>
                 {enabled && !edit && (
                     <>
-                        <div role="status">
-                            Select an element or text, or drag an area. Hold Shift to add areas and Space to interact
-                            with the page
-                        </div>
                         {annotations.length > 0 && (
                             <ListBox
                                 aria-label="Browser comment drafts"
