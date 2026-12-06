@@ -70,7 +70,6 @@ describe('Settings', () => {
             'Appearance',
             'Chat',
             'Notifications',
-            'System Access',
             'Files',
             'Browser',
             'Source Control',
@@ -80,6 +79,7 @@ describe('Settings', () => {
             'Providers',
             'Delegation',
             'Skills',
+            'System Access',
             'About',
         ]);
         expect(sidebarPages()).toHaveLength(SETTINGS_PAGES.length);
@@ -92,9 +92,10 @@ describe('Settings', () => {
         expect(text.indexOf('General')).toBeLessThan(text.indexOf('Appearance'));
         expect(text.indexOf('Workspace')).toBeLessThan(text.indexOf('Spaces'));
         expect(text.indexOf('Agents')).toBeLessThan(text.indexOf('Providers'));
-        // About has a group of its own, after the last page of Agents.
+        // Clowdy follows Agents and contains System Access before About.
         expect(text.indexOf('Skills')).toBeLessThan(text.indexOf('Clowdy'));
-        expect(text.indexOf('Clowdy')).toBeLessThan(text.indexOf('About'));
+        expect(text.indexOf('Clowdy')).toBeLessThan(text.indexOf('System Access'));
+        expect(text.indexOf('System Access')).toBeLessThan(text.indexOf('About'));
     });
 
     it('shows the Shortcuts page, titled in the path, when the store points at it, as `?` does', async () => {

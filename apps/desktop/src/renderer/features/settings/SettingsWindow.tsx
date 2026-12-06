@@ -43,13 +43,6 @@ const PAGES: readonly PageView[] = [
         icon: <Notifications size={14} />,
         render: () => <NotificationsSettings />,
     },
-    {
-        id: 'system-access',
-        label: 'System Access',
-        group: 'General',
-        icon: <Info />,
-        render: () => <SystemAccessPage />,
-    },
     { id: 'files', label: 'Files', group: 'General', icon: <Page />, render: () => <FilesPage /> },
     { id: 'browser', label: 'Browser', group: 'General', icon: <Globe />, render: () => <BrowserSettings /> },
     {
@@ -89,6 +82,13 @@ const PAGES: readonly PageView[] = [
         render: () => <DelegationPage />,
     },
     { id: 'skills', label: 'Skills', group: 'Agents', icon: <Book />, render: () => <SkillsSection /> },
+    {
+        id: 'system-access',
+        label: 'System Access',
+        group: 'Clowdy',
+        icon: <Info />,
+        render: () => <SystemAccessPage />,
+    },
     { id: 'about', label: 'About', group: 'Clowdy', icon: <Info />, render: () => <AboutPage /> },
 ];
 
