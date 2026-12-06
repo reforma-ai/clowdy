@@ -3,7 +3,8 @@ import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Close } from '@clowdy/icons/14';
+import { Tooltip } from '@clowdy/components/Tooltip';
+import { Close, Lock, Split, Undo } from '@clowdy/icons/12';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -32,10 +33,10 @@ const LIMITS = [
 ] as const;
 const LABELS = { default: 'Default', research: 'Research', code: 'Code', review: 'Review' };
 const DESCRIPTIONS = {
-    default: 'Inherits the caller’s model, provider and effort when empty',
-    research: 'Investigate questions, explore code and gather information; inherits Default when empty',
-    code: 'Implement changes and fix issues; inherits Default when empty',
-    review: 'Review changes and check results; inherits Default when empty',
+    default: 'Threads without a role and roles that inherit Default',
+    research: 'Investigate questions, explore code and gather information',
+    code: 'Implement changes and fix issues',
+    review: 'Review changes and check results',
 };
 
 type Role = (typeof ROLES)[number];
@@ -60,6 +61,15 @@ function RoleModels({
     const [draft, setDraft] = useState<ModelChoice>();
     const added = useRef<RoleModel | undefined>(undefined);
     const label = LABELS[role];
+    const automatic = selected.length > 1;
+    const ModeIcon = automatic ? Split : selected.length ? Lock : Undo;
+    const modeLabel = automatic
+        ? 'Automatic selection'
+        : selected.length
+          ? 'Selected model'
+          : role === 'default'
+            ? 'Inherited from parent'
+            : 'Inherited from default';
     function pick(choice: ModelChoice, previous?: RoleModel, adding = false) {
         if (!choice.model) return;
         const next: RoleModel = { kind: 'model', ...choice, model: choice.model };
@@ -80,11 +90,24 @@ function RoleModels({
     }
     return (
         <div className={styles.modelPool}>
-            {!selected.length && (
-                <Text color="secondary" variant="sm">
-                    Default
-                </Text>
-            )}
+            <div className={styles.modeHeader}>
+                <Tooltip
+                    content={
+                        automatic
+                            ? 'A model is chosen at random for each new thread. Models near their usage limit are chosen less often, and models at the stop threshold are excluded.'
+                            : undefined
+                    }
+                    isDisabled={!automatic}
+                    nonInteractiveTrigger
+                >
+                    <span className={styles.poolNote} tabIndex={automatic ? 0 : undefined}>
+                        <ModeIcon aria-hidden="true" />
+                        <Text variant="xs" color="secondary">
+                            {modeLabel}
+                        </Text>
+                    </span>
+                </Tooltip>
+            </div>
             {selected.map((model, index) => (
                 <div className={styles.modelChip} key={index}>
                     <ModelPicker
@@ -288,6 +311,43 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            <SettingsLayout.Section title="Thread roles">
+                <SettingsLayout.Card divided>
+                    {ROLES.map(role => {
+                        const selected = settings?.[role] ?? [];
+                        return (
+                            <SettingsLayout.Row
+                                key={role}
+                                title={LABELS[role]}
+                                description={DESCRIPTIONS[role]}
+                                controlWidth="min(100%, max(15rem, 55%))"
+                                footer={
+                                    status === 'ready' &&
+                                    selected.some(
+                                        model => !models.providers.some(provider => provider.id === model.engine)
+                                    )
+                                        ? 'A selected provider is unavailable or switched off'
+                                        : undefined
+                                }
+                            >
+                                <RoleModels
+                                    role={role}
+                                    selected={selected}
+                                    providers={models.providers}
+                                    disabled={!settings}
+                                    update={change =>
+                                        save(previous => {
+                                            const pool = previous[role] ?? [];
+                                            const next = change(pool);
+                                            return next === pool ? previous : { ...previous, [role]: next };
+                                        })
+                                    }
+                                />
+                            </SettingsLayout.Row>
+                        );
+                    })}
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
             <SettingsLayout.Section title="Model usage">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
@@ -338,43 +398,6 @@ export const DelegationPage = observer(function DelegationPage() {
                             }}
                         />
                     </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="Thread roles">
-                <SettingsLayout.Card divided>
-                    {ROLES.map(role => {
-                        const selected = settings?.[role] ?? [];
-                        return (
-                            <SettingsLayout.Row
-                                key={role}
-                                title={LABELS[role]}
-                                description={DESCRIPTIONS[role]}
-                                stacked
-                                footer={
-                                    status === 'ready' &&
-                                    selected.some(
-                                        model => !models.providers.some(provider => provider.id === model.engine)
-                                    )
-                                        ? 'A selected provider is unavailable or switched off'
-                                        : undefined
-                                }
-                            >
-                                <RoleModels
-                                    role={role}
-                                    selected={selected}
-                                    providers={models.providers}
-                                    disabled={!settings}
-                                    update={change =>
-                                        save(previous => {
-                                            const pool = previous[role] ?? [];
-                                            const next = change(pool);
-                                            return next === pool ? previous : { ...previous, [role]: next };
-                                        })
-                                    }
-                                />
-                            </SettingsLayout.Row>
-                        );
-                    })}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
         </SettingsLayout.Page>
