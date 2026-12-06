@@ -23,7 +23,7 @@
 **Owns:** `packages/protocol/src/browserSettings.ts`, the daemon (`db/appSettings.ts`, `http/routes.ts`, `runs/tools.ts`, `runs/browser-tools.ts`, `browser/*`), `apps/desktop/src/renderer/daemon/*` (transport methods for the setting), a store for the setting in `renderer/stores/`, the side panel (`features/sidePanel/*`, `stores/UiStore.ts` tab list), every place that opens the browser, the top card of `BrowserSettings.tsx`.
 **Contract:** `BrowserSettings { siteAccess, enabled, revision }`; `POST /v1/browser-settings` takes `{ siteAccess?, enabled?, revision }` with at least one of the two. `GET` rotates `revision`, so the renderer has one reader (a store), and the settings page uses it.
 
-- [ ] Complete
+- [x] Complete — `655999d48` daemon and protocol, `8154a0739` renderer (merged in `bca24fd03`); review fixes `6c96cf067`, `07702e4be`, `f4585db6c`.
 
 ## Stage 2 — Link destinations
 
