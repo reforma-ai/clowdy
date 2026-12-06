@@ -168,6 +168,27 @@ describe('starting a server', () => {
         );
     });
 
+    it('waits for the entry that runs, not for an invalid one that repeats its name', async () => {
+        vi.useFakeTimers();
+
+        const base = await serverOf('buzz-api');
+        const invalid: ServerInfo = { ...base, status: 'invalid', problem: 'No command', terminalId: null };
+        let reads = 0;
+
+        vi.spyOn(transport, 'startServer').mockResolvedValue({ ...base, status: 'starting' });
+        vi.spyOn(transport, 'listServers').mockImplementation(async () => ({
+            servers: [invalid, { ...base, status: reads++ === 0 ? 'starting' : 'running' }],
+            problems: [],
+        }));
+
+        const finished = startServer(context(folder), base);
+
+        await vi.advanceTimersByTimeAsync(SERVERS_POLL_MS * 2);
+
+        expect(await finished).toEqual({ ok: true });
+        expect(toasts().success).toHaveBeenCalledOnce();
+    });
+
     it('lets go of the toast after a minute of waiting and leaves the row saying it is still starting', async () => {
         vi.useFakeTimers();
 

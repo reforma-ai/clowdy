@@ -270,6 +270,37 @@ describe('reading while a surface draws the place', () => {
         expect(store.of(FOLDER).rows[0].server.status).toBe('stopped');
     });
 
+    it('drops the answer of a read that was on its way when a start was asked, if it comes after the read that followed the start', async () => {
+        const real = transport.listServers.bind(transport);
+        let late: (() => void) | undefined;
+        let reads = 0;
+
+        vi.spyOn(transport, 'listServers').mockImplementation(async (projectId, place) => {
+            const before = await real(projectId, place);
+
+            // The first read is slow: it saw the servers as they were before the start.
+            if (reads++ === 0) await new Promise<void>(resolve => (late = resolve));
+
+            return before;
+        });
+
+        store.observe(FOLDER);
+        await settle();
+
+        const first = store.of(FOLDER);
+
+        // The second read starts after the start, so it is the newer one.
+        vi.spyOn(transport, 'listServers').mockImplementation(real);
+        await store.start(FOLDER, 'buzz-api');
+
+        expect(first.rows[0].server.status).toBe('starting');
+
+        late?.();
+        await settle();
+
+        expect(first.rows[0].server.status).toBe('starting');
+    });
+
     it('marks a server pending from the press until the read after it has ended, and not after a refusal', async () => {
         const external = new FixtureTransport({
             data: withFixtureWorkspace(createFixtureData()),

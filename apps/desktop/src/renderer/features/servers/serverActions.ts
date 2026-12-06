@@ -93,11 +93,11 @@ export async function startServer(context: ServerContext, server: ServerInfo): P
         }
 
         // The list was read again after the start, so what it says now is the daemon's, unless that read failed: then the wait goes on until one succeeds.
-        const answered = () => {
-            const row = servers.rows.find(candidate => candidate.server.name === name)?.server;
-
-            return !servers.stale && servers.settled && row?.status !== 'starting';
-        };
+        // An entry that cannot run may repeat the name of the one that runs; it is never the one that was started.
+        const current = () =>
+            servers.rows.find(candidate => candidate.server.name === name && candidate.server.status !== 'invalid')
+                ?.server;
+        const answered = () => !servers.stale && servers.settled && current()?.status !== 'starting';
         const waited = await when(answered, { timeout: START_WAIT_MS }).then(
             () => true,
             () => false
@@ -105,7 +105,7 @@ export async function startServer(context: ServerContext, server: ServerInfo): P
 
         if (!waited) return refused('The server is still starting');
 
-        const row = servers.rows.find(candidate => candidate.server.name === name)?.server;
+        const row = current();
 
         if (row?.status === 'running') {
             toast.success({ message: `${name} is running` });
