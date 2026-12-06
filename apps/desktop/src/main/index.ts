@@ -20,6 +20,7 @@ import {
     safeStorage,
     session,
     shell,
+    type WebContents,
 } from 'electron';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
@@ -135,6 +136,17 @@ function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
     );
 }
 
+/**
+ * The page that shows a link the app opens in its browser: the window's own. A link in the Ask overlay, a child window that has no page of the app (nothing listens there), goes to the
+ * window that owns it.
+ */
+function appPageOf(contents: WebContents): WebContents | undefined {
+    const window = BrowserWindow.fromWebContents(contents);
+    const page = window && !window.isDestroyed() ? askOverlayOwner(window).webContents : contents;
+
+    return page.isDestroyed() ? undefined : page;
+}
+
 function saveBrowserState(browser: BrowserViews): void {
     if (browser.closingAll || !browserSessionStore) return;
     const { tabs, selected } = browser.snapshot();
@@ -213,8 +225,8 @@ function start(): void {
             contents,
             trustedOrigin,
             url => {
-                if (destinationOf(linkDestinations, url) === 'clowdy' && !contents.isDestroyed())
-                    contents.send(IPC_CHANNELS.browserOpenLink, url);
+                const page = destinationOf(linkDestinations, url) === 'clowdy' ? appPageOf(contents) : undefined;
+                if (page) page.send(IPC_CHANNELS.browserOpenLink, url);
                 else void shell.openExternal(url);
             },
             (url, frameName) => allowAskOverlay(contents, url, frameName)
@@ -379,14 +391,15 @@ function start(): void {
             if (file) shell.showItemInFolder(file);
         });
         ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, destinations: unknown) => {
+            const parsed = parseLinkDestinations(destinations);
             if (
                 !event.senderFrame ||
                 event.senderFrame !== event.sender.mainFrame ||
                 !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
-                !parseLinkDestinations(destinations)
+                !parsed
             )
                 throw new Error('Untrusted sender');
-            linkDestinations = parseLinkDestinations(destinations) ?? SYSTEM_LINK_DESTINATIONS;
+            linkDestinations = parsed;
         });
         ipcMain.handle(IPC_CHANNELS.browserActiveChat, (event, chatId: unknown) => {
             if (
