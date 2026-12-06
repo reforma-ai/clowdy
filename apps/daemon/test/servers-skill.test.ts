@@ -56,4 +56,17 @@ describe('the launch files the servers skill shows', () => {
         ]);
         expect(resolved.entries.map(entry => [entry.port, entry.url])).toEqual([[4300, 'http://localhost:4300']]);
     });
+
+    test('shows a launcher as a command with no address and a link beside it', async () => {
+        const launcher = EXAMPLES.find(example => example.includes('app.localtest.me'));
+
+        expect(launcher).toBeDefined();
+
+        const { entries } = await readServerEntries({ path: placeFor(launcher ?? '') });
+
+        expect(entries.map(entry => [entry.name, entry.command === undefined, entry.port, entry.url])).toEqual([
+            ['start', false, null, null],
+            ['App', true, null, 'https://app.localtest.me'],
+        ]);
+    });
 });

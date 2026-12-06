@@ -101,6 +101,21 @@ A project that gives each worktree its own port keeps it in a file that is not c
 - `envFile` is a dotenv file inside the project: `KEY=value` lines, `#` comments, an optional `export`, single or double quotes, no multiline values. It is read from the worktree itself and never from the folder's checkout: a worktree with no `.env` of its own reads `.env does not exist`, and the fix is to make that file (the project's worktree setup is the place for it).
 - `${env:NAME}` works in `port` and `url` only; anywhere else it stays as written.
 
+## A launcher: a command and a link
+
+A command that starts something in the background and exits (`./reforma start` brings up docker, then `app.localtest.me` answers) has no port to look at and no process to keep, so it is a command, and the address it makes reachable is a link beside it. Write both:
+
+```jsonc
+{
+    "configurations": [
+        { "name": "start", "runtimeExecutable": "./reforma", "runtimeArgs": ["start"] },
+        { "name": "App", "url": "https://app.localtest.me" }
+    ]
+}
+```
+
+Play on `start` shows its terminal and ends as `Finished`; Open on `App` loads the address. Do not give such a command a `url` of an address that is not on this machine, and do not invent a `port` for it: a `port` that nothing answers keeps it `Starting`.
+
 ## When the app says it cannot run
 
 An entry that cannot run shows `This entry can’t run` or the reason; a file that cannot be read shows `Couldn’t read <file>` with its reason, and the other file is still listed. The reason is the fix:
