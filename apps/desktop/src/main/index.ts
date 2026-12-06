@@ -5,6 +5,7 @@ import path from 'node:path';
 import { BROWSER_ERROR, PROTOCOL_VERSION } from '@clowdy/protocol';
 import {
     app,
+    type BaseWindow,
     BrowserWindow,
     ClipboardItem,
     clipboard,
@@ -107,9 +108,12 @@ const browserDownloads = new BrowserDownloads({
     exists: existsSync,
     makeDirectory: directory => void mkdirSync(directory, { recursive: true }),
     notify: (window, notice) => {
-        // A popup of the browser has no page of the app: its parent window does.
-        let target = BrowserWindow.fromId(window.id);
-        while (target && !browsers.has(target.id)) target = target.getParentWindow();
+        // A popup of the browser is a plain window with no page of the app: its parent shows the notice. A popup that closed since the download began has no parent left to ask, so
+        // the window the browser is in tells.
+        let owner: BaseWindow | null = window.isDestroyed() ? null : window;
+        while (owner && !browsers.has(owner.id)) owner = owner.getParentWindow();
+        const id = owner?.id ?? [...browsers.keys()][0];
+        const target = id === undefined ? null : BrowserWindow.fromId(id);
         if (target && !target.isDestroyed()) target.webContents.send(IPC_CHANNELS.browserDownloaded, notice);
     },
 });
