@@ -800,6 +800,28 @@ async function checkViewportAgent(base, otherBase, BrowserViews, BrowserAgent) {
     await settle(contents, { width: 700, height: 500, coarse: false }, 'the page did not return to the area');
     await waitFor(() => !contents.debugger.isAttached(), 'the tab still holds a session after the reset');
 
+    // 12. A page that refuses to be closed by the agent stays open, and keeps the size it had; one that does not is closed with its size.
+    views.execute({ type: 'viewport', viewport: person });
+    await settle(contents, { width: 393, height: 852, ratio: 3 }, 'the person’s size did not reach the page');
+    await contents.executeJavaScript(
+        "window.onbeforeunload = event => { event.preventDefault(); event.returnValue = ''; }; document.body.click()",
+        true
+    );
+    assert.equal(await views.closeAgentTab('p', tabId), false, 'a page that refuses to close was closed');
+    assert.deepEqual(tab().viewport, person, 'the tab lost its size when its page refused to close');
+    await settle(
+        contents,
+        { width: 393, height: 852, ratio: 3, coarse: true },
+        'the page lost its size when it refused to close'
+    );
+    assert.equal(contents.debugger.isAttached(), true, 'the tab did not take its own session back');
+    await contents.executeJavaScript('window.onbeforeunload = null', true);
+    assert.equal(await views.closeAgentTab('p', tabId), true, 'the page was not closed');
+    assert.equal(
+        views.state().tabs.some(item => item.id === tabId),
+        false
+    );
+
     agent.endAll();
     assert.equal(await views.closeAll(), true);
     views.dispose();

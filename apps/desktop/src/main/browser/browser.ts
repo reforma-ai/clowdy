@@ -146,21 +146,32 @@ export class BrowserViews {
         const contents = tab.view.webContents;
         if (this.#agentClosing.has(contents.id)) throw new Error('Browser tab is already closing');
         // A close is refused while a debugger is attached; the tab's own session is not the agent's to wait for.
+        const sized = tab.emulation.viewport;
         tab.emulation.release();
+        // A page that refuses to close stays open, and keeps the size it had.
+        const keepSize = () => {
+            if (!sized || contents.isDestroyed() || !this.#tabs.includes(tab)) return;
+            this.#setViewport(tab, sized);
+            this.#show();
+            this.#emit();
+        };
         this.#agentClosing.add(contents.id);
         try {
             return closeBrowserContents(contents, this.#closeWaiters).then(
                 closed => {
                     this.#agentClosing.delete(contents.id);
+                    if (!closed) keepSize();
                     return closed;
                 },
                 error => {
                     this.#agentClosing.delete(contents.id);
+                    keepSize();
                     throw error;
                 }
             );
         } catch (error) {
             this.#agentClosing.delete(contents.id);
+            keepSize();
             throw error;
         }
     }
