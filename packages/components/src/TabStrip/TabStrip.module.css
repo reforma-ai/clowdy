@@ -1,19 +1,3 @@
-/*
- * Where the end of a label of a tab with `overlayClose` fades out, counted from the tab's end: it is whole up to `--tab-fade-from` and gone at `--tab-fade-to`. Both animate, so the
- * fade slides left when the close button shows and the label goes out smoothly.
- */
-@property --tab-fade-from {
-    syntax: '<length>';
-    inherits: false;
-    initial-value: 0px;
-}
-
-@property --tab-fade-to {
-    syntax: '<length>';
-    inherits: false;
-    initial-value: 0px;
-}
-
 @layer components {
     /* TabStrip.module.css */
 
@@ -55,14 +39,14 @@
 
     /* Shaped like a small kit button. */
     .tab {
+        position: relative;
         display: flex;
         flex: none;
         align-items: center;
         gap: var(--spacing-4);
         max-width: 240px;
         height: var(--spacing-30);
-        /* The 24px close button sits 3px in on every side. */
-        padding-inline-end: 3px;
+        padding-inline-end: var(--spacing-10);
         border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
         color: var(--color-secondary-muted-text);
@@ -98,77 +82,31 @@
         text-decoration: line-through;
     }
 
-    /* Close button; a dot stands in for it while the tab has unsaved edits. */
-
-    .close {
+    .icon {
+        display: flex;
         flex: none;
-        opacity: 0;
+        align-items: center;
+        justify-content: center;
+        width: 14px;
+        height: 14px;
     }
 
-    .tab:hover .close,
-    .tab:focus-within .close,
-    .tab[data-active] .close,
-    .tab[data-dirty] .close {
-        opacity: 1;
+    .tab:is(:hover, :has(:focus-visible)) .icon {
+        visibility: hidden;
     }
 
-    /*
-     * The close button over the label: the tab is as wide as its label, with the label's own padding at both ends, and the button sits in the tab's end over it. The end of the
-     * label fades out (a mask, so the tab's own translucent colour stays whole): a little where a long label is cut short, and further in, clear of the button, while the
-     * pointer or the keyboard is on the tab and the button shows.
-     */
-    .tab[data-overlay-close] {
-        position: relative;
-        padding-inline-end: 0;
-    }
-
-    .tab[data-overlay-close] .name {
-        /* As wide as the tab, so the label ends where the button is. */
-        flex: 1;
-        padding-inline-end: var(--spacing-10);
-    }
-
-    /*
-     * The fade is on the label alone, so the icon stays whole in a short tab. The label ends 10px short of the tab's end, so every distance below is the tab's own less 10px.
-     * A label that is cut short has no ellipsis: it fades out where it is cut.
-     */
-    .label {
-        min-width: 0;
-        overflow: hidden;
-        white-space: nowrap;
-        transition:
-            --tab-fade-from var(--transition-duration-fast) var(--ease-in-out),
-            --tab-fade-to var(--transition-duration-fast) var(--ease-in-out);
-        mask-image: linear-gradient(
-            to right,
-            #000 calc(100% - var(--tab-fade-from)),
-            transparent calc(100% - var(--tab-fade-to))
-        );
-    }
-
-    .tab[data-overlay-close][data-overflow] .label {
-        --tab-fade-from: 22px;
-        --tab-fade-to: 0px;
-    }
-
-    /* The button is 24px and 3px in from the tab's end: the label is gone 4px before it, and fades over the 24px before that. */
-    .tab[data-overlay-close]:is(:hover, :has(:focus-visible)) .label {
-        --tab-fade-from: 45px;
-        --tab-fade-to: 21px;
-    }
-
-    .tab[data-overlay-close] .close,
-    .tab[data-overlay-close][data-active] .close,
-    .tab[data-overlay-close][data-dirty] .close {
+    .tab .close {
         position: absolute;
-        inset-inline-end: 3px;
+        inset-inline-start: 5px;
         top: 50%;
         translate: 0 -50%;
         opacity: 0;
+        pointer-events: none;
     }
 
-    .tab[data-overlay-close]:is(:hover, :has(:focus-visible)) .close {
+    .tab:is(:hover, :has(:focus-visible)) .close {
         opacity: 1;
+        pointer-events: auto;
     }
 
     /* The button that adds a tab, shaped as a tab: 30px tall, as wide as its plus (8px, 14px, 8px) or, with a label, as the plus and the text after it. */
@@ -201,18 +139,10 @@
     }
 
     .dirtyDot {
-        display: none;
+        flex: none;
         width: var(--spacing-8);
         height: var(--spacing-8);
         border-radius: 50%;
         background-color: currentColor;
-    }
-
-    .tab[data-dirty]:not([data-overlay-close], :hover) .closeIcon {
-        display: none;
-    }
-
-    .tab[data-dirty]:not([data-overlay-close], :hover) .dirtyDot {
-        display: block;
     }
 }
