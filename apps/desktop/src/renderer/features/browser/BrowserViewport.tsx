@@ -3,7 +3,7 @@ import { ControlGroup, ControlGroupInput } from '@clowdy/components/ControlGroup
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
-import { Desktop, Mobile, RefreshRight, Tablet } from '@clowdy/icons/14';
+import { Desktop, Devices, Height, Mobile, RefreshRight, Tablet, Width } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import {
@@ -98,7 +98,9 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
                         onSubmit={apply}
                         autoFocus
                         autoSelect
-                    />
+                    >
+                        <Width slot="prefix" aria-hidden />
+                    </ControlGroupInput>
                     <ControlGroupInput
                         type="number"
                         aria-label="Height"
@@ -109,7 +111,9 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
                         value={size.height}
                         onChange={field('height')}
                         onSubmit={apply}
-                    />
+                    >
+                        <Height slot="prefix" aria-hidden />
+                    </ControlGroupInput>
                 </ControlGroup>
                 <Button
                     variant="filling"
@@ -169,13 +173,12 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
 }
 
 /**
- * The button before the `…` at the end of the toolbar: an icon for the kind of screen the page is drawn at, and its width. It opens the picker of the size. With no size of its
- * own the page fills the panel, and the button shows the panel's width as it changes.
+ * The button before the `…` opens the size picker and indicates whether the page has a size of its own.
  */
 export function ViewportButton({ hasPage, ...viewport }: ViewportProps & { hasPage: boolean }) {
     const [isOpen, setIsOpen] = useState(false);
     const width = viewport.viewport?.width ?? viewport.area.width;
-    const Icon = ICONS[deviceClassOf(width)];
+    const Icon = viewport.viewport ? ICONS[deviceClassOf(width)] : Devices;
 
     return (
         <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
@@ -183,13 +186,14 @@ export function ViewportButton({ hasPage, ...viewport }: ViewportProps & { hasPa
                 variant="filling"
                 color="secondary"
                 size="sm"
+                iconOnly
+                className={viewport.viewport ? styles.active : undefined}
                 aria-label={width > 0 ? `Device size, ${width} pixels wide` : 'Device size'}
                 tooltip="Device size"
                 tooltipDisabled={isOpen}
                 isDisabled={!hasPage}
             >
                 <Icon aria-hidden />
-                {width > 0 && <span>{width}</span>}
             </Button>
             <Popover placement="bottom end" spacing="xs" width={300}>
                 <ViewportPickerContent {...viewport} close={() => setIsOpen(false)} />

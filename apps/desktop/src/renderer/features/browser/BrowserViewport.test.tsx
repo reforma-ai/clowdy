@@ -228,13 +228,18 @@ describe('the size button', () => {
         act(async () => root.render(<ViewportButton hasPage={hasPage} viewport={viewport} area={area} send={send} />));
     const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
 
-    it('shows the width of the panel while the page follows it, and the width of the size once there is one', async () => {
+    it('shows only an icon and highlights a chosen size', async () => {
         await open();
-        expect(trigger().textContent).toBe('700');
+        expect(trigger().textContent).toBe('');
         expect(trigger().getAttribute('aria-label')).toBe('Device size, 700 pixels wide');
+        const autoIcon = trigger().querySelector('svg')?.innerHTML;
+        expect(trigger().className).not.toContain('active');
 
         await open(phone);
-        expect(trigger().textContent).toBe('402');
+        expect(trigger().textContent).toBe('');
+        expect(trigger().getAttribute('aria-label')).toBe('Device size, 402 pixels wide');
+        expect(trigger().querySelector('svg')?.innerHTML).not.toBe(autoIcon);
+        expect(trigger().className).toContain('active');
     });
 
     it('draws the icon of the kind of screen the width is', async () => {
