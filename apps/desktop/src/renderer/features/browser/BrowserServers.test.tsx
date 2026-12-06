@@ -226,16 +226,22 @@ describe('the empty tab card', () => {
         expect([overlay?.textContent, container.querySelector('[data-action]')]).toEqual(['', null]);
     });
 
-    it('offers to add a server to a project that lists none, and opens the launch file it makes', async () => {
+    it('says in a card as tall as one row to add a server to a project that lists none, and adds it from the settings button', async () => {
         await setup({ none: true });
         await render(<Card />);
         await advance(0);
 
         expect(container.querySelector('[role="row"]')).toBeNull();
         expect(container.querySelector('[aria-label="Edit servers"]')).toBeNull();
-        expect(container.textContent?.startsWith('Add a server to preview your app, or enter a URL')).toBe(true);
+        // The same hint as with servers, then the card with what to do in it, and no button of its own: the settings button at the end of the hint's line adds the first server.
+        expect(container.textContent).toBe(
+            'Run a server to preview your app, or enter a URLAdd a server to run it here'
+        );
+        expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
+            'Add server',
+        ]);
 
-        await press([...container.querySelectorAll('button')].find(button => button.textContent === 'Add server'));
+        await press(container.querySelector('button[aria-label="Add server"]'));
 
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });

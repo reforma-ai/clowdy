@@ -3,6 +3,7 @@ import { GridList } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Settings } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 import { useEffect, useRef, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -49,7 +50,7 @@ export function wrapped(note: string): ReactNode {
     return <span className={styles.wrapped}>{note}</span>;
 }
 
-/** The line that says what the tab is for, with its own control at the end when it has one. The text keeps the middle of the column: both sides are kept free for the control. */
+/** The line that says what the tab is for, at the left edge of the column, with its own control at the right edge when it has one. */
 function Hint({ children, action }: { children: ReactNode; action?: ReactNode }) {
     return (
         <div className={styles.hint}>
@@ -166,10 +167,10 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                     </div>
                 )}
                 {servers.isEmpty && (
-                    <div className={styles.empty}>
-                        <Button variant="filled" color="secondary" size="sm" onPress={() => void actions.addServer()}>
-                            Add server
-                        </Button>
+                    <div className={cn(styles.card, styles.emptyCard)}>
+                        <Text variant="sm" color="secondary">
+                            Add a server to run it here
+                        </Text>
                     </div>
                 )}
                 {servers.stale && (
@@ -185,28 +186,24 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
             </>
         );
 
+        // The button is there whenever there is a launch file to open or to make: it adds the first server to a project that has none.
+        const settings = (
+            <Button
+                variant="filling"
+                color="secondary"
+                size="sm"
+                iconOnly
+                aria-label={servers.isEmpty ? 'Add server' : 'Edit servers'}
+                tooltip={servers.isEmpty ? 'Add server' : 'Edit servers'}
+                onPress={() => void (servers.isEmpty ? actions.addServer() : actions.addServer(EDIT_FAILURE))}
+            >
+                <Settings />
+            </Button>
+        );
+
         hint =
-            rows.length > 0 ? (
-                <Hint
-                    action={
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            iconOnly
-                            className={styles.settings}
-                            aria-label="Edit servers"
-                            tooltip="Edit servers"
-                            onPress={() => void actions.addServer(EDIT_FAILURE)}
-                        >
-                            <Settings />
-                        </Button>
-                    }
-                >
-                    Run a server to preview your app, or enter a URL
-                </Hint>
-            ) : servers.isEmpty ? (
-                <Hint>Add a server to preview your app, or enter a URL</Hint>
+            rows.length > 0 || servers.isEmpty ? (
+                <Hint action={settings}>Run a server to preview your app, or enter a URL</Hint>
             ) : problems.length > 0 ? (
                 <Hint>Fix the file to run a server here, or enter a URL</Hint>
             ) : (

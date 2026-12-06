@@ -41,24 +41,17 @@
     border-radius: var(--radius-lg);
 }
 
-.empty {
-    display: flex;
-    justify-content: center;
-}
-
 .note {
     text-align: center;
 }
 
-/* The text is centered on the column; the room kept on both sides is for the settings button, so the text never runs under it. */
+/* The hint's text at the left edge of the column and the settings button at the right edge, both level with the card under them. */
 .hint {
-    position: relative;
     display: flex;
     flex: none;
     align-items: center;
-    justify-content: center;
-    padding-inline: var(--spacing-32);
-    text-align: center;
+    justify-content: space-between;
+    gap: var(--spacing-8);
 }
 
 /* A hint that wraps in a narrow panel breaks in the middle, not with one word left alone on the second line. */
@@ -66,12 +59,13 @@
     text-wrap: balance;
 }
 
-/* At the end of the hint's line, above the edge of the card it belongs to. */
-.settings {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    margin-block: auto;
+/* The card of a project with no server: as tall as a card with one row (two lines, the 1px between them and the row's 8px above and below, in the card's padding and border), with what to do in its middle. */
+.emptyCard {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: calc(var(--spacing-48) + 1px + var(--spacing-8) + 2px);
+    text-align: center;
 }
 
 .wrapped {
