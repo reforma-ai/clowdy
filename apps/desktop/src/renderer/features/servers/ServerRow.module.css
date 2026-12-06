@@ -78,15 +78,9 @@
 }
 
 /*
- * In a list that is a container and narrower than this (Info, at the narrowest panel) the name has more use for the room than the address has: its text is left out, the dot stays (the address is
- * in the hover of the dot), and with no address to line up the buttons keep no room for a second one.
+ * A compact row (Info, the Terminal tab's list) is always as it is when there is little room: the name has more use for the room than the address has, so the address text is not drawn (its card
+ * has it), the dot stays, and with no address to line up the buttons keep no room for a second one.
  */
-@container (max-width: 300px) {
-    .addressText {
-        display: none;
-    }
-
-    .controls {
-        min-width: 0;
-    }
+.compact .controls {
+    min-width: 0;
 }

@@ -129,7 +129,7 @@ afterEach(() => {
 });
 
 describe('what the group draws', () => {
-    it('lists the servers of the chat’s worktree, each with its address without the scheme and Play when it is stopped', async () => {
+    it('lists the servers of the chat’s worktree, each with the dot of its state and no address, and Play when it is stopped', async () => {
         await setup();
         const read = vi.spyOn(transport, 'listServers');
 
@@ -139,13 +139,13 @@ describe('what the group draws', () => {
         expect(
             rows().map(item => ({
                 name: item.textContent?.match(/^buzz-(?:api|web)/)?.[0],
-                address: item.textContent?.match(/localhost:\d+/)?.[0],
-                scheme: item.textContent?.includes('http'),
+                address: item.textContent?.includes('localhost'),
+                dot: item.querySelector('[data-tone]')?.getAttribute('data-tone'),
                 play: item.querySelector(`button[aria-label^="Play"]`)?.getAttribute('aria-label'),
             }))
         ).toEqual([
-            { name: 'buzz-api', address: 'localhost:3000', scheme: false, play: 'Play buzz-api' },
-            { name: 'buzz-web', address: 'localhost:5280', scheme: false, play: 'Play buzz-web' },
+            { name: 'buzz-api', address: false, dot: 'neutral', play: 'Play buzz-api' },
+            { name: 'buzz-web', address: false, dot: 'neutral', play: 'Play buzz-web' },
         ]);
     });
 
@@ -313,14 +313,14 @@ describe('the rows of the group', () => {
         expect(lines).toEqual([['buzz-api'], ['buzz-api'], ['buzz-api']]);
     });
 
-    it('draw a link with its address at the end, no dot and Open alone, and its reason when it cannot be used', async () => {
+    it('draw a link with no address, no dot and Open alone', async () => {
         await setup({ states: ['stopped', 'stopped'], links: true });
         await draw();
 
         const jira = row('Jira board');
 
         expect(copyOf(jira)).toEqual(['Jira board']);
-        expect(jira.textContent).toContain('jira.example.com/boards/12');
+        expect(jira.textContent).not.toContain('jira.example.com');
         expect(jira.querySelector('[data-tone]')).toBeNull();
         expect([...jira.querySelectorAll('[data-action]')].map(button => button.getAttribute('data-action'))).toEqual([
             'open',

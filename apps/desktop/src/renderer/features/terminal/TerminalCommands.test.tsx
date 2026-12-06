@@ -86,6 +86,8 @@ describe('the commands of the Terminal tab', () => {
             )
         ).toEqual(['xs:output', 'xs:stop', 'xs:output', 'xs:start']);
         expect(container.textContent).not.toContain('Jira board');
+        // The compact rows keep the dot of a port and leave its address to the card of the row.
+        expect(container.textContent).not.toContain('localhost');
     });
 
     it('starts a command, closes, and shows its terminal at once in the tab', async () => {

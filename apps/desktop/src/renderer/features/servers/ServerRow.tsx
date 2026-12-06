@@ -171,8 +171,11 @@ function Control({
     }
 }
 
-/** The address of a server with a dot before it: green while the port answers, red when the server ended on its own, grey otherwise. A link has no dot: it is not run, so there is no state to show. */
-function ServerAddress({ server }: { server: ServerInfo }) {
+/**
+ * The address of a server with a dot before it: green while the port answers, red when the server ended on its own, grey otherwise. A link has no dot: it is not run, so there is no state to show.
+ * A compact row (Info, the Terminal tab's list) keeps the dot and leaves the address out, as every row does when there is little room: the card of the row has it.
+ */
+function ServerAddress({ server, compact }: { server: ServerInfo; compact: boolean }) {
     const address = serverAddress(server);
 
     if (address === undefined) return null;
@@ -180,9 +183,11 @@ function ServerAddress({ server }: { server: ServerInfo }) {
     return (
         <span className={styles.address}>
             {server.kind !== 'link' && <StatusDot size="sm" tone={serverDotTone(server.status)} />}
-            <Text variant="sm" color="secondary" className={styles.addressText}>
-                {address}
-            </Text>
+            {!compact && (
+                <Text variant="sm" color="secondary" className={styles.addressText}>
+                    {address}
+                </Text>
+            )}
         </span>
     );
 }
@@ -208,8 +213,8 @@ function ServerEnd({
 
     return (
         <>
-            {/* A link has its address under its name, where a server has what it is doing, unless the row is compact and has nothing under its name. */}
-            {(server.kind !== 'link' || compact) && <ServerAddress server={server} />}
+            {/* A link has its address under its name, where a server has what it is doing, and none at its end; a compact row has no address text at all. */}
+            {server.kind !== 'link' && <ServerAddress server={server} compact={compact} />}
             <RowControls className={styles.controls}>
                 {kinds.map(kind => (
                     <Control

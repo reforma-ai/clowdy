@@ -1,10 +1,5 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The rows are measured against this box, not the window: the server rows drop the room they keep for two buttons when it is narrow (`ServerRow.module.css`). */
-.rows {
-    container-type: inline-size;
-}
-
 /* A launch file that could not be read: the row says so quietly, and the press goes to the file. */
 .problem {
     padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
