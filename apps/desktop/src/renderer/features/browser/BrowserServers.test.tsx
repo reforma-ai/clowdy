@@ -395,6 +395,19 @@ describe('the rows of the empty tab card', () => {
         expect(copyOf(rowOf('buzz-api'))).toEqual(['buzz-api', server.problem ?? plain]);
     });
 
+    it('shimmer the caption of a server that is starting, with no bar in the row', async () => {
+        await setup({ states: ['starting', 'running'] });
+        await render(surface());
+        await advance(0);
+
+        const shimmering = (name: string) =>
+            [...(rowOf(name)?.querySelectorAll('[style*="--shimmer-duration"]') ?? [])].map(item => item.textContent);
+
+        expect(shimmering('buzz-api')).toEqual([SERVER_CAPTIONS.starting]);
+        expect(shimmering('buzz-web')).toEqual([]);
+        expect(container.querySelector('[role="progressbar"]')).toBeNull();
+    });
+
     it('keep their one caption while Play is pressed and the server comes up', async () => {
         await setup();
         await render(surface());

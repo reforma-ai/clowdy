@@ -1,5 +1,5 @@
 import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
-import { ProgressBar } from '@clowdy/components/ProgressBar';
+import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Play, Stop } from '@clowdy/icons/12';
 import { ArrowUpRight, Globe, Link, Server, Terminal } from '@clowdy/icons/14';
@@ -64,14 +64,36 @@ const TYPE_ICONS: Record<ServerType, ReactNode> = {
     link: <Link />,
 };
 
+/**
+ * A text of a row that shimmers while the server is on its way up, as the running agents' titles do, in place of a bar: the caption when the row has one, the name when it does not (a compact
+ * row has no caption in a plain state), so the row says that it is starting without taking a line of its own.
+ */
+function Busy({ busy, className, children }: { busy: boolean; className: string; children: string }) {
+    return busy ? (
+        <Shimmer className={cn(className, styles.busy)} duration={1}>
+            {children}
+        </Shimmer>
+    ) : (
+        <span className={className}>{children}</span>
+    );
+}
+
 /** The name of a server, cut with an ellipsis when it is too long. What else there is to know of it is in the card that opens when the row is hovered (`ServerPreview`). */
-export function ServerName({ server }: { server: ServerInfo }) {
-    return <span className={styles.name}>{server.name}</span>;
+export function ServerName({ server, busy = false }: { server: ServerInfo; busy?: boolean }) {
+    return (
+        <Busy busy={busy} className={styles.name}>
+            {server.name}
+        </Busy>
+    );
 }
 
 /** A server row's caption: one line, cut with an ellipsis when it is too long, and read whole in the card of the row. */
-function ServerCaption({ children }: { children: string }) {
-    return <span className={styles.caption}>{children}</span>;
+function ServerCaption({ children, busy }: { children: string; busy: boolean }) {
+    return (
+        <Busy busy={busy} className={styles.caption}>
+            {children}
+        </Busy>
+    );
 }
 
 function Control({
@@ -175,7 +197,6 @@ function ServerEnd({
     compact: boolean;
 }) {
     const { server } = row;
-    const starting = server.status === 'starting' || row.pending === 'start';
     // A link has Open and nothing else; an address that cannot be used shows it off.
     const kinds: readonly ControlKind[] = server.kind === 'link' ? ['open'] : CONTROLS[server.status];
 
@@ -183,9 +204,6 @@ function ServerEnd({
         <>
             {/* A link has its address under its name, where a server has what it is doing, unless the row is compact and has nothing under its name. */}
             {(server.kind !== 'link' || compact) && <ServerAddress server={server} />}
-            {starting && (
-                <ProgressBar isIndeterminate aria-label={`Starting ${server.name}`} className={styles.progress} />
-            )}
             <RowControls className={styles.controls}>
                 {kinds.map(kind => (
                     <Control
@@ -220,6 +238,8 @@ export function ServerGridItem({ row, handlers, actions, caption, folder, compac
     const press = serverPress(row);
     const type = serverType(server);
     const text = caption ?? (compact ? serverNote(row) : serverCaption(row));
+    // A server on its way up shimmers its caption, or its name when the row has no caption: the toast of the start has the bar.
+    const starting = server.status === 'starting' || row.pending === 'start';
 
     return (
         <GridListItem
@@ -235,12 +255,12 @@ export function ServerGridItem({ row, handlers, actions, caption, folder, compac
             data-testid="server-row"
             data-server-row=""
             data-pressable={press !== undefined || undefined}
-            description={text === undefined ? undefined : <ServerCaption>{text}</ServerCaption>}
+            description={text === undefined ? undefined : <ServerCaption busy={starting}>{text}</ServerCaption>}
             onAction={press && (() => handlers[press](row))}
             endAffix={<ServerEnd row={row} handlers={handlers} actions={actions} compact={compact} />}
             plateless={press === undefined}
         >
-            <ServerName server={server} />
+            <ServerName server={server} busy={starting && text === undefined} />
             <ServerPreview row={row} folder={folder} caption={caption} />
         </GridListItem>
     );

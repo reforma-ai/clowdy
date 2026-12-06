@@ -195,6 +195,20 @@ describe('what the group draws', () => {
         }).toEqual({ stop: true, play: false, status: 'starting' });
     });
 
+    it('shimmers the name of a server that is starting, on one line and with no bar', async () => {
+        await setup({ states: ['starting', 'running'] });
+
+        await draw();
+
+        const shimmering = (name: string) =>
+            [...row(name).querySelectorAll('[style*="--shimmer-duration"]')].map(item => item.textContent);
+
+        expect(shimmering('buzz-api')).toEqual(['buzz-api']);
+        expect(shimmering('buzz-web')).toEqual([]);
+        expect(row('buzz-api').textContent).not.toContain('Starting');
+        expect(container.querySelector('[role="progressbar"]')).toBeNull();
+    });
+
     it('gives a failed server Play again and the reason it ended', async () => {
         await setup({ states: ['failed'] });
 
