@@ -4,7 +4,8 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
-import { Autopilot, Close, Undo } from '@clowdy/icons/14';
+import { Split } from '@clowdy/icons/12';
+import { Close, Undo } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -139,8 +140,10 @@ function RoleModels({
                             // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to open the explanatory tooltip.
                             tabIndex={0}
                         >
-                            <Autopilot aria-hidden="true" />
-                            Automatic selection
+                            <Split aria-hidden="true" />
+                            <Text variant="xs" color="secondary">
+                                Automatic selection
+                            </Text>
                         </span>
                     </Tooltip>
                 </div>
