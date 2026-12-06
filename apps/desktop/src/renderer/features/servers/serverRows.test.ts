@@ -51,6 +51,19 @@ describe('the caption of a server row', () => {
         }
     );
 
+    it.each([
+        ['stopped', 'http://localhost:6006', 'localhost:6006'],
+        ['running', 'https://jira.example.com/boards/12', 'jira.example.com/boards/12'],
+    ] as const)('says where a link that is %s leads, as its address is written', (status, url, expected) => {
+        expect(caption(status, { kind: 'link', url, command: '' })).toBe(expected);
+    });
+
+    it('says why a link cannot be used, not where it leads', () => {
+        expect(
+            caption('invalid', { kind: 'link', url: 'http://localhost:6006', problem: 'The port of url is not port' })
+        ).toBe('The port of url is not port');
+    });
+
     it('says that a running server was edited after it started, on the same line', () => {
         expect(caption('running', { changed: true })).toBe('Running, edited since it started');
     });

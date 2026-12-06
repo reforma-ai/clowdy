@@ -17,6 +17,7 @@ export const SERVER_CAPTIONS = {
     running: 'Running',
     failed: 'Exited',
     invalid: 'This entry can’t run',
+    link: 'Link',
 } as const;
 
 /** What follows the state of a server whose entry was edited or removed after it started: what runs is no longer what the file says. */
@@ -32,6 +33,9 @@ export function serverCaption({ server, pending }: Pick<ServerRow, 'server' | 'p
     if (pending === 'stop') return SERVER_CAPTIONS.stopping;
 
     if (pending === 'start') return SERVER_CAPTIONS.starting;
+
+    // A link says where it leads, as the address is written without its scheme; an entry that cannot be used says why.
+    if (server.kind === 'link' && server.status !== 'invalid') return serverAddress(server) ?? SERVER_CAPTIONS.link;
 
     switch (server.status) {
         case 'stopped':

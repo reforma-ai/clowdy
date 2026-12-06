@@ -3,7 +3,7 @@ import { ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Play, Stop } from '@clowdy/icons/12';
-import { Globe, Server, Terminal } from '@clowdy/icons/14';
+import { Globe, Link, Server, Terminal } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { StatusDot } from '../../shared';
@@ -174,11 +174,13 @@ function ServerEnd({
 }) {
     const { server } = row;
     const starting = server.status === 'starting' || row.pending === 'start';
-    const kinds: readonly ControlKind[] = CONTROLS[server.status];
+    // A link has Open and nothing else; an address that cannot be used shows it off.
+    const kinds: readonly ControlKind[] = server.kind === 'link' ? ['open'] : CONTROLS[server.status];
 
     return (
         <>
-            {withAddress && <ServerAddress server={server} />}
+            {/* A link has its address under its name, where a server has what it is doing. */}
+            {withAddress && server.kind !== 'link' && <ServerAddress server={server} />}
             {starting && (
                 <ProgressBar isIndeterminate aria-label={`Starting ${server.name}`} className={styles.progress} />
             )}
@@ -212,7 +214,7 @@ function serverItem({ row, handlers, actions, withAddress = false, caption }: Se
             id: row.key,
             textValue: server.name,
             className: styles.row,
-            icon: <Server />,
+            icon: server.kind === 'link' ? <Link /> : <Server />,
             // Two lines in every state, so the row keeps its height; the icon is level with the middle of both.
             stacked: true,
             'data-align': 'center',

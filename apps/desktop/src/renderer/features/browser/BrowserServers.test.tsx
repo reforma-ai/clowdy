@@ -115,6 +115,22 @@ describe('the empty tab card', () => {
         ).not.toBeNull();
     });
 
+    it('lists a link with its address under the name and Open alone, that opens it whether or not its port answers', async () => {
+        await setup({ states: ['stopped', 'stopped'], links: true });
+        await render(<Card />);
+        await advance(0);
+
+        expect(controls('Jira board')).toEqual([{ action: 'open', disabled: false }]);
+        expect(controls('Storybook')).toEqual([{ action: 'open', disabled: false }]);
+        expect(rowOf('Jira board')?.textContent).toContain('jira.example.com/boards/12');
+        // A link has no dot and no second address at its end: what it says is under its name.
+        expect(rowOf('Storybook')?.querySelector('[data-tone]')).toBeNull();
+
+        await press(control('Storybook', 'open'));
+
+        expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:6006' });
+    });
+
     it('opens the launch file from the settings button next to the hint', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);
