@@ -11,6 +11,7 @@ import { useProjectUi, useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserFindBar } from './BrowserFindBar';
+import { BrowserFrozenPage } from './BrowserFrozenPage';
 import { PageMenuButton } from './BrowserMenu';
 import { BrowserServersCard } from './BrowserServers';
 import styles from './BrowserTab.module.css';
@@ -19,9 +20,11 @@ import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
 import { shouldOfferBrowserImport } from './browserImportOffer';
 import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
+import { createPageFreezer } from './pageFreezer';
 import { siteIcons } from './siteIcons';
 
 import type { BrowserCommand, BrowserState } from '../../../shared/browser';
+import type { FrozenPage } from './pageFreezer';
 
 const empty: BrowserState = { tabs: [], selectedId: null };
 
@@ -56,6 +59,8 @@ export default function BrowserTab() {
     const [draft, setDraft] = useState<Draft | null>(null);
     // The page area, as the main process was last told it: what a tab with no size of its own is drawn at. It keeps its last size while a menu hides the page.
     const [area, setArea] = useState({ width: 0, height: 0 });
+    // The page as a picture, while something drawn over it covers the native page.
+    const [frozen, setFrozen] = useState<FrozenPage | null>(null);
     const tabCount = state.tabs.length;
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
     const draftHolds =
@@ -144,15 +149,25 @@ export default function BrowserTab() {
     }, [current?.url, editing]);
     useEffect(() => {
         if (!bridge || !host.current) return;
-        return watchBrowserBounds(host.current, bounds => {
+        // Something drawn over the page (a menu, a tooltip, a dialog) cannot stand above the native view: the page is taken as a picture and drawn in its place until it is free again.
+        const freezer = createPageFreezer({
+            send: bounds => void bridge.command({ type: 'bounds', bounds }).catch(console.error),
+            freeze: bridge.freeze,
+            show: setFrozen,
+        });
+        const stop = watchBrowserBounds(host.current, (bounds, covered) => {
             if (bounds)
                 setArea(previous =>
                     previous.width === bounds.width && previous.height === bounds.height
                         ? previous
                         : { width: bounds.width, height: bounds.height }
                 );
-            void bridge.command({ type: 'bounds', bounds }).catch(console.error);
+            freezer.update(bounds, covered);
         });
+        return () => {
+            stop();
+            freezer.stop();
+        };
     }, [bridge]);
 
     // [+] and Cmd+T: the address bar is put in front of the new tab page, empty and ready for the address.
@@ -391,6 +406,9 @@ export default function BrowserTab() {
                     />
                 )}
                 {current?.error && <div className={styles.message}>Couldn't load this page</div>}
+                {frozen && !current?.error && (
+                    <BrowserFrozenPage page={frozen} area={area} viewport={current?.viewport} />
+                )}
             </div>
         </div>
     );

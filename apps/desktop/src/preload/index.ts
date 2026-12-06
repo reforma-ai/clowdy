@@ -109,6 +109,7 @@ const desktop: DesktopBridge = {
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserControlRequested, handler);
         },
         setActiveChat: chatId => ipcRenderer.invoke(IPC_CHANNELS.browserActiveChat, chatId),
+        freeze: () => ipcRenderer.invoke(IPC_CHANNELS.browserFreeze),
         setLinkDestinations: destinations => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, destinations),
         setDownloads: preferences => ipcRenderer.invoke(IPC_CHANNELS.browserDownloads, preferences),
         onDownload: listener => {

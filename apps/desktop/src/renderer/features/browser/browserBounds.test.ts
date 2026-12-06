@@ -134,6 +134,72 @@ describe('browser view bounds', () => {
         stop();
     });
 
+    it('says the page is hidden only because something covers it, so a picture can stand in its place', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        document.body.append(host);
+        const reports: [BrowserBounds | null, boolean][] = [];
+        const stop = watchBrowserBounds(host, (bounds, covered) => reports.push([bounds, covered]));
+        flushFrame();
+        // The rail's tooltip, a menu and a dialog are all drawn by the window, over the page.
+        for (const [attribute, value] of [
+            ['role', 'tooltip'],
+            ['role', 'menu'],
+            ['data-modal-overlay', ''],
+        ] as const) {
+            const overlay = document.createElement('div');
+            overlay.setAttribute(attribute, value);
+            overlay.getBoundingClientRect = () => rect(380, 120, 100, 60);
+            document.body.append(overlay);
+            await Promise.resolve();
+            flushFrame();
+            overlay.remove();
+            await Promise.resolve();
+            flushFrame();
+        }
+        expect(reports).toEqual([
+            [{ x: 400, y: 100, width: 300, height: 400 }, false],
+            [null, true],
+            [{ x: 400, y: 100, width: 300, height: 400 }, false],
+            [null, true],
+            [{ x: 400, y: 100, width: 300, height: 400 }, false],
+            [null, true],
+            [{ x: 400, y: 100, width: 300, height: 400 }, false],
+        ]);
+        stop();
+    });
+
+    it('gives no picture to a page that is hidden for another reason', async () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        document.body.append(host);
+        const reports: [BrowserBounds | null, boolean][] = [];
+        const stop = watchBrowserBounds(host, (bounds, covered) => reports.push([bounds, covered]));
+        flushFrame();
+        // A card the panel draws in the page's place: the page behind it is blank.
+        const card = document.createElement('section');
+        card.setAttribute('data-browser-page-overlay', '');
+        card.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        host.append(card);
+        await Promise.resolve();
+        flushFrame();
+        // A window that is not visible shows nothing, covered or not.
+        card.remove();
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        menu.getBoundingClientRect = () => rect(380, 120, 100, 60);
+        document.body.append(menu);
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        await Promise.resolve();
+        flushFrame();
+        expect(reports).toEqual([
+            [{ x: 400, y: 100, width: 300, height: 400 }, false],
+            [null, false],
+        ]);
+        stop();
+    });
+
     it('restores the page while a screenshot preview has a native surface and hides it if that surface fails', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(400, 100, 300, 400);

@@ -948,6 +948,25 @@ export class BrowserViews {
         return this.#tabs.length > 0 || this.#popups.size > 0;
     }
 
+    /**
+     * A picture of the page that is on screen, as a `data:` address, for the window to draw in its place while something it draws above the page (a menu, a tooltip, a dialog) covers
+     * it: a native view sits above everything the window draws, so it cannot be put under them, and without a picture it can only be hidden. Nothing when no page is shown.
+     */
+    async freeze(): Promise<string | null> {
+        const tab = this.#tabs.find(item => item.id === this.#selected);
+        if (!tab || tab.space !== this.#space || this.#bounds === null || tab.error !== null) return null;
+        const contents = tab.view.webContents;
+        if (contents.isDestroyed()) return null;
+        try {
+            const image = await contents.capturePage();
+            // The page that was asked for is not the one on screen any more: its picture would be a wrong one.
+            if (image.isEmpty() || this.#selected !== tab.id || this.#bounds === null) return null;
+            return image.toDataURL();
+        } catch {
+            return null;
+        }
+    }
+
     get closingAll(): boolean {
         return this.#closingAll;
     }

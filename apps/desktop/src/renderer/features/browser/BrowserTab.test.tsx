@@ -18,7 +18,17 @@ vi.mock('../../stores', () => {
 
     return { useRootStore: () => ({ ui: { settingsOpen: false } }), useProjectUi: () => projectUi };
 });
-vi.mock('./browserBounds', () => ({ watchBrowserBounds: () => () => undefined }));
+const watcher = vi.hoisted(() => ({
+    report: (_bounds: { x: number; y: number; width: number; height: number } | null, _covered: boolean) => {},
+}));
+
+vi.mock('./browserBounds', () => ({
+    watchBrowserBounds: (_host: HTMLElement, send: typeof watcher.report) => {
+        watcher.report = send;
+
+        return () => undefined;
+    },
+}));
 vi.mock('./browserImportOffer', () => ({ shouldOfferBrowserImport: () => importOffer.value }));
 vi.mock('./BrowserWelcome', () => ({ BrowserWelcome: () => null }));
 vi.mock('./BrowserServers', async () => {
@@ -854,4 +864,74 @@ it('remembers the icon of each site its tabs show, from the state it reads and f
     await act(async () => root.unmount());
     container.remove();
     siteIcons.clear();
+});
+
+it('keeps the page in view as a picture while a menu covers it, and lets it go when the menu does', async () => {
+    const state: BrowserState = {
+        selectedId: 'one',
+        tabs: [
+            {
+                id: 'one',
+                title: 'Example',
+                url: 'https://example.com',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                error: null,
+            },
+        ],
+    };
+    const bounds = { x: 400, y: 100, width: 300, height: 400 };
+    const command = vi.fn().mockResolvedValue(state);
+    const freeze = vi.fn().mockResolvedValue('data:image/png;base64,AA');
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: { browser: { command, freeze, onState: () => () => {}, onFocusAddress: () => () => {} } },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<BrowserTab />));
+        await act(async () => watcher.report(bounds, false));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds });
+        expect(container.querySelector('[data-frozen-page]')).toBeNull();
+
+        await act(async () => watcher.report(null, true));
+        await vi.waitFor(() => expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: null }));
+        const picture = container.querySelector<HTMLImageElement>('[data-frozen-page] img');
+        expect(freeze).toHaveBeenCalledTimes(1);
+        expect(picture?.getAttribute('src')).toBe('data:image/png;base64,AA');
+        // It has the size the native page had, not the one the overlay leaves.
+        expect(container.querySelector<HTMLElement>('[data-frozen-page]')?.style.height).toBe('400px');
+
+        await act(async () => watcher.report(bounds, false));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds });
+        await vi.waitFor(() => expect(container.querySelector('[data-frozen-page]')).toBeNull());
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it('hides the page for a menu when the shell cannot take a picture of it', async () => {
+    const state: BrowserState = { selectedId: null, tabs: [] };
+    const command = vi.fn().mockResolvedValue(state);
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: { browser: { command, onState: () => () => {}, onFocusAddress: () => () => {} } },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<BrowserTab />));
+        await act(async () => watcher.report({ x: 400, y: 100, width: 300, height: 400 }, false));
+        await act(async () => watcher.report(null, true));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: null });
+        expect(container.querySelector('[data-frozen-page]')).toBeNull();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
 });

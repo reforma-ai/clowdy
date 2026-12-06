@@ -423,6 +423,17 @@ function start(): void {
             if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
             else browserActiveChats.delete(window.id);
         });
+        ipcMain.handle(IPC_CHANNELS.browserFreeze, async event => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted sender');
+            const window = BrowserWindow.fromWebContents(event.sender);
+
+            return (window && (await browsers.get(window.id)?.freeze())) || null;
+        });
         ipcMain.handle(IPC_CHANNELS.browserCommand, async (event, input: unknown) => {
             if (
                 !event.senderFrame ||

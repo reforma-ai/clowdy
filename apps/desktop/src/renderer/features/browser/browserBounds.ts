@@ -1,6 +1,6 @@
 import type { BrowserBounds } from '../../../shared/browser';
 
-/** Native views sit above the renderer, so app overlays must temporarily hide them. */
+/** Native views sit above the renderer, so an overlay cannot be drawn over one: while it covers the page, the page is hidden, and a picture of it is drawn in its place. */
 const OVERLAYS =
     '[data-browser-page-overlay], [data-modal-overlay], [data-modal-clickout-layer], [data-toast], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]';
 
@@ -18,8 +18,15 @@ function touchesOverlay(node: Node, host: HTMLElement): boolean {
     );
 }
 
-/** Track the browser's geometry without forcing a layout on every idle frame. */
-export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBounds | null) => void): () => void {
+/**
+ * Track the browser's geometry without forcing a layout on every idle frame. `send` gets the area the native view takes, or nothing while it must be hidden. `covered` is true
+ * when it is hidden only because something the window draws (a menu, a tooltip, a dialog) is over the page, so the page can be drawn as a picture in its place; a page that is
+ * hidden for any other reason (a card in its place, a panel that is opening, a window that is not visible) has no picture.
+ */
+export function watchBrowserBounds(
+    host: HTMLElement,
+    send: (bounds: BrowserBounds | null, covered: boolean) => void
+): () => void {
     let frame = 0;
     let previous = '';
     let stopped = false;
@@ -57,6 +64,8 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         // A toast is a small note that comes and goes, and a progress toast stays for as long as the work lasts. It does not take the page away: the page ends where the toast
         // begins, and both show. Anything else that covers the page (a menu, a dialog) hides it.
         const covered = covering.some(overlay => !overlay.matches('[data-toast]'));
+        // A card the panel draws in the page's place (the welcome, the empty tab's servers) stands for the page: it has no picture, the page behind it is blank.
+        const replaced = covering.some(overlay => overlay.matches('[data-browser-page-overlay]'));
         const toastTop = Math.min(
             rect.bottom,
             ...covering
@@ -70,14 +79,13 @@ export function watchBrowserBounds(host: HTMLElement, send: (bounds: BrowserBoun
         const bottom = Math.min(pageBottom, Math.floor(toastTop));
         // A toast that leaves too little of the page hides it, as a menu does.
         const room = bottom < pageBottom ? MIN_PAGE_HEIGHT : 1;
-        const bounds =
-            !covered && !panelAnimating && document.visibilityState === 'visible' && right > x && bottom - y >= room
-                ? { x, y, width: right - x, height: bottom - y }
-                : null;
-        const next = JSON.stringify(bounds);
+        const showable = !panelAnimating && document.visibilityState === 'visible' && right > x && bottom - y >= room;
+        const bounds = showable && !covered ? { x, y, width: right - x, height: bottom - y } : null;
+        const picture = showable && covered && !replaced;
+        const next = JSON.stringify([bounds, picture]);
         if (next !== previous) {
             previous = next;
-            send(bounds);
+            send(bounds, picture);
         }
 
         // Resizing observers do not fire while a CSS transform moves a panel or overlay.

@@ -625,6 +625,32 @@ async function checkViewport(base, otherBase, BrowserViews) {
     assert.match((await read(page.contents)).agent, new RegExp(String(process.versions.chrome).split('.')[0]));
     assert.doesNotMatch((await read(page.contents)).agent, /iPhone/);
 
+    // 11. A picture of the page, for the window to hold its place while a menu, a tooltip or a dialog covers the native view (`freeze`): a PNG of the view, as large as the view
+    // is on screen, and nothing when no page is shown or the page is not the one that was asked for.
+    const pngSize = dataUrl => {
+        const bytes = Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64');
+        return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+    };
+    const started = Date.now();
+    const picture = await browser.freeze();
+    console.log(`freeze: ${Date.now() - started} ms, ${picture ? Math.round(picture.length / 1024) : 0} KB`);
+    assert.match(picture, /^data:image\/png;base64,/);
+    const ratio = pngSize(picture).width / area.width;
+    assert(ratio >= 1, 'the picture is smaller than the view');
+    assert.deepEqual(pngSize(picture), { width: area.width * ratio, height: area.height * ratio });
+    // A page drawn at a size of its own is a picture of that size, scaled down as the native view is.
+    pickViewport({ width: 300, height: 400, mobile: false, deviceScaleFactor: 1 });
+    await settle(page.contents, { width: 300, height: 400 }, 'the page is not 300 x 400');
+    assert.deepEqual(pngSize(await browser.freeze()), { width: 300 * ratio, height: 400 * ratio });
+    pickViewport(null);
+    await settle(page.contents, { width: 700, height: 500 }, 'the page did not return to the area');
+    // A hidden page has no picture; a picture that was being taken when the page went is thrown away.
+    const late = browser.freeze();
+    browser.execute({ type: 'bounds', bounds: null });
+    assert.equal(await late, null);
+    assert.equal(await browser.freeze(), null);
+    browser.execute({ type: 'bounds', bounds: area });
+
     assert.equal(await browser.closeAll(), true);
     browser.dispose();
     window.destroy();
