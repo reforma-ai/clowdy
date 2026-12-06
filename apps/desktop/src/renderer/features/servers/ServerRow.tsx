@@ -6,6 +6,7 @@ import { ArrowUpRight, Link, Server, Terminal } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { StatusDot } from '../../shared';
+import { SiteIcon } from '../browser/SiteIcon';
 import { ServerPreview } from './ServerPreview';
 import styles from './ServerRow.module.css';
 import {
@@ -60,12 +61,20 @@ export function serverPress(row: ServerRow, openable = true): 'open' | 'start' |
     return row.canStart ? 'start' : undefined;
 }
 
-/** The icon that tells the three kinds of entry apart at a glance: a server, a command that runs in a terminal, a link to an address. */
-const TYPE_ICONS: Record<ServerType, ReactNode> = {
-    server: <Server />,
-    command: <Terminal />,
-    link: <Link />,
-};
+/**
+ * The icon that tells the three kinds of entry apart at a glance: a server, a command that runs in a terminal, a link to an address. A link wears the icon of its site once the browser has
+ * shown that site's page (`siteIcons`), and the link mark until then.
+ */
+function typeIcon(server: ServerInfo, type: ServerType): ReactNode {
+    switch (type) {
+        case 'server':
+            return <Server />;
+        case 'command':
+            return <Terminal />;
+        case 'link':
+            return <SiteIcon url={server.url} fallback={<Link />} />;
+    }
+}
 
 /**
  * A text of a row that shimmers while the server is on its way up, as the running agents' titles do, in place of a bar: the caption when the row has one, the name when it does not (a compact
@@ -257,7 +266,7 @@ export function ServerGridItem({ row, handlers, actions, caption, folder, compac
             id={row.key}
             textValue={server.name}
             className={cn(styles.row, compact && styles.compact, text === undefined && styles.single)}
-            icon={TYPE_ICONS[type]}
+            icon={typeIcon(server, type)}
             // Two lines in every state, so the row keeps its height; the icon is level with the middle of both. A compact row has them only when it has something to say.
             stacked={text !== undefined}
             data-align="center"

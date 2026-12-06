@@ -7,6 +7,7 @@ import { toast } from '@clowdy/components/Toast';
 import { useState } from 'react';
 
 import styles from './ClearBrowsingDataDialog.module.css';
+import { siteIcons } from './siteIcons';
 
 /** Whether this shell can delete what the browser stored. */
 export const canClearBrowsingData = () => typeof window.desktop?.browser?.clearBrowsingData === 'function';
@@ -30,6 +31,8 @@ function ClearBrowsingDataForm() {
         setPending(true);
         try {
             await bridge.clearBrowsingData({ cookies, cache });
+            // The icons of the sites that were opened are a cache of those sites.
+            if (cache) siteIcons.clear();
             toast.success({ message: 'Browsing data cleared' });
             modal.cancel();
         } catch {

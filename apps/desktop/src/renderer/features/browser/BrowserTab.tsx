@@ -19,6 +19,7 @@ import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
 import { shouldOfferBrowserImport } from './browserImportOffer';
 import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingDataDialog';
+import { siteIcons } from './siteIcons';
 
 import type { BrowserCommand, BrowserState } from '../../../shared/browser';
 
@@ -87,6 +88,7 @@ export default function BrowserTab() {
         const off = bridge.onState(next => {
             if (active) {
                 setState(next);
+                siteIcons.rememberTabs(next.tabs);
                 if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                     warnedAboutRestore.current = true;
                     toast.error({ message: 'Browser tabs couldn’t be saved or restored' });
@@ -105,6 +107,7 @@ export default function BrowserTab() {
         void bridge.command({ type: 'state' }).then(next => {
             if (!active) return;
             setState(next);
+            siteIcons.rememberTabs(next.tabs);
             setInitialized(true);
             if (next.sessionRestoreAvailable === false && !warnedAboutRestore.current) {
                 warnedAboutRestore.current = true;

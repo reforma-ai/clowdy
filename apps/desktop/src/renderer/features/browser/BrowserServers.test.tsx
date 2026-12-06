@@ -18,6 +18,7 @@ import {
     serversOf,
 } from '../servers/serversStore';
 import { BrowserServersCard } from './BrowserServers';
+import { siteIcons } from './siteIcons';
 
 import type { FixtureServersOptions } from '../../daemon/fixtureServers';
 
@@ -145,6 +146,26 @@ describe('the empty tab card', () => {
         await press(control('Storybook', 'open'));
 
         expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:6006' });
+    });
+
+    it('draws a link with the icon of its site once that site was opened, and the link mark for a site that was not', async () => {
+        siteIcons.clear();
+        siteIcons.remember('https://jira.example.com/anything', 'data:image/png;base64,iVBORw0KGgo=');
+        await setup({ states: ['stopped', 'stopped'], links: true });
+        await render(<Card />);
+        await advance(0);
+
+        const icon = (name: string) => rowOf(name)?.querySelector('img[data-site-icon]')?.getAttribute('src');
+
+        expect(['Jira board', 'Storybook', 'buzz-api'].map(icon)).toEqual([
+            'data:image/png;base64,iVBORw0KGgo=',
+            undefined,
+            undefined,
+        ]);
+        // The one that has no icon yet still has its own mark, so every row has one.
+        expect(rowOf('Storybook')?.querySelector('svg')).not.toBeNull();
+
+        siteIcons.clear();
     });
 
     it('leaves a command with no address out of the card, since Play on it shows a terminal and not a page', async () => {
