@@ -1,0 +1,458 @@
+// @vitest-environment happy-dom
+import { toast } from '@clowdy/components/Toast';
+import { observer } from 'mobx-react-lite';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { openInFiles } from '../files/openInFiles';
+import { remoteEnvironments } from '../remote/remoteStore';
+import { SERVERS_POLL_MS, SERVERS_REMOTE_NOTE, serversOf } from '../servers/serversStore';
+import { chatPlace } from '../sidePanel/currentPlace';
+import { SummaryServers } from './SummaryServers';
+import { ComposerBannerVariantContext } from './summaryContext';
+
+import type { ServerList } from '@clowdy/protocol';
+import type { FixtureServersOptions } from '../../daemon/fixtureServers';
+import type { Transport } from '../../daemon/transport';
+
+vi.mock('@clowdy/components/Toast', () => ({
+    toast: {
+        progress: vi.fn(() => ({ update: vi.fn(), close: vi.fn() })),
+        error: vi.fn(),
+        success: vi.fn(),
+    },
+}));
+vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn(async () => true) }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/*
+ * The Servers group of Info, on the fixture project: the chat c-9 works in the worktree wks_ab12cd34 of Car Rental, whose launch file lists buzz-api on 3000 and buzz-web on 5280. The test
+ * build has no MobX observer plugin, so the group is made an observer here, to be drawn again as the list is read.
+ */
+
+const PLACE = { folderId: 'fld_car_rental', workspaceId: 'wks_ab12cd34' };
+
+let container: HTMLDivElement;
+let reactRoot: Root;
+let root: RootStore;
+let transport: FixtureTransport;
+
+const ObservedServers = observer(SummaryServers);
+const Group = observer(function Group() {
+    const project = root.selectedProject!;
+    const place = chatPlace(project.project.folders, project.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!);
+
+    return (
+        <ComposerBannerVariantContext value="popover">
+            <ObservedServers place={place} />
+        </ComposerBannerVariantContext>
+    );
+});
+
+async function setup(servers?: FixtureServersOptions, wrap?: (base: Transport) => Transport) {
+    transport = new FixtureTransport({
+        data: withFixtureWorkspace(createFixtureData()),
+        servers: { startDelayMs: 500, ...servers },
+    });
+    root = new RootStore(wrap ? wrap(transport) : transport);
+    await root.load();
+    root.selectProject(FIXTURE_PROJECT_ID);
+}
+
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const draw = async () => {
+    await act(async () => {
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <Group />
+            </RootStoreProvider>
+        );
+    });
+    await advance(0);
+};
+const press = (target: Element) =>
+    act(async () => {
+        const options = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
+
+        target.dispatchEvent(new PointerEvent('pointerdown', options));
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        target.dispatchEvent(new PointerEvent('pointerup', options));
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        (target as HTMLElement).click();
+    });
+
+const group = () => container.querySelector('[role="group"][aria-label="Servers"]');
+const rows = () => [...container.querySelectorAll<HTMLElement>('[data-testid="server-row"]')];
+const row = (name: string) => rows().find(candidate => candidate.textContent?.startsWith(name))!;
+const control = (name: string, label: string) =>
+    row(name).querySelector<HTMLButtonElement>(`button[aria-label="${label} ${name}"]`);
+const ui = () => root.ui.forProject(FIXTURE_PROJECT_ID);
+const listed = async (): Promise<ServerList> => transport.listServers(FIXTURE_PROJECT_ID, PLACE);
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    localStorage.clear();
+    container = document.createElement('div');
+    document.body.append(container);
+    reactRoot = createRoot(container);
+});
+
+afterEach(() => {
+    act(() => reactRoot.unmount());
+    container.remove();
+    serversOf(transport).dispose();
+    root.dispose();
+    remoteEnvironments.state = undefined;
+    window.desktop = undefined;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    localStorage.clear();
+});
+
+describe('what the group draws', () => {
+    it('lists the servers of the chat’s worktree, each with its address without the scheme and Play when it is stopped', async () => {
+        await setup();
+        const read = vi.spyOn(transport, 'listServers');
+
+        await draw();
+
+        expect(read).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, PLACE);
+        expect(
+            rows().map(item => ({
+                name: item.textContent?.match(/^buzz-(?:api|web)/)?.[0],
+                address: item.textContent?.match(/localhost:\d+/)?.[0],
+                scheme: item.textContent?.includes('http'),
+                play: item.querySelector(`button[aria-label^="Play"]`)?.getAttribute('aria-label'),
+            }))
+        ).toEqual([
+            { name: 'buzz-api', address: 'localhost:3000', scheme: false, play: 'Play buzz-api' },
+            { name: 'buzz-web', address: 'localhost:5280', scheme: false, play: 'Play buzz-web' },
+        ]);
+    });
+
+    it('draws nothing for a project that lists no server and has no launch file that cannot be read', async () => {
+        await setup({ none: true });
+        const read = vi.spyOn(transport, 'listServers');
+
+        await draw();
+
+        expect(read).toHaveBeenCalledOnce();
+        expect(group()).toBeNull();
+    });
+
+    it('draws nothing before the first read has ended', async () => {
+        await setup(undefined, base => overrideTransport(base, { listServers: () => new Promise(() => undefined) }));
+
+        await draw();
+
+        expect(group()).toBeNull();
+    });
+
+    it('says in one phrase that servers are not available on a remote host, with no row, no control and no read', async () => {
+        await setup();
+        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
+        const read = vi.spyOn(transport, 'listServers');
+
+        await draw();
+        await advance(SERVERS_POLL_MS * 3);
+
+        expect({
+            text: group()?.textContent,
+            rows: rows().length,
+            buttons: container.querySelectorAll('button').length,
+            read: read.mock.calls.length,
+        }).toEqual({ text: `Servers${SERVERS_REMOTE_NOTE}`, rows: 0, buttons: 0, read: 0 });
+    });
+
+    it('offers Stop, and no Play, for a server that is starting', async () => {
+        await setup({ states: ['starting'] });
+
+        await draw();
+
+        expect({
+            stop: control('buzz-api', 'Stop') !== null,
+            play: control('buzz-api', 'Play') !== null,
+            status: row('buzz-api').dataset.status,
+        }).toEqual({ stop: true, play: false, status: 'starting' });
+    });
+
+    it('gives a failed server Play again and the reason it ended', async () => {
+        await setup({ states: ['failed'] });
+
+        await draw();
+
+        const [failed] = (await listed()).servers;
+
+        expect({
+            play: control('buzz-api', 'Play') !== null,
+            reason: row('buzz-api').textContent?.includes(failed.problem!),
+        }).toEqual({ play: true, reason: true });
+    });
+
+    it('draws an entry that cannot run with its reason and no control', async () => {
+        await setup({ states: ['invalid'] });
+
+        await draw();
+
+        const [invalid] = (await listed()).servers;
+
+        expect({
+            status: row('buzz-api').dataset.status,
+            reason: row('buzz-api').textContent?.includes(invalid.problem!),
+            controls: row('buzz-api').querySelectorAll('button').length,
+        }).toEqual({ status: 'invalid', reason: true, controls: 0 });
+    });
+
+    it('offers no Stop for a server that something else runs', async () => {
+        await setup({ states: ['external'] });
+
+        await draw();
+
+        expect({
+            stop: control('buzz-api', 'Stop') !== null,
+            play: control('buzz-api', 'Play') !== null,
+            status: row('buzz-api').dataset.status,
+        }).toEqual({ stop: false, play: false, status: 'external' });
+    });
+});
+
+describe('what the controls do', () => {
+    it('starts a server on Play and offers Stop once it answers', async () => {
+        await setup();
+        const start = vi.spyOn(transport, 'startServer');
+
+        await draw();
+        await press(control('buzz-api', 'Play')!);
+        await advance(SERVERS_POLL_MS);
+
+        expect(start).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, PLACE, 'buzz-api');
+        expect({ stop: control('buzz-api', 'Stop') !== null, status: row('buzz-api').dataset.status }).toEqual({
+            stop: true,
+            status: 'running',
+        });
+    });
+
+    it('starts a failed server again on Play', async () => {
+        await setup({ states: ['failed'] });
+        const start = vi.spyOn(transport, 'startServer');
+
+        await draw();
+        await press(control('buzz-api', 'Play')!);
+        await advance(SERVERS_POLL_MS);
+
+        expect(start).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, PLACE, 'buzz-api');
+        expect(row('buzz-api').dataset.status).toBe('running');
+    });
+
+    it('stops a running server on Stop and offers Play again', async () => {
+        await setup({ states: ['running'] });
+        const stop = vi.spyOn(transport, 'stopServer');
+
+        await draw();
+        await press(control('buzz-api', 'Stop')!);
+        await advance(0);
+
+        expect(stop).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, PLACE, 'buzz-api');
+        expect({ play: control('buzz-api', 'Play') !== null, status: row('buzz-api').dataset.status }).toEqual({
+            play: true,
+            status: 'stopped',
+        });
+    });
+
+    it('opens a running server in a new tab of the Browser panel when its row is pressed', async () => {
+        await setup({ states: ['running'] });
+        const command = vi.fn(async () => undefined);
+
+        window.desktop = { browser: { command } } as unknown as typeof window.desktop;
+
+        await draw();
+        await press(row('buzz-api'));
+
+        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'http://localhost:3000' });
+        expect(ui().sidePanelTab).toBe('browser');
+    });
+
+    it('opens a server that something else runs when its row is pressed', async () => {
+        await setup({ states: ['external'] });
+        const command = vi.fn(async () => undefined);
+
+        window.desktop = { browser: { command } } as unknown as typeof window.desktop;
+
+        await draw();
+        await press(row('buzz-api'));
+
+        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'http://localhost:3000' });
+    });
+
+    it('opens nothing when a stopped server’s row is pressed', async () => {
+        await setup();
+        const command = vi.fn(async () => undefined);
+
+        window.desktop = { browser: { command } } as unknown as typeof window.desktop;
+
+        await draw();
+        await press(row('buzz-api'));
+
+        expect(command).not.toHaveBeenCalled();
+    });
+
+    it('opens nothing for a running server that has no address', async () => {
+        await setup({ states: ['running'] }, base =>
+            overrideTransport(base, {
+                listServers: async (...args) => {
+                    const list = await base.listServers(...args);
+
+                    return { ...list, servers: list.servers.map(server => ({ ...server, url: null })) };
+                },
+            })
+        );
+        const command = vi.fn(async () => undefined);
+
+        window.desktop = { browser: { command } } as unknown as typeof window.desktop;
+
+        await draw();
+        await press(row('buzz-api'));
+
+        expect({
+            command: command.mock.calls.length,
+            address: row('buzz-api').textContent?.includes('localhost'),
+        }).toEqual({
+            command: 0,
+            address: false,
+        });
+    });
+});
+
+describe('the menu of a row', () => {
+    const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+
+    it('shows the output of a running server', async () => {
+        await setup({ states: ['running'] });
+
+        await draw();
+        await press(row('buzz-api').querySelector('button[aria-label="More for buzz-api"]')!);
+        await advance(0);
+        // Open, Show output, Stop.
+        await press(menuItems()[1]);
+        await advance(0);
+
+        expect(ui().sidePanelTab).toBe('terminal');
+    });
+
+    it('stops a running server from the menu a right click opens', async () => {
+        await setup({ states: ['running'] });
+        const stop = vi.spyOn(transport, 'stopServer');
+
+        await draw();
+        await act(async () => {
+            row('buzz-api').dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })
+            );
+        });
+        await advance(0);
+        await press(menuItems()[menuItems().length - 1]);
+        await advance(0);
+
+        expect(stop).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, PLACE, 'buzz-api');
+    });
+
+    it('has no menu for an entry that cannot run', async () => {
+        await setup({ states: ['invalid'] });
+
+        await draw();
+
+        expect(row('buzz-api').querySelector('button[aria-label^="More for"]')).toBeNull();
+    });
+});
+
+describe('a launch file that cannot be read', () => {
+    const problemRow = () => container.querySelector<HTMLElement>('[data-testid="server-file-problem"]')!;
+
+    it('is a row with the reason, beside the servers of the other file', async () => {
+        await setup({ problem: true });
+
+        await draw();
+
+        const [problem] = (await listed()).problems;
+
+        expect({
+            servers: rows().length,
+            file: problemRow().textContent?.includes(problem.file),
+            reason: problemRow().textContent?.includes(problem.problem),
+        }).toEqual({
+            servers: 2,
+            file: true,
+            reason: true,
+        });
+    });
+
+    it('opens the file in the Files tab on its action', async () => {
+        await setup({ problem: true });
+
+        await draw();
+        await press(problemRow().querySelector('button')!);
+
+        expect(openInFiles).toHaveBeenCalledExactlyOnceWith(
+            root,
+            FIXTURE_PROJECT_ID,
+            expect.objectContaining({ workspace: expect.objectContaining({ id: 'wks_ab12cd34' }) }),
+            '.claude/launch.json'
+        );
+    });
+
+    it('says so in a toast when the file cannot be opened', async () => {
+        await setup({ problem: true });
+        vi.mocked(openInFiles).mockResolvedValueOnce(false);
+
+        await draw();
+        await press(problemRow().querySelector('button')!);
+
+        expect(vi.mocked(toast.error)).toHaveBeenCalledOnce();
+    });
+
+    it('is the whole group for a project with no server in a file that can be read', async () => {
+        await setup({ none: true, problem: true });
+
+        await draw();
+
+        expect({
+            servers: rows().length,
+            problems: container.querySelectorAll('[data-testid="server-file-problem"]').length,
+        }).toEqual({
+            servers: 0,
+            problems: 1,
+        });
+    });
+});
+
+describe('reading', () => {
+    it('reads the place only while the group is drawn', async () => {
+        await setup();
+        const read = vi.spyOn(transport, 'listServers');
+
+        await advance(SERVERS_POLL_MS * 3);
+        expect(read).not.toHaveBeenCalled();
+
+        await draw();
+        await advance(SERVERS_POLL_MS);
+        expect(read).toHaveBeenCalledTimes(2);
+
+        act(() => reactRoot.unmount());
+        reactRoot = createRoot(container);
+        await advance(SERVERS_POLL_MS * 5);
+
+        expect(read).toHaveBeenCalledTimes(2);
+    });
+});

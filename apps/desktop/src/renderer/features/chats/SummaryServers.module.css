@@ -1,0 +1,105 @@
+@reference '@clowdy/styles/rulesets';
+
+/* A server's row keeps the 3px inset a 24px control has at the list's end, whether the row has a control or not, so the addresses of all the rows end at one line. */
+.server {
+    padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
+}
+
+/* A row has the pointer of a press only when its press opens the server. */
+.server:not([data-pressable]) {
+    cursor: default;
+}
+
+/* The name over the line that says what became of the server (why it failed, what holds its port). Each line is cut on its own. */
+.label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.name,
+.note {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.note {
+    color: var(--color-secondary-muted-text);
+}
+
+/* What was wrong can take two lines before it is cut, the full phrase in a hover. */
+.note {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* An entry that cannot run: its mark and name are dimmed as a disabled row's, its reason is not, so it can be read. */
+.server[data-status='invalid'] {
+    cursor: default;
+}
+
+.server[data-status='invalid'] .name,
+.server[data-status='invalid'] svg {
+    opacity: var(--opacity-disabled);
+}
+
+/* The place of a row's control (24px), kept empty for the rows that have none. */
+.slot {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-24);
+    height: var(--spacing-24);
+}
+
+/* The "…" button is drawn over the address and takes its place on hover or focus, as a summary row's does; its menu has the actions the control does not. */
+.more {
+    position: absolute;
+    inset-inline-end: calc(var(--spacing-24) + var(--spacing-xs) + (var(--spacing-30) - var(--spacing-24)) / 2);
+    top: 50%;
+    z-index: 1;
+    translate: 0 -50%;
+}
+
+.moreButton[aria-expanded='true'] {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.server[data-has-menu]:is(:hover, :focus-within) .address,
+.server[data-has-menu]:has(.moreButton[aria-expanded='true']) .address {
+    visibility: hidden;
+}
+
+/* The command and the folder a server runs in. */
+.tip {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+}
+
+/* A menu item's icon is 14px wide; the 12px play and stop marks stand in the same width. */
+.menuIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-14);
+}
+
+/* A launch file that could not be read: the row says so quietly, and the press goes to the file. */
+.problem {
+    padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
+}
+
+/* What the group says in place of rows on a remote host: a muted line that wraps, under the heading's own inset. */
+.explanation {
+    margin-inline: var(--spacing-xs);
+    padding: var(--spacing-xs) var(--spacing-md);
+}

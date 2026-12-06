@@ -28,6 +28,7 @@ import { changesSummary } from '../changes/changesStage';
 import { gitFactsOf } from '../changes/gitFacts';
 import { placeChangesOf } from '../changes/PlaceChanges';
 import { openEffects } from '../openWith';
+import { serversOf } from '../servers/serversStore';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
@@ -1813,6 +1814,45 @@ describe('the git of a shut Info panel', () => {
 
         expect(infoPanel()).toBeNull();
         expect(counts).toEqual({ facts: 0, histories: 0 });
+    });
+});
+
+describe('the servers of a shut Info panel', () => {
+    it('observes and reads the place’s servers only while Info is open', async () => {
+        await start({ undrawn: true });
+
+        const servers = serversOf(store.transport);
+        const observe = servers.observe.bind(servers);
+        let observers = 0;
+
+        vi.spyOn(servers, 'observe').mockImplementation(key => {
+            observers++;
+
+            const release = observe(key);
+
+            return () => {
+                observers--;
+                release();
+            };
+        });
+
+        const read = vi.spyOn(store.transport, 'listServers');
+
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await settle();
+
+        expect({ observers, reads: read.mock.calls.length }).toEqual({ observers: 0, reads: 0 });
+
+        await open();
+
+        expect(observers).toBe(1);
+        expect(read).toHaveBeenCalled();
+
+        await press(button());
+        await settle();
+
+        expect(infoPanel()).toBeNull();
+        expect(observers).toBe(0);
     });
 });
 
