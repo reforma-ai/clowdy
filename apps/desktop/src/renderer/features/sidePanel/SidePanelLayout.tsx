@@ -153,7 +153,7 @@ function SideColumn({
 }) {
     const [width] = useState(() => readSidePanelWidth(browserStorage(), kind));
     const id = useId();
-    const { expanded, tabHasTree } = useSidePanel();
+    const { expanded, tabHasTree, noHalf, setSize } = useSidePanel();
     const previousKind = useRef(kind);
     useLayoutEffect(() => {
         if (previousKind.current === kind) return;
@@ -190,14 +190,16 @@ function SideColumn({
             <ResizableHandle
                 aria-label="Resize the side panel"
                 className={cn(styles.edge, expanded && styles.edgeCovered)}
-                disableDoubleClick={kind === 'info'}
+                disableDoubleClick
                 onDoubleClick={
                     kind === 'info'
                         ? () => {
                               writeSidePanelWidth(browserStorage(), INFO_PANEL_DEFAULT_WIDTH, 'info');
                               panel.current?.resize(`${INFO_PANEL_DEFAULT_WIDTH}px`);
                           }
-                        : undefined
+                        : () => {
+                              if (!noHalf) setSize(expanded ? 'half' : 'wide');
+                          }
                 }
             />
 

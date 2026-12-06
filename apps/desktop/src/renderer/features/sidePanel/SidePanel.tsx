@@ -41,7 +41,12 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
             data-opening={animateOnMount || undefined}
         >
             {chosen !== 'info' && !noHalf && (
-                <div className={styles.sizeHandle}>
+                <div
+                    className={styles.sizeHandle}
+                    onDoubleClick={event => {
+                        if (expanded && event.target === event.currentTarget) setSize('half');
+                    }}
+                >
                     <Button
                         className={styles.sizeButton}
                         data-side-panel-size=""
@@ -49,8 +54,8 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                         color="primary"
                         size="xs"
                         iconOnly
-                        aria-label={expanded ? 'Use half width' : 'Expand side panel'}
-                        tooltip={expanded ? 'Use half width' : 'Expand side panel'}
+                        aria-label={expanded ? 'Restore side panel' : 'Expand side panel'}
+                        tooltip={expanded ? 'Restore side panel' : 'Expand side panel'}
                         onPress={() => setSize(expanded ? 'half' : 'wide')}
                     >
                         {expanded ? <ArrowRight size={12} /> : <ArrowLeft size={12} />}

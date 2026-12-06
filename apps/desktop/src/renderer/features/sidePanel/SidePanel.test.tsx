@@ -147,8 +147,7 @@ describe('the corner at the top of the rail', () => {
     it('offers width changes only when both sizes are available', async () => {
         await draw(<Frame />);
         await press(tab('Files')!);
-        const sizeButton = () =>
-            container.querySelector('button[aria-label="Expand side panel"], button[aria-label="Use half width"]');
+        const sizeButton = () => container.querySelector('[data-side-panel-size]');
         expect(sizeButton()).not.toBeNull();
         await press(tab('Info')!);
         expect(sizeButton()).toBeNull();
@@ -160,6 +159,32 @@ describe('the corner at the top of the rail', () => {
         });
         await settle();
         expect(sizeButton()).toBeNull();
+    });
+
+    it('expands and restores from the divider without resetting the saved width or rebuilding the tab', async () => {
+        localStorage.setItem('clowdy:side-panel-width:files', '720');
+        try {
+            await draw(<Frame />);
+            await press(tab('Files')!);
+            const content = panel()!.querySelector('p');
+            const edge = container.querySelector<HTMLElement>('[aria-label="Resize the side panel"]')!;
+            await act(async () => {
+                edge.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            });
+
+            expect(panel()!.hasAttribute('data-expanded')).toBe(true);
+            const restore = panel()!.querySelector<HTMLElement>('[aria-label="Restore side panel"]')!;
+            expect(restore).not.toBeNull();
+            await act(async () => {
+                restore.parentElement!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            });
+
+            expect(panel()!.hasAttribute('data-expanded')).toBe(false);
+            expect(panel()!.querySelector('p')).toBe(content);
+            expect(localStorage.getItem('clowdy:side-panel-width:files')).toBe('720');
+        } finally {
+            localStorage.removeItem('clowdy:side-panel-width:files');
+        }
     });
 
     it('shows an accessible mascot at the top with and without a project', async () => {
