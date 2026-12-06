@@ -76,9 +76,9 @@ app.whenReady().then(async () => {
             await contents.executeJavaScript('getComputedStyle(document.querySelector("button")).color'),
             'rgb(255, 0, 0)'
         );
-        assert.equal(
+        assert.match(
             await contents.executeJavaScript('getComputedStyle(document.querySelector("button")).cursor'),
-            'crosshair'
+            /data:image\/svg\+xml.*1 19, default/
         );
         nativeEvents = 0;
         contents.sendInputEvent({ type: 'mouseDown', x: 80, y: 40, button: 'left', clickCount: 1 });
