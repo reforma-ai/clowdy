@@ -1,4 +1,4 @@
-import { BROWSER_ERROR } from '@clowdy/protocol';
+import { BROWSER_DISABLED_MESSAGE, BROWSER_ERROR } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BrowserRepl } from '../browser/repl';
@@ -24,13 +24,18 @@ export function browserTools(
     run: Run,
     runs?: RunService,
     store?: Store,
-    computerSkillAvailable = false
+    computerSkillAvailable = false,
+    /** The switch of Settings → Browser, read at every call: a chat keeps its tools while the user changes it. */
+    browserEnabled: () => boolean = () => true
 ): ToolDefinition[] {
     if (!run.chatId) return [];
     const repl = new BrowserRepl(
         broker,
         { runId: run.id, chatId: run.chatId },
-        runs ? (origin, signal) => runs.approveSite(run, origin, signal) : undefined
+        runs ? (origin, signal) => runs.approveSite(run, origin, signal) : undefined,
+        undefined,
+        undefined,
+        browserEnabled
     );
     const schema = z.object({
         title: z.string().trim().min(1).max(120),
@@ -39,6 +44,7 @@ export function browserTools(
     const execute =
         (cli: boolean) =>
         async ({ code, title }: z.infer<typeof schema>, signal: AbortSignal) => {
+            if (!cli && !browserEnabled()) throw new Error(BROWSER_DISABLED_MESSAGE);
             const started = store && beginBrowserCall(store, run.id, title, cli ? code : undefined);
             try {
                 const result = await repl.execute(code, signal, title, cli, computerSkillAvailable);
@@ -70,20 +76,31 @@ export function browserTools(
                 throw error;
             }
         };
+    const browserOn = browserEnabled();
     return [
-        defineTool(
-            'browser',
-            computerSkillAvailable
-                ? 'Control the embedded browser with JavaScript. Read clowdy:computer-use for the browser guide. Use a short title in the user’s language.'
-                : 'Control the embedded browser with JavaScript. Start with await tab.goto("https://example.com/") or await tab.attachSelected() for the selected local file page. The first script run includes a guide. Use a short title in the user’s language.',
-            schema,
-            execute(false)
-        ),
+        ...(browserOn
+            ? [
+                  defineTool(
+                      'browser',
+                      computerSkillAvailable
+                          ? 'Control the embedded browser with JavaScript. Read clowdy:computer-use for the browser guide. Use a short title in the user’s language.'
+                          : 'Control the embedded browser with JavaScript. Start with await tab.goto("https://example.com/") or await tab.attachSelected() for the selected local file page. The first script run includes a guide. Use a short title in the user’s language.',
+                      schema,
+                      execute(false)
+                  ),
+              ]
+            : []),
         defineTool(
             'computer_js',
-            computerSkillAvailable
-                ? 'Control the embedded browser and local macOS apps with persistent JavaScript. Use clowdy:computer-use for the guide; desktop availability and site approvals apply. Use a short title in the user’s language.'
-                : 'Control macOS apps and the embedded browser with JavaScript. Bindings persist in this chat until 30 minutes idle; a failed call keeps them and a top-level let or const can be declared again. A final expression or a return at the end gives the result. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getAXState() or app.getScreenshot(), app.click(index or [x,y]), app.typeText(text, index?), app.pressKey(key), and app.scroll(target, direction, distance?; 1 to 100, or {pixels: n} with coordinates). Coordinates refer to the latest screenshot of the selected window. Event-based input requires the target window to be frontmost; verify unconfirmed input. Open an installed app with cua.launchApp(name) and bring a running one forward with app.activate(); activating can switch the user’s desktop, and the user’s app policy can refuse either. Use cua.getBrowser(), cua.listTabs(), cua.getTab() or cua.createBrowserTab() for the embedded browser; its usual site approvals apply. Unsupported methods and options report an error. Use a short title in the user’s language.',
+            browserOn
+                ? computerSkillAvailable
+                    ? 'Control the embedded browser and local macOS apps with persistent JavaScript. Use clowdy:computer-use for the guide; desktop availability and site approvals apply. Use a short title in the user’s language.'
+                    : 'Control macOS apps and the embedded browser with JavaScript. Bindings persist in this chat until 30 minutes idle; a failed call keeps them and a top-level let or const can be declared again. A final expression or a return at the end gives the result. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getAXState() or app.getScreenshot(), app.click(index or [x,y]), app.typeText(text, index?), app.pressKey(key), and app.scroll(target, direction, distance?; 1 to 100, or {pixels: n} with coordinates). Coordinates refer to the latest screenshot of the selected window. Event-based input requires the target window to be frontmost; verify unconfirmed input. Open an installed app with cua.launchApp(name) and bring a running one forward with app.activate(); activating can switch the user’s desktop, and the user’s app policy can refuse either. Use cua.getBrowser(), cua.listTabs(), cua.getTab() or cua.createBrowserTab() for the embedded browser; its usual site approvals apply. Unsupported methods and options report an error. Use a short title in the user’s language.'
+                : `Control local macOS apps with persistent JavaScript. The built-in browser is turned off in Settings, so the browser part of cua (getBrowser, listTabs, getTab, createBrowserTab) refuses with "${BROWSER_DISABLED_MESSAGE}". ${
+                      computerSkillAvailable
+                          ? 'Use clowdy:computer-use for the guide to apps. '
+                          : 'Bindings persist in this chat until 30 minutes idle; a failed call keeps them and a top-level let or const can be declared again. A final expression or a return at the end gives the result. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getAXState() or app.getScreenshot(), app.click(index or [x,y]), app.typeText(text, index?), app.pressKey(key), and app.scroll(target, direction, distance?; 1 to 100, or {pixels: n} with coordinates). Coordinates refer to the latest screenshot of the selected window. Event-based input requires the target window to be frontmost; verify unconfirmed input. Open an installed app with cua.launchApp(name) and bring a running one forward with app.activate(); activating can switch the user’s desktop, and the user’s app policy can refuse either. Unsupported methods and options report an error. '
+                  }Use a short title in the user’s language.`,
             schema,
             execute(true),
             { cli: {} }

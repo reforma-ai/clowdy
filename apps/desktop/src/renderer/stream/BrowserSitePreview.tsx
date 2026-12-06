@@ -5,6 +5,7 @@ import { useId } from 'react';
 
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { useRootStore } from '../stores';
+import { useBrowserEnabled } from '../stores/useBrowserEnabled';
 import styles from './BrowserSitePreview.module.css';
 
 import type { ReactNode } from 'react';
@@ -12,9 +13,11 @@ import type { ReactNode } from 'react';
 /**
  * The card of a site the agent opened: the screenshot of that very action (never an unrelated or newly fetched page), the page's title and its address. The whole card is the
  * button that opens the site in the browser of the side panel (the title is the button, its box stretches over the card), so the picture on it is only a picture.
+ * With the built-in browser turned off in Settings the card, which an earlier turn left in the chat, opens the site in the system browser instead.
  */
 export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; url: string; title?: string }) {
     const root = useRootStore();
+    const enabled = useBrowserEnabled();
     const addressId = useId();
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
@@ -27,9 +30,16 @@ export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; u
             host === '0.0.0.0' ||
             /^127(?:\.\d{1,3}){3}$/.test(host) ||
             /^\[::ffff:7f[0-9a-f]{2}:/i.test(host));
-    const unavailable = !window.desktop?.browser || !root.selectedProjectId || remoteLoopback;
+    const unavailable = enabled
+        ? !window.desktop?.browser || !root.selectedProjectId || remoteLoopback
+        : remoteLoopback;
     const name = title || parsed.hostname;
+    const action = enabled ? 'Open in Browser' : 'Open in system browser';
     const open = () => {
+        if (!enabled) {
+            window.open(url, '_blank', 'noopener');
+            return;
+        }
         const projectId = root.selectedProjectId;
         const browser = window.desktop?.browser;
         if (!projectId || !browser) return;
@@ -73,13 +83,13 @@ export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; u
                     isDisabled={unavailable}
                     onPress={open}
                 >
-                    Open in Browser
+                    {action}
                     <ArrowUpRight />
                 </Button>
                 {/* Where the card is too narrow for the words, the arrow alone stands in. */}
                 <Button
                     className={styles.bare}
-                    aria-label="Open in Browser"
+                    aria-label={action}
                     iconOnly
                     size="sm"
                     variant="filled"

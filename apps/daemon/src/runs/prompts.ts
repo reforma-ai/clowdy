@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mainFolder } from '@clowdy/protocol';
+import { BROWSER_DISABLED_MESSAGE, mainFolder } from '@clowdy/protocol';
 
 import { spellReference } from '../domain/taskReferences';
 import { CLOWDY_TAG_PREFIX, clowdyTagged } from '../engine/tags';
@@ -36,8 +36,14 @@ export function computerSkillAvailable(dir: string | undefined): boolean {
 }
 
 /** Route computer work only when the run includes the CLI and the materialized skill exists. */
-export function computerUsePrompt(skillsDir: string | undefined, cliRegistered: boolean): string {
+export function computerUsePrompt(
+    skillsDir: string | undefined,
+    cliRegistered: boolean,
+    browserEnabled = true
+): string {
     if (!skillsDir || !cliRegistered || !computerSkillAvailable(skillsDir)) return '';
+    if (!browserEnabled)
+        return `For interaction with a macOS app, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI is available. ${BROWSER_DISABLED_MESSAGE}, so there is no browser tool and the browser part of the computer CLI (cua.getBrowser, cua.listTabs, cua.getTab, cua.createBrowserTab) refuses, so ignore the browser sections of that skill. Do not offer to open or control websites in Clowdy; web search remains available for search.`;
     return `For website interaction, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI or browser tool is available, unless the user chose another browser. Pass this guidance to subagents working on browser tasks. Web search remains available for search; the desktop may be unavailable or remote.`;
 }
 

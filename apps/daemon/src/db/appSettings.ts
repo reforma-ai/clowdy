@@ -24,21 +24,33 @@ export function readBrowserSiteAccess(db: Database): import('@clowdy/protocol').
     throw invalid('Browser settings could not be read');
 }
 
+/** The switch of Settings → Browser: on until the user turns it off. */
+export function readBrowserEnabled(db: Database): boolean {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'browserEnabled'")
+        .get()?.value;
+    if (value === undefined || value === 'true') return true;
+    if (value === 'false') return false;
+    throw invalid('Browser settings could not be read');
+}
+
 /** A read fences any older request that has not yet committed. */
 export function readBrowserSettings(db: Database): import('@clowdy/protocol').BrowserSettings {
     return db.transaction(() => {
         const siteAccess = readBrowserSiteAccess(db);
+        const enabled = readBrowserEnabled(db);
         const revision = randomUUID();
         db.query(
             "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccessRevision', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
         ).run(revision);
-        return { siteAccess, revision };
+        return { siteAccess, enabled, revision };
     })();
 }
 
-export function writeBrowserSiteAccess(
+/** Stores the given fields and leaves the others as they are; the revision must be the one the caller read last. */
+export function writeBrowserSettings(
     db: Database,
-    value: import('@clowdy/protocol').BrowserSiteAccess,
+    update: Pick<import('@clowdy/protocol').BrowserSettingsUpdate, 'siteAccess' | 'enabled'>,
     revision: string
 ): import('@clowdy/protocol').BrowserSettings {
     return db.transaction(() => {
@@ -46,12 +58,17 @@ export function writeBrowserSiteAccess(
             .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'browserSiteAccessRevision'")
             .get()?.value;
         if (current !== revision) throw conflict('Browser settings changed, reload and try again');
-        db.query(
-            "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccess', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-        ).run(value);
+        if (update.siteAccess !== undefined)
+            db.query(
+                "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccess', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            ).run(update.siteAccess);
+        if (update.enabled !== undefined)
+            db.query(
+                "INSERT INTO app_settings (key, value) VALUES ('browserEnabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            ).run(String(update.enabled));
         const next = randomUUID();
         db.query("UPDATE app_settings SET value = ? WHERE key = 'browserSiteAccessRevision'").run(next);
-        return { siteAccess: value, revision: next };
+        return { siteAccess: readBrowserSiteAccess(db), enabled: readBrowserEnabled(db), revision: next };
     })();
 }
 

@@ -466,6 +466,8 @@ export interface Transport {
     getPowerSettings: () => Promise<PowerSettings>;
     getBrowserSettings: () => Promise<BrowserSettings>;
     setBrowserSiteAccess: (siteAccess: BrowserSiteAccess, revision: string) => Promise<BrowserSettings>;
+    /** Turns the built-in browser on or off for the whole daemon. `revision` is the one the last read gave; a stale one is refused. */
+    setBrowserEnabled: (enabled: boolean, revision: string) => Promise<BrowserSettings>;
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;

@@ -164,12 +164,17 @@ export type OpenMode = 'navigate' | 'new-tab';
 
 /**
  * Why a server cannot be opened now, as one phrase for a tooltip, or nothing when it can: the window has no browser (the app's shell has one, a page in a plain browser does not), no project is
- * open, the daemon is remote (its `localhost` is not this computer's), the entry names no address, or nothing answers on it yet.
+ * open, the daemon is remote (its `localhost` is not this computer's), the entry names no address, or nothing answers on it yet. With the built-in browser turned off the server opens in the
+ * system browser, which every window has.
  */
-export function whyNotOpen(projectId: ProjectId | undefined, server: ServerInfo): string | undefined {
+export function whyNotOpen(
+    projectId: ProjectId | undefined,
+    server: ServerInfo,
+    browserEnabled = true
+): string | undefined {
     if (serversAreRemote()) return SERVERS_REMOTE_NOTE;
 
-    if (!window.desktop?.browser) return 'The browser is available in the desktop app';
+    if (browserEnabled && !window.desktop?.browser) return 'The browser is available in the desktop app';
 
     if (projectId === undefined) return 'No project is open';
 
@@ -186,6 +191,7 @@ export function whyNotOpen(projectId: ProjectId | undefined, server: ServerInfo)
 /**
  * Opens the server's own address, as the daemon gives it in `url`, in the Browser panel: the selected tab loads it (`navigate`, from inside the panel on an empty tab), or a new tab does after
  * the panel is shown (`new-tab`, from anywhere else). The window never builds a `localhost:port` address of its own. A no-op with the reason when `whyNotOpen` says so.
+ * With the built-in browser turned off in Settings the address opens in the system browser, the way the window opens any link (main sends it there while the browser is off).
  */
 export async function openServer(
     root: RootStore,
@@ -193,18 +199,21 @@ export async function openServer(
     server: ServerInfo,
     mode: OpenMode
 ): Promise<ServerResult> {
-    const why = whyNotOpen(projectId, server);
+    const enabled = root.browserSettings.enabled;
+    const why = whyNotOpen(projectId, server, enabled);
     const browser = window.desktop?.browser;
 
-    if (why !== undefined || !browser || projectId === undefined || server.url === null)
+    if (why !== undefined || projectId === undefined || server.url === null)
         return refused(why ?? 'This server has no address');
 
-    // From outside the panel the address goes where the person sends such links (Settings → Browser). The window's own `open` is a link like any other: the main process takes it to the system browser.
-    if (mode === 'new-tab' && browserPreference.destinationOf(server.url) === 'system') {
+    // The address goes to the system browser when the built-in browser is off, and, from outside the panel, where the person sends such links (Settings → Browser). The window's own `open` is a link like any other: the main process takes it there.
+    if (!enabled || (mode === 'new-tab' && browserPreference.destinationOf(server.url) === 'system')) {
         window.open(server.url, '_blank', 'noopener');
 
         return done;
     }
+
+    if (!browser) return refused('The browser is available in the desktop app');
 
     if (mode === 'new-tab') root.ui.forProject(projectId).openSidePanelTab('browser');
 

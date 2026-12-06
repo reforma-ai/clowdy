@@ -14,11 +14,13 @@ vi.mock('../../stores', () => ({ useRootStore: () => store.current }));
 
 afterEach(() => {
     delete (window as { desktop?: unknown }).desktop;
+    vi.restoreAllMocks();
 });
 
 it('tells the browser which space the window shows, when it starts and each time it changes', async () => {
     const root = observable({
         selectedProjectId: 'prj_a' as string | undefined,
+        browserSettings: { enabled: true },
         ui: { forProject: () => ({ chatId: null, openSidePanelTab: () => undefined }) },
     });
     const command = vi.fn(async () => ({ tabs: [], selectedId: null }));
@@ -49,34 +51,111 @@ it('tells the browser which space the window shows, when it starts and each time
     container.remove();
 });
 
-it('gives the main process the link destinations while a space is open, and sends every link out without one', async () => {
+/** A window with the browser bridge and the links it hands over, over a root whose switch the test turns. */
+async function mount({ enabled }: { enabled: boolean }) {
+    const open = vi.fn();
+    const openSidePanelTab = vi.fn();
     const root = observable({
         selectedProjectId: 'prj_a' as string | undefined,
-        ui: { forProject: () => ({ chatId: null, openSidePanelTab: () => undefined }) },
+        browserSettings: { enabled },
+        ui: { forProject: () => ({ chatId: 'cht_1', openSidePanelTab }) },
     });
+    const handlers: { link?: (url: string) => void; control?: (chatId: string) => void } = {};
+    const command = vi.fn(async () => ({ tabs: [], selectedId: null }));
     const setLinkDestinations = vi.fn(async () => undefined);
     store.current = root;
     (window as { desktop?: unknown }).desktop = {
         browser: {
-            command: vi.fn(async () => ({ tabs: [], selectedId: null })),
+            command,
             setLinkDestinations,
             setActiveChat: vi.fn(async () => undefined),
-            onOpenLink: () => () => undefined,
-            onControlRequested: () => () => undefined,
+            onOpenLink: (handler: (url: string) => void) => {
+                handlers.link = handler;
+                return () => undefined;
+            },
+            onControlRequested: (handler: (chatId: string) => void) => {
+                handlers.control = handler;
+                return () => undefined;
+            },
         },
     };
+    vi.spyOn(window, 'open').mockImplementation(open);
     const container = document.createElement('div');
     document.body.append(container);
     const tree = createRoot(container);
-
     await act(async () => tree.render(<BrowserLinks />));
-    await act(async () => runInAction(() => (root.selectedProjectId = undefined)));
-    await act(async () => tree.unmount());
 
-    expect(setLinkDestinations.mock.calls).toEqual([
+    return {
+        root,
+        handlers,
+        command,
+        open,
+        openSidePanelTab,
+        setLinkDestinations,
+        async unmount() {
+            await act(async () => tree.unmount());
+            container.remove();
+        },
+    };
+}
+
+it('opens a link that main hands over in the browser panel while the built-in browser is on', async () => {
+    const view = await mount({ enabled: true });
+
+    expect(view.setLinkDestinations).toHaveBeenLastCalledWith({ web: 'system', local: 'clowdy' });
+    view.handlers.link!('https://example.com/');
+    expect(view.openSidePanelTab).toHaveBeenCalledWith('browser');
+    expect(view.command).toHaveBeenCalledWith({ type: 'new', url: 'https://example.com/' });
+    expect(view.open).not.toHaveBeenCalled();
+    await view.unmount();
+});
+
+it('tells main to send every link to the system browser once the built-in browser is off, and turns that back when it is on', async () => {
+    const view = await mount({ enabled: false });
+    const { browserPreference } = await import('./browserPreference');
+    browserPreference.setWeb('clowdy');
+
+    await act(async () => undefined);
+    expect(view.setLinkDestinations).toHaveBeenLastCalledWith({ web: 'system', local: 'system' });
+    expect(view.setLinkDestinations).not.toHaveBeenCalledWith({ web: 'clowdy', local: 'clowdy' });
+    await act(async () => runInAction(() => (view.root.browserSettings.enabled = true)));
+    expect(view.setLinkDestinations).toHaveBeenLastCalledWith({ web: 'clowdy', local: 'clowdy' });
+    await act(async () => runInAction(() => (view.root.browserSettings.enabled = false)));
+    expect(view.setLinkDestinations).toHaveBeenLastCalledWith({ web: 'system', local: 'system' });
+    browserPreference.setWeb('system');
+    await view.unmount();
+});
+
+it('opens no tab for a link that was on its way when the browser was turned off, and gives it to the system browser', async () => {
+    const view = await mount({ enabled: false });
+
+    view.handlers.link!('https://example.com/late');
+    expect(view.openSidePanelTab).not.toHaveBeenCalled();
+    expect(view.command).not.toHaveBeenCalledWith({ type: 'new', url: 'https://example.com/late' });
+    expect(view.open).toHaveBeenCalledExactlyOnceWith('https://example.com/late', '_blank', 'noopener');
+    await view.unmount();
+});
+
+it('does not reveal the browser panel when an agent asks for control while the browser is off', async () => {
+    const view = await mount({ enabled: false });
+
+    view.handlers.control!('cht_1');
+    expect(view.openSidePanelTab).not.toHaveBeenCalled();
+    await act(async () => runInAction(() => (view.root.browserSettings.enabled = true)));
+    view.handlers.control!('cht_1');
+    expect(view.openSidePanelTab).toHaveBeenCalledWith('browser');
+    await view.unmount();
+});
+
+it('gives the main process the link destinations while a space is open, and sends every link out without one', async () => {
+    const view = await mount({ enabled: true });
+
+    await act(async () => runInAction(() => (view.root.selectedProjectId = undefined)));
+    await view.unmount();
+
+    expect(view.setLinkDestinations.mock.calls).toEqual([
         [{ web: 'system', local: 'clowdy' }],
         [{ web: 'system', local: 'system' }],
         [{ web: 'system', local: 'system' }],
     ]);
-    container.remove();
 });

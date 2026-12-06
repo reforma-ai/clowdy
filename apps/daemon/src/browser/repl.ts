@@ -1,4 +1,10 @@
-import { BROWSER_ERROR, browserActionSchema, browserContextSchema, browserTabInventorySchema } from '@clowdy/protocol';
+import {
+    BROWSER_DISABLED_MESSAGE,
+    BROWSER_ERROR,
+    browserActionSchema,
+    browserContextSchema,
+    browserTabInventorySchema,
+} from '@clowdy/protocol';
 
 import { cut } from '../runs/tool-kit';
 import { BRIDGE_SOURCE } from '../sandbox/bridge';
@@ -395,6 +401,9 @@ export interface BrowserReplResult {
     navigation?: { url: string; title: string };
 }
 
+/** The sandbox actions that never touch the built-in browser: what `computer_js` keeps when the browser is turned off. */
+const BROWSER_FREE_ACTIONS = new Set(['cuaEmitImage', 'native', 'wait']);
+
 /** Authorize every document whose content an action could expose, never an opaque or embedded file document. */
 export async function approveBrowserContext(
     context: BrowserContext,
@@ -429,7 +438,9 @@ export class BrowserRepl {
         private readonly owner: BrowserOwner,
         private readonly approveSite: (origin: string, signal: AbortSignal) => Promise<boolean> = async () => false,
         private readonly computerIdleMs = COMPUTER_IDLE_MS,
-        private readonly computerMaxSessions = COMPUTER_MAX_SESSIONS
+        private readonly computerMaxSessions = COMPUTER_MAX_SESSIONS,
+        /** Read at every call: the switch of Settings → Browser can change while a chat keeps its tools. */
+        private readonly browserEnabled: () => boolean = () => true
     ) {}
 
     async execute(
@@ -486,6 +497,7 @@ export class BrowserRepl {
             if (operation && !operations.includes(operation) && operations.length < 10) operations.push(operation);
         };
         let leaseStop: string | undefined;
+        const browserOn = this.browserEnabled();
         const manual =
             (persistent ? this.computerManual : this.manual) || computerSkillAvailable
                 ? ''
@@ -493,7 +505,13 @@ export class BrowserRepl {
                   ? `Computer JavaScript on macOS:
 Use await cua.listApps() to discover applications, then let app = await cua.getApp('Finder'). Call await app.getAXState() for numbered elements, or await app.getScreenshot() for window screenshot bytes even when accessibility is unavailable. Click an index with app.click(index), or click a screenshot pixel with app.click([x,y]); use app.drag([x1,y1],[x2,y2]) and app.scroll([x,y], direction, distance) for coordinate input. Capture the current window before coordinate input; it must remain unchanged and frontmost. app.typeText(text, index?) and app.pressKey(key) require a verified focused element or index. Re-read after a stale-reference error and verify unconfirmed input. Open an installed app with await cua.launchApp(name, {waitSeconds?}) and bring a running one forward with await app.activate(); activating can switch the user's desktop, and the user's app policy can refuse either.
 
-Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Right and middle native clicks and pixel scrolling require screenshot coordinates. The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; tab markers do not transfer control.
+Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a screenshot explicitly. Right and middle native clicks and pixel scrolling require screenshot coordinates.${
+                        browserOn
+                            ? ` The embedded browser can list tabs in the current space, create blank or URL tabs, and select tabs by ID or unique URL. Blank tabs are metadata-only until they navigate to an approved URL. Only tabs created by this chat can be closed; tab markers do not transfer control.`
+                            : ''
+                    }${
+                        browserOn
+                            ? `
 
 The embedded browser facade is available as await cua.getTab() and uses the same site approvals as the browser tool.
 
@@ -507,6 +525,8 @@ ${MANUAL.replace(
         ' A successful navigation or input normally gets an automatic accessibility diff if no later observation was made.',
         ''
     )}`
+                            : ''
+                    }`
                   : MANUAL;
         if (persistent) this.computerManual = true;
         else this.manual = true;
@@ -587,6 +607,9 @@ ${MANUAL.replace(
             historyOnly = false
         ): Promise<string> => {
             if (handedOff) throw new Error('Browser control was handed to the user');
+            // Native apps, screenshots of them and a plain delay do not need the browser; every other action does.
+            if (!BROWSER_FREE_ACTIONS.has(raw.type as string) && !this.browserEnabled())
+                throw new Error(BROWSER_DISABLED_MESSAGE);
             if (raw.type === 'cuaEmitImage') {
                 if (
                     typeof raw.data !== 'string' ||

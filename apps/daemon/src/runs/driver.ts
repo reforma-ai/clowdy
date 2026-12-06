@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
+import { readBrowserEnabled } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
 import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
@@ -762,7 +763,8 @@ export class RunDriver {
                 chat?.worker ? '' : skillPrompt(config.systemSkillsDir, chat?.parent !== undefined),
                 computerUsePrompt(
                     config.systemSkillsDir,
-                    tools.some(tool => tool.name === 'computer_js' && !!tool.cli)
+                    tools.some(tool => tool.name === 'computer_js' && !!tool.cli),
+                    readBrowserEnabled(this.deps.store.db)
                 ),
             ]
                 .filter(Boolean)

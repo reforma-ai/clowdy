@@ -12,8 +12,11 @@ export function BrowserLinks() {
         const browser = window.desktop?.browser;
         if (!browser) return;
         const stop = reaction(
-            // Without a space open there is no panel to show a link in.
-            () => (root.selectedProjectId ? browserPreference.destinations : SYSTEM_LINK_DESTINATIONS),
+            // With the built-in browser off, or no space open, there is no panel to show a link in: main then sends every link to the system browser.
+            () =>
+                root.selectedProjectId && root.browserSettings.enabled
+                    ? browserPreference.destinations
+                    : SYSTEM_LINK_DESTINATIONS,
             destinations => void browser.setLinkDestinations(destinations),
             { fireImmediately: true, equals: compareStructural }
         );
@@ -29,6 +32,11 @@ export function BrowserLinks() {
             { fireImmediately: true }
         );
         const off = browser.onOpenLink(url => {
+            // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
+            if (!root.browserSettings.enabled) {
+                window.open(url, '_blank', 'noopener');
+                return;
+            }
             const projectId = root.selectedProjectId;
             if (!projectId) return;
             root.ui.forProject(projectId).openSidePanelTab('browser');
@@ -36,7 +44,7 @@ export function BrowserLinks() {
         });
         const offControl = browser.onControlRequested?.(chatId => {
             const projectId = root.selectedProjectId;
-            if (projectId && root.ui.forProject(projectId).chatId === chatId)
+            if (root.browserSettings.enabled && projectId && root.ui.forProject(projectId).chatId === chatId)
                 root.ui.forProject(projectId).openSidePanelTab('browser');
         });
         return () => {
