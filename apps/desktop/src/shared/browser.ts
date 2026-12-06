@@ -1,3 +1,15 @@
+/** The search of a page, while its bar is open. */
+export interface BrowserFindState {
+    /** What is searched, so a bar that is drawn again starts from it. */
+    text: string;
+    /** The match the page is on, counted from 1, or 0 while there is none. */
+    ordinal: number;
+    /** How many matches the page has. */
+    matches: number;
+    /** Counts the times the bar was asked for (the menu, Cmd/Ctrl+F over the page): a new count tells the window to put the focus in the field. */
+    request: number;
+}
+
 /** State sent from the isolated browser process to the app window. */
 export interface BrowserTabState {
     id: string;
@@ -8,6 +20,10 @@ export interface BrowserTabState {
     canGoBack: boolean;
     canGoForward: boolean;
     error: string | null;
+    /** The zoom of the page in percent, 100 when absent. Chromium keeps it per site. */
+    zoom?: number;
+    /** Present while the find bar of this tab is open. */
+    find?: BrowserFindState;
     control?: {
         phase: 'active' | 'paused' | 'handed_off' | 'isolated';
         callTitle?: string;
@@ -38,6 +54,16 @@ export type BrowserCommand =
     | { type: 'back' | 'forward' | 'reload' | 'stop' | 'agentPause' | 'agentResume' | 'agentDone' }
     | { type: 'agentRetry' | 'agentClose'; id: string }
     | { type: 'bounds'; bounds: BrowserBounds | null }
+    /** The selected page's zoom: a step in or out along Chrome's zoom levels, or back to 100%. */
+    | { type: 'zoom'; step: 'in' | 'out' | 'reset' }
+    /** Opens the selected tab's find bar, or puts the focus back in it. */
+    | { type: 'openFind' }
+    /** Searches the selected page. `findNext` goes on with the search of the same text, to its next or (`forward: false`) previous match, and is false for a new text. */
+    | { type: 'find'; text: string; forward: boolean; findNext: boolean }
+    /** Closes the find bar of the selected tab, clears its matches and gives the focus back to the page. */
+    | { type: 'stopFind' }
+    /** The system print dialog for the selected page. */
+    | { type: 'print' }
     /** The space (project) the window shows, or none: the browser shows the tabs of that space, and a tab opened now belongs to it. */
     | { type: 'space'; space: string | null };
 

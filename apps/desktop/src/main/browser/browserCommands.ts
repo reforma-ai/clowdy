@@ -2,6 +2,9 @@ import { browserUserUrl } from './browserAddressPolicy';
 
 import type { BrowserCommand } from '../../shared/browser';
 
+/** The longest text a find bar sends: what a person types or pastes into a field, with room to spare. */
+const MAX_FIND_TEXT = 1024;
+
 /** Validate the renderer's commands before they reach native views. */
 export function parseBrowserCommand(value: unknown, width: number, height: number): BrowserCommand {
     if (!value || typeof value !== 'object') throw new Error('Invalid browser command');
@@ -33,6 +36,28 @@ export function parseBrowserCommand(value: unknown, width: number, height: numbe
         case 'agentResume':
         case 'agentDone':
             return { type: input.type };
+        case 'openFind':
+        case 'stopFind':
+        case 'print':
+            return { type: input.type };
+        case 'zoom':
+            if (input.step === 'in' || input.step === 'out' || input.step === 'reset')
+                return { type: 'zoom', step: input.step };
+            break;
+        case 'find':
+            if (
+                typeof input.text === 'string' &&
+                input.text.length <= MAX_FIND_TEXT &&
+                (input.forward === undefined || typeof input.forward === 'boolean') &&
+                (input.findNext === undefined || typeof input.findNext === 'boolean')
+            )
+                return {
+                    type: 'find',
+                    text: input.text,
+                    forward: input.forward !== false,
+                    findNext: input.findNext === true,
+                };
+            break;
         case 'space':
             if (input.space === null) return { type: 'space', space: null };
             if (typeof input.space === 'string' && input.space.length > 0 && input.space.length <= 128)
