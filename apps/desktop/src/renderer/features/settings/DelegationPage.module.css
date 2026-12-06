@@ -3,11 +3,17 @@
     flex: none;
 }
 
+/* Keep controls at the right even when the settings row wraps. */
+:has(> .modelPool) {
+    margin-inline-start: auto;
+}
+
 .modelPool {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--spacing-8);
+    justify-content: flex-end;
+    gap: var(--spacing-4);
 }
 
 .modelChip {
@@ -43,4 +49,5 @@
 
 .automaticNote {
     flex-basis: 100%;
+    text-align: end;
 }

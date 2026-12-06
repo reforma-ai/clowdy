@@ -319,7 +319,7 @@ export const DelegationPage = observer(function DelegationPage() {
                                 key={role}
                                 title={LABELS[role]}
                                 description={DESCRIPTIONS[role]}
-                                stacked
+                                controlWidth="min(100%, max(15rem, 55%))"
                                 footer={
                                     status === 'ready' &&
                                     selected.some(

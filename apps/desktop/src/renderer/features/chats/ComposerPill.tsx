@@ -23,7 +23,7 @@ export interface ComposerPillProps {
 export function ComposerPill({ children, className, square = false, ...props }: ComposerPillProps) {
     return (
         <Button
-            size="sm"
+            size={square ? 'xs' : 'sm'}
             variant={square ? 'bordered' : 'filling'}
             rounded={!square}
             truncate
