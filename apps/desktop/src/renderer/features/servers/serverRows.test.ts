@@ -24,6 +24,7 @@ const serverOf = (status: ServerStatus, extra: Partial<ServerInfo> = {}): Server
     status,
     problem: null,
     terminalId: null,
+    kind: 'server',
     changed: false,
     ...extra,
 });

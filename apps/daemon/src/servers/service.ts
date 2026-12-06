@@ -505,6 +505,7 @@ function snapshot(
         status,
         problem,
         terminalId,
+        kind: 'server',
         changed: false,
     };
 }

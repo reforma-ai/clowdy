@@ -145,6 +145,7 @@ describe('starting a server', () => {
             status,
             problem: status === 'failed' ? 'Exited with code 1' : null,
             terminalId: status === 'stopped' ? null : 'trm_1',
+            kind: 'server',
             changed: false,
         });
         const lists: ServerList[] = ['stopped', 'starting', 'failed'].map(status => ({

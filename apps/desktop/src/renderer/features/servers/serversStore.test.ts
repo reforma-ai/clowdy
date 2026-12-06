@@ -87,6 +87,7 @@ describe('the servers of a place', () => {
             status,
             problem,
             terminalId: null,
+            kind: 'server',
             changed: false,
         });
         const duplicated: ServerList = {
