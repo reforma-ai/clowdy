@@ -8,6 +8,12 @@ import type { TerminalId } from './terminals';
  * folder's checkout copy; the server always runs in the worktree. Nothing runs until `servers/start`: reading the list, opening a project, making a worktree and editing
  * the file never start a command. An entry with a `url` and no command is a link, an address the list keeps (`ServerKind`).
  *
+ * A `port` (a number, or a text such as `"${env:PORT}"`) and a `url` may name a variable, `${env:NAME}`, which the daemon fills in from the entry's own `env` and then from its `envFile`
+ * (a dotenv file, `KEY=value`, relative to the place). The daemon's own environment is not asked, and `${env:NAME}` in any other field is left as it is. The `envFile` is the place's
+ * own: a worktree reads its own `.env` and never the folder's, so each worktree can keep a port of its own, while its launch files still fall back to the folder's copy. The row's `port`
+ * and `url` are the filled-in ones. A name that nothing sets, or an `envFile` that is not there or leads out of the place, makes the entry `invalid`: its `problem` names the variable
+ * or the file (`PORT is not set in .env`, `.env does not exist`) and never a value.
+ *
  * A server is told apart by its place (`folderId` with `workspaceId` for a worktree) and its `name`, not by a chat: every chat of a place sees the same server. It runs as
  * a terminal of the daemon (`TerminalInfo.server` carries its name), so its output is the terminal's, it survives a window that closes and it ends when the daemon stops.
  * Closing that terminal stops the server. Its state is found by looking, not told by an event: a client that shows servers asks `GET /v1/servers` again every

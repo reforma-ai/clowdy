@@ -61,7 +61,7 @@ const SERVER_SCRIPT = `Bun.serve({ hostname: '127.0.0.1', port: Number(process.e
 const PACKAGE = JSON.stringify({ scripts: { dev: 'bun server.ts' } });
 
 /** An entry that runs `bun run --cwd <dir> dev`, as the buzz example does. */
-const bunDev = (name: string, dir: string, port: number, extra: object = {}) => ({
+const bunDev = (name: string, dir: string, port: number | string, extra: object = {}) => ({
     name,
     runtimeExecutable: process.execPath,
     runtimeArgs: ['run', '--cwd', dir, 'dev'],
@@ -802,6 +802,106 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
         });
     });
 
+    describe('variables in a port and a url', () => {
+        test('starts a server on the port its env names, hands that port to it as PORT and lists the filled-in address', async () => {
+            const port = await freePort();
+
+            writeBuzz(root);
+            write(root, {
+                [CLAUDE]: launch(
+                    bunDev('api', 'apps/api', '${env:PORT}', {
+                        env: { GREETING: 'hello', PORT: String(port) },
+                        url: 'http://localhost:${env:PORT}/health',
+                    })
+                ),
+            });
+
+            expect(await row('api')).toMatchObject({ port, url: `http://localhost:${port}/health`, status: 'stopped' });
+
+            await post('start', 'api');
+            await untilStatus('api', 'running');
+
+            expect(await served(port)).toBe(`hello@${realpathSync(join(root, 'apps/api'))}`);
+        });
+
+        test('starts a server on the port of its envFile, which the person never put in the launch file', async () => {
+            const port = await freePort();
+
+            writeBuzz(root);
+            write(root, {
+                '.env': `# the port\nexport PORT="${port}"\nSECRET=do-not-tell\n`,
+                [CLAUDE]: launch(bunDev('api', 'apps/api', '${env:PORT}', { envFile: '.env' })),
+            });
+
+            const listed = await row('api');
+
+            expect(listed).toMatchObject({ port, url: `http://localhost:${port}`, status: 'stopped', problem: null });
+
+            await post('start', 'api');
+            await untilStatus('api', 'running');
+
+            expect(await served(port)).toContain('hello@');
+            expect(JSON.stringify(await list())).not.toContain('do-not-tell');
+        });
+
+        test('says that a server that runs was edited when its envFile gives another port, and lists what runs', async () => {
+            const [port, other] = [await freePort(), await freePort()];
+
+            writeBuzz(root);
+            write(root, {
+                '.env': `PORT=${port}\n`,
+                [CLAUDE]: launch(bunDev('api', 'apps/api', '${env:PORT}', { envFile: '.env' })),
+            });
+            await post('start', 'api');
+            await untilStatus('api', 'running');
+
+            write(root, { '.env': `PORT=${other}\n` });
+
+            expect(await row('api')).toMatchObject({ port, status: 'running', changed: true });
+        });
+
+        test.each([
+            ['no source has the name', { port: '${env:PORT}' }, 'PORT is not set in env'],
+            [
+                'neither the env nor the envFile has the name',
+                { port: '${env:PORT}', envFile: '.env' },
+                'PORT is not set in env or .env',
+            ],
+            ['the envFile is not there', { port: '${env:PORT}', envFile: 'missing.env' }, 'missing.env does not exist'],
+            [
+                'the envFile leads out of the place',
+                { port: 3000, envFile: '../elsewhere.env' },
+                'envFile leads out of the project folder',
+            ],
+        ])(
+            'lists an entry as invalid when %s, with the name and the file and no value, and refuses to start it',
+            async (_what, fields, problem) => {
+                writeBuzz(root);
+                write(root, {
+                    '.env': 'OTHER=hidden-value\n',
+                    [CLAUDE]: launch(
+                        bunDev('bad', 'apps/api', 3000, fields),
+                        bunDev('fine', 'apps/web', await freePort())
+                    ),
+                });
+
+                const listed = await list();
+                const refused = await post('start', 'bad');
+
+                expect(listed.servers.map(server => [server.name, server.status, server.problem])).toEqual([
+                    ['bad', 'invalid', problem],
+                    ['fine', 'stopped', null],
+                ]);
+                expect([
+                    refused.status,
+                    ((await refused.json()) as { error: { message: string } }).error.message,
+                ]).toEqual([400, problem]);
+                expect(JSON.stringify(listed)).not.toContain('hidden-value');
+                expect(await terminals()).toEqual([]);
+            }
+        );
+    });
+
     describe('in a worktree', () => {
         let repo: string;
         let workspaceId: string;
@@ -854,6 +954,46 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
                 ['own', CLOWDY],
                 ['inherited', CLAUDE],
             ]);
+        });
+
+        test('starts a server on the port of the .env of its worktree while the folder keeps the port of its own', async () => {
+            const [folderPort, worktreePort] = [await freePort(), await freePort()];
+
+            write(repo, {
+                '.env': `PORT=${folderPort}\n`,
+                [CLAUDE]: launch(bunDev('api', 'apps/api', '${env:PORT}', { envFile: '.env' })),
+            });
+            write(worktree, { '.env': `PORT=${worktreePort}\n` });
+
+            expect(await row('api')).toMatchObject({ port: folderPort, status: 'stopped' });
+            expect(await row('api', workspaceId)).toMatchObject({
+                port: worktreePort,
+                url: `http://localhost:${worktreePort}`,
+                status: 'stopped',
+            });
+
+            await post('start', 'api');
+            await post('start', 'api', workspaceId);
+            await untilStatus('api', 'running');
+            await untilStatus('api', 'running', workspaceId);
+
+            expect(await served(folderPort)).toBe(`hello@${realpathSync(join(repo, 'apps/api'))}`);
+            expect(await served(worktreePort)).toBe(`hello@${realpathSync(join(worktree, 'apps/api'))}`);
+        });
+
+        test('does not read the .env of the folder for a worktree that has none', async () => {
+            write(repo, {
+                '.env': `PORT=${await freePort()}\n`,
+                [CLAUDE]: launch(bunDev('api', 'apps/api', '${env:PORT}', { envFile: '.env' })),
+            });
+
+            expect(await row('api', workspaceId)).toMatchObject({
+                status: 'invalid',
+                problem: '.env does not exist',
+                port: null,
+            });
+            expect((await post('start', 'api', workspaceId)).status).toBe(400);
+            expect(await terminals()).toEqual([]);
         });
 
         test('names the worktree that holds the port of the same server of the checkout, and refuses to start or stop it', async () => {

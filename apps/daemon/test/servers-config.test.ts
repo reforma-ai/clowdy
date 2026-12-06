@@ -492,3 +492,296 @@ describe('links', () => {
         ]);
     });
 });
+
+describe('variables in a port and a url', () => {
+    const PORT_FILE = { '.env': 'PORT=4321\n' };
+
+    test('fills ${env:PORT} in from the entry env, and the url with it', async () => {
+        expect(
+            await read([
+                {
+                    name: 'api',
+                    runtimeExecutable: 'bun',
+                    port: '${env:PORT}',
+                    url: 'http://localhost:${env:PORT}/health',
+                    env: { PORT: 4001 },
+                },
+            ])
+        ).toEqual([['api', 'server', 4001, 'http://localhost:4001/health', null]]);
+    });
+
+    test('fills it in from the envFile, and lets the entry env win over the file', async () => {
+        expect(
+            await read(
+                [
+                    { name: 'file', runtimeExecutable: 'bun', port: '${env:PORT}', envFile: '.env' },
+                    {
+                        name: 'own',
+                        runtimeExecutable: 'bun',
+                        port: '${env:PORT}',
+                        envFile: '.env',
+                        env: { PORT: '5555' },
+                    },
+                    { name: 'dotted', runtimeExecutable: 'bun', port: '${env:PORT}', envFile: './sub/../.env' },
+                    { name: 'link', url: 'http://localhost:${env:PORT}/', envFile: '${workspaceFolder}/.env' },
+                ],
+                PORT_FILE
+            )
+        ).toEqual([
+            ['file', 'server', 4321, 'http://localhost:4321', null],
+            ['own', 'server', 5555, 'http://localhost:5555', null],
+            ['dotted', 'server', 4321, 'http://localhost:4321', null],
+            ['link', 'link', 4321, 'http://localhost:4321', null],
+        ]);
+    });
+
+    test('fills a variable in anywhere in the text of a url and a port, and several of them', async () => {
+        expect(
+            await read(
+                [
+                    { name: 'remote', url: '${env:SCHEME}://${env:HOST}/app?id=${env:ID}', envFile: '.env' },
+                    { name: 'sum', runtimeExecutable: 'bun', port: '${env:HIGH}${env:LOW}', envFile: '.env' },
+                ],
+                { '.env': 'SCHEME=https\nHOST=app.example.com\nID=7\nHIGH=30\nLOW=05' }
+            )
+        ).toEqual([
+            ['remote', 'link', null, 'https://app.example.com/app?id=7', null],
+            ['sum', 'server', 3005, 'http://localhost:3005', null],
+        ]);
+    });
+
+    test('does not ask the environment of the daemon', async () => {
+        process.env.CLOWDY_TEST_PORT = '4999';
+
+        try {
+            expect(await read([{ name: 'api', runtimeExecutable: 'bun', port: '${env:CLOWDY_TEST_PORT}' }])).toEqual([
+                ['api', 'server', null, null, 'CLOWDY_TEST_PORT is not set in env'],
+            ]);
+        } finally {
+            delete process.env.CLOWDY_TEST_PORT;
+        }
+    });
+
+    test.each([
+        ['a name that no source has', { port: '${env:PORT}' }, 'PORT is not set in env'],
+        ['a name that is not in the envFile', { port: '${env:PORT}', envFile: '.env' }, 'PORT is not set in .env'],
+        [
+            'a name that is not in the env or the envFile',
+            { port: '${env:PORT}', envFile: '.env', env: { A: 1 } },
+            'PORT is not set in env or .env',
+        ],
+        ['a name set to nothing', { port: '${env:EMPTY}', envFile: '.env' }, 'EMPTY is not set in .env'],
+        ['an envFile that is not there', { port: '${env:PORT}', envFile: 'nothing.env' }, 'nothing.env does not exist'],
+        [
+            'an envFile that is not there and a port that asks nothing of it',
+            { port: 3000, envFile: 'nothing.env' },
+            'nothing.env does not exist',
+        ],
+        ['an envFile that is a folder', { port: '${env:PORT}', envFile: 'folder' }, 'folder is not a file'],
+        [
+            'an envFile that leads out of the place',
+            { port: '${env:PORT}', envFile: '../outside.env' },
+            'envFile leads out of the project folder',
+        ],
+        [
+            'an envFile that is an absolute path elsewhere',
+            { port: 3000, envFile: process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/etc/hosts' },
+            'envFile leads out of the project folder',
+        ],
+        ['an envFile that is not a text', { port: 3000, envFile: 7 }, 'envFile must be a text'],
+        [
+            'a port that is not a number once filled in',
+            { port: '${env:WORDS}', envFile: '.env' },
+            'port must be a whole number from 1 to 65535',
+        ],
+        [
+            'a port out of range once filled in',
+            { port: '${env:BIG}', envFile: '.env' },
+            'port must be a whole number from 1 to 65535',
+        ],
+        ['a text for a port that names no variable', { port: '3000' }, 'port must be a whole number from 1 to 65535'],
+        [
+            'a variable of the daemon in a url',
+            { port: 3000, url: 'http://localhost:${env:NOPE}' },
+            'NOPE is not set in env',
+        ],
+        [
+            'a url that is not an address once filled in',
+            { port: 3000, url: '${env:WORDS}', envFile: '.env' },
+            'url is not an address',
+        ],
+    ])('makes an entry with %s invalid, and names the variable and the file only', async (_what, fields, problem) => {
+        const entries = await read([{ name: 'bad', runtimeExecutable: 'bun', ...fields }], {
+            '.env': 'EMPTY=\nWORDS=secret-value-1\nBIG=70000\n',
+            'folder/keep': '',
+        });
+
+        expect(entries[0][4]).toBe(problem);
+        expect(JSON.stringify(entries)).not.toContain('secret-value');
+    });
+
+    test.skipIf(!posix)(
+        'makes an envFile that is a link out of the place a problem, and follows one that stays inside',
+        async () => {
+            const outside = folderWith({ 'secret.env': 'PORT=4444\n' });
+            const root = folderWith({
+                '.env.inside': 'PORT=4321\n',
+                [CLAUDE]: launch(
+                    { name: 'out', runtimeExecutable: 'bun', port: '${env:PORT}', envFile: 'out.env' },
+                    { name: 'in', runtimeExecutable: 'bun', port: '${env:PORT}', envFile: 'in.env' }
+                ),
+            });
+
+            symlinkSync(join(outside, 'secret.env'), join(root, 'out.env'));
+            symlinkSync(join(root, '.env.inside'), join(root, 'in.env'));
+
+            const { entries } = await readServerEntries({ path: root });
+
+            expect(entries.map(entry => [entry.name, entry.port, entry.problem])).toEqual([
+                ['out', null, 'envFile leads out of the project folder'],
+                ['in', 4321, null],
+            ]);
+        }
+    );
+
+    test('leaves ${env:NAME} in any other field as the text it is', async () => {
+        const root = folderWith(
+            {
+                [CLAUDE]: launch({
+                    name: 'api',
+                    runtimeExecutable: 'bun',
+                    runtimeArgs: ['--port', '${env:PORT}'],
+                    cwd: '${env:PORT}',
+                    env: { PORT: '4001', COPY: '${env:PORT}' },
+                }),
+            },
+            ['${env:PORT}']
+        );
+        const [entry] = (await readServerEntries({ path: root })).entries;
+
+        expect({ commandLine: entry.commandLine, cwd: entry.cwd, env: entry.env, problem: entry.problem }).toEqual({
+            commandLine: "bun --port '${env:PORT}'",
+            cwd: '${env:PORT}',
+            env: { PORT: '4001', COPY: '${env:PORT}' },
+            problem: null,
+        });
+    });
+
+    test('does not fill in a value that names a variable again', async () => {
+        expect(
+            await read([{ name: 'api', runtimeExecutable: 'bun', port: '${env:A}', env: { A: '${env:B}', B: '3000' } }])
+        ).toEqual([['api', 'server', null, null, 'port must be a whole number from 1 to 65535']]);
+    });
+
+    test('reads the dotenv format: comments, export, quotes, spaces, an inline comment, and the last of a repeated name', async () => {
+        const file = [
+            '# a comment',
+            '',
+            'export A=1',
+            'B = 2',
+            'C="3"  # quoted',
+            "D='4' trailing",
+            'E=5 # inline',
+            'F=#six',
+            'G="x\\"y"',
+            "H='${env:A}'",
+            'I=${env:A}',
+            'J="unclosed',
+            'K=1',
+            'K=2',
+            '=nothing',
+            'not a line',
+            'export',
+        ].join('\r\n');
+        const names = 'ABCDEFGHIJK'.split('');
+        const entries = await read(
+            names.map(name => ({ name, url: `http://example.com/?v=\${env:${name}}`, envFile: '.env' })),
+            { '.env': file }
+        );
+
+        expect(entries.map(([name, , , url, problem]) => [name, problem ?? url])).toEqual([
+            ['A', 'http://example.com/?v=1'],
+            ['B', 'http://example.com/?v=2'],
+            ['C', 'http://example.com/?v=3'],
+            ['D', 'http://example.com/?v=4'],
+            ['E', 'http://example.com/?v=5'],
+            ['F', 'F is not set in .env'],
+            ['G', 'http://example.com/?v=x%22y'],
+            ['H', 'http://example.com/?v=${env:A}'],
+            ['I', 'http://example.com/?v=${env:A}'],
+            ['J', 'J is not set in .env'],
+            ['K', 'http://example.com/?v=2'],
+        ]);
+    });
+
+    test('refuses an envFile that is too large or has too many variables, for the entries that name it only', async () => {
+        const many = Array.from({ length: 501 }, (_, index) => `V${index}=1`).join('\n');
+        const entries = await read(
+            [
+                { name: 'large', runtimeExecutable: 'bun', envFile: 'large.env' },
+                { name: 'many', runtimeExecutable: 'bun', envFile: 'many.env' },
+                { name: 'fine', runtimeExecutable: 'bun', port: 3000 },
+            ],
+            { 'large.env': `A=${'x'.repeat(70_000)}`, 'many.env': many }
+        );
+
+        expect(entries.map(entry => entry[4])).toEqual([
+            'large.env is too large',
+            'many.env has more than 500 variables',
+            null,
+        ]);
+    });
+
+    test('reads an env file once for all the entries of a read, and the file again on the next', async () => {
+        const root = folderWith({
+            '.env': 'PORT=4001\n',
+            [CLAUDE]: launch(
+                ...['a', 'b', 'c'].map(name => ({
+                    name,
+                    runtimeExecutable: 'bun',
+                    port: '${env:PORT}',
+                    envFile: '.env',
+                }))
+            ),
+        });
+
+        expect((await readServerEntries({ path: root })).entries.map(entry => entry.port)).toEqual([4001, 4001, 4001]);
+
+        writeFileSync(join(root, '.env'), 'PORT=4002\n');
+
+        expect((await readServerEntries({ path: root })).entries.map(entry => entry.port)).toEqual([4002, 4002, 4002]);
+    });
+
+    test('reads the envFile of a worktree from the worktree only, though the launch file is the checkout copy', async () => {
+        const worktree = folderWith({ '.env': 'PORT=4002\n' });
+        const checkout = folderWith({
+            '.env': 'PORT=4001\n',
+            [CLAUDE]: launch({ name: 'api', runtimeExecutable: 'bun', port: '${env:PORT}', envFile: '.env' }),
+        });
+        const bare = folderWith({});
+        const [own, none] = await Promise.all([
+            readServerEntries({ path: worktree, checkoutPath: checkout }),
+            readServerEntries({ path: bare, checkoutPath: checkout }),
+        ]);
+
+        expect(own.entries.map(entry => [entry.port, entry.problem])).toEqual([[4002, null]]);
+        expect(none.entries.map(entry => [entry.port, entry.problem])).toEqual([[null, '.env does not exist']]);
+    });
+
+    test('lets a link and a server name the same variable, and one that cannot be filled in does not block the others', async () => {
+        expect(
+            await read(
+                [
+                    { name: 'broken', url: 'http://localhost:${env:NOPE}', envFile: '.env' },
+                    { name: 'link', url: 'http://localhost:${env:PORT}', envFile: '.env' },
+                    { name: 'server', runtimeExecutable: 'bun', port: '${env:PORT}', envFile: '.env' },
+                ],
+                PORT_FILE
+            )
+        ).toEqual([
+            ['broken', 'link', null, null, 'NOPE is not set in .env'],
+            ['link', 'link', 4321, 'http://localhost:4321', null],
+            ['server', 'server', 4321, 'http://localhost:4321', null],
+        ]);
+    });
+});
