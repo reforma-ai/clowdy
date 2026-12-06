@@ -284,6 +284,20 @@ describe('what the controls do', () => {
         expect(ui().sidePanelTab).toBe('browser');
     });
 
+    it('stops a running server on Stop without also opening it', async () => {
+        await setup({ states: ['running'] });
+        const command = vi.fn(async () => undefined);
+        const stop = vi.spyOn(transport, 'stopServer');
+
+        window.desktop = { browser: { command } } as unknown as typeof window.desktop;
+
+        await draw();
+        await press(control('buzz-api', 'Stop')!);
+        await advance(0);
+
+        expect({ stops: stop.mock.calls.length, opens: command.mock.calls.length }).toEqual({ stops: 1, opens: 0 });
+    });
+
     it('opens a server that something else runs when its row is pressed', async () => {
         await setup({ states: ['external'] });
         const command = vi.fn(async () => undefined);
