@@ -16,7 +16,13 @@ import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { remoteEnvironments } from '../remote/remoteStore';
-import { SERVERS_POLL_MS, SERVERS_REMOTE_NOTE, serversOf } from '../servers/serversStore';
+import {
+    SERVERS_EXTERNAL_NOTE,
+    SERVERS_POLL_MS,
+    SERVERS_REMOTE_NOTE,
+    SERVERS_STALE_NOTE,
+    serversOf,
+} from '../servers/serversStore';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { SummaryServers } from './SummaryServers';
 import { ComposerBannerVariantContext } from './summaryContext';
@@ -225,6 +231,70 @@ describe('what the group draws', () => {
             play: control('buzz-api', 'Play') !== null,
             status: row('buzz-api').dataset.status,
         }).toEqual({ stop: false, play: false, status: 'external' });
+    });
+});
+
+describe('what the group says under a name', () => {
+    it('says what the daemon names as the holder of the port of a server it cannot stop', async () => {
+        await setup({ states: ['external'] });
+
+        await draw();
+
+        const [held] = (await listed()).servers;
+
+        expect(row('buzz-api').textContent).toContain(held.problem!);
+        expect(row('buzz-api').textContent).not.toContain(SERVERS_EXTERNAL_NOTE);
+    });
+
+    it('says that something outside Clowdy runs it when the daemon names no holder', async () => {
+        await setup({ states: ['external'] }, base =>
+            overrideTransport(base, {
+                listServers: async (...args) => {
+                    const list = await base.listServers(...args);
+
+                    return { ...list, servers: list.servers.map(server => ({ ...server, problem: null })) };
+                },
+            })
+        );
+
+        await draw();
+
+        expect(row('buzz-api').textContent).toContain(SERVERS_EXTERNAL_NOTE);
+    });
+
+    it('says that nothing answers yet under a server that keeps starting, which can still be stopped', async () => {
+        await setup({ states: ['starting'], silent: true });
+
+        await draw();
+
+        const [silent] = (await listed()).servers;
+
+        expect(row('buzz-api').textContent).toContain(silent.problem!);
+        expect({ stop: control('buzz-api', 'Stop') !== null, status: row('buzz-api').dataset.status }).toEqual({
+            stop: true,
+            status: 'starting',
+        });
+    });
+
+    it('keeps the rows and says that the list could not be refreshed once a read fails', async () => {
+        let failing = false;
+
+        await setup({ states: ['running'] }, base =>
+            overrideTransport(base, {
+                listServers: (...args) => (failing ? Promise.reject(new Error('offline')) : base.listServers(...args)),
+            })
+        );
+        await draw();
+
+        expect(group()?.textContent).not.toContain(SERVERS_STALE_NOTE);
+
+        failing = true;
+        await advance(SERVERS_POLL_MS);
+
+        expect({ note: group()?.textContent?.includes(SERVERS_STALE_NOTE), rows: rows().length }).toEqual({
+            note: true,
+            rows: 2,
+        });
     });
 });
 

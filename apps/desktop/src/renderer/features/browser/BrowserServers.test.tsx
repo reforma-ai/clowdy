@@ -9,7 +9,13 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { remoteEnvironments } from '../remote/remoteStore';
-import { SERVERS_POLL_MS, SERVERS_REMOTE_NOTE, serversOf } from '../servers/serversStore';
+import {
+    SERVERS_EXTERNAL_NOTE,
+    SERVERS_POLL_MS,
+    SERVERS_REMOTE_NOTE,
+    SERVERS_STALE_NOTE,
+    serversOf,
+} from '../servers/serversStore';
 import { BrowserServersCard } from './BrowserServers';
 import { ServersMenuContent } from './BrowserServersMenu';
 
@@ -23,6 +29,8 @@ vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn().mockResolvedValue(
 // The babel plugin that makes the app's components observers does not run under Vitest.
 const Card = observer(BrowserServersCard);
 const Menu = observer(ServersMenuContent);
+
+const FOLDER = { folderId: 'fld_car_rental' };
 
 let container: HTMLDivElement;
 let reactRoot: Root;
@@ -165,6 +173,25 @@ describe('the empty tab card', () => {
         expect(command).not.toHaveBeenCalled();
     });
 
+    it('forgets the refusal of a start once the server has been started elsewhere and stopped again', async () => {
+        await setup();
+        vi.spyOn(transport, 'startServer').mockRejectedValueOnce(new Error('No terminal could be made'));
+        await render(<Card />);
+        await advance(0);
+
+        await press(control('buzz-api', 'start'));
+        await advance(0);
+
+        expect(rowOf('buzz-api')?.textContent).toContain('No terminal could be made');
+
+        await transport.startServer(FIXTURE_PROJECT_ID, FOLDER, 'buzz-api');
+        await advance(SERVERS_POLL_MS + 600);
+        await transport.stopServer(FIXTURE_PROJECT_ID, FOLDER, 'buzz-api');
+        await advance(SERVERS_POLL_MS);
+
+        expect(rowOf('buzz-api')?.textContent).not.toContain('No terminal could be made');
+    });
+
     it('draws nothing but the page colour until the list has been read', async () => {
         await setup();
         vi.spyOn(transport, 'listServers').mockReturnValue(new Promise(() => undefined));
@@ -211,6 +238,66 @@ describe('the empty tab card', () => {
 
         expect([container.textContent, container.querySelector('button')]).toEqual([SERVERS_REMOTE_NOTE, null]);
         expect(read).not.toHaveBeenCalled();
+    });
+});
+
+describe.each([
+    ['the empty tab card', () => <Card />],
+    ['the Servers popover', () => <Menu isEmptyTab={() => true} close={vi.fn()} />],
+])('what %s says under a name', (_surface, surface) => {
+    const listed = async () => (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
+
+    it('says what the daemon names as the holder of the port of a server it cannot stop', async () => {
+        await setup({ states: ['external'] });
+        await render(surface());
+        await advance(0);
+
+        const [held] = await listed();
+
+        expect(rowOf('buzz-api')?.textContent).toContain(held.problem!);
+        expect(rowOf('buzz-api')?.textContent).not.toContain(SERVERS_EXTERNAL_NOTE);
+    });
+
+    it('says that something outside Clowdy runs it when the daemon names no holder', async () => {
+        await setup({ states: ['external'] });
+        const list = transport.listServers.bind(transport);
+
+        vi.spyOn(transport, 'listServers').mockImplementation(async (...args) => {
+            const result = await list(...args);
+
+            return { ...result, servers: result.servers.map(server => ({ ...server, problem: null })) };
+        });
+        await render(surface());
+        await advance(0);
+
+        expect(rowOf('buzz-api')?.textContent).toContain(SERVERS_EXTERNAL_NOTE);
+    });
+
+    it('says that nothing answers yet under a server that keeps starting, which can still be stopped', async () => {
+        await setup({ states: ['starting'], silent: true });
+        await render(surface());
+        await advance(0);
+
+        const [silent] = await listed();
+
+        expect(rowOf('buzz-api')?.textContent).toContain(silent.problem!);
+        expect(controls('buzz-api').map(({ action }) => action)).toEqual(['stop']);
+    });
+
+    it('keeps the rows and says that the list could not be refreshed once a read fails', async () => {
+        await setup({ states: ['running'] });
+        await render(surface());
+        await advance(0);
+
+        expect(container.textContent).not.toContain(SERVERS_STALE_NOTE);
+
+        vi.spyOn(transport, 'listServers').mockRejectedValue(new Error('offline'));
+        await advance(SERVERS_POLL_MS);
+
+        expect({
+            note: container.textContent?.includes(SERVERS_STALE_NOTE),
+            rows: controls('buzz-api').length > 0 && controls('buzz-web').length > 0,
+        }).toEqual({ note: true, rows: true });
     });
 });
 

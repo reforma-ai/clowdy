@@ -48,8 +48,14 @@ export function serverFailure(error: unknown, action: 'start' | 'stop'): string 
 
     if (reason === 'limit') return 'Too many terminals are running';
 
+    // A 404 is the entry that no file lists, which the daemon marks (`unlisted`), or the place of the server: a worktree that was removed, a folder or a project that is gone. The daemon names
+    // its ids in that sentence, so the place has a phrase of its own.
+    if (error.status === 404)
+        return reason === 'unlisted'
+            ? 'This server is no longer in the launch files'
+            : 'The place of this server is gone';
+
     // The entry's own problem, as the daemon words it, is what to show for an entry that cannot run.
-    if (error.status === 404) return 'This server is no longer in the launch files';
 
     return error.message;
 }

@@ -16,6 +16,12 @@ export const SERVERS_POLL_MS = 2_000;
  */
 export const SERVERS_REMOTE_NOTE = 'Preview servers aren’t available on remote hosts yet';
 
+/** What a surface says of a server whose port answers while the daemon names no holder of it (`ServerInfo.problem` is `null`): something other than Clowdy runs it. */
+export const SERVERS_EXTERNAL_NOTE = 'Running outside Clowdy';
+
+/** What every surface says, quietly, when the last read of the list failed and its rows are from an earlier one. */
+export const SERVERS_STALE_NOTE = 'Couldn’t refresh the list';
+
 /** Whether the window works on a daemon of another machine, where servers are not shown, started or read. */
 export const serversAreRemote = (): boolean => remoteEnvironments.remote;
 

@@ -20,6 +20,7 @@ import { ArrowUpRight, AttentionCircle, More, Rows, Terminal } from '@clowdy/ico
 
 import { useProjectState, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
+import { SERVERS_EXTERNAL_NOTE, SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
 import { ComposerBannerList } from './ComposerBanner';
 import { SummaryGroup } from './SummaryRow';
@@ -43,7 +44,11 @@ function addressOf(url: string | null): string | undefined {
 function noteOf({ status, problem, changed }: ServerInfo): string | undefined {
     if (status === 'failed' || status === 'invalid') return problem ?? undefined;
 
-    if (status === 'external') return 'Running outside Clowdy';
+    // What holds the port when the daemon knows (a server of its own in another place), else that it is not Clowdy's.
+    if (status === 'external') return problem ?? SERVERS_EXTERNAL_NOTE;
+
+    // A server that keeps starting says that nothing answers on its port.
+    if (status === 'starting' && problem !== null) return problem;
 
     if (changed && (status === 'starting' || status === 'running')) return 'Edited since it started';
 
@@ -347,6 +352,11 @@ export function SummaryServers({ place }: { place: Place }) {
     return (
         <SummaryGroup title="Servers">
             <ServerRows rows={rows} problems={problems} actions={actions} projectId={project.id} place={place} />
+            {servers.stale && (
+                <Text variant="xs" color="secondary" className={styles.explanation}>
+                    {SERVERS_STALE_NOTE}
+                </Text>
+            )}
         </SummaryGroup>
     );
 }

@@ -280,9 +280,17 @@ describe('why a start or a stop was refused', () => {
         );
 
         const limit = serverFailure(refusal(409, { reason: 'limit' }), 'start');
-        const gone = serverFailure(refusal(404), 'start');
+        const gone = serverFailure(refusal(404, { reason: 'unlisted' }), 'start');
 
         expect(new Set([limit, gone, 'The daemon’s own words']).size).toBe(3);
+    });
+
+    it('does not say that the entry is gone when the place of the server is, and keeps the daemon’s ids out of the phrase', () => {
+        const entry = serverFailure(refusal(404, { reason: 'unlisted' }, 'Server nope does not exist'), 'start');
+        const place = serverFailure(refusal(404, undefined, 'Workspace wks_gone does not exist'), 'start');
+
+        expect(place).not.toBe(entry);
+        expect(place).not.toContain('wks_gone');
     });
 
     it('passes on the message of a failure that is not a refusal of the daemon', () => {

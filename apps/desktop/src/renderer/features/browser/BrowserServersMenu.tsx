@@ -4,6 +4,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Rows } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
+import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import {
     ServerEnd,
     type ServerHandlers,
@@ -104,6 +105,11 @@ export function ServersMenuContent({ isEmptyTab, close }: { isEmptyTab: () => bo
                         {`Couldn’t read ${problem.file}`}
                     </MenuItem>
                 ))}
+                {servers?.stale && (
+                    <MenuItem id="stale" isDisabled textValue={SERVERS_STALE_NOTE}>
+                        {SERVERS_STALE_NOTE}
+                    </MenuItem>
+                )}
             </MenuSection>
             {(rows.length > 0 || problems.length > 0) && <MenuSeparator />}
             <MenuItem id="add" onAction={() => void actions.addServer()}>

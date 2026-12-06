@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
+import { SERVERS_EXTERNAL_NOTE, SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServerActions, type ServersView, useServers } from '../servers/useServers';
 import { currentPlace } from '../sidePanel/currentPlace';
 import styles from './BrowserServers.module.css';
@@ -58,7 +59,10 @@ const CONTROLS = {
     invalid: ['start'],
 } as const satisfies Record<ServerStatus, readonly ControlKind[]>;
 
-/** What a row says under its name: its state, when there is something to say. */
+/**
+ * What a row says under its name: its state, when there is something to say. A server that keeps starting says that nothing answers on its port, and one whose port something answers on says
+ * what holds it when the daemon knows (a server of its own in another place), else that it runs outside Clowdy.
+ */
 export function serverNote({ server, pending }: ServerRow): string | undefined {
     if (pending === 'stop') return 'Stopping';
 
@@ -66,9 +70,9 @@ export function serverNote({ server, pending }: ServerRow): string | undefined {
 
     switch (server.status) {
         case 'starting':
-            return 'Starting';
+            return server.problem ?? 'Starting';
         case 'external':
-            return 'Running outside Clowdy';
+            return server.problem ?? SERVERS_EXTERNAL_NOTE;
         case 'failed':
             return server.problem ?? 'Exited';
         case 'invalid':
@@ -264,6 +268,11 @@ export function BrowserServersCard() {
     const { explanation, servers, actions, openFile } = useBrowserServers();
     const [refusal, setRefusal] = useState<Refusal>();
     const mounted = useRef(true);
+    const refused =
+        refusal && servers?.rows.find(row => row.server.name === refusal.name && row.server.status !== 'invalid');
+
+    // The refusal belongs to the server as it was when it was refused: once it has been anything but stopped, started elsewhere or not, the note is old news.
+    if (refusal && refused && refused.server.status !== 'stopped') setRefusal(undefined);
 
     useEffect(() => {
         mounted.current = true;
@@ -356,7 +365,7 @@ export function BrowserServersCard() {
                 )}
                 {servers.stale && (
                     <Text variant="xs" color="secondary" className={styles.note}>
-                        Couldn’t refresh the list
+                        {SERVERS_STALE_NOTE}
                     </Text>
                 )}
                 {rows.length === 0 && problems.length === 0 && !servers.isEmpty && (
