@@ -317,7 +317,7 @@
         gap: var(--spacing-md);
         flex: 0 1 auto;
         min-width: 0;
-        max-width: 60%;
+        max-width: var(--clowdy-listbox-item-end-max-width, 60%);
 
         &:empty {
             display: none;

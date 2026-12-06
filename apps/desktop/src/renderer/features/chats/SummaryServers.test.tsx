@@ -246,24 +246,29 @@ function copyOf(item: Element): string[] {
 
 describe('the rows of the group', () => {
     it.each([
-        ['stopped', SERVER_CAPTIONS.stopped],
-        ['starting', SERVER_CAPTIONS.starting],
-        ['running', SERVER_CAPTIONS.running],
+        ['stopped', undefined],
+        ['starting', undefined],
+        ['running', undefined],
         ['external', SERVERS_EXTERNAL_NOTE],
         ['failed', SERVER_CAPTIONS.failed],
         ['invalid', SERVER_CAPTIONS.invalid],
-    ] as const)('draw the name and one caption, and nothing more, for a server that is %s', async (state, plain) => {
-        await setup({ states: [state] });
+    ] as const)(
+        'draw the name alone for a plain server and a caption only for one with something to say: %s',
+        async (state, plain) => {
+            await setup({ states: [state] });
 
-        await draw();
+            await draw();
 
-        // What the daemon says of a server that cannot run, or ended, or is held, is its own phrase; the plain caption stands where it has none.
-        const [server] = (await listed()).servers;
+            // What the daemon says of a server that cannot run, or ended, or is held, is its own phrase; the plain caption stands where it has none.
+            const [server] = (await listed()).servers;
 
-        expect(copyOf(row('buzz-api'))).toEqual(['buzz-api', server.problem ?? plain]);
-    });
+            expect(copyOf(row('buzz-api'))).toEqual(
+                plain === undefined && server.problem === null ? ['buzz-api'] : ['buzz-api', server.problem ?? plain!]
+            );
+        }
+    );
 
-    it('keep their one caption while Play is pressed and the server comes up', async () => {
+    it('stay on one line while Play is pressed and the server comes up', async () => {
         await setup();
         await draw();
 
@@ -274,10 +279,20 @@ describe('the rows of the group', () => {
         await advance(SERVERS_POLL_MS + 600);
         lines.push(copyOf(row('buzz-api')));
 
-        expect(lines).toEqual([
-            ['buzz-api', SERVER_CAPTIONS.stopped],
-            ['buzz-api', SERVER_CAPTIONS.starting],
-            ['buzz-api', SERVER_CAPTIONS.running],
+        expect(lines).toEqual([['buzz-api'], ['buzz-api'], ['buzz-api']]);
+    });
+
+    it('draw a link with its address at the end, no dot and Open alone, and its reason when it cannot be used', async () => {
+        await setup({ states: ['stopped', 'stopped'], links: true });
+        await draw();
+
+        const jira = row('Jira board');
+
+        expect(copyOf(jira)).toEqual(['Jira board']);
+        expect(jira.textContent).toContain('jira.example.com/boards/12');
+        expect(jira.querySelector('[data-tone]')).toBeNull();
+        expect([...jira.querySelectorAll('[data-action]')].map(button => button.getAttribute('data-action'))).toEqual([
+            'open',
         ]);
     });
 

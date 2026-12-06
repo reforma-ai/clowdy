@@ -87,14 +87,16 @@ function ServerRows({
 
     return (
         <Collapsible as="Fragment" defaultOpen>
-            <ComposerBannerList label="Servers">
-                {rows.map(row => (
-                    <ServerGridItem key={row.key} row={row} handlers={handlers} actions={actions} />
-                ))}
-                {problems.map(problem => (
-                    <FileProblemItem key={problem.file} problem={problem} onOpen={file => void openFile(file)} />
-                ))}
-            </ComposerBannerList>
+            <div className={styles.rows}>
+                <ComposerBannerList label="Servers">
+                    {rows.map(row => (
+                        <ServerGridItem key={row.key} row={row} handlers={handlers} actions={actions} compact />
+                    ))}
+                    {problems.map(problem => (
+                        <FileProblemItem key={problem.file} problem={problem} onOpen={file => void openFile(file)} />
+                    ))}
+                </ComposerBannerList>
+            </div>
         </Collapsible>
     );
 }

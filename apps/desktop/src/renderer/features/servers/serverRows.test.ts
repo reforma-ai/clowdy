@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { SERVER_CAPTIONS, serverAddress, serverCaption, serverDotTone } from './serverRows';
+import { SERVER_CAPTIONS, serverAddress, serverCaption, serverDotTone, serverNote } from './serverRows';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
 import type { ServerPending } from './serversStore';
@@ -89,6 +89,46 @@ describe('the caption of a server row', () => {
             expect(lines.filter(line => line === '' || line.includes('\n') || line.endsWith('.'))).toEqual([]);
         }
     );
+});
+
+const note = (status: ServerStatus, extra: Partial<ServerInfo> = {}, pending?: ServerPending) =>
+    serverNote({ server: serverOf(status, extra), pending });
+
+describe('the note of a compact server row', () => {
+    it.each(['stopped', 'starting', 'running'] as const)(
+        'is none for a plain %s server: its dot and its buttons say it',
+        status => {
+            expect(note(status)).toBeUndefined();
+        }
+    );
+
+    it.each([
+        ['external', 'Running outside Clowdy'],
+        ['failed', 'Exited'],
+        ['invalid', 'This entry can’t run'],
+    ] as const)('says a %s server is “%s”, which no dot and no button says', (status, expected) => {
+        expect(note(status)).toBe(expected);
+    });
+
+    it('says why a server ended, cannot run or keeps starting silently', () => {
+        expect([
+            note('failed', { problem: 'Exited with code 1' }),
+            note('invalid', { problem: 'PORT is not set in .env' }),
+            note('starting', { problem: 'Nothing answers on port 3000 yet' }),
+        ]).toEqual(['Exited with code 1', 'PORT is not set in .env', 'Nothing answers on port 3000 yet']);
+    });
+
+    it('says that a running server was edited since it started', () => {
+        expect(note('running', { changed: true })).toBe('Running, edited since it started');
+    });
+
+    it('stays one line while a start or a stop is on its way, so the row does not grow and shrink', () => {
+        expect([note('stopped', {}, 'start'), note('running', {}, 'stop'), note('failed', {}, 'start')]).toEqual([
+            undefined,
+            undefined,
+            undefined,
+        ]);
+    });
 });
 
 describe('the address of a server row', () => {

@@ -53,6 +53,27 @@ export function serverCaption({ server, pending }: Pick<ServerRow, 'server' | 'p
     }
 }
 
+/**
+ * The caption of a row that has something to say beyond what its dot and its buttons already show: why a server ended or cannot run, what holds the port of one that runs outside Clowdy,
+ * that nothing answers yet on the port of one that keeps starting, that an entry was edited after it started. A server in a plain state (not running, on its way, running) has none: the grey
+ * or green dot, the progress bar and the buttons say it, so a compact row stays on one line until there is a reason to take a second.
+ */
+export function serverNote(row: Pick<ServerRow, 'server' | 'pending'>): string | undefined {
+    const { server, pending } = row;
+
+    if (pending !== undefined) return undefined;
+
+    switch (server.status) {
+        case 'stopped':
+            return undefined;
+        case 'starting':
+        case 'running':
+            return server.problem !== null || server.changed ? serverCaption(row) : undefined;
+        default:
+            return serverCaption(row);
+    }
+}
+
 /** What a server's address looks like in a row: the daemon's `url` without its scheme (`localhost:3000`). The window never builds an address from the port. */
 export function serverAddress({ url }: Pick<ServerInfo, 'url'>): string | undefined {
     if (url === null) return undefined;
