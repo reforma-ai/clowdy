@@ -67,9 +67,9 @@
         display: flex;
         align-self: stretch;
         align-items: center;
-        gap: var(--spacing-6);
+        gap: var(--spacing-10);
         min-width: 0;
-        padding: 0 0 0 var(--spacing-10);
+        padding: 0 0 0 var(--spacing-8);
         border: none;
         background: none;
         color: inherit;
@@ -97,7 +97,7 @@
 
     .tab .close {
         position: absolute;
-        inset-inline-start: 5px;
+        inset-inline-start: 3px;
         top: 50%;
         translate: 0 -50%;
         opacity: 0;
