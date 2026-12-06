@@ -28,7 +28,8 @@
 
 .removeModel {
     position: absolute;
-    inset-inline-start: var(--spacing-4);
+    --clowdy-button-size: var(--spacing-20);
+    inset-inline-start: var(--spacing-6);
     top: 50%;
     translate: 0 -50%;
     opacity: 0;
@@ -47,7 +48,8 @@
     color: var(--color-secondary-muted-text);
 }
 
-.automaticNote {
+.modeHeader {
     flex-basis: 100%;
-    text-align: end;
+    display: flex;
+    justify-content: flex-end;
 }

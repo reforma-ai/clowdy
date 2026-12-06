@@ -738,6 +738,12 @@
                     "fingerprint": "c1872a65d4b2bc5dc25221dcfdbb3db49d609cf18bc9f283132f9f31bdd6e325",
                     "name": "info",
                     "sourceHash": "77f61f478d4035ca4d0f5296c313276fe23f7bd367ecf1ca2c3082b386dea261"
+                },
+                "16937:134922": {
+                    "file": "undo.svg",
+                    "fingerprint": "0dcac8e92d5844392ec9efc3c9674879bedc2746e970453b465007282233adc2",
+                    "name": "undo",
+                    "sourceHash": "a55536893aa7c16aa769051dcf3600141e243efc98453ab876ee537769762e72"
                 }
             },
             "nodeId": "5398:46775"
