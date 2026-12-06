@@ -162,21 +162,15 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-sm);
-    padding: 0 calc(var(--spacing-lg) + var(--spacing-md)) calc(var(--spacing-lg) + var(--spacing-md));
+    padding: 0 calc(var(--spacing-sm) + var(--spacing-lg)) calc(var(--spacing-lg) + var(--spacing-md));
 }
 
 .reasoning[data-disabled] {
     opacity: 0.4;
 }
 
-.stage:has(.listLayer[data-open]) + .reasoning,
-.stage:has(.listLayer[data-open]) + .reasoningSlot > .reasoning {
+.stage:has(.listLayer[data-open]) + .reasoning {
     padding-block-start: var(--spacing-sm);
-}
-
-/* The room of the reasoning block under a delegation role's list, kept while it holds none, so a choice that has no levels does not resize the popover. */
-.reasoningSlot {
-    min-height: calc(var(--spacing-24) * 4);
 }
 
 .faceText {
@@ -196,9 +190,8 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-    min-height: calc(var(--spacing-30) + 2 * var(--spacing-sm));
-    padding: var(--spacing-sm);
-    padding-inline-start: var(--spacing-xxl);
+    padding: var(--spacing-lg) var(--spacing-sm) var(--spacing-sm);
+    padding-inline-start: calc(var(--spacing-sm) + var(--spacing-lg));
 }
 
 .listTitle {
@@ -263,7 +256,7 @@
 }
 
 .modelList {
-    padding: var(--spacing-sm);
+    padding: 0 var(--spacing-sm) var(--spacing-sm);
 }
 
 /* What a provider says instead of rows: it is being read, or why it gives none, with a way to ask again. */
@@ -292,21 +285,15 @@
 
 /* The room of a mark for an alternative choice without a provider icon. */
 .markSlot {
-    display: block;
+    display: grid;
+    place-items: center;
     flex-shrink: 0;
     width: var(--spacing-16);
     height: var(--spacing-16);
 }
 
 .reveal {
-    justify-content: flex-start;
-    padding: var(--spacing-md) var(--spacing-xxl);
-}
-
-.revealContent {
-    flex: 1;
-    justify-content: flex-start;
-    gap: var(--spacing-md);
+    --clowdy-listbox-item-color: var(--color-secondary-muted-text);
 }
 
 .revealChevron[data-expanded] {

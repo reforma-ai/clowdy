@@ -103,10 +103,7 @@ const selectedTab = () =>
     tabs()
         .filter(tab => tab.getAttribute('aria-selected') === 'true')
         .map(tab => tab.getAttribute('aria-label'));
-const reveal = () =>
-    [...listLayer().querySelectorAll<HTMLButtonElement>('button')].find(
-        button => button.getAttribute('aria-expanded') !== null
-    );
+const reveal = () => listLayer().querySelector<HTMLElement>('[data-model-reveal]') ?? undefined;
 const onList = () => !listLayer().hasAttribute('inert');
 const onFace = () => !faceLayer().hasAttribute('inert');
 const key = (target: Element, name: string) =>
@@ -1756,6 +1753,7 @@ describe('the expanded models', () => {
         await setup(opus);
         await openList();
         const before = texts(options());
+        expect(reveal()!.tagName).toBe('BUTTON');
         expect(reveal()!.getAttribute('aria-expanded')).toBe('false');
         await press(reveal());
         expect(reveal()!.getAttribute('aria-expanded')).toBe('true');
@@ -1777,10 +1775,10 @@ describe('the expanded models', () => {
     it('expands with the keyboard and selects an extra model with Enter', async () => {
         await setup(opus);
         await openList();
-        reveal()!.focus();
+        await act(async () => reveal()!.focus());
         await tap(reveal()!, 'Enter');
         expect(reveal()!.getAttribute('aria-expanded')).toBe('true');
-        optionNamed('Opus 4.6').focus();
+        await act(async () => optionNamed('Opus 4.6').focus());
         await tap(optionNamed('Opus 4.6'), 'Enter');
         expect(picks).toEqual([{ engine: 'claude', model: 'claude-opus-4-6', effort: 'high' }]);
         expect(onFace()).toBe(true);

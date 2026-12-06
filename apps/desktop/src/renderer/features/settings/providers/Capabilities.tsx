@@ -28,9 +28,8 @@ export function Capabilities({ agent, canRead }: { agent: AgentInfo; canRead: bo
     const capabilities: string[] = [];
     if (result?.state === 'ok') {
         capabilities.push(`${result.models.length} ${result.models.length === 1 ? 'model' : 'models'}`);
-        if (result.models.some(model => (model.efforts?.length ?? 0) > 0))
-            capabilities.push('Reasoning options on some models');
-        if (result.models.some(model => model.supportsFast)) capabilities.push('Fast mode on some models');
+        if (result.models.some(model => (model.efforts?.length ?? 0) > 0)) capabilities.push('Reasoning options');
+        if (result.models.some(model => model.supportsFast)) capabilities.push('Fast mode');
     }
     if (result?.capabilities?.images) capabilities.push('Images');
     if (result?.capabilities?.loadSession) capabilities.push('Load sessions');
