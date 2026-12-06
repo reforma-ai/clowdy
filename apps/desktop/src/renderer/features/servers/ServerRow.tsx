@@ -2,7 +2,7 @@ import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/L
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Play, Stop } from '@clowdy/icons/12';
-import { ArrowUpRight, Globe, Link, Server, Terminal } from '@clowdy/icons/14';
+import { ArrowUpRight, Link, Server, Terminal } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { StatusDot } from '../../shared';
@@ -39,20 +39,23 @@ export interface ServerHandlers {
 
 type ControlKind = 'start' | 'stop' | 'open' | 'output';
 
-/** The controls of each state, in the order they are drawn: Play stays last, at the row's edge, where the eye looks for it. An entry that cannot run has Play too, off. */
+/**
+ * The controls of each state, in the order they are drawn after Show output (which every row that has a terminal draws first): Play or Stop stays last, at the row's edge, where the eye
+ * looks for it. An entry that cannot run has Play too, off. Open is not here: a press on the row of a server that answers opens it, so a button for the same would only repeat the row.
+ */
 const CONTROLS = {
     stopped: ['start'],
     starting: ['stop'],
-    running: ['open', 'stop'],
-    external: ['open'],
-    finished: ['output', 'start'],
-    failed: ['output', 'start'],
+    running: ['stop'],
+    external: [],
+    finished: ['start'],
+    failed: ['start'],
     invalid: ['start'],
 } as const satisfies Record<ServerStatus, readonly ControlKind[]>;
 
-/** What a press on the row itself does: the row's own first action, as the controls draw it. Nothing for a row that is on its way or cannot run. */
-export function serverPress(row: ServerRow): 'open' | 'start' | undefined {
-    if (row.canOpen) return 'open';
+/** What a press on the row itself does: the row's own first action. Nothing for a row that is on its way, cannot run, or has an address that this window cannot open (`openable`). */
+export function serverPress(row: ServerRow, openable = true): 'open' | 'start' | undefined {
+    if (row.canOpen && openable) return 'open';
 
     return row.canStart ? 'start' : undefined;
 }
@@ -143,8 +146,8 @@ function Control({
                 <RowActionButton
                     size={size}
                     data-action="open"
-                    // A link leaves for its address, which the arrow says; a server is opened in the browser.
-                    icon={row.server.kind === 'link' ? <ArrowUpRight /> : <Globe />}
+                    // Only a link has the button: it has nothing else to say that it leaves for its address, where a server's whole row opens it.
+                    icon={<ArrowUpRight />}
                     label={`Open ${name}`}
                     tooltip="Open"
                     isDisabled={!row.canOpen || why !== undefined}
@@ -197,8 +200,11 @@ function ServerEnd({
     compact: boolean;
 }) {
     const { server } = row;
-    // A link has Open and nothing else; an address that cannot be used shows it off.
-    const kinds: readonly ControlKind[] = server.kind === 'link' ? ['open'] : CONTROLS[server.status];
+    // A link has Open and nothing else; an address that cannot be used shows it off. Any other row has Show output first whenever it has a terminal, then what its state allows.
+    const kinds: readonly ControlKind[] =
+        server.kind === 'link'
+            ? ['open']
+            : [...(row.canShowOutput ? (['output'] as const) : []), ...CONTROLS[server.status]];
 
     return (
         <>
@@ -235,7 +241,7 @@ interface ServerItemOptions {
 /** A server as a row of a `GridList`: a press on the row is its own first action, and a row with nothing to press has no hover plate. */
 export function ServerGridItem({ row, handlers, actions, caption, folder, compact = false }: ServerItemOptions) {
     const { server } = row;
-    const press = serverPress(row);
+    const press = serverPress(row, actions.whyNotOpen(server) === undefined);
     const type = serverType(server);
     const text = caption ?? (compact ? serverNote(row) : serverCaption(row));
     // A server on its way up shimmers its caption, or its name when the row has no caption: the toast of the start has the bar.

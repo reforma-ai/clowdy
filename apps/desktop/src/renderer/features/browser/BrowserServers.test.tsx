@@ -90,8 +90,9 @@ describe('the empty tab card', () => {
         await render(<Card />);
         await advance(0);
 
+        // Show output comes first for every server that has a terminal; no Open button, the row itself opens a server that answers.
         expect(controls('buzz-api')).toEqual([
-            { action: 'open', disabled: false },
+            { action: 'output', disabled: false },
             { action: 'stop', disabled: false },
         ]);
         expect(controls('buzz-web')).toEqual([
@@ -111,6 +112,23 @@ describe('the empty tab card', () => {
         expect(
             container.querySelector('section > div')?.lastElementChild?.querySelector('[role="row"]')
         ).not.toBeNull();
+    });
+
+    it('opens a server that answers by a press on its row, with no Open button of its own', async () => {
+        await setup({ states: ['running', 'external'] });
+        await render(<Card />);
+        await advance(0);
+
+        // A server held by another program has nothing to show or stop, so its row has no button at all.
+        expect(controls('buzz-web')).toEqual([]);
+
+        await press(rowOf('buzz-api'));
+
+        expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:3000' });
+
+        await press(rowOf('buzz-web'));
+
+        expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:5280' });
     });
 
     it('lists a link with its address under the name and Open alone, that opens it whether or not its port answers', async () => {
@@ -350,7 +368,7 @@ describe('what the empty tab card says under a name', () => {
         const [silent] = await listed();
 
         expect(rowOf('buzz-api')?.textContent).toContain(silent.problem!);
-        expect(controls('buzz-api').map(({ action }) => action)).toEqual(['stop']);
+        expect(controls('buzz-api').map(({ action }) => action)).toEqual(['output', 'stop']);
     });
 
     it('keeps the rows and says that the list could not be refreshed once a read fails', async () => {

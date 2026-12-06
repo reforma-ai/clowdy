@@ -261,3 +261,5 @@ Ninth round (the user, from a real window): the three kinds of entry look differ
 Tenth round (the user): the indeterminate bar in a row that is starting repeated the toast's, so it is gone. The caption `Starting` shimmers with the shared `Shimmer` instead, or the name when the row has no caption (a compact row), and the row keeps its height.
 
 Eleventh round (the user): the card on the empty browser tab lists servers and links only, since Play on a command with no address shows a terminal and not a page. Info keeps all three kinds and the Terminal tab's button lists commands and servers. A project that lists only commands gets the empty card there, which now says `Add a server to run or a link to open`.
+
+Twelfth round (the user, after trying it): Show output is on every row that has a terminal, in every state, first of its buttons; the globe Open button is gone from servers, since a press on the row does the same. A link keeps its one Open button with the up-right arrow, where there is no other mark that it leaves for an address. Open was never offered to a window that cannot open addresses: such a row is not pressable.

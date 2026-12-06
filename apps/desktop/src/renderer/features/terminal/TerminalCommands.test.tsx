@@ -84,7 +84,7 @@ describe('the commands of the Terminal tab', () => {
             [...container.querySelectorAll<HTMLElement>('[data-action]')].map(
                 button => `${button.dataset.size}:${button.dataset.action}`
             )
-        ).toEqual(['xs:open', 'xs:stop', 'xs:output', 'xs:start']);
+        ).toEqual(['xs:output', 'xs:stop', 'xs:output', 'xs:start']);
         expect(container.textContent).not.toContain('Jira board');
     });
 

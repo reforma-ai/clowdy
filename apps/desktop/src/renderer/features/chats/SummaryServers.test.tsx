@@ -564,7 +564,7 @@ describe('the controls of a row', () => {
             ),
             more: container.querySelector('button[aria-label^="More for"]'),
             menu: document.querySelector('[role="menu"]'),
-        }).toEqual({ running: ['open', 'stop'], failed: ['output', 'start'], more: null, menu: null });
+        }).toEqual({ running: ['output', 'stop'], failed: ['output', 'start'], more: null, menu: null });
     });
 
     it('are the small buttons of the rest of the panel', async () => {
