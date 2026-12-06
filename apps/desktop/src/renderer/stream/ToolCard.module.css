@@ -317,6 +317,18 @@
     object-position: top left;
 }
 
+/* A picture with nothing to press: it fills the tile its card gives it. */
+.plain {
+    display: block;
+    box-sizing: border-box;
+    width: var(--thumb-w, var(--thumb));
+    height: var(--thumb-h, var(--thumb));
+    border: 1px solid var(--color-secondary-border);
+    border-radius: calc(var(--thumb-radius, var(--radius-md)) * var(--squircle-radius-factor));
+    object-fit: cover;
+    object-position: top left;
+}
+
 .imageCardText {
     flex: 1;
     min-width: 0;

@@ -259,6 +259,7 @@ export function ToolImage({
     onSourceChange,
     action = false,
     preview = false,
+    plain = false,
 }: {
     image: ImageResult;
     item: StreamItem;
@@ -270,6 +271,8 @@ export function ToolImage({
     action?: boolean;
     /** The screenshot as the opened call shows it: a small picture that a press opens in full. */
     preview?: boolean;
+    /** A picture with nothing to press, for a card that is pressed as a whole: no lightbox, no tooltip and no retry button (a picture that fails is the globe). Goes with `thumbnail`. */
+    plain?: boolean;
 }) {
     const { transport } = useRootStore();
     const [src, setSrc] = useState<string>();
@@ -320,6 +323,12 @@ export function ToolImage({
         return () => onSourceChange?.(sourceKey);
     }, [src, failed, sourceKey, onSourceChange]);
 
+    if (failed && plain)
+        return (
+            <span className={styles.imagePlaceholder} role="img" aria-label={`Screenshot ${index + 1} unavailable`}>
+                <Globe aria-hidden />
+            </span>
+        );
     if (failed && thumbnail)
         return (
             <button
@@ -347,6 +356,8 @@ export function ToolImage({
             </span>
         );
     if (!src) return <span role="status">Loading image {index + 1}</span>;
+
+    if (plain) return <img className={styles.plain} src={src} alt="" onError={() => setFailed(true)} />;
 
     if (preview) {
         const label = `Action screenshot ${index + 1}`;

@@ -1,21 +1,31 @@
 @reference '@clowdy/styles/rulesets';
 
-/* The card of a site the agent opened: a small picture of the page, its title and address, and the button that opens it. */
+/* The card of a site the agent opened: a small picture of the page, its title and address, and an arrow. The whole card opens the site. */
 .card {
     @ruleset typography-text-md;
 
+    position: relative;
     display: flex;
     align-items: center;
-    gap: var(--spacing-md);
+    gap: var(--spacing-lg);
     min-width: 0;
-    padding: var(--spacing-sm);
+    padding: var(--spacing-lg);
     border: 1px solid var(--color-secondary-border);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-surface);
+    transition: background-color 0.15s ease;
 }
 
-/* Sizes the tile that `ToolImageThumbnail` draws, which reads these. */
+.card:has(.press:enabled:hover) {
+    background: var(--color-secondary-muted-light);
+}
+
+.card:has(.press:focus-visible) {
+    @ruleset focus-ring;
+}
+
+/* Sizes the picture that `ToolImage` draws, which reads these. */
 .preview {
     --thumb-w: 88px;
     --thumb-h: 56px;
@@ -37,14 +47,6 @@
     color: var(--color-secondary-muted-text);
 }
 
-.details {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    gap: var(--spacing-md);
-    min-width: 0;
-}
-
 .text {
     display: flex;
     flex: 1;
@@ -53,7 +55,35 @@
     gap: var(--spacing-2);
 }
 
-.text strong {
+/* The title is the button, and its box stretches over the whole card, so a press anywhere on the card opens the site. */
+.press {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.press::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+.press:focus-visible {
+    outline: none;
+}
+
+.press:disabled {
+    cursor: default;
+}
+
+.press strong {
+    display: block;
     overflow: hidden;
     font-weight: 500;
     text-overflow: ellipsis;
@@ -65,4 +95,9 @@
     color: var(--color-secondary-muted-text);
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.arrow {
+    flex: none;
+    color: var(--color-secondary-muted-text);
 }

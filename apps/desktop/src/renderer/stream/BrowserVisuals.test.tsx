@@ -201,7 +201,7 @@ describe('browser activity in chat', () => {
                     </RootStoreProvider>
                 )
             );
-            const open = [...container.querySelectorAll('button')].find(button => button.textContent === 'Open')!;
+            const open = container.querySelector<HTMLButtonElement>('button[aria-label^="Open"]')!;
             expect(open.disabled).toBe(true);
             expect(container.textContent).toContain('Local address on the remote server');
             await act(async () => open.click());
@@ -275,7 +275,7 @@ describe('browser activity in chat', () => {
             );
             expect(container.querySelector('strong')?.textContent).toBe('Example docs');
             expect(container.textContent).toContain('example.com/docs');
-            expect(container.textContent).toContain('Open');
+            expect(container.querySelector('button[aria-label="Open Example docs"]')).not.toBeNull();
             expect(container.textContent).not.toContain('await tab.goto');
         } finally {
             await act(async () => root.unmount());
@@ -366,14 +366,11 @@ describe('browser activity in chat', () => {
                 )
             );
             expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:site-screenshot');
-            const thumbnail = container.querySelector<HTMLButtonElement>('[aria-label="View action screenshot 1"]')!;
-            await act(async () => {
-                thumbnail.focus();
-                await new Promise(resolve => setTimeout(resolve, 350));
-            });
-            expect(document.querySelector('[role="tooltip"] img')?.getAttribute('src')).toBe('blob:site-screenshot');
+            // The picture on the card is only a picture: the card is what is pressed.
+            expect(container.querySelector('[aria-label="View action screenshot 1"]')).toBeNull();
+            expect(container.querySelector('img')?.closest('button')).toBeNull();
             expect(fetch).toHaveBeenCalledOnce();
-            const button = [...container.querySelectorAll('button')].find(element => element.textContent === 'Open')!;
+            const button = container.querySelector<HTMLButtonElement>('button[aria-label="Open localhost"]')!;
             await act(async () => button.click());
             expect(command).toHaveBeenCalledWith({ type: 'new', url: 'http://localhost:3000/dashboard' });
             expect(store.ui.forProject('project-1').sidePanelTab).toBe('browser');
@@ -460,7 +457,9 @@ describe('browser activity in chat', () => {
                     </RootStoreProvider>
                 )
             );
-            expect(container.querySelectorAll('button[aria-label^="View action screenshot"]')).toHaveLength(2);
+            // The first screenshot is the card's own picture, not a button; only the additional one opens a preview.
+            expect(container.querySelectorAll('button[aria-label^="View action screenshot"]')).toHaveLength(1);
+            expect(container.querySelectorAll('img')).toHaveLength(2);
             expect(container.textContent).toContain('One screenshot was unavailable');
             expect(fetch).toHaveBeenCalledTimes(2);
         } finally {

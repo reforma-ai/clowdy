@@ -178,7 +178,7 @@ function BrowserNavigationRow({
             <BrowserSitePreview
                 url={url}
                 title={browserPageTitle(call)}
-                image={call.images?.[0] && <ToolImage image={call.images[0]} item={item} index={0} thumbnail action />}
+                image={call.images?.[0] && <ToolImage image={call.images[0]} item={item} index={0} thumbnail plain />}
             />
             {more && <ToolImages call={call} item={item} skipFirstImage />}
         </>
