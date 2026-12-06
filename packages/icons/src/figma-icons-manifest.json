@@ -2472,6 +2472,12 @@
                     "name": "dialog",
                     "sourceHash": "95974d3364badd04904cf6e2758de93f03e64aac424a2f9f46ca8a83009a851a"
                 },
+                "16930:1671": {
+                    "file": "server.svg",
+                    "fingerprint": "c5f498f78111d783c2a9d6446162bbf9b0282b86d2c86dcb7250a7a49cea5012",
+                    "name": "server",
+                    "sourceHash": "ac339d7120e69206f11837134362b7135b218c7110c862df2b6f232a872b005b"
+                },
                 "11640:120270": {
                     "file": "switch.svg",
                     "fingerprint": "3ea7a145f4231c7b5bccd84762a6a13705c5b6796c909b1125d8a73d47018298",
