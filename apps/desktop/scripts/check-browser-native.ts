@@ -1,4 +1,7 @@
-/** Check native tab visibility and unsaved-page handling in an isolated Electron profile. */
+/**
+ * Check native tab visibility, the empty tab under the preview servers card and unsaved-page handling
+ * in an isolated Electron profile.
+ */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
