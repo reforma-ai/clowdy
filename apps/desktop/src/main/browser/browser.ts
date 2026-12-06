@@ -10,7 +10,7 @@ import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser } from './browserDevices';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
-import { stepZoomPercent, zoomLevel, zoomPercent } from './browserZoom';
+import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
@@ -493,17 +493,8 @@ export class BrowserViews {
             if (input.type !== 'keyDown') return;
             const modifier = process.platform === 'darwin' ? input.meta : input.control;
             const key = input.key.toLowerCase();
-            // Zoom is the one shortcut that repeats while the keys are held, as in Chrome. `+` comes with Shift on most keyboards.
-            const zoomStep =
-                modifier && !input.alt
-                    ? key === '+' || (key === '=' && !input.shift)
-                        ? 'in'
-                        : !input.shift && key === '-'
-                          ? 'out'
-                          : !input.shift && key === '0'
-                            ? 'reset'
-                            : undefined
-                    : undefined;
+            // Zoom is the one shortcut that repeats while the keys are held, as in Chrome.
+            const zoomStep = modifier && !input.alt ? zoomKeyStep(key, input.shift) : undefined;
             if (input.isAutoRepeat && !zoomStep) return;
             if (zoomStep) {
                 event.preventDefault();

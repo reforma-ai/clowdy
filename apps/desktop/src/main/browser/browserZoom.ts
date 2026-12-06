@@ -24,3 +24,12 @@ export function stepZoomPercent(percent: number, step: 'in' | 'out'): number {
 
     return [...ZOOM_PERCENTS].reverse().find(candidate => candidate < percent) ?? ZOOM_PERCENTS[0];
 }
+
+/** What a key does to the zoom, held with Cmd (Ctrl): `+` (typed with Shift on most keyboards) or `=` zoom in, `-` zooms out and `0` goes back to 100%. */
+export function zoomKeyStep(key: string, shift: boolean): 'in' | 'out' | 'reset' | undefined {
+    if (key === '+' || (key === '=' && !shift)) return 'in';
+    if (shift) return undefined;
+    if (key === '-') return 'out';
+
+    return key === '0' ? 'reset' : undefined;
+}
