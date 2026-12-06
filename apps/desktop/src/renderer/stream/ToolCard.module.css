@@ -96,7 +96,7 @@
     min-width: 0;
     padding: var(--spacing-2) var(--spacing-sm);
     border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
-    background-color: var(--color-secondary-muted-light);
+    background-color: var(--code-background, var(--color-secondary-muted-light));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -405,7 +405,7 @@
     margin: 0;
     padding: var(--spacing-md);
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
-    background-color: var(--color-secondary-muted-light);
+    background-color: var(--code-background, var(--color-secondary-muted-light));
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

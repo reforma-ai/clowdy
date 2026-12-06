@@ -16,6 +16,7 @@ import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { remoteEnvironments } from '../remote/remoteStore';
+import { SERVER_CAPTIONS, SERVER_CHANGED_NOTE, SERVER_CONTROL_GLYPH } from '../servers/serverRows';
 import {
     SERVERS_EXTERNAL_NOTE,
     SERVERS_POLL_MS,
@@ -231,6 +232,83 @@ describe('what the group draws', () => {
             play: control('buzz-api', 'Play') !== null,
             status: row('buzz-api').dataset.status,
         }).toEqual({ stop: false, play: false, status: 'external' });
+    });
+});
+
+/** The lines of text a row draws for its server, name first: what is left of the row once its address and its controls are taken away. */
+function copyOf(item: Element): string[] {
+    const start = item.querySelector('[role="gridcell"]')?.firstElementChild;
+
+    return [...(start?.querySelectorAll('*') ?? [])]
+        .filter(element => [...element.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim()))
+        .map(element => element.textContent ?? '');
+}
+
+describe('the rows of the group', () => {
+    it.each([
+        ['stopped', SERVER_CAPTIONS.stopped],
+        ['starting', SERVER_CAPTIONS.starting],
+        ['running', SERVER_CAPTIONS.running],
+        ['external', SERVERS_EXTERNAL_NOTE],
+        ['failed', SERVER_CAPTIONS.failed],
+        ['invalid', SERVER_CAPTIONS.invalid],
+    ] as const)('draw the name and one caption, and nothing more, for a server that is %s', async (state, plain) => {
+        await setup({ states: [state] });
+
+        await draw();
+
+        // What the daemon says of a server that cannot run, or ended, or is held, is its own phrase; the plain caption stands where it has none.
+        const [server] = (await listed()).servers;
+
+        expect(copyOf(row('buzz-api'))).toEqual(['buzz-api', server.problem ?? plain]);
+    });
+
+    it('keep their one caption while Play is pressed and the server comes up', async () => {
+        await setup();
+        await draw();
+
+        const lines = [copyOf(row('buzz-api'))];
+
+        await press(control('buzz-api', 'Play')!);
+        lines.push(copyOf(row('buzz-api')));
+        await advance(SERVERS_POLL_MS + 600);
+        lines.push(copyOf(row('buzz-api')));
+
+        expect(lines).toEqual([
+            ['buzz-api', SERVER_CAPTIONS.stopped],
+            ['buzz-api', SERVER_CAPTIONS.starting],
+            ['buzz-api', SERVER_CAPTIONS.running],
+        ]);
+    });
+
+    it('say that a running server was edited since it started on the same line', async () => {
+        await setup({ states: ['running'] }, base =>
+            overrideTransport(base, {
+                listServers: async (...args) => {
+                    const list = await base.listServers(...args);
+
+                    return { ...list, servers: list.servers.map(server => ({ ...server, changed: true })) };
+                },
+            })
+        );
+
+        await draw();
+
+        expect(copyOf(row('buzz-api'))).toEqual(['buzz-api', `${SERVER_CAPTIONS.running}, ${SERVER_CHANGED_NOTE}`]);
+    });
+
+    it('draw Play and Stop at the size of the other icons of a row', async () => {
+        await setup({ states: ['running', 'stopped'] });
+
+        await draw();
+
+        const glyph = (name: string, label: string) =>
+            control(name, label)?.querySelector('svg')?.getAttribute('width');
+
+        expect([glyph('buzz-api', 'Stop'), glyph('buzz-web', 'Play')]).toEqual([
+            `${SERVER_CONTROL_GLYPH}`,
+            `${SERVER_CONTROL_GLYPH}`,
+        ]);
     });
 });
 

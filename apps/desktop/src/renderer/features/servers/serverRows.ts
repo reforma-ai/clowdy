@@ -1,0 +1,48 @@
+import { SERVERS_EXTERNAL_NOTE, type ServerRow } from './serversStore';
+
+/** The icon size of every control of a row (Play, Stop, Open, Show output, the menu): Play and Stop come in 12 and are drawn at the 14 of the others, so the buttons of a row line up. */
+export const SERVER_CONTROL_GLYPH = 14;
+
+/**
+ * What a server's row says under its name, in every state, so a row keeps its two lines and its height when the server moves from one state to the next. The empty browser tab, the Servers
+ * popover and the Info tab take their words from here, so they cannot drift apart. Each caption is one short phrase with no final period; a surface cuts it with an ellipsis and keeps
+ * the whole phrase in a tooltip.
+ */
+export const SERVER_CAPTIONS = {
+    stopped: 'Not running',
+    starting: 'Starting',
+    stopping: 'Stopping',
+    running: 'Running',
+    failed: 'Exited',
+    invalid: 'This entry can’t run',
+} as const;
+
+/** What follows the state of a server whose entry was edited or removed after it started: what runs is no longer what the file says. */
+export const SERVER_CHANGED_NOTE = 'edited since it started';
+
+const withChange = (caption: string, changed: boolean) => (changed ? `${caption}, ${SERVER_CHANGED_NOTE}` : caption);
+
+/**
+ * The caption of a row. A start or a stop on its way says so first. The daemon's own phrase (`problem`) replaces the plain state where it explains more: why a server ended or cannot run, what
+ * holds the port of one that runs outside Clowdy, and that nothing answers yet on the port of one that keeps starting.
+ */
+export function serverCaption({ server, pending }: Pick<ServerRow, 'server' | 'pending'>): string {
+    if (pending === 'stop') return SERVER_CAPTIONS.stopping;
+
+    if (pending === 'start') return SERVER_CAPTIONS.starting;
+
+    switch (server.status) {
+        case 'stopped':
+            return SERVER_CAPTIONS.stopped;
+        case 'starting':
+            return server.problem ?? withChange(SERVER_CAPTIONS.starting, server.changed);
+        case 'running':
+            return withChange(SERVER_CAPTIONS.running, server.changed);
+        case 'external':
+            return server.problem ?? SERVERS_EXTERNAL_NOTE;
+        case 'failed':
+            return server.problem ?? SERVER_CAPTIONS.failed;
+        case 'invalid':
+            return server.problem ?? SERVER_CAPTIONS.invalid;
+    }
+}

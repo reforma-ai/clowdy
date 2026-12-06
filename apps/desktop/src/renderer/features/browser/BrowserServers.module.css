@@ -20,6 +20,10 @@
     min-height: min-content;
 }
 
+/*
+ * The frame of the rows is a box of its own around the list, not a border on the list: the list's sliding hover plate is placed from the list's padding box (inside its border) while
+ * the rows are measured from its border box, so a border on the list itself would push the plate one border width right and down, leaving 6px on two sides and 4px on the others.
+ */
 .card {
     padding: var(--spacing-4);
     border: 1px solid var(--color-secondary-border);
