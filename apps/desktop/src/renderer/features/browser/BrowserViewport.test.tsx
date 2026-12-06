@@ -271,9 +271,25 @@ describe('the size button', () => {
         expect(document.body.querySelector('[role="listbox"]')).toBeNull();
     });
 
+    it('applies a typed size when dismissing the picker', async () => {
+        await open();
+        await click(trigger());
+        await type(field('Width'), '800');
+        await act(async () => {
+            document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        });
+
+        expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+        expect(send).toHaveBeenCalledWith({
+            type: 'viewport',
+            viewport: { width: 800, height: 500, mobile: false, deviceScaleFactor: 1 },
+        });
+    });
+
     it('closes the picker when a device is chosen', async () => {
         await open();
         await click(trigger());
+        await type(field('Width'), '800');
         await click(option('iPad mini1158'));
 
         expect(send).toHaveBeenCalledWith({
@@ -281,5 +297,6 @@ describe('the size button', () => {
             viewport: { width: 1158, height: 760, mobile: true, deviceScaleFactor: 2, device: 'ipad-mini' },
         });
         expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+        expect(send).toHaveBeenCalledTimes(1);
     });
 });

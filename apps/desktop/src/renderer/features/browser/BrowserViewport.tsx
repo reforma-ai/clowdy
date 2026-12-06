@@ -4,7 +4,7 @@ import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/com
 import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Separator } from '@clowdy/components/Separator';
 import { Desktop, Devices, Height, Mobile, RefreshRight, Tablet, Width } from '@clowdy/icons/14';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import {
     BROWSER_DEVICE_GROUPS,
@@ -21,6 +21,7 @@ import {
 } from '../../../shared/browserDevices';
 import styles from './BrowserViewport.module.css';
 
+import type { RefObject } from 'react';
 import type { BrowserCommand } from '../../../shared/browser';
 import type { BrowserViewport } from '../../../shared/browserDevices';
 
@@ -42,7 +43,16 @@ const ICONS = { phone: Mobile, tablet: Tablet, desktop: Desktop } as const;
 const INTEGER = { maximumFractionDigits: 0, useGrouping: false } as const;
 
 /** The content of the size popover. Mounted only while it is open, so its fields start from the size the page has when it opens. */
-export function ViewportPickerContent({ viewport, area, send, close }: ViewportProps & { close: () => void }) {
+export function ViewportPickerContent({
+    viewport,
+    area,
+    send,
+    close,
+    applyRef,
+}: ViewportProps & {
+    close: () => void;
+    applyRef?: RefObject<(() => void) | null>;
+}) {
     const applied = viewport ?? area;
     const [size, setSize] = useState({ width: applied.width, height: applied.height });
     // What Enter applies: the fields as they are now, which an event handler that was made before the last edit would not see.
@@ -61,12 +71,22 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
         setSize(latest.current);
     }
 
-    const apply = () => {
+    const applySize = () => {
         const width = clampViewportSize(latest.current.width);
         const height = clampViewportSize(latest.current.height);
         // A size the page already has is not a change: Auto stays Auto.
         if (width !== applied.width || height !== applied.height)
             send({ type: 'viewport', viewport: customViewport(viewport, width, height) });
+    };
+    useLayoutEffect(() => {
+        if (!applyRef) return;
+        applyRef.current = applySize;
+        return () => {
+            applyRef.current = null;
+        };
+    });
+    const apply = () => {
+        applySize();
         close();
     };
     const rotate = () => {
@@ -177,11 +197,23 @@ export function ViewportPickerContent({ viewport, area, send, close }: ViewportP
  */
 export function ViewportButton({ hasPage, ...viewport }: ViewportProps & { hasPage: boolean }) {
     const [isOpen, setIsOpen] = useState(false);
+    const applyRef = useRef<(() => void) | null>(null);
+    const popoverRef = useRef<HTMLDivElement>(null);
     const width = viewport.viewport?.width ?? viewport.area.width;
     const Icon = viewport.viewport ? ICONS[deviceClassOf(width)] : Devices;
 
     return (
-        <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
+        <PopoverTrigger
+            isOpen={isOpen}
+            onOpenChange={open => {
+                if (!open) {
+                    const focused = document.activeElement;
+                    if (focused instanceof HTMLElement && popoverRef.current?.contains(focused)) focused.blur();
+                    applyRef.current?.();
+                }
+                setIsOpen(open);
+            }}
+        >
             <Button
                 variant="filling"
                 color="secondary"
@@ -195,8 +227,8 @@ export function ViewportButton({ hasPage, ...viewport }: ViewportProps & { hasPa
             >
                 <Icon aria-hidden />
             </Button>
-            <Popover placement="bottom end" spacing="xs" width={300}>
-                <ViewportPickerContent {...viewport} close={() => setIsOpen(false)} />
+            <Popover ref={popoverRef} placement="bottom end" spacing="xs" width={300}>
+                <ViewportPickerContent {...viewport} close={() => setIsOpen(false)} applyRef={applyRef} />
             </Popover>
         </PopoverTrigger>
     );
