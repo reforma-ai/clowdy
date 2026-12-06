@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { SERVER_CAPTIONS, serverAddress, serverCaption, serverDotTone, serverNote } from './serverRows';
+import {
+    SERVER_CAPTIONS,
+    serverAddress,
+    serverCaption,
+    serverDirectory,
+    serverDotTone,
+    serverNote,
+} from './serverRows';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
 import type { ServerPending } from './serversStore';
@@ -153,5 +160,18 @@ describe('the dot before an address', () => {
         ['invalid', 'neutral'],
     ] as const)('is %s for a server that is %s', (status, tone) => {
         expect(serverDotTone(status)).toBe(tone);
+    });
+});
+
+describe('the directory a server runs in', () => {
+    it.each([
+        ['/Users/me/app', '', '/Users/me/app'],
+        ['/Users/me/app/', '', '/Users/me/app'],
+        ['/Users/me/app', 'apps/api', '/Users/me/app/apps/api'],
+        ['/Users/me/app', './apps/api/', '/Users/me/app/apps/api'],
+        ['/Users/me/app', '.', '/Users/me/app'],
+        ['C:\\Users\\me\\app', 'apps\\api', 'C:\\Users\\me\\app\\apps\\api'],
+    ])('puts %s and %s together as %s', (folder, cwd, expected) => {
+        expect(serverDirectory(folder, cwd)).toBe(expected);
     });
 });

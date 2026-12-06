@@ -7,12 +7,18 @@
     --clowdy-listbox-item-copy-gap: 0px;
     /* What is at the end (the address and the buttons) takes the room it needs and the name gives way, instead of the end spilling over the name once it passes 60% of the row. */
     --clowdy-listbox-item-end-max-width: none;
+    --server-control: var(--spacing-30);
 }
 
-/* A row of one line: the 30px buttons with the same 4px above, below and to the right, as a 24px button has 3px in a row of 30. */
+/* A compact row (Info) has the small buttons of the rest of that panel, 24px: the 8px at its end is what the 30px ones need, and a row of one line (`.single`) is the library's own 30px row, 3px around its button. */
+.compact {
+    --server-control: var(--spacing-24);
+}
+
 .single {
-    --clowdy-listbox-item-end-inset: var(--spacing-4);
-    padding-block: var(--spacing-4);
+    --clowdy-listbox-item-end-inset: initial;
+    /* What a 24px button leaves in a row of the list's height: the same 3px above and below as at its end. Info's own padding would make the row 32px. */
+    padding-block: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
 }
 
 /* A row has the pointer of a press only when its press does something. */
@@ -65,8 +71,8 @@
 .controls {
     gap: var(--spacing-4);
     justify-content: flex-end;
-    /* Room for the most buttons a row has (two 30px buttons and the gap between them), so the addresses of all the rows end at one line. */
-    min-width: calc(var(--spacing-30) * 2 + var(--spacing-4));
+    /* Room for the most buttons a row has (two buttons and the gap between them), so the addresses of all the rows end at one line. */
+    min-width: calc(var(--server-control) * 2 + var(--spacing-4));
 }
 
 /*

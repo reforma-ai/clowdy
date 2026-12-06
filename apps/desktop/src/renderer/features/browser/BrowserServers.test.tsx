@@ -139,26 +139,22 @@ describe('the empty tab card', () => {
         expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
     });
 
-    it('shows the command and the folder a server runs in when its name is hovered', async () => {
+    it('opens a card with the address, the command and the state of a server when its row is hovered', async () => {
         await setup();
         await render(<Card />);
         await advance(0);
 
-        // The label's own span holds the tooltip's span, which is the one that takes the hover.
-        const name = [...container.querySelectorAll('[role="row"] span')]
-            .filter(span => span.textContent === 'buzz-api')
-            .at(-1);
+        await act(async () => void rowOf('buzz-api')?.dispatchEvent(new Event('pointerenter')));
+        await advance(500);
 
-        // React Aria opens a tooltip on hover only once it has seen a pointer move.
-        await act(async () => {
-            const mouse = { bubbles: true, pointerType: 'mouse', isPrimary: true } as const;
+        const details = document.querySelector('[role="tooltip"]');
 
-            name?.dispatchEvent(new PointerEvent('pointermove', mouse));
-            name?.dispatchEvent(new PointerEvent('pointerover', mouse));
-        });
-        await advance(1000);
-
-        expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('bun run --cwd apps/api dev');
+        expect(details?.textContent).toContain('buzz-api');
+        expect(details?.textContent).toContain('localhost:3000');
+        expect(details?.querySelector('code')?.textContent).toBe('bun run --cwd apps/api dev');
+        expect(details?.textContent).toContain('Not running');
+        // The native tooltips of a title are not used: the card is the one place of the details.
+        expect(container.querySelector('[title]')).toBeNull();
     });
 
     it('starts a server when Play is pressed and loads it in the tab once it answers', async () => {

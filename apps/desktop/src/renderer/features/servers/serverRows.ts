@@ -89,3 +89,13 @@ export function serverDotTone(status: ServerStatus): 'success' | 'danger' | 'neu
 
     return status === 'failed' ? 'danger' : 'neutral';
 }
+
+/** Where a server runs, on the disk: the place's folder, with the entry's own `cwd` (`''` for the project folder) below it, written with the separator the folder uses. */
+export function serverDirectory(folder: string, cwd: string): string {
+    const root = folder.replace(/[\\/]+$/, '');
+    const below = cwd.replace(/^\.?[\\/]+/, '').replace(/[\\/]+$/, '');
+
+    if (below === '' || below === '.') return root;
+
+    return `${root}${root.includes('\\') && !root.includes('/') ? '\\' : '/'}${below}`;
+}

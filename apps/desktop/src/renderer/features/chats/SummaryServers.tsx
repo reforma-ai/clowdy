@@ -10,6 +10,7 @@ import { openInFiles } from '../files/openInFiles';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
+import { placePath } from '../sidePanel/currentPlace';
 import { ComposerBannerList } from './ComposerBanner';
 import { SummaryGroup } from './SummaryRow';
 import styles from './SummaryServers.module.css';
@@ -90,7 +91,14 @@ function ServerRows({
             <div className={styles.rows}>
                 <ComposerBannerList label="Commands and links">
                     {rows.map(row => (
-                        <ServerGridItem key={row.key} row={row} handlers={handlers} actions={actions} compact />
+                        <ServerGridItem
+                            key={row.key}
+                            row={row}
+                            handlers={handlers}
+                            actions={actions}
+                            folder={placePath(place)}
+                            compact
+                        />
                     ))}
                     {problems.map(problem => (
                         <FileProblemItem key={problem.file} problem={problem} onOpen={file => void openFile(file)} />

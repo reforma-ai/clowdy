@@ -1,12 +1,12 @@
 import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
-import { Tooltip } from '@clowdy/components/Tooltip';
 import { Play, Stop } from '@clowdy/icons/12';
 import { Globe, Link, Server, Terminal } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { StatusDot } from '../../shared';
+import { ServerPreview } from './ServerPreview';
 import styles from './ServerRow.module.css';
 import { SERVER_CONTROL_GLYPH, serverAddress, serverCaption, serverDotTone, serverNote } from './serverRows';
 
@@ -47,40 +47,14 @@ export function serverPress(row: ServerRow): 'open' | 'start' | undefined {
     return row.canStart ? 'start' : undefined;
 }
 
-/** The name of a server, with its command and the folder it runs in on hover: what a press on Play would run. A link says where it leads, whole, where the row has room only for its name. */
+/** The name of a server, cut with an ellipsis when it is too long. What else there is to know of it is in the card that opens when the row is hovered (`ServerPreview`). */
 export function ServerName({ server }: { server: ServerInfo }) {
-    const name = <span className={styles.name}>{server.name}</span>;
-
-    // An entry with no command and no address has nothing to say on hover.
-    if (server.command === '' && server.url === null) return name;
-
-    return (
-        <Tooltip
-            nonInteractiveTrigger
-            placement="top start"
-            content={
-                server.command === '' ? (
-                    <div>{server.url}</div>
-                ) : (
-                    <>
-                        <div>{server.command}</div>
-                        <div>{server.cwd === '' ? 'In the project folder' : `In ${server.cwd}`}</div>
-                    </>
-                )
-            }
-        >
-            {name}
-        </Tooltip>
-    );
+    return <span className={styles.name}>{server.name}</span>;
 }
 
-/** A server row's caption: one line, cut with an ellipsis when it is too long, and read whole in the tooltip of the pointer. */
+/** A server row's caption: one line, cut with an ellipsis when it is too long, and read whole in the card of the row. */
 function ServerCaption({ children }: { children: string }) {
-    return (
-        <span className={styles.caption} title={children}>
-            {children}
-        </span>
-    );
+    return <span className={styles.caption}>{children}</span>;
 }
 
 function Control({
@@ -88,11 +62,13 @@ function Control({
     row,
     handlers,
     actions,
+    size,
 }: {
     kind: ControlKind;
     row: ServerRow;
     handlers: ServerHandlers;
     actions: ServerActions;
+    size: 'xs' | 'sm';
 }) {
     const { name } = row.server;
 
@@ -100,7 +76,7 @@ function Control({
         case 'start':
             return (
                 <RowActionButton
-                    size="sm"
+                    size={size}
                     data-action="start"
                     icon={<Play size={SERVER_CONTROL_GLYPH} />}
                     label={`Play ${name}`}
@@ -112,7 +88,7 @@ function Control({
         case 'stop':
             return (
                 <RowActionButton
-                    size="sm"
+                    size={size}
                     data-action="stop"
                     icon={<Stop size={SERVER_CONTROL_GLYPH} />}
                     label={`Stop ${name}`}
@@ -126,7 +102,7 @@ function Control({
 
             return (
                 <RowActionButton
-                    size="sm"
+                    size={size}
                     data-action="open"
                     icon={<Globe />}
                     label={`Open ${name}`}
@@ -140,7 +116,7 @@ function Control({
         case 'output':
             return (
                 <RowActionButton
-                    size="sm"
+                    size={size}
                     data-action="output"
                     icon={<Terminal />}
                     label={`Show output of ${name}`}
@@ -159,7 +135,7 @@ function ServerAddress({ server }: { server: ServerInfo }) {
     if (address === undefined) return null;
 
     return (
-        <span className={styles.address} title={address}>
+        <span className={styles.address}>
             {server.kind !== 'link' && <StatusDot size="sm" tone={serverDotTone(server.status)} />}
             <Text variant="sm" color="secondary" className={styles.addressText}>
                 {address}
@@ -194,7 +170,14 @@ function ServerEnd({
             )}
             <RowControls className={styles.controls}>
                 {kinds.map(kind => (
-                    <Control key={kind} kind={kind} row={row} handlers={handlers} actions={actions} />
+                    <Control
+                        key={kind}
+                        kind={kind}
+                        row={row}
+                        handlers={handlers}
+                        actions={actions}
+                        size={compact ? 'xs' : 'sm'}
+                    />
                 ))}
             </RowControls>
         </>
@@ -207,12 +190,14 @@ interface ServerItemOptions {
     actions: ServerActions;
     /** What the row says under the name in place of the caption of its state: a refusal of a start that the row would not show by itself. */
     caption?: string;
+    /** The folder of the place, for the card of the row: what it says of where the server runs is the folder with the entry's own `cwd` below it. */
+    folder?: string;
     /** One line while the server is in a plain state: the name, the address with its dot and the buttons, and no caption such as `Not running`. A second line comes only when there is something to say (`serverNote`). */
     compact?: boolean;
 }
 
 /** A server as a row of a `GridList`: a press on the row is its own first action, and a row with nothing to press has no hover plate. */
-export function ServerGridItem({ row, handlers, actions, caption, compact = false }: ServerItemOptions) {
+export function ServerGridItem({ row, handlers, actions, caption, folder, compact = false }: ServerItemOptions) {
     const { server } = row;
     const press = serverPress(row);
     const text = caption ?? (compact ? serverNote(row) : serverCaption(row));
@@ -221,13 +206,14 @@ export function ServerGridItem({ row, handlers, actions, caption, compact = fals
         <GridListItem
             id={row.key}
             textValue={server.name}
-            className={cn(styles.row, text === undefined && styles.single)}
+            className={cn(styles.row, compact && styles.compact, text === undefined && styles.single)}
             icon={server.kind === 'link' ? <Link /> : <Server />}
             // Two lines in every state, so the row keeps its height; the icon is level with the middle of both. A compact row has them only when it has something to say.
             stacked={text !== undefined}
             data-align="center"
             data-status={server.status}
             data-testid="server-row"
+            data-server-row=""
             data-pressable={press !== undefined || undefined}
             description={text === undefined ? undefined : <ServerCaption>{text}</ServerCaption>}
             onAction={press && (() => handlers[press](row))}
@@ -235,6 +221,7 @@ export function ServerGridItem({ row, handlers, actions, caption, compact = fals
             plateless={press === undefined}
         >
             <ServerName server={server} />
+            <ServerPreview row={row} folder={folder} caption={caption} />
         </GridListItem>
     );
 }

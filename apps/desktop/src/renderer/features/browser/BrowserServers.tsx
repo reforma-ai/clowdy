@@ -11,7 +11,7 @@ import { openInFiles } from '../files/openInFiles';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
-import { currentPlace } from '../sidePanel/currentPlace';
+import { currentPlace, placePath } from '../sidePanel/currentPlace';
 import styles from './BrowserServers.module.css';
 
 import type { ReactNode } from 'react';
@@ -21,6 +21,8 @@ import type { OpenMode } from '../servers/serverActions';
 export interface BrowserServersView extends ServersView {
     /** Opens a launch file of the place in the Files tab, to read what is wrong with it. */
     openFile: (file: string) => Promise<void>;
+    /** Where the place is on the disk, for the card of a row that says where its server runs. */
+    folder: string;
 }
 
 export function useBrowserServers(): BrowserServersView {
@@ -33,7 +35,7 @@ export function useBrowserServers(): BrowserServersView {
         if (!(await openInFiles(root, project.id, place, file))) toast.error({ message: `Couldn’t open ${file}` });
     };
 
-    return { ...view, openFile };
+    return { ...view, openFile, folder: placePath(place) };
 }
 
 /** The title of the toast when the settings button cannot open the launch file. */
@@ -68,7 +70,7 @@ function Hint({ children, action }: { children: ReactNode; action?: ReactNode })
  * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`new-tab`).
  */
 export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
-    const { explanation, servers, actions, openFile } = useBrowserServers();
+    const { explanation, servers, actions, openFile, folder } = useBrowserServers();
     const [refusal, setRefusal] = useState<Refusal>();
     const mounted = useRef(true);
     const refused =
@@ -155,6 +157,7 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                                     row={row}
                                     handlers={handlers}
                                     actions={actions}
+                                    folder={folder}
                                     caption={
                                         refusal?.name === row.server.name && row.server.status === 'stopped'
                                             ? refusal.message

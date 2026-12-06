@@ -536,14 +536,42 @@ describe('the controls of a row', () => {
         }).toEqual({ running: ['open', 'stop'], failed: ['output', 'start'], more: null, menu: null });
     });
 
-    it('are 30px buttons', async () => {
+    it('are the small buttons of the rest of the panel', async () => {
         await setup({ states: ['running', 'stopped'] });
 
         await draw();
 
         expect(
             [...container.querySelectorAll<HTMLElement>('[data-action]')].map(button => button.dataset.size)
-        ).toEqual(['sm', 'sm', 'sm']);
+        ).toEqual(['xs', 'xs', 'xs']);
+    });
+
+    it('open a card with the details of the row when it is hovered, the command and the folder for a command and the address for a link', async () => {
+        await setup({ states: ['running', 'stopped'], links: true });
+        await draw();
+
+        const details = async (name: string) => {
+            await act(async () => void row(name).dispatchEvent(new Event('pointerenter')));
+            await advance(500);
+
+            const card = document.querySelector('[role="tooltip"]');
+
+            await act(async () => void row(name).dispatchEvent(new Event('pointerleave')));
+            await advance(300);
+
+            return card;
+        };
+
+        const server = await details('buzz-api');
+        const link = await details('Jira board');
+
+        expect(server?.querySelector('code')?.textContent).toBe('bun run --cwd apps/api dev');
+        expect(server?.textContent).toContain('localhost:3000');
+        expect(server?.textContent).toContain('apps/api');
+        expect(server?.textContent).toContain(SERVER_CAPTIONS.running);
+        expect(link?.textContent).toContain('https://jira.example.com/boards/12');
+        expect(link?.querySelector('code')).toBeNull();
+        expect(container.querySelector('[title]')).toBeNull();
     });
 
     it('show the output of a failed server', async () => {
