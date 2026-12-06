@@ -23,8 +23,12 @@ it('shows macOS access and opens the selected settings pane without requesting a
     document.body.append(element);
     const root = createRoot(element);
     await act(async () => root.render(<SystemAccessPage />));
-    expect(element.textContent).toContain('Allowed for Clowdy');
-    expect(element.textContent).toContain('Status unknown');
+    expect(element.querySelector('[data-tone=success]')?.textContent).toBe('Allowed');
+    expect([...element.querySelectorAll('[data-tone=neutral]')].map(chip => chip.textContent)).toEqual([
+        'Unknown',
+        'Unknown',
+        'Unknown',
+    ]);
     const button = [...element.querySelectorAll('button')].find(
         item => item.textContent === 'Open Accessibility settings'
     )!;

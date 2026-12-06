@@ -213,7 +213,7 @@ const BrowserOptions = observer(function BrowserOptions() {
                     </SettingsLayout.Card>
                 )}
                 {window.desktop?.platform === 'darwin' && (
-                    <Text color="secondary">
+                    <Text variant="sm" color="secondary">
                         If you have trouble importing, try granting Full Disk Access in{' '}
                         <a
                             className={styles.link}
