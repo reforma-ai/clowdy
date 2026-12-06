@@ -15,7 +15,7 @@ import { CommandError, conflict, invalid, notFound } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
 import { sendMessage } from './messages';
-import { clip, cut } from './tool-kit';
+import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
 import type { Database } from 'bun:sqlite';
@@ -64,20 +64,6 @@ export function threadState(run: Run | undefined): ThreadState {
         case 'interrupted':
             return 'interrupted';
     }
-}
-
-/** The most of a thread's last words its parent reads at once. */
-export const THREAD_OUTPUT_CHARS = 4000;
-
-/** A thread's words as its parent reads them: at most `THREAD_OUTPUT_CHARS`, with a line that says how much was cut. */
-export function clipOutput(text: string): string {
-    if (text.length <= THREAD_OUTPUT_CHARS) {
-        return text;
-    }
-
-    const kept = cut(text, THREAD_OUTPUT_CHARS);
-
-    return `${kept}\n\n[... ${text.length - kept.length} more characters cut ...]`;
 }
 
 /**
@@ -554,7 +540,7 @@ export class ThreadService {
     }
 
     /**
-     * What a chat of the caller's tree said in its latest turn (clipped), how it stands, what it has open in the background, and why it failed. The caller
+     * What a chat of the caller's tree said in its latest turn, how it stands, what it has open in the background, and why it failed. The caller
      * that is the chat's parent has read the answer of the thread's latest stop when the thread rests where that stop left it (`idle`, `failed`,
      * `interrupted`): the notice of it the parent has not been told yet is dropped (`ThreadNotices.consume`). A thread at work again, asking or stopped
      * shows other words, so its notice stays, and anyone else's reading leaves the parent's notice alone.
@@ -579,7 +565,7 @@ export class ThreadService {
             title: target.title,
             state,
             ...(reason && { reason }),
-            text: text === undefined ? null : clipOutput(text),
+            text: text ?? null,
             open: openOf(run),
             ...(run?.status === 'failed' && { error: run.error ?? 'It failed without saying why' }),
         };
