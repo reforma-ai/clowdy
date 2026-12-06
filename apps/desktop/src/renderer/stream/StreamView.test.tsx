@@ -695,6 +695,8 @@ describe('runs of tool calls', () => {
         await drawCalls('running');
         expect(group('Tools')!.getAttribute('aria-expanded')).toBe('false');
         expect(status()?.getAttribute('aria-label')).toBe('Running command date');
+        // The line of what runs is not a step of the list: no rule runs to it from the group above.
+        expect(status()?.hasAttribute('data-unconnected')).toBe(true);
         expect(container.textContent).not.toContain('whoami');
 
         await drawCalls('done');
