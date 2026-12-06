@@ -370,10 +370,18 @@ describe('browser activity in chat', () => {
             expect(container.querySelector('[aria-label="View action screenshot 1"]')).toBeNull();
             expect(container.querySelector('img')?.closest('button')).toBeNull();
             expect(fetch).toHaveBeenCalledOnce();
-            const button = container.querySelector<HTMLButtonElement>('button[aria-label="Open localhost"]')!;
-            await act(async () => button.click());
-            expect(command).toHaveBeenCalledWith({ type: 'new', url: 'http://localhost:3000/dashboard' });
+            const buttons = container.querySelectorAll<HTMLButtonElement>('button');
+            // The title is the card's press and its one tab stop; the arrow is a button of its own that does the same.
+            const [title, arrow] = [...buttons].filter(button => !button.closest('[aria-label^="View"]'));
+            expect(title.getAttribute('aria-label')).toBe('Open localhost');
+            expect(arrow.tabIndex).toBe(-1);
+            expect(arrow.textContent).toBe('Open in Browser');
+            await act(async () => title.click());
+            expect(command).toHaveBeenCalledTimes(1);
+            expect(command).toHaveBeenLastCalledWith({ type: 'new', url: 'http://localhost:3000/dashboard' });
             expect(store.ui.forProject('project-1').sidePanelTab).toBe('browser');
+            await act(async () => arrow.click());
+            expect(command).toHaveBeenCalledTimes(2);
         } finally {
             await act(async () => root.unmount());
             container.remove();

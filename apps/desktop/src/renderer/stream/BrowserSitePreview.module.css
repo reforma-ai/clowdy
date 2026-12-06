@@ -13,11 +13,11 @@
     border: 1px solid var(--color-secondary-border);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
-    background: var(--color-surface);
+    background: var(--color-surface-float);
     transition: background-color 0.15s ease;
 }
 
-.card:has(.press:enabled:hover) {
+.card:has(.press:enabled:hover, .arrow button:enabled:hover) {
     background: var(--color-secondary-muted-light);
 }
 
@@ -97,7 +97,9 @@
     white-space: nowrap;
 }
 
+/* Above the stretched title, so the button takes its own press; the card still lights up under it. */
 .arrow {
+    position: relative;
+    display: flex;
     flex: none;
-    color: var(--color-secondary-muted-text);
 }

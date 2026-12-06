@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
 import { ArrowUpRight, Globe } from '@clowdy/icons/14';
 import { useId } from 'react';
@@ -28,6 +29,13 @@ export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; u
             /^\[::ffff:7f[0-9a-f]{2}:/i.test(host));
     const unavailable = !window.desktop?.browser || !root.selectedProjectId || remoteLoopback;
     const name = title || parsed.hostname;
+    const open = () => {
+        const projectId = root.selectedProjectId;
+        const browser = window.desktop?.browser;
+        if (!projectId || !browser) return;
+        root.ui.forProject(projectId).openSidePanelTab('browser');
+        void browser.command({ type: 'new', url }).catch(() => toast.error({ message: 'Couldn’t open the link' }));
+    };
 
     return (
         <div
@@ -44,15 +52,7 @@ export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; u
                     disabled={unavailable}
                     aria-label={`Open ${name}`}
                     aria-describedby={addressId}
-                    onClick={() => {
-                        const projectId = root.selectedProjectId;
-                        const browser = window.desktop?.browser;
-                        if (!projectId || !browser) return;
-                        root.ui.forProject(projectId).openSidePanelTab('browser');
-                        void browser
-                            .command({ type: 'new', url })
-                            .catch(() => toast.error({ message: 'Couldn’t open the link' }));
-                    }}
+                    onClick={open}
                 >
                     <strong title={title}>{name}</strong>
                 </button>
@@ -62,7 +62,21 @@ export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; u
                 </span>
                 {remoteLoopback && <span>Local address on the remote server</span>}
             </div>
-            <ArrowUpRight className={styles.arrow} aria-hidden />
+            {/* The title is the card's one stop for the keyboard and the screen reader; this button is the same press, set above the card's stretched title. */}
+            <span className={styles.arrow}>
+                <Button
+                    size="sm"
+                    variant="filled"
+                    color="secondary"
+                    aria-hidden
+                    excludeFromTabOrder
+                    isDisabled={unavailable}
+                    onPress={open}
+                >
+                    Open in Browser
+                    <ArrowUpRight />
+                </Button>
+            </span>
         </div>
     );
 }
