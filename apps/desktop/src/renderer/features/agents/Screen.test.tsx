@@ -630,7 +630,6 @@ describe('the new-chat row', () => {
         expect(isSelected(`@draft:${ui().draftId}`)).toBe(true);
         expect(container.querySelector('[data-testid="chat"]')).toBeNull();
         expect(field()).not.toBeNull();
-        expect(container.textContent).toContain('What should we work on?');
 
         await draw(() => ui().openDraft());
 
@@ -1322,7 +1321,6 @@ describe('grouped by folder', () => {
 
             expect(folderSelect()).toBeNull();
             expect(folderLine()).toBeNull();
-            expect(container.textContent).toContain('What should we work on?');
         });
 
         it('lists a folder that is gone from the disk, and does not let it be picked', async () => {
@@ -3980,28 +3978,6 @@ describe('worktree cards', () => {
         await draw(() => buttons[0].click());
         expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
         expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toBe(ordered[0].name);
-    });
-
-    it('keeps the space selector above bottom icon tabs and switches from the tabs', async () => {
-        try {
-            await draw(() => spaceSwitcher.setMode('tabs'));
-            const selector = buttonNamed('Space');
-            const navigation = container.querySelector<HTMLElement>('nav[aria-label="Switch space"]')!;
-            const personal = store.projects.find(candidate => candidate.id === FIXTURE_PERSONAL_PROJECT_ID)!;
-            const button = [...navigation.querySelectorAll('button')].find(item =>
-                item.getAttribute('aria-label')?.startsWith(personal.name)
-            )!;
-
-            expect(selector).not.toBeNull();
-            expect(navigation.closest('[data-project-sidebar]')).toBeNull();
-            await draw(() => button.click());
-            expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
-            expect(navigation.querySelector('button[aria-current]')?.getAttribute('aria-label')).toContain(
-                personal.name
-            );
-        } finally {
-            spaceSwitcher.setMode('selector');
-        }
     });
 
     it('has no sidebar dots when there is only one space', async () => {

@@ -408,7 +408,7 @@ describe('runs on an ACP agent, through the real runtime', () => {
         expect(h.run(runId).error).toContain('Fake ACP is not signed in');
     });
 
-    test('an agent that is not installed fails the run and says so', async () => {
+    test('an agent with a missing selected program fails the run and points to its path', async () => {
         const config = testConfig({ engine: 'opencode' });
 
         mkdirSync(config.dataDir, { recursive: true });
@@ -429,7 +429,7 @@ describe('runs on an ACP agent, through the real runtime', () => {
         await waitFor(() => h.run(runId).status === 'failed', 'the run to fail', 15_000);
 
         expect(h.run(runId).error).toBe(
-            'OpenCode is not installed: no `opencode` command was found. Install it, then try again'
+            'The selected program for OpenCode was not found. Change its path in Advanced, then try again'
         );
     });
 

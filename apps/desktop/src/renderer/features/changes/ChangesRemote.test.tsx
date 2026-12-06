@@ -2225,6 +2225,7 @@ describe('Create PR in the sidebar', () => {
             ...original,
             head: { kind: 'branch', name: 'feature/switched', commit: 'f'.repeat(40) },
         });
+        const readHead = vi.spyOn(transport, 'getGitHead').mockResolvedValue({ branch: 'feature/switched' });
 
         await act(async () => {
             refreshFolderGit(FIXTURE_PROJECT_ID, WORKTREE.folderId);
@@ -2240,6 +2241,7 @@ describe('Create PR in the sidebar', () => {
         ).toBe('feature/switched');
 
         exists = false;
+        readHead.mockRejectedValue(new TransportError('The worktree is missing', 503));
         readStatus.mockRejectedValue(new TransportError('The worktree is missing', 503));
         await act(async () => {
             refreshFolderGit(FIXTURE_PROJECT_ID, WORKTREE.folderId);

@@ -1559,6 +1559,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'chat_read',
             'chat_search',
             'chat_tell',
+            'computer_cleanup',
             'git_pr_attribution',
             'lock_acquire',
             'lock_release',

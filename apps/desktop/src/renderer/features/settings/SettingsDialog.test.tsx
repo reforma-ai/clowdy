@@ -68,6 +68,7 @@ describe('the Settings window', () => {
             'Appearance',
             'Chat',
             'Notifications',
+            'System Access',
             'Files',
             'Browser',
             'Source Control',

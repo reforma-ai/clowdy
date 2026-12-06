@@ -3,7 +3,7 @@ import { BrowserWindow } from 'electron';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { IPC_CHANNELS } from '../shared/bridge';
-import { attachAskOverlay } from './askOverlay';
+import { ASK_OVERLAY_NAME, ASK_OVERLAY_URL, allowAskOverlay, attachAskOverlay } from './askOverlay';
 import { createAppMenu, createUpdateMenuState } from './menu';
 
 const { send, getFocusedWindow, getAllWindows } = vi.hoisted(() => ({
@@ -134,6 +134,7 @@ describe('Find in the Edit menu', () => {
             hide: vi.fn(),
         });
         attachAskOverlay(parent as never);
+        allowAskOverlay(contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME);
         contents.emit('did-create-window', child);
         getFocusedWindow.mockReturnValue(child);
         findItem('find')!.click!();

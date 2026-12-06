@@ -82,7 +82,6 @@ describe('Start in new chat', () => {
 
         expect(ui().draft).toBe(true);
         expect(ui().draftWorkspace).toEqual({ mode: 'new' });
-        expect(container.textContent).toContain('What should we work on?');
         // The chip is followed by a space, so the person goes on typing after it.
         expect(field()!.editor.getText()).toBe('Complete task CAR-27 ');
         expect(command).not.toHaveBeenCalled();

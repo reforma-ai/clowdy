@@ -1811,8 +1811,7 @@ describe('Edit in a chat', () => {
             await openEdit(SECOND);
 
             expect(tilesIn(frame())).toHaveLength(2);
-            expect(frame()?.textContent).toContain('notes.txt');
-            expect(frame()?.textContent).toContain('build.log');
+            expect(tilesIn(frame()).map(tile => tile.getAttribute('aria-label'))).toEqual(['notes.txt', 'build.log']);
 
             // One is taken off the message.
             await act(async () =>

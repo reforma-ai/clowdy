@@ -337,8 +337,8 @@ describe('ConversationHeader, renaming the chat', () => {
     const field = () => container.querySelector<HTMLInputElement>('input[aria-label="Chat title"]');
     const doubleClick = (label: string) =>
         act(async () => {
-            part(label)!
-                .querySelector('span[title]')!
+            [...part(label)!.querySelectorAll('span')]
+                .at(-1)!
                 .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
         });
     const type = (value: string) =>

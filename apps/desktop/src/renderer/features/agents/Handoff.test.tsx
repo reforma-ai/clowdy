@@ -109,7 +109,6 @@ describe('handing a read-only chat off', () => {
         expect(container.querySelector('[aria-label="This chat is read only"]')).not.toBeNull();
         await handOff();
         expect(ui().draft).toBe(true);
-        expect(container.textContent).toContain('What should we work on?');
         expect(container.textContent).toContain('Simplify booking');
         expect(draftText()).toContain('`chat:c-1`');
         expect(docMentions(draftOf(draftKey()))[0]?.data).toMatchObject({

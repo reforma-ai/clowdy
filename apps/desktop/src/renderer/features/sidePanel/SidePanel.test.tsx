@@ -46,6 +46,11 @@ vi.mock('../terminal/TerminalTab', () => ({ default: () => <p>The terminal</p> }
 vi.mock('../tasks', () => ({ Screen: () => <p>The tasks</p> }));
 // And the changes.
 vi.mock('../changes/ChangesTab', () => ({ default: () => <p>The changes</p> }));
+// Syntax highlighting is outside the panel's behavior; avoid starting its asynchronous WASM loader here.
+vi.mock('@clowdy/components/CodeHighlighter', async importOriginal => ({
+    ...(await importOriginal<typeof import('@clowdy/components/CodeHighlighter')>()),
+    CodeHighlighter: () => null,
+}));
 // The babel plugin that makes the app's components observers does not run under Vitest: the panel is one, to follow the tab that is chosen.
 vi.mock('./SidePanel', async importOriginal => ({
     SidePanel: observer((await importOriginal<typeof import('./SidePanel')>()).SidePanel),

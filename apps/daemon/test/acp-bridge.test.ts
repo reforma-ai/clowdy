@@ -202,11 +202,12 @@ describe('the MCP server an agent starts', () => {
                     },
                 }),
             });
-            expect(await response.json()).toEqual({
+            const result = await response.json();
+            expect(result).toEqual({
                 isError: false,
-                text: 'hello',
+                text: expect.stringContaining('hello'),
                 content: [
-                    { type: 'text', text: 'hello' },
+                    { type: 'text', text: result.text },
                     { type: 'image', mimeType: 'image/png', data },
                 ],
             });

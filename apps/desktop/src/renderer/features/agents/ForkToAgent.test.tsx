@@ -110,7 +110,6 @@ describe('Hand off to', () => {
     it('opens the new-chat page on the source agent with a bounded chat reference', async () => {
         await forkTo();
 
-        expect(container.textContent).toContain('What should we work on?');
         expect(modelLabel()).toContain('Opus 5.5');
         expect(filesOf(draftKey())).toEqual([]);
         expect(messageOf(draftOf(draftKey()))).toContain('`chat:c-2`');

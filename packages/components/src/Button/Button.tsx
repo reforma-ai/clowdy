@@ -32,7 +32,7 @@ export interface ButtonProps extends RACButtonProps {
     truncate?: boolean;
     contentClassName?: string;
     href?: string;
-    target?: '_blank' | '_self' | '_parent' | '_top';
+    target?: RACLinkProps['target'];
     rel?: string;
     children?: ReactNode;
     tooltip?: string | ReactNode;

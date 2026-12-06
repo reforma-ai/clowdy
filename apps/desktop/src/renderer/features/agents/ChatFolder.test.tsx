@@ -179,6 +179,7 @@ describe('the folder of a chat', () => {
     });
 
     it('says the short hash of a detached HEAD in place of a branch, and so on hover', async () => {
+        vi.spyOn(store.transport, 'getGitHead').mockResolvedValue({ branch: '5c4d3e2', detached: true });
         vi.spyOn(store.transport, 'getProjectsInfo').mockImplementation(async () => [
             {
                 projectId: FIXTURE_PROJECT_ID,
@@ -487,6 +488,7 @@ describe('the folder of a chat that works in a worktree', () => {
     /** The read of what the daemon knows about the project, with the worktree's entry as the test says. */
     const reads = (entry: ProjectInfo['workspaces']) => {
         const info = vi.spyOn(store.transport, 'getProjectsInfo');
+        vi.spyOn(store.transport, 'getGitHead').mockRejectedValue(new Error('Head unavailable'));
 
         info.mockImplementation(async () => [
             {
@@ -539,6 +541,7 @@ describe('the folder of a chat that works in a worktree', () => {
 
     it('shows the branch the agent switched to, and reads it again when the window gets focus', async () => {
         const info = reads([{ workspaceId: workspace.id, exists: true, branch: 'feature/other' }]);
+        const head = vi.mocked(store.transport.getGitHead).mockResolvedValue({ branch: 'feature/other' });
 
         await draw({ workspace });
 
@@ -554,6 +557,7 @@ describe('the folder of a chat that works in a worktree', () => {
                 workspaces: [{ workspaceId: workspace.id, exists: true, branch: '5c4d3e2', detached: true }],
             },
         ]);
+        head.mockResolvedValue({ branch: '5c4d3e2', detached: true });
         act(() => void window.dispatchEvent(new Event('focus')));
         await settle();
 
@@ -567,6 +571,7 @@ describe('the folder of a chat that works in a worktree', () => {
 
     it('names no branch until the read has answered, and none that the read does not know once the worktree is made', async () => {
         const never = vi.spyOn(store.transport, 'getProjectsInfo').mockReturnValue(new Promise(() => undefined));
+        vi.spyOn(store.transport, 'getGitHead').mockReturnValue(new Promise(() => undefined));
 
         await draw({ workspace });
 
