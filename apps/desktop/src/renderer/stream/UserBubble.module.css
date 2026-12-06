@@ -57,3 +57,7 @@
     justify-content: flex-end;
     max-width: 90%;
 }
+
+.comment {
+    white-space: pre-wrap;
+}

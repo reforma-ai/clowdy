@@ -13,6 +13,7 @@ import {
     uploadDraftCapture,
 } from '../chats/annotationCapture';
 import {
+    addAnnotationReference,
     annotationDraftOf,
     deleteDraftAnnotation,
     refreshAnnotationDraft,
@@ -84,6 +85,7 @@ export async function saveNewAnnotation(transport: Transport, scope: Scope, pend
             })
         )
             throw new Error('Could not finish saving the comment locally');
+        if (draft.annotationCaptures?.includes(id)) addAnnotationReference(owner, prior);
         return prior;
     }
     await acquireDraftCapture(transport, projectId, owner, id);
@@ -102,6 +104,7 @@ export async function saveNewAnnotation(transport: Transport, scope: Scope, pend
     };
     if (!(await associateDraftCapture(transport, projectId, owner, id, image, annotation)))
         throw new Error('Could not save the comment');
+    addAnnotationReference(owner, annotation);
     return annotation;
 }
 

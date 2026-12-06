@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, nativeImage } = require('electron');
 const directory = process.env.CLOWDY_ANNOTATION_CHECK_DIR;
@@ -261,6 +262,10 @@ app.whenReady().then(async () => {
         console.log(
             'Verified native capture, element/text/multi-region selection, switch isolation, Space and stale marker invalidation in hidden Electron'
         );
+        if (process.env.CLOWDY_ANNOTATION_CHECK_CAPTURE_FILE)
+            writeFileSync(process.env.CLOWDY_ANNOTATION_CHECK_CAPTURE_FILE, JSON.stringify([element, text]), {
+                mode: 0o600,
+            });
         window.destroy();
         app.exit(0);
     } catch (error) {

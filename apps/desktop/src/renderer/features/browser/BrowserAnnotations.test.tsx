@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+import { docMentions } from '@clowdy/components/RichInput';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NewChatDrafts } from '../../stores/NewChatDrafts';
-import { annotationDraftOf } from '../chats/composerAnnotations';
+import { addAnnotationReference, annotationDraftOf } from '../chats/composerAnnotations';
+import { draftOf } from '../chats/composerDrafts';
 import { annotationOwner, saveNewAnnotation, useBrowserAnnotations } from './BrowserAnnotations';
 
 import type {
@@ -68,6 +70,8 @@ describe('browser comment ownership', () => {
         release();
         const saved = await pending;
         expect(annotationDraftOf(owner).annotations).toEqual([saved]);
+        expect(docMentions(drafts.get(id)!.doc).map(item => item.id)).toEqual(['annotation:' + saved.id]);
+        expect(docMentions(draftOf('chat-other'))).toEqual([]);
         expect(annotationDraftOf('chat-other').annotations).toEqual([]);
         expect(transport.replaceAnnotationDraftState).toHaveBeenCalledWith(projectId, owner, {
             revision: 0,
@@ -91,6 +95,7 @@ describe('browser comment ownership', () => {
             saved.comment
         );
         expect(retry).toEqual(saved);
+        expect(docMentions(drafts.get(id)!.doc).map(item => item.id)).toEqual(['annotation:' + saved.id]);
         expect(transport.acquireAnnotationCapture).toHaveBeenCalledTimes(1);
         expect(transport.uploadAnnotationImage).toHaveBeenCalledTimes(1);
     });
@@ -343,6 +348,7 @@ describe('browser comment ownership', () => {
                 await settle();
             });
             await press('Browser comments');
+            addAnnotationReference(owner, state.annotations[0]!);
             expect(div.querySelector('textarea')?.value).toBe('Original');
             await act(async () => {
                 const input = div.querySelector('textarea')!;
@@ -363,6 +369,7 @@ describe('browser comment ownership', () => {
             expect(div.querySelector('textarea')?.value).toBe('Edited');
             await press('Delete');
             expect(state.annotations).toEqual([]);
+            expect(docMentions(draftOf(owner))).toEqual([]);
             expect(replace).toHaveBeenCalledTimes(2);
         } finally {
             await act(async () => {

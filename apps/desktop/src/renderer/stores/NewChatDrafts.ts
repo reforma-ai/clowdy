@@ -246,6 +246,8 @@ export class NewChatDrafts {
             write: (id, files) => this.updateFiles(id, files),
         });
         registerNewChatAnnotations(projectId, {
+            readDoc: id => this.get(id)?.doc,
+            writeDoc: (id, doc) => this.updateDoc(id, doc),
             read: id => {
                 const draft = this.get(id);
                 return (

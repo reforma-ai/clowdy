@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StreamLinksContext } from './StreamLinks';
 import { useAttachmentPreviews } from './useAttachmentPreviews';
 
-import type { Attachment } from '@clowdy/protocol';
+import type { Attachment, BrowserAnnotation } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -20,8 +20,8 @@ let shown: ReadonlyMap<string, string | null>;
 const created: Blob[] = [];
 const revoked: string[] = [];
 
-function Probe({ attachments }: { attachments: Attachment[] }) {
-    shown = useAttachmentPreviews(attachments);
+function Probe({ attachments, annotations }: { attachments: Attachment[]; annotations?: BrowserAnnotation[] }) {
+    shown = useAttachmentPreviews(attachments, annotations);
 
     return null;
 }
@@ -63,6 +63,35 @@ describe('useAttachmentPreviews', () => {
         expect(revoked).toEqual(['blob:preview-1']);
 
         root = createRoot(container);
+    });
+
+    it('loads a comment screenshot from its own scoped image rather than ordinary attachments', async () => {
+        const document = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const annotation: BrowserAnnotation = {
+            version: 1,
+            id: 'note',
+            owner: { projectId: 'p', draftId: 'chat-a' },
+            comment: 'Change',
+            page: { url: 'https://example.test', document, frame: document },
+            viewport: { width: 800, height: 600 },
+            target: { kind: 'element', rect: { x: 0, y: 0, width: 10, height: 10 } },
+            screenshotId: 'comment-image',
+        };
+        const attachmentBlob = vi.fn(async () => new Blob(['ordinary']));
+        const annotationBlob = vi.fn(async () => new Blob(['marked']));
+        await act(async () =>
+            root.render(
+                <StreamLinksContext value={{ attachmentBlob, annotationBlob }}>
+                    <Probe attachments={[picture]} annotations={[annotation]} />
+                </StreamLinksContext>
+            )
+        );
+        expect([...shown]).toEqual([
+            ['a-1', 'blob:preview-1'],
+            ['comment-image', 'blob:preview-2'],
+        ]);
+        expect(annotationBlob).toHaveBeenCalledWith(annotation, expect.any(AbortSignal));
+        expect(await created[1]!.text()).toBe('marked');
     });
 
     it('shows nothing when the stream cannot fetch files, or a file cannot be fetched', async () => {

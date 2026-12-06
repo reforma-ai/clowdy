@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { type ComposerDoc, emptyComposerDoc } from '@clowdy/components/RichInput';
+import { type ComposerDoc, docMentions, emptyComposerDoc, removeMentionsByIds } from '@clowdy/components/RichInput';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,7 @@ import { type RootStore, RootStoreProvider } from '../../stores';
 import { StreamStore } from '../../stores/StreamStore';
 import { branchPrefix } from './branchPrefix';
 import { Composer } from './Composer';
-import { annotationsOf, setAnnotations, upsertAnnotation } from './composerAnnotations';
+import { addAnnotationReference, annotationsOf, setAnnotations, upsertAnnotation } from './composerAnnotations';
 import { draftOf, messageOf, newChatDraftKey, saveDraft } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
 import { modelStore } from './modelTestKit';
@@ -525,10 +525,12 @@ describe('identified new-chat drafts', () => {
         await pressEnter();
         act(() => {
             upsertAnnotation(key, comment('during'));
+            addAnnotationReference(key, comment('during'));
         });
         await act(async () => finish(accepted()));
         act(() => {
             upsertAnnotation(key, comment('after'));
+            addAnnotationReference(key, comment('after'));
         });
         expect(sent.find(input => input.type === 'chat.send')).toMatchObject({
             annotations: [{ ...first, owner: { projectId: 'p', draftId: made.id } }],
@@ -537,7 +539,79 @@ describe('identified new-chat drafts', () => {
             ['during', made.id],
             ['after', made.id],
         ]);
+        expect(docMentions(draftOf(made.id)).map(item => item.id)).toEqual(['annotation:during', 'annotation:after']);
     });
+    it('preserves current comment references and words after a refused first message', async () => {
+        const { NewChatDrafts } = await import('../../stores/NewChatDrafts');
+        const drafts = new NewChatDrafts('p');
+        const id = drafts.forTask('refused-annotation-test', emptyComposerDoc(), null).id;
+        const key = `@new-chat:p:${id}`;
+        const document = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const note = (id: string): BrowserAnnotation => ({
+            version: 1,
+            id,
+            owner: { projectId: 'p', draftId: key },
+            comment: id,
+            page: { url: 'https://example.test', document, frame: document },
+            viewport: { width: 800, height: 600 },
+            target: { kind: 'element', rect: { x: 0, y: 0, width: 10, height: 10 } },
+            screenshotId: `image-${id}`,
+        });
+        const deleted = note('deleted');
+        const kept = note('kept');
+        const unreferenced = note('unreferenced');
+        const late = note('late');
+        let finish!: (result: CommandResult) => void;
+        const sending = new Promise<CommandResult>(resolve => {
+            finish = resolve;
+        });
+        setAnnotations(key, [deleted, kept, unreferenced]);
+        await mount(
+            input => (input.type === 'chat.create' ? accepted({ chat: made }) : sending),
+            undefined,
+            'p',
+            undefined,
+            undefined,
+            {
+                key,
+                get doc() {
+                    return drafts.get(id)!.doc;
+                },
+                change: doc => drafts.updateDoc(id, doc),
+            }
+        );
+        type('Original message');
+        await act(async () => {
+            addAnnotationReference(key, deleted);
+            addAnnotationReference(key, kept);
+            addAnnotationReference(key, unreferenced);
+        });
+        await pressEnter();
+        expect(sent.at(-1)).toMatchObject({
+            type: 'chat.send',
+            annotations: expect.arrayContaining([expect.objectContaining({ id: 'deleted' })]),
+        });
+        await act(async () => {
+            const next = removeMentionsByIds(draftOf(key), ['annotation:unreferenced']);
+            next.content?.push({ type: 'paragraph', content: [{ type: 'text', text: 'Later words' }] });
+            saveDraft(key, next);
+            drafts.updateDoc(id, next);
+            upsertAnnotation(key, late);
+            addAnnotationReference(key, late);
+        });
+        // The deletion became authoritative remotely while the first send was pending.
+        transport.getAnnotationDraftState.mockResolvedValueOnce({
+            revision: 1,
+            annotations: [kept, unreferenced, late],
+        });
+        await act(async () => finish(refused));
+        const restored = drafts.get(id)!.doc;
+        expect(docMentions(restored).map(item => item.id)).toEqual(['annotation:kept', 'annotation:late']);
+        expect(messageOf(restored).match(/Original message/g)).toHaveLength(1);
+        expect(messageOf(restored).match(/Later words/g)).toHaveLength(1);
+        expect(annotationsOf(key).map(item => item.id)).toEqual(['kept', 'unreferenced', 'late']);
+    });
+
     it('retains persisted words during a failed asynchronous send and after navigation', async () => {
         let release!: (result: CommandResult) => void;
         let doc = emptyComposerDoc();

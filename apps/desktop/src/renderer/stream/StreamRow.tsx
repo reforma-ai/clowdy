@@ -98,6 +98,7 @@ export function StreamRow({
                     text={body.text}
                     reply={body.reply}
                     attachments={body.attachments}
+                    annotations={body.annotations}
                     at={item.at}
                     actions={actions}
                 />

@@ -30,6 +30,8 @@ export function skillCall(name: string, engine?: string): string {
  */
 export function serializeMention({ kind, data, id, label }: ComposerMentionAttrs, engine?: string): string {
     switch (kind) {
+        case 'annotation':
+            return `\`browser-comment:${id.slice('annotation:'.length)}\``;
         case 'attachment':
             return `\`attachment:${id}:${label}\``;
         case 'task':
