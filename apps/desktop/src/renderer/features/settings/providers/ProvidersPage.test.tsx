@@ -321,8 +321,9 @@ describe('the cards', () => {
         await draw();
         expect(getAgentModels).toHaveBeenCalledWith('claude');
         expect(card('Claude Code').textContent).toContain('1 model');
-        expect(card('Claude Code').textContent).toContain('Reasoning options on some models');
-        expect(card('Claude Code').textContent).toContain('Fast mode on some models');
+        expect(card('Claude Code').textContent).toContain('Reasoning options');
+        expect(card('Claude Code').textContent).toContain('Fast mode');
+        expect(card('Claude Code').textContent).not.toContain('on some models');
         expect(card('Claude Code').textContent).toContain('Compact context');
         expect(button(card('Claude Code'), 'Check')).toBeUndefined();
     });
