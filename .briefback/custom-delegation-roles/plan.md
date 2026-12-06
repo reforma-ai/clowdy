@@ -38,3 +38,20 @@
 **Limits:** Provider-native tools (shell, file edits, web, Claude sub-agents) are not restricted by roles; the agent's shell can still reach anything the user's permissions allow. Not a sandbox boundary. `workflow_result` and `ask_user` are not deniable. A promoted thread keeps its denial.
 
 **Review and checks:** Independent review passed; daemon 364, protocol 191, settings 14 tests pass. Scoped lint and daemon/protocol types pass. Two unrelated browser/CLI tests and desktop types fail; live providers and UI not checked.
+
+## Stage 4 — Claude Code native tool denial (CLO-627)
+
+- [x] Complete
+  - [x] Profiles take `deny.claude`: groups of Claude Code's own tools (`CLAUDE_NATIVE_TOOL_CATEGORIES`: shell `Bash PowerShell Monitor`, file edits `Edit Write NotebookEdit MultiEdit`, web `WebFetch WebSearch`, sub-agents `Agent Task ListAgents`); unknown groups fail validation
+  - [x] The snapshot union (`mergeToolDeny`) carries `claude` down threads, nested threads and workflow workers, and in stored call selections
+  - [x] The driver passes `nativeToolDeny` only for runs on Claude Code; the ACP session joins it to `_meta.claudeCode.options.disallowedTools` through the provider's `denyNativeTools` (the same union as settings), for new, resumed and forked sessions; a denial for another agent, or an agent without the hook, is refused before the session opens; an unknown group in a snapshot fails the turn
+  - [x] Edit role panel has a separate Claude Code section that says other agents are not restricted, that it is not a sandbox, and that denying the shell removes the `clowdy` command
+  - [x] Parent review and commit — e0998b7fc
+
+**Evidence for the mechanism:** read, not run live, in the pinned `@agentclientprotocol/claude-agent-acp@0.109.0`: `dist/v2/agent.js` `openQuery` (used by new, resume and fork) passes `client.disallowedTools` from `_meta.claudeCode.options` into the SDK `query` options; bundled `@anthropic-ai/claude-agent-sdk@0.3.328` `sdk.d.ts` documents `disallowedTools` as removed from the model's context and unusable "even if they would otherwise be allowed". Tool names from its `sdk-tools.d.ts`; `PowerShell` and `MultiEdit` appear in the bundled Claude binary.
+
+**Limits:** Not verified against a live Claude Code session (no real sessions were run). Whether Claude's own sub-agents inherit the denial is not verified. Not a sandbox: an allowed shell can still edit files and reach the network, MCP tools (claude.ai connectors, Chrome) are not covered, and denying the shell takes away the `clowdy` command (MCP-only `workflow_result` stays). Codex and other agents have no equivalent channel, so their native tools are unrestricted and their sessions are told nothing. A user fork of a chat now copies the role snapshot, retaining both Clowdy and Claude tool denials.
+
+**Checks:** daemon `threads`, `acp-session`, `acp-registry`, `acp-fork`, `workflow-workers`, `acp-layers` — 591 pass, 11 skip, 0 fail (exit 0); protocol 192 pass (exit 0); desktop settings 15 pass (exit 0); Biome on touched files exit 0; daemon and protocol typecheck exit 0; desktop typecheck exit 1 on two unrelated files (`BrowserViewport.tsx`, `Link.tsx`).
+
+**Independent review:** Fixed loss of the delegated role snapshot on chat fork. Targeted fork resume regression passed; five-file daemon fixture suite 564 pass, 11 skip, exit 0. Daemon typecheck after the fork fix exit 0. No live provider or visible UI checks.
