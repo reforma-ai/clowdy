@@ -172,6 +172,18 @@ describe('summarizeTools', () => {
         );
     });
 
+    it('counts the looks at images as images viewed', () => {
+        const look = call('view_image', { path: '/tmp/a.png' });
+
+        expect(summarizeTools([call('Edit', { file_path: 'a.ts' }), run(), look])).toBe(
+            'Edited 1 file, ran 1 command, viewed 1 image'
+        );
+        expect(summarizeTools([run(), look, call('view_image', { path: '/tmp/b.png' })])).toBe(
+            'Ran 1 command, viewed 2 images'
+        );
+        expect(toolGroupIcon([run(), look])).toBe('tool');
+    });
+
     it('says the other tools it cannot tell apart as used', () => {
         expect(summarizeTools([call('create_task'), call('task_list'), run()])).toBe('Used 2 tools, ran 1 command');
     });

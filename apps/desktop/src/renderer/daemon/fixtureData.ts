@@ -2043,6 +2043,18 @@ export function withFixtureBrowser(data: FixtureData, now = Date.now()): Fixture
                 output: 'export function Slider() {}',
             },
         ],
+        // A look at an image and the thought after it are in the group of the calls before them.
+        [
+            11.55,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-view',
+                name: 'view_image',
+                state: 'done',
+                input: { path: '/Users/dev/car-rental/design/slider.png' },
+            },
+        ],
+        [11.52, { kind: 'reasoning', done: true, durationMs: 2000, text: 'The design has the slider below the price.' }],
         [
             11.5,
             call(

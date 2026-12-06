@@ -1,6 +1,7 @@
 import { capitalize, plural } from '@clowdy/lib';
 
 import { clowdyCommand } from './clowdyActivity';
+import { isImageView } from './imageViews';
 import { browserOperations, classifyTool, describeTool, isBrowserCall } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -13,6 +14,8 @@ type Clause = 'explore' | 'run' | 'edit' | 'other';
 
 interface Tally {
     clause: Clause;
+    /** The calls look at images: `viewed 2 images`. */
+    view?: true;
     /** What a browser call did (`click`), or nothing when it did not say: the clause is the words of that (`BROWSER_CLAUSES`). */
     browser?: string;
     /** What a Clowdy command did, for the clause that tells it (`started 2 threads`); it takes the place of the clause's own words. */
@@ -174,6 +177,15 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
             continue;
         }
 
+        if (isImageView(call)) {
+            const tally = tallies.get('view') ?? { clause: 'other', view: true, ...emptyTally() };
+
+            tallies.set('view', tally);
+            tally.calls++;
+
+            continue;
+        }
+
         const { activity, target } = classifyTool(call.name, call.input);
         const clowdy = clowdyClause(call);
         const clause: Clause = CLAUSE_OF[activity];
@@ -194,6 +206,8 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
     }
 
     const clauses = [...tallies.values()].map(tally => {
+        if (tally.view) return `viewed ${plural(tally.calls, 'image', 'images')}`;
+
         if (tally.browser !== undefined) return BROWSER_CLAUSES[tally.browser]?.(tally.calls) ?? 'used the browser';
 
         if (tally.clowdy) {
