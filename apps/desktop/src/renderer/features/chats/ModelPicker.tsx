@@ -8,7 +8,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
-import { Check, Completed } from '@clowdy/icons/14';
+import { Check, Completed, Plus } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -176,22 +176,28 @@ function Trigger({
     alternative,
     label,
     disabled,
+    square,
+    add,
 }: {
     choice: ModelChoice;
     providers: readonly PickerProvider[];
     alternative?: string;
     label?: string;
     disabled?: boolean;
+    square?: boolean;
+    add?: boolean;
 }) {
     const held = holdOf(choice, providers);
     const modelLabel = held.level ? `${held.title}, ${levelLabel(held.level)}` : held.title;
 
     return (
         <ComposerPill
-            className={styles.trigger}
+            className={square ? undefined : styles.trigger}
+            square={square}
             aria-label={label ? `${label}: ${alternative ?? modelLabel}` : `Model: ${alternative ?? modelLabel}`}
             isDisabled={disabled}
         >
+            {add && <Plus aria-hidden="true" />}
             {!alternative && <ProviderIcon agentId={choice.engine} size={16} aria-hidden="true" />}
             <span className={styles.modelLabel}>
                 <Text truncate>{alternative ?? held.title}</Text>
@@ -918,6 +924,8 @@ export function ModelPicker({
                 }
                 label={label}
                 disabled={disabled}
+                square={direct}
+                add={triggerText !== undefined}
             />
             <FrozenPopover>
                 <ModelPanel

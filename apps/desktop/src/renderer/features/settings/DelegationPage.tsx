@@ -3,7 +3,8 @@ import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Close } from '@clowdy/icons/14';
+import { Tooltip } from '@clowdy/components/Tooltip';
+import { Autopilot, Close, Undo } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -32,10 +33,10 @@ const LIMITS = [
 ] as const;
 const LABELS = { default: 'Default', research: 'Research', code: 'Code', review: 'Review' };
 const DESCRIPTIONS = {
-    default: 'Inherits the caller’s model, provider and effort when empty',
-    research: 'Investigate questions, explore code and gather information; inherits Default when empty',
-    code: 'Implement changes and fix issues; inherits Default when empty',
-    review: 'Review changes and check results; inherits Default when empty',
+    default: 'Threads without a role and roles that inherit Default',
+    research: 'Investigate questions, explore code and gather information',
+    code: 'Implement changes and fix issues',
+    review: 'Review changes and check results',
 };
 
 type Role = (typeof ROLES)[number];
@@ -81,8 +82,9 @@ function RoleModels({
     return (
         <div className={styles.modelPool}>
             {!selected.length && (
-                <Text color="secondary" variant="sm">
-                    Default
+                <Text color="secondary" variant="sm" className={styles.poolNote}>
+                    <Undo aria-hidden="true" />
+                    {role === 'default' ? 'Inherited from parent' : 'Inherited from default'}
                 </Text>
             )}
             {selected.map((model, index) => (
@@ -126,6 +128,23 @@ function RoleModels({
                     pick(choice, added.current, true);
                 }}
             />
+            {selected.length > 1 && (
+                <div className={styles.automaticNote}>
+                    <Tooltip
+                        content="A model is chosen at random for each new thread. Models near their usage limit are chosen less often, and models at the stop threshold are excluded."
+                        nonInteractiveTrigger
+                    >
+                        <span
+                            className={styles.poolNote}
+                            // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to open the explanatory tooltip.
+                            tabIndex={0}
+                        >
+                            <Autopilot aria-hidden="true" />
+                            Automatic selection
+                        </span>
+                    </Tooltip>
+                </div>
+            )}
         </div>
     );
 }

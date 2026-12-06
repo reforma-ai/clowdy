@@ -33,3 +33,14 @@
     opacity: 1;
     pointer-events: auto;
 }
+
+.poolNote {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    color: var(--color-secondary-muted-text);
+}
+
+.automaticNote {
+    flex-basis: 100%;
+}

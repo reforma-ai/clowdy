@@ -170,8 +170,8 @@ describe('the pill', () => {
     it("shows the provider's mark, the model and its level muted, and names them for a screen reader", async () => {
         await setup(opus);
 
-        // The provider's mark and the chevron.
-        expect(trigger().querySelectorAll('svg')).toHaveLength(2);
+        // Only the provider's mark, without a chevron.
+        expect(trigger().querySelectorAll('svg')).toHaveLength(1);
         expect(trigger().textContent).toBe('Opus 5.5High');
         expect(trigger().getAttribute('aria-label')).toBe('Model: Opus 5.5, High');
     });
