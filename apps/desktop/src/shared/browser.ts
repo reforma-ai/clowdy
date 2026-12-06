@@ -189,3 +189,5 @@ export type BrowserImportResult =
               | 'readFailed'
               | 'busy';
       };
+/** Links in user content may follow the browser preference; app actions open externally. */
+export const PREFERRED_BROWSER_TARGET = 'clowdy-preferred-browser';

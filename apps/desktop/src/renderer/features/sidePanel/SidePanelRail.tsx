@@ -1,4 +1,4 @@
-import { Checkbox, Commit, Globe, Merge, Message, Terminal } from '@clowdy/icons/14';
+import { Checkbox, Commit, Globe, MergeInto, Message, Terminal } from '@clowdy/icons/14';
 import { File, Folder, Info, Settings } from '@clowdy/icons/16';
 import { useRef } from 'react';
 
@@ -72,7 +72,7 @@ export function SidePanelRail() {
                                 key={tab}
                                 label={label}
                                 dragHoverKey={tab}
-                                icon={tab === 'changes' && changes?.pullRequest ? Merge : TABS[tab].icon}
+                                icon={tab === 'changes' && changes?.pullRequest ? MergeInto : TABS[tab].icon}
                                 size={TABS[tab].size}
                                 showLabel={railLabels.shown}
                                 current={current}

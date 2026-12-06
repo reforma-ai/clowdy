@@ -83,6 +83,7 @@ import {
     isTrustedUrl,
     lockNavigation,
     restrictPermissions,
+    routeAppLink,
     windowOptions,
     windowsBuild,
 } from './security';
@@ -224,10 +225,16 @@ function start(): void {
         lockNavigation(
             contents,
             trustedOrigin,
-            url => {
-                const page = destinationOf(linkDestinations, url) === 'clowdy' ? appPageOf(contents) : undefined;
-                if (page) page.send(IPC_CHANNELS.browserOpenLink, url);
-                else void shell.openExternal(url);
+            (url, frameName) => {
+                // Only a link in the person's own content (a chat, a terminal) follows the choice of Settings → Browser; the app's own actions open outside.
+                const page = appPageOf(contents);
+                routeAppLink(
+                    url,
+                    frameName,
+                    destinationOf(linkDestinations, url) === 'clowdy' && !!page,
+                    target => page?.send(IPC_CHANNELS.browserOpenLink, target),
+                    target => void shell.openExternal(target)
+                );
             },
             (url, frameName) => allowAskOverlay(contents, url, frameName)
         );

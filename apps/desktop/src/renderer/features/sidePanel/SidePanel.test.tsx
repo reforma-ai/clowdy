@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ArrowDown, ArrowUp, Commit, Merge } from '@clowdy/icons/14';
+import { ArrowDown, ArrowUp, Commit, MergeInto } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act, useEffect } from 'react';
@@ -928,7 +928,7 @@ describe('the Changes item of the rail', () => {
         for (const script of ['open', 'draft', 'merged'] as const) {
             await inWorktree(script);
 
-            expect(iconOf()).toBe(markupOf(Merge));
+            expect(iconOf()).toBe(markupOf(MergeInto));
         }
     });
 
@@ -940,7 +940,7 @@ describe('the Changes item of the rail', () => {
         // Only the history knows the pull request here, which Source Control lists as long as the branch has not moved past it.
         await inWorktree('none', { tweak: history() });
 
-        expect(iconOf()).toBe(markupOf(Merge));
+        expect(iconOf()).toBe(markupOf(MergeInto));
 
         await inWorktree('none', { tweak: history(true) });
 
@@ -1005,7 +1005,7 @@ describe('the Changes item of the rail', () => {
         expect(tab('Changes')?.getAttribute('aria-current')).toBe('page');
         expect(dot()?.getAttribute('data-tone')).toBe('primary');
         expect(nameOf()).toBe('Changes, 3 uncommitted files');
-        expect(iconOf()).toBe(markupOf(Merge));
+        expect(iconOf()).toBe(markupOf(MergeInto));
 
         await press(tab('Files')!);
         await settle();
