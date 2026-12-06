@@ -1,6 +1,6 @@
 import { Close } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Button } from '../Button';
 import { Scrollable } from '../Scrollable';
@@ -21,6 +21,9 @@ export interface TabStripProps {
     /** Action following the tabs inside the scrolling area. */
     afterTabs?: ReactNode;
 }
+
+/** How far from the tab's end the close button of an `overlayClose` tab begins: its 24px and the 3px it is set in. */
+const CLOSE_ZONE = 27;
 
 /**
  * A row of tabs over a body, as the file manager's editor has it and the side panel's terminals do: 40px tall with the panel header beside it, a rule under it,
@@ -52,8 +55,8 @@ export interface TabProps {
     /** What the tab shows is gone: the label is struck through. */
     deleted?: boolean;
     /**
-     * The close button takes no room: it shows over the end of the label while the pointer or the keyboard is on the tab, and the label fades out under it. The active
-     * tab shows no close button until then, and a `dirty` tab has no dot in this mode.
+     * The close button takes no room from a long label: it shows over the end of the label while the pointer or the keyboard is on the tab, and the label fades out
+     * under it. A short label keeps a place for the button, so it is not covered. The active tab shows no close button until then, and a `dirty` tab has no dot.
      */
     overlayClose?: boolean;
     /** Names the close button, as `Close name.txt`. */
@@ -79,12 +82,41 @@ export function Tab({
     onClose,
 }: TabProps) {
     const tab = useRef<HTMLDivElement>(null);
+    // The label reaches the place of the close button, so the label has to fade out under it. A short label stops before it and stays whole.
+    const [fade, setFade] = useState(false);
 
     useEffect(() => {
         if (active) {
             tab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
     }, [active]);
+
+    // The label and the icon change what is measured, so a change of either measures again.
+    useLayoutEffect(() => {
+        const element = tab.current;
+        const text = element?.querySelector<HTMLElement>('[data-tab-label]');
+
+        if (!overlayClose || !element || !text) {
+            setFade(false);
+
+            return;
+        }
+
+        const measure = () =>
+            setFade(
+                text.scrollWidth > text.clientWidth ||
+                    text.getBoundingClientRect().right > element.getBoundingClientRect().right - CLOSE_ZONE
+            );
+
+        measure();
+
+        const observer = new ResizeObserver(measure);
+
+        observer.observe(element);
+        observer.observe(text);
+
+        return () => observer.disconnect();
+    }, [overlayClose, label, icon]);
 
     return (
         <div
@@ -94,6 +126,7 @@ export function Tab({
             data-dirty={dirty || undefined}
             data-deleted={deleted || undefined}
             data-overlay-close={overlayClose || undefined}
+            data-fade={fade || undefined}
             onMouseDown={event => {
                 // Middle click closes instead of starting autoscroll.
                 if (event.button === 1) {
@@ -115,7 +148,10 @@ export function Tab({
                     onClick={onSelect}
                 >
                     {icon}
-                    <Text truncate>{label}</Text>
+                    <Text truncate data-tab-label="">
+                        {label}
+                    </Text>
+                    {overlayClose && <span className={styles.reserve} aria-hidden />}
                 </button>
             </Tooltip>
             <Button

@@ -48,6 +48,60 @@ describe('Tab with overlayClose', () => {
     });
 });
 
+describe('Tab fade under the close button', () => {
+    const tabOf = (name: string) => host.querySelector(`[aria-label="${name}"]`)!.closest('[data-overlay-close]')!;
+    // happy-dom has no layout: the label ends at `labelEnd` in a tab that ends at 200, and is cut short when it is wider than its box.
+    const sizes = (scroll: number, client: number, labelEnd: number) => {
+        Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => scroll });
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => client });
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            const right = this.hasAttribute('data-tab-label') ? labelEnd : 200;
+
+            return { left: 0, top: 0, right, bottom: 0, width: right, height: 0, x: 0, y: 0, toJSON: () => ({}) };
+        });
+    };
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+        Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+    });
+
+    it('fades a label that is cut short, and leaves one that fits whole', () => {
+        const render = () =>
+            act(() =>
+                root.render(
+                    <TabStrip>
+                        <Tab
+                            label="a long title"
+                            overlayClose
+                            closeLabel="Close it"
+                            onSelect={vi.fn()}
+                            onClose={vi.fn()}
+                        />
+                    </TabStrip>
+                )
+            );
+
+        sizes(100, 100, 100);
+        render();
+        expect(tabOf('Close it').hasAttribute('data-fade')).toBe(false);
+
+        // It stops short of the place of the button, but only just over it: it is still covered.
+        act(() => root.unmount());
+        root = createRoot(host);
+        sizes(100, 100, 190);
+        render();
+        expect(tabOf('Close it').hasAttribute('data-fade')).toBe(true);
+
+        act(() => root.unmount());
+        root = createRoot(host);
+        sizes(220, 100, 100);
+        render();
+        expect(tabOf('Close it').hasAttribute('data-fade')).toBe(true);
+    });
+});
+
 describe('TabStrip', () => {
     it('lists the tabs under a named tab list, with the end after it', () => {
         act(() =>

@@ -104,15 +104,13 @@
      */
     .tab[data-overlay-close] {
         position: relative;
-        /* Room for the button under a short label, so it does not cover the words; a long label keeps all of its width. */
-        min-width: calc(var(--spacing-40) * 2 + var(--spacing-8));
         padding-inline-end: 0;
     }
 
     .tab[data-overlay-close] .name {
         /* As wide as the tab, so the fade is at the tab's end where the button is, not at the end of a short label. */
         flex: 1;
-        padding-inline-end: var(--spacing-10);
+        padding-inline-end: var(--spacing-4);
         transition: --tab-fade var(--transition-duration-fast) var(--ease-in-out);
         mask-image: linear-gradient(
             to right,
@@ -131,7 +129,16 @@
         opacity: 0;
     }
 
-    .tab[data-overlay-close]:is(:hover, :has(:focus-visible)) .name {
+    /* The place of the close button after a short label. It is the first thing to give way when the label needs the room, so a long label gets the whole tab. */
+    .reserve {
+        /* A width and not a basis: the tab is as wide as its contents, and only a width is counted in that. */
+        flex: 0 1000 auto;
+        width: var(--spacing-24);
+        min-width: 0;
+    }
+
+    /* The label fades only when it reaches the button: a short one is left whole. */
+    .tab[data-overlay-close][data-fade]:is(:hover, :has(:focus-visible)) .name {
         --tab-fade: 40px;
     }
 
