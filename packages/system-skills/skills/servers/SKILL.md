@@ -5,7 +5,7 @@ description: "How to read and write a project's launch files, .clowdy/launch.jso
 
 # Servers, commands and links
 
-Clowdy lists a project's dev servers, the commands it runs and the addresses it wants at hand, from two files at the root of the project folder. The app shows them as "commands and links" on the empty tab of the Browser panel, in a group of the Info tab and in the Commands button of the Terminal tab. The user starts, stops and opens them there; you write the files.
+Clowdy lists a project's dev servers, the commands it runs and the addresses it wants at hand, from two files at the root of the project folder. The app shows them as "commands and links" in a group of the Info tab; the empty tab of the Browser panel lists the servers and links (a command with no address is not there, it opens a terminal, not a page); the Commands button of the Terminal tab lists the commands and servers. The user starts, stops and opens them there; you write the files.
 
 An entry is one of three things, told apart by what it names:
 

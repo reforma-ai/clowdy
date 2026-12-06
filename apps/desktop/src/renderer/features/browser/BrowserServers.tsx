@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
+import { serverType } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServersView, useServers } from '../servers/useServers';
 import { currentPlace, placePath } from '../sidePanel/currentPlace';
@@ -65,8 +66,8 @@ function Hint({ children, action }: { children: ReactNode; action?: ReactNode })
 }
 
 /**
- * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers of the place the window works in, each with the control for its state,
- * in the middle of the page as one group. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
+ * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers and links of the place the window works in, each with the control for its
+ * state, in the middle of the page as one group. A command with no address is left out: Play on it shows a terminal, not a page, and Info and the Terminal tab are where it is run. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
  * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`new-tab`).
  */
 export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
@@ -129,6 +130,10 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
         );
     } else if (servers.settled) {
         const { rows, problems } = servers;
+        // What the tab can show is what opens in it: a command that names no address would answer a click with a terminal.
+        const shown = rows.filter(row => serverType(row.server) !== 'command');
+        // Nothing here to run or open: the project lists no entry, or only commands.
+        const bare = servers.isEmpty || (rows.length > 0 && shown.length === 0);
 
         body = (
             <>
@@ -148,10 +153,10 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                         </Button>
                     </div>
                 ))}
-                {rows.length > 0 && (
+                {shown.length > 0 && (
                     <div className={styles.card}>
                         <GridList aria-label="Commands and links" size="sm" keyboardNavigationBehavior="tab">
-                            {rows.map(row => (
+                            {shown.map(row => (
                                 <ServerGridItem
                                     key={row.key}
                                     row={row}
@@ -168,10 +173,10 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                         </GridList>
                     </div>
                 )}
-                {servers.isEmpty && (
+                {bare && (
                     <div className={cn(styles.card, styles.emptyCard)}>
                         <Text variant="sm" color="secondary">
-                            Add a command to run or a link to open
+                            Add a server to run or a link to open
                         </Text>
                     </div>
                 )}

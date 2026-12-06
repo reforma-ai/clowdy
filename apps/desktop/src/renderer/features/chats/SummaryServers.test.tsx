@@ -195,6 +195,23 @@ describe('what the group draws', () => {
         }).toEqual({ stop: true, play: false, status: 'starting' });
     });
 
+    it('draws a server, a command and a link with their own icons, and gives each only what it can do', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], links: true, commands: true });
+
+        await draw();
+
+        const names = ['buzz-api', 'bun-install', 'Jira board'];
+        const actions = (name: string) =>
+            [...row(name).querySelectorAll<HTMLElement>('[data-action]')].map(button => button.dataset.action);
+
+        expect(names.map(name => row(name).dataset.serverType)).toEqual(['server', 'command', 'link']);
+        // A server and a command are played, a link is opened and never played, and a command has no address to show.
+        expect(names.map(actions)).toEqual([['start'], ['start'], ['open']]);
+        expect(row('bun-install').querySelector('[data-tone]')).toBeNull();
+        // The three leading icons are three different drawings.
+        expect(new Set(names.map(name => row(name).querySelector('svg')?.innerHTML)).size).toBe(3);
+    });
+
     it('shimmers the name of a server that is starting, on one line and with no bar', async () => {
         await setup({ states: ['starting', 'running'] });
 

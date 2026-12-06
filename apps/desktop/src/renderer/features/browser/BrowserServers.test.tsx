@@ -129,25 +129,34 @@ describe('the empty tab card', () => {
         expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:6006' });
     });
 
-    it('draws a server, a command and a link with their own icons, and gives each only what it can do', async () => {
+    it('leaves a command with no address out of the card, since Play on it shows a terminal and not a page', async () => {
         await setup({ states: ['stopped', 'stopped', 'stopped'], links: true, commands: true });
         await render(<Card />);
         await advance(0);
 
-        const typeOf = (name: string) => rowOf(name)?.getAttribute('data-server-type');
+        const types = [...container.querySelectorAll('[role="row"]')].map(row => row.getAttribute('data-server-type'));
 
-        expect(['buzz-api', 'bun-install', 'Jira board'].map(typeOf)).toEqual(['server', 'command', 'link']);
-        // A server and a command are played; a link has Open alone, and a command has no address to open.
-        expect(controls('buzz-api')).toEqual([{ action: 'start', disabled: false }]);
-        expect(controls('bun-install')).toEqual([{ action: 'start', disabled: false }]);
-        expect(controls('Jira board')).toEqual([{ action: 'open', disabled: false }]);
-        expect(rowOf('bun-install')?.querySelector('[data-tone]')).toBeNull();
-        // The three leading icons are three different drawings.
-        const icons = ['buzz-api', 'bun-install', 'Jira board'].map(
-            name => rowOf(name)?.querySelector('svg')?.innerHTML
+        expect(types).toEqual(['server', 'server', 'link', 'link']);
+        expect(rowOf('bun-install')).toBeUndefined();
+        expect(container.textContent).not.toContain('Add a server to run or a link to open');
+    });
+
+    it('says to add a server or a link when the project lists only commands, and still opens the file from the settings button', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], commands: true });
+        const all = (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
+
+        vi.spyOn(transport, 'listServers').mockResolvedValue({
+            servers: all.filter(server => server.name === 'bun-install'),
+            problems: [],
+        });
+        await render(<Card />);
+        await advance(0);
+
+        expect(container.querySelector('[role="row"]')).toBeNull();
+        expect(container.textContent).toBe(
+            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
         );
-
-        expect(new Set(icons).size).toBe(3);
+        expect(container.querySelector('button[aria-label="Edit commands and links"]')).not.toBeNull();
     });
 
     it('opens the launch file from the settings button next to the hint', async () => {
@@ -266,7 +275,7 @@ describe('the empty tab card', () => {
         expect(container.querySelector('[aria-label="Edit commands and links"]')).toBeNull();
         // The same hint as with servers, then the card with what to do in it, and no button of its own: the settings button at the end of the hint's line adds the first server.
         expect(container.textContent).toBe(
-            'Run a server to preview your app, or enter a URLAdd a command to run or a link to open'
+            'Run a server to preview your app, or enter a URLAdd a server to run or a link to open'
         );
         expect([...container.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
             'Add a command or link',
