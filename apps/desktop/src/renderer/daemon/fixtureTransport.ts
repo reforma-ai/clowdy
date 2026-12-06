@@ -56,6 +56,7 @@ import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
 import { fail, type Outcome, ok } from './fixtureOutcome';
 import { FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
+import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
 import { FixtureTasks } from './fixtureTasks';
 import { FixtureTerminals } from './fixtureTerminals';
 import {
@@ -145,6 +146,8 @@ import type {
     RootSnapshot,
     Run,
     RunId,
+    ServerInfo,
+    ServerList,
     SkillCatalog,
     SleepMode,
     StreamItem,
@@ -176,6 +179,8 @@ export interface FixtureTransportOptions {
     clone?: FixtureCloneScript;
     /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
     gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
+    /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
+    servers?: FixtureServersOptions;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -334,6 +339,8 @@ export class FixtureTransport implements Transport {
     readonly #tasks: FixtureTasks;
     /** The shells, which run nothing: see `fixtureTerminals.ts`. */
     readonly #terminals = new FixtureTerminals();
+    /** The preview servers of the fixture project, whose terminals are among the shells: see `fixtureServers.ts`. */
+    readonly #servers: FixtureServers;
     /** What the commits made here took out of each place's uncommitted files. */
     readonly #gitWrites: FixtureGitWrites;
     /** Where each place's branch stands against its upstream, which a fetch, a pull, a push and a commit move. */
@@ -355,9 +362,30 @@ export class FixtureTransport implements Transport {
         branches,
         clone,
         gitHub,
+        servers,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#timeline = timeline;
+        this.#servers = new FixtureServers(
+            {
+                openTerminal: (projectId, place, terminal) => {
+                    const project = this.#project(projectId);
+                    const workspace =
+                        place.workspaceId === undefined
+                            ? undefined
+                            : this.#workspaceOf(project, place.workspaceId, place.folderId);
+
+                    return this.#terminals.create(
+                        project,
+                        { projectId, ...place, cols: 120, rows: 30 },
+                        workspace,
+                        terminal
+                    ).id;
+                },
+                closeTerminal: id => this.#terminals.close(id),
+            },
+            servers
+        );
         this.#gitWrites = new FixtureGitWrites(gitWrites);
         this.#gitRemote = new FixtureGitRemote(gitWrites?.remote);
         const machine = fixtureMachine(gitWrites?.github);
@@ -1817,9 +1845,13 @@ export class FixtureTransport implements Transport {
                 ...below('.briefback', this.#data.briefback[root] ?? this.#data.briefback[folder.path]),
             ]);
 
+            // The folder lists the servers of `fixtureServers.ts` in the launch file a project has; one that lists none has no such file.
+            const launchFile = this.#servers.launchFile(projectId);
+
             fileSystem = new MemoryFileSystem({
                 ...fixtureFileContents(this.#data.files[root] ?? this.#data.files[folder.path] ?? []),
                 ...documents,
+                ...(launchFile !== undefined && { '.clowdy/launch.json': launchFile }),
             });
             this.#fileSystems.set(key, fileSystem);
         }
@@ -2098,6 +2130,34 @@ export class FixtureTransport implements Transport {
 
     openTerminal(terminalId: TerminalId, handlers: TerminalStreamHandlers): TerminalStream {
         return this.#terminals.open(terminalId, handlers);
+    }
+
+    async listServers(projectId: ProjectId, place: PlaceRef): Promise<ServerList> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.list(projectId, place));
+    }
+
+    async startServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.start(projectId, place, name));
+    }
+
+    async stopServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.stop(projectId, place, name));
+    }
+
+    /** The place of a request about servers is the project's: `404` for a folder or a worktree that is not, `503` for a worktree not made yet. */
+    #serverPlace(projectId: ProjectId, { folderId, workspaceId }: PlaceRef): void {
+        const project = this.#project(projectId);
+
+        if (!project.folders.some(candidate => candidate.id === folderId))
+            throw new TransportError(`Folder ${folderId} does not exist`, 404);
+
+        if (workspaceId !== undefined) this.#workspaceOf(project, workspaceId, folderId);
     }
 
     /* --------------------------------- Events --------------------------------- */

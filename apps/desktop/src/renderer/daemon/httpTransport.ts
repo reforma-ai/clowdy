@@ -86,6 +86,9 @@ import type {
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
+    ServerInfo,
+    ServerList,
+    ServerStartRequest,
     SkillCatalog,
     SleepMode,
     StreamItem,
@@ -150,6 +153,18 @@ function placeQuery({ folderId, workspaceId }: PlaceRef, more: Record<string, st
     ).toString();
 }
 
+/** The body of a start or a stop of a server (`ServerStartRequest`): the place's ids and the entry's name. */
+const serverRequest = (
+    projectId: ProjectId,
+    { folderId, workspaceId }: PlaceRef,
+    name: string
+): ServerStartRequest => ({
+    projectId,
+    folderId,
+    ...(workspaceId !== undefined && { workspaceId }),
+    name,
+});
+
 /** A refused request as an error: the daemon's own reason when it gave one, else its status. */
 async function refusal(response: Response, route: string): Promise<TransportError> {
     const body = (await response.json().catch(() => undefined)) as
@@ -158,7 +173,12 @@ async function refusal(response: Response, route: string): Promise<TransportErro
     const reason = typeof body?.error?.message === 'string' ? body.error.message : undefined;
     const hint = typeof body?.error?.details?.hint === 'string' ? body.error.details.hint : undefined;
 
-    return new TransportError(reason ?? `The daemon answered ${response.status} for ${route}`, response.status, hint);
+    return new TransportError(
+        reason ?? `The daemon answered ${response.status} for ${route}`,
+        response.status,
+        hint,
+        body?.error?.details
+    );
 }
 
 /** Track only pending reads. A slow consumer is not a stalled connection. */
@@ -955,6 +975,18 @@ export class HttpTransport implements Transport {
         if (!response.ok) throw await refusal(this.#body(response), route);
 
         return (await this.#body(response).json()) as TerminalInfo;
+    }
+
+    listServers(projectId: ProjectId, place: PlaceRef): Promise<ServerList> {
+        return this.#read(`${ROUTES.servers}?${placeQuery(place, { projectId })}`);
+    }
+
+    startServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        return this.#write(ROUTES.serversStart, serverRequest(projectId, place, name));
+    }
+
+    stopServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        return this.#write(ROUTES.serversStop, serverRequest(projectId, place, name));
     }
 
     async closeTerminal(terminalId: TerminalId): Promise<void> {

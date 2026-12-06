@@ -10,6 +10,7 @@ import { FIXTURE_CLONE_SCRIPTS } from './fixtureGitClone';
 import { FIXTURE_GITHUB_INSTALL_SCRIPTS, FIXTURE_GITHUB_SIGNIN_SCRIPTS } from './fixtureGitHubSetup';
 import { FIXTURE_GITHUB_SCRIPTS, FIXTURE_PUBLISH_SCRIPTS } from './fixtureGitPublish';
 import { FIXTURE_REMOTE_SCRIPTS } from './fixtureGitRemote';
+import { fixtureServersOptions } from './fixtureServers';
 import { FixtureTransport } from './fixtureTransport';
 
 import type { FixturePullRequestScript } from './fixtureData';
@@ -24,6 +25,7 @@ import type {
     FixtureInitScript,
     FixtureMessageScript,
 } from './fixtureGitWrites';
+import type { FixtureServersOptions } from './fixtureServers';
 
 /*
  * The fixture daemon as the page's address asks for it. Only the dev server and the tests load this module (`createTransport` imports it on demand in
@@ -49,6 +51,7 @@ export interface FixtureOptions {
     pr?: FixturePullRequestScript;
     branches?: FixtureBranchScript[];
     clone?: FixtureCloneScript;
+    servers?: FixtureServersOptions;
 }
 
 /** The words the page's `&pr=` switch knows: what `GET git/pull-request` says of the fixture's worktree. */
@@ -76,7 +79,9 @@ const oneOf = <T extends string>(value: string | null, words: readonly T[]): T |
  * `none` is the one that offers Create PR), `&clean` leaves the worktree with nothing uncommitted (hiding the commit form), and `&base` puts the worktree on `main`, the branch the work is compared with; `&branches=remote,held,dirty,refused,slow,warned,merged,idle`, any of the
  * words joined by commas, says what the folder's branches and a switch from the Changes sidebar's branch button, or from the new chat's pill, are like: branches only origin has, branches that worktrees hold, a checkout with
  * changes, a switch that is refused for the chats working there, a switch that takes a while, a switch whose `post-checkout` hook failed after it, a merged worktree, and every chat at rest, which the new chat's pill needs to show a tree with changes alone: it counts the chats of the fixtures that work in the folder;
- * `&clone=slow|failed` says how a Clone repository… ends: it stops at 42% and waits to be cancelled, or git fails with its line and a hint; without it the clone goes through). A word a switch does not know is left out.
+ * `&clone=slow|failed` says how a Clone repository… ends: it stops at 42% and waits to be cancelled, or git fails with its line and a hint; without it the clone goes through;
+ * `&servers=running,failed` says what the two preview servers of the Car Rental project (`buzz-api`, `buzz-web`) start as, each of `stopped`, `starting`, `running`, `external`, `failed` and `invalid`, and
+ * `none` leaves the project with no server and no launch file, `problem` adds a launch file that cannot be read; without it both are stopped, and Play and Stop move them: see `fixtureServers.ts`). A word a switch does not know is left out.
  */
 export function fixtureOptions(search: string): FixtureOptions {
     const params = new URLSearchParams(search);
@@ -114,6 +119,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         ...(pr && { pr }),
         ...(branches.length > 0 && { branches }),
         ...(clone && { clone }),
+        ...(params.has('servers') && { servers: fixtureServersOptions(params.get('servers') ?? '') }),
     };
 }
 
@@ -135,6 +141,7 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         clean,
         base,
         clone,
+        servers,
     } = options;
     const fixtures = options.worktrees
         ? withFixtureWorktrees(createFixtureData())
@@ -156,5 +163,6 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         branches,
         clone,
         gitHub: { install, signin },
+        servers,
     });
 }

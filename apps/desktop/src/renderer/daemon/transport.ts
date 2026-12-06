@@ -60,6 +60,8 @@ import type {
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
+    ServerInfo,
+    ServerList,
     SkillCatalog,
     SleepMode,
     StreamItem,
@@ -494,15 +496,31 @@ export interface Transport {
     closeTerminal: (terminalId: TerminalId) => Promise<void>;
     /** Follows one terminal: its screen, its output and its end, and types into it. Reconnects by itself until the terminal is gone or the stream is closed. */
     openTerminal: (terminalId: TerminalId, handlers: TerminalStreamHandlers) => TerminalStream;
+    /**
+     * The dev servers a place lists in `.clowdy/launch.json` and `.claude/launch.json`, each with what it is doing now (`servers.ts` of the protocol). Read when asked, never pushed: a client
+     * that shows servers asks again every couple of seconds. Rejects with the daemon's reason: 404 for a project, folder or worktree that is not there, 503 for a worktree not made yet.
+     */
+    listServers: (projectId: ProjectId, place: PlaceRef) => Promise<ServerList>;
+    /**
+     * Starts the server called `name` at once and answers its row (`starting`, or as it is when it already runs). Rejects with a `TransportError` that carries the status and the daemon's
+     * `details`: 409 with `reason: 'external'` and the `port` when something else holds the port, 409 with `reason: 'limit'` past the terminals' limit, 400 for an entry that cannot run, 404 for a name no file lists.
+     */
+    startServer: (projectId: ProjectId, place: PlaceRef, name: string) => Promise<ServerInfo>;
+    /** Ends the server called `name` and its process tree, and answers its row. Rejects as `startServer` does; a server that is not the daemon's (`external`) is 409. */
+    stopServer: (projectId: ProjectId, place: PlaceRef, name: string) => Promise<ServerInfo>;
 }
 
 /** The daemon could not be reached, or answered something other than the contract. */
 export class TransportError extends Error {
-    /** `hint` is a short sentence beside the daemon's own `message`, for a failure it can explain (a git line that names the signing key). */
+    /**
+     * `hint` is a short sentence beside the daemon's own `message`, for a failure it can explain (a git line that names the signing key). `details` is the daemon's own `error.details`, for a
+     * caller that acts on the reason (a start of a server that is refused with `reason: 'external'`); it is whatever the route documents and nothing else is promised of it.
+     */
     constructor(
         message: string,
         readonly status?: number,
-        readonly hint?: string
+        readonly hint?: string,
+        readonly details?: unknown
     ) {
         super(message);
         this.name = 'TransportError';

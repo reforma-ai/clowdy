@@ -119,6 +119,9 @@ const unconfigured: Transport = {
     createTerminal: noDaemon,
     createSignInTerminal: noDaemon,
     closeTerminal: noDaemon,
+    listServers: noDaemon,
+    startServer: noDaemon,
+    stopServer: noDaemon,
     openTerminal: (_id, handlers) => {
         handlers.onGone();
 
