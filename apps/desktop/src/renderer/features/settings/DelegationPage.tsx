@@ -1,7 +1,7 @@
 import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
-import { Link, Settings } from '@clowdy/icons/16';
+import { Completed, TaskPlaned } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -204,8 +204,18 @@ export const DelegationPage = observer(function DelegationPage() {
                         const options = [
                             ...(role === 'default'
                                 ? []
-                                : [{ id: 'default', label: 'Use default', icon: <Settings aria-hidden="true" /> }]),
-                            { id: 'inherit', label: 'Inherit orchestrator', icon: <Link aria-hidden="true" /> },
+                                : [
+                                      {
+                                          id: 'default',
+                                          label: 'Use default',
+                                          icon: <Completed size={16} aria-hidden="true" />,
+                                      },
+                                  ]),
+                            {
+                                id: 'inherit',
+                                label: 'Inherit orchestrator',
+                                icon: <TaskPlaned size={16} aria-hidden="true" />,
+                            },
                         ];
                         return (
                             <SettingsLayout.Row

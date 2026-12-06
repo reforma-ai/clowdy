@@ -8,7 +8,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
-import { Check } from '@clowdy/icons/14';
+import { Check, Completed } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -255,7 +255,11 @@ function Face({ choice, held, buttonRef, onOpenList }: FaceProps) {
                 aria-label="Select model"
                 onPress={onOpenList}
             >
-                <ProviderIcon agentId={choice.engine} size={16} aria-hidden="true" />
+                {held.defaulted ? (
+                    <Completed size={16} aria-hidden="true" />
+                ) : (
+                    <ProviderIcon agentId={choice.engine} size={16} aria-hidden="true" />
+                )}
                 <span className={styles.modelLabel}>
                     <span className={styles.modelTitle}>{held.defaulted ? 'Default model' : held.title}</span>
                     <Show when={held.level}>{level => <span className={styles.level}>{levelLabel(level)}</span>}</Show>
@@ -611,7 +615,7 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
                                     aria-label={
                                         recentView ? `Use provider default, ${defaultProvider.name}` : undefined
                                     }
-                                    icon={<ProviderIcon agentId={defaultProvider.id} size={16} aria-hidden="true" />}
+                                    icon={<Completed size={16} aria-hidden="true" />}
                                     endAffix={
                                         choice.engine === defaultProvider.id && !choice.model ? (
                                             <Check aria-hidden="true" />
