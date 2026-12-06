@@ -30,11 +30,6 @@ vi.mock('./BrowserServers', async () => {
         },
     };
 });
-vi.mock('./BrowserServersMenu', () => ({
-    ServersMenuButton: ({ isEmptyTab }: { isEmptyTab: boolean }) => (
-        <button type="button" aria-label="Servers" data-empty-tab={String(isEmptyTab)} />
-    ),
-}));
 vi.mock('../sidePanel/ClosePanelButton', () => ({ ClosePanelButton: () => null }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -384,19 +379,20 @@ describe('the empty tab', () => {
         await act(async () => root.render(<BrowserTab />));
     }
     const card = () => container.querySelector('[data-testid="servers-card"]');
-    const serversButton = () => container.querySelector<HTMLElement>('button[aria-label="Servers"]');
 
     afterEach(async () => {
         await act(async () => root.unmount());
         container.remove();
     });
 
-    it('shows the servers in place of a blank page, and takes them away once a page is loaded', async () => {
+    it('shows the servers in place of a blank page, takes them away once a page is loaded, and has no Servers button in the toolbar', async () => {
         await show({ selectedId: 'one', tabs: [tab('one', 'about:blank')] });
-        expect([!!card(), serversButton()?.dataset.emptyTab]).toEqual([true, 'true']);
+        expect(!!card()).toBe(true);
+        // The card on the empty tab is the only place of the servers in the browser: the toolbar has no button for them.
+        expect(container.querySelector('button[aria-label="Servers"]')).toBeNull();
 
         await act(async () => update({ selectedId: 'one', tabs: [tab('one', 'http://localhost:3000')] }));
-        expect([!!card(), serversButton()?.dataset.emptyTab]).toEqual([false, 'false']);
+        expect(!!card()).toBe(false);
     });
 
     it('keeps the servers off a blank tab that the agent controls', async () => {
@@ -405,8 +401,7 @@ describe('the empty tab', () => {
             tabs: [tab('one', 'about:blank', { control: { phase: 'active', callTitle: 'Open the app' } })],
         });
 
-        // The popover's Play must not load a server into it either, so it counts as a tab that holds a page.
-        expect([card(), serversButton()?.dataset.emptyTab]).toEqual([null, 'false']);
+        expect(card()).toBeNull();
     });
 
     it('waits for the import offer to be answered before it draws the servers', async () => {

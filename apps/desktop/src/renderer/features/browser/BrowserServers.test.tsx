@@ -18,7 +18,6 @@ import {
     serversOf,
 } from '../servers/serversStore';
 import { BrowserServersCard } from './BrowserServers';
-import { ServersMenuContent } from './BrowserServersMenu';
 
 import type { FixtureServersOptions } from '../../daemon/fixtureServers';
 
@@ -29,7 +28,6 @@ vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn().mockResolvedValue(
 
 // The babel plugin that makes the app's components observers does not run under Vitest.
 const Card = observer(BrowserServersCard);
-const Menu = observer(ServersMenuContent);
 
 const FOLDER = { folderId: 'fld_car_rental' };
 
@@ -53,9 +51,9 @@ const render = (content: React.ReactNode) =>
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const press = (element: Element | null | undefined) => act(async () => (element as HTMLElement).click());
 
-/** The row of a server, in the card (`row`) or the menu (`menuitem`). */
+/** The row of a server, or of a launch file that could not be read, in the card. */
 const rowOf = (name: string) =>
-    [...container.querySelectorAll('[role="row"], [role="menuitem"]')].find(row => row.textContent?.includes(name));
+    [...container.querySelectorAll('[role="row"]')].find(row => row.textContent?.includes(name));
 /** The buttons a row offers, by what they do, in the order they are drawn. */
 const controls = (name: string) =>
     [...(rowOf(name)?.querySelectorAll<HTMLButtonElement>('[data-action]') ?? [])].map(button => ({
@@ -288,10 +286,8 @@ describe('the empty tab card', () => {
     });
 });
 
-describe.each([
-    ['the empty tab card', () => <Card />],
-    ['the Servers popover', () => <Menu isEmptyTab={() => true} close={vi.fn()} />],
-])('what %s says under a name', (_surface, surface) => {
+describe('what the empty tab card says under a name', () => {
+    const surface = () => <Card />;
     const listed = async () => (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
 
     it('says what the daemon names as the holder of the port of a server it cannot stop', async () => {
@@ -357,10 +353,8 @@ function copyOf(row: Element | null | undefined): string[] {
         .map(element => element.textContent ?? '');
 }
 
-describe.each([
-    ['the empty tab card', () => <Card />],
-    ['the Servers popover', () => <Menu isEmptyTab={() => true} close={vi.fn()} />],
-])('the rows of %s', (_surface, surface) => {
+describe('the rows of the empty tab card', () => {
+    const surface = () => <Card />;
     const listed = async () => (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
 
     it.each([
@@ -437,98 +431,5 @@ describe.each([
             running: [`${SERVER_CONTROL_GLYPH}`, `${SERVER_CONTROL_GLYPH}`],
             failed: [`${SERVER_CONTROL_GLYPH}`, `${SERVER_CONTROL_GLYPH}`],
         });
-    });
-});
-
-describe('the Servers popover', () => {
-    const rendered = (isEmptyTab: boolean, close = vi.fn()) =>
-        render(<Menu isEmptyTab={() => isEmptyTab} close={close} />);
-
-    it('lists the same servers with the controls of their states, and Add server', async () => {
-        await setup({ states: ['running', 'failed'] });
-        await rendered(true);
-        await advance(0);
-
-        expect(controls('buzz-api').map(({ action }) => action)).toEqual(['open', 'stop']);
-        expect(controls('buzz-web').map(({ action }) => action)).toEqual(['output', 'start']);
-        expect(container.querySelector('[role="menu"]')?.lastElementChild?.textContent).toBe('Add server');
-    });
-
-    it('closes, starts the server and loads it in the empty tab', async () => {
-        await setup();
-        const close = vi.fn();
-
-        await rendered(true, close);
-        await advance(0);
-        await press(control('buzz-api', 'start'));
-        await advance(SERVERS_POLL_MS + 600);
-
-        expect(close).toHaveBeenCalledOnce();
-        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'navigate', url: 'http://localhost:3000' });
-    });
-
-    it('loads a started server in a new tab when the tab shows a page, so the page stays', async () => {
-        await setup();
-        await rendered(false);
-        await advance(0);
-        await press(control('buzz-api', 'start'));
-        await advance(SERVERS_POLL_MS + 600);
-
-        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'http://localhost:3000' });
-    });
-
-    it('stops a server without closing, and gives an entry that cannot run a Play that is off', async () => {
-        await setup({ states: ['running', 'invalid'] });
-        const close = vi.fn();
-
-        await rendered(true, close);
-        await advance(0);
-
-        expect(control('buzz-web', 'start')?.disabled).toBe(true);
-
-        await press(control('buzz-api', 'stop'));
-        await advance(0);
-
-        expect([close.mock.calls.length, controls('buzz-api').map(({ action }) => action)]).toEqual([0, ['start']]);
-    });
-
-    it('names an unreadable launch file with its reason and opens it', async () => {
-        await setup({ problem: true });
-
-        await rendered(true);
-        await advance(0);
-
-        const item = rowOf('.claude/launch.json');
-
-        expect(item?.textContent).toContain('Couldn’t read .claude/launch.json');
-
-        await press(item);
-
-        expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.claude/launch.json']);
-    });
-
-    it('turns Open off for a running server when the window has no browser', async () => {
-        await setup({ states: ['running', 'stopped'] });
-        delete (window as { desktop?: unknown }).desktop;
-        await rendered(true);
-        await advance(0);
-
-        expect(controls('buzz-api')).toEqual([
-            { action: 'open', disabled: true },
-            { action: 'stop', disabled: false },
-        ]);
-    });
-
-    it('says what a remote host cannot do in place of the rows, and offers no Add server', async () => {
-        await setup();
-        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
-        await rendered(true);
-        await advance(0);
-
-        // Nothing else is in the menu: no server, no button, no Add server.
-        expect([container.textContent, container.querySelector('button, [data-action]')]).toEqual([
-            SERVERS_REMOTE_NOTE,
-            null,
-        ]);
     });
 });

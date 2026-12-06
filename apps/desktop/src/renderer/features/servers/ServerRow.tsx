@@ -1,10 +1,9 @@
-import { GridListItem, MenuItem, RowActionButton, RowControls } from '@clowdy/components/List';
+import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Play, Stop } from '@clowdy/icons/12';
 import { Globe, Link, Server, Terminal } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
 
 import { StatusDot } from '../../shared';
 import styles from './ServerRow.module.css';
@@ -15,12 +14,12 @@ import type { ServerRow } from './serversStore';
 import type { ServerActions } from './useServers';
 
 /**
- * One server of a place, drawn the same on every surface that lists servers: the empty browser tab (a `GridList`), the Servers popover (a `Menu`) and the Info tab (a `GridList`).
- * What differs between them is the list the row sits in and what its buttons do (`ServerHandlers`); the icon, the name with its command, the caption, the address with its dot
+ * One server of a place, drawn the same on every surface that lists servers: the empty browser tab and the Info tab, both a `GridList`.
+ * What differs between them is what the row's buttons do (`ServerHandlers`); the icon, the name with its command, the caption, the address with its dot
  * and the controls of each state are made here, so a change to a row is made once.
  */
 
-/** What a row's controls do, for the surface that draws them: the card, the menu and Info each start, open and stop in their own way. */
+/** What a row's controls do, for the surface that draws them: the card and Info each start, open and stop in their own way. */
 export interface ServerHandlers {
     start: (row: ServerRow) => void;
     stop: (row: ServerRow) => void;
@@ -72,7 +71,11 @@ export function ServerName({ server }: { server: ServerInfo }) {
 
 /** A server row's caption: one line, cut with an ellipsis when it is too long, and read whole in the tooltip of the pointer. */
 function ServerCaption({ children }: { children: string }) {
-    return <span title={children}>{children}</span>;
+    return (
+        <span className={styles.caption} title={children}>
+            {children}
+        </span>
+    );
 }
 
 function Control({
@@ -161,17 +164,7 @@ function ServerAddress({ server }: { server: ServerInfo }) {
 }
 
 /** The end of a row: its address, what the server is doing and the buttons for what can be done. */
-function ServerEnd({
-    row,
-    handlers,
-    actions,
-    withAddress,
-}: {
-    row: ServerRow;
-    handlers: ServerHandlers;
-    actions: ServerActions;
-    withAddress: boolean;
-}) {
+function ServerEnd({ row, handlers, actions }: { row: ServerRow; handlers: ServerHandlers; actions: ServerActions }) {
     const { server } = row;
     const starting = server.status === 'starting' || row.pending === 'start';
     // A link has Open and nothing else; an address that cannot be used shows it off.
@@ -180,11 +173,11 @@ function ServerEnd({
     return (
         <>
             {/* A link has its address under its name, where a server has what it is doing. */}
-            {withAddress && server.kind !== 'link' && <ServerAddress server={server} />}
+            {server.kind !== 'link' && <ServerAddress server={server} />}
             {starting && (
                 <ProgressBar isIndeterminate aria-label={`Starting ${server.name}`} className={styles.progress} />
             )}
-            <RowControls className={cn(styles.controls, withAddress && styles.reserved)}>
+            <RowControls className={styles.controls}>
                 {kinds.map(kind => (
                     <Control key={kind} kind={kind} row={row} handlers={handlers} actions={actions} />
                 ))}
@@ -197,48 +190,33 @@ interface ServerItemOptions {
     row: ServerRow;
     handlers: ServerHandlers;
     actions: ServerActions;
-    /** Draw the address with its dot before the controls. The Servers popover is too narrow for it. */
-    withAddress?: boolean;
     /** What the row says under the name in place of the caption of its state: a refusal of a start that the row would not show by itself. */
     caption?: string;
 }
 
-/** The props both kinds of list item take (`GridListItem`, `MenuItem`), and what a press on the row does. */
-function serverItem({ row, handlers, actions, withAddress = false, caption }: ServerItemOptions) {
+/** A server as a row of a `GridList`: a press on the row is its own first action, and a row with nothing to press has no hover plate. */
+export function ServerGridItem({ row, handlers, actions, caption }: ServerItemOptions) {
     const { server } = row;
     const press = serverPress(row);
 
-    return {
-        press,
-        props: {
-            id: row.key,
-            textValue: server.name,
-            className: styles.row,
-            icon: server.kind === 'link' ? <Link /> : <Server />,
+    return (
+        <GridListItem
+            id={row.key}
+            textValue={server.name}
+            className={styles.row}
+            icon={server.kind === 'link' ? <Link /> : <Server />}
             // Two lines in every state, so the row keeps its height; the icon is level with the middle of both.
-            stacked: true,
-            'data-align': 'center',
-            'data-status': server.status,
-            'data-testid': 'server-row',
-            'data-pressable': press !== undefined || undefined,
-            description: <ServerCaption>{caption ?? serverCaption(row)}</ServerCaption>,
-            onAction: press && (() => handlers[press](row)),
-            endAffix: <ServerEnd row={row} handlers={handlers} actions={actions} withAddress={withAddress} />,
-            children: <ServerName server={server} />,
-        },
-    };
-}
-
-/** A server as a row of a `GridList`. A row with nothing to press has no hover plate. */
-export function ServerGridItem(options: ServerItemOptions) {
-    const { press, props } = serverItem(options);
-
-    return <GridListItem {...props} plateless={press === undefined} />;
-}
-
-/** A server as an item of a `Menu`. A row with nothing to do says its state and stays: a press on it would only close the menu. */
-export function ServerMenuItem(options: ServerItemOptions) {
-    const { press, props } = serverItem(options);
-
-    return <MenuItem {...props} shouldCloseOnSelect={press !== undefined} />;
+            stacked
+            data-align="center"
+            data-status={server.status}
+            data-testid="server-row"
+            data-pressable={press !== undefined || undefined}
+            description={<ServerCaption>{caption ?? serverCaption(row)}</ServerCaption>}
+            onAction={press && (() => handlers[press](row))}
+            endAffix={<ServerEnd row={row} handlers={handlers} actions={actions} />}
+            plateless={press === undefined}
+        >
+            <ServerName server={server} />
+        </GridListItem>
+    );
 }

@@ -114,9 +114,12 @@
         padding-inline-end: var(--spacing-sm);
     }
 
-    /* xs icon button: same leftover as top/bottom of a 24px control in the row */
+    /* xs icon button: same leftover as top/bottom of a 24px control in the row. A row with taller buttons sets `--clowdy-listbox-item-end-inset` itself. */
     .item:has([slot='endAffix'] button) {
-        padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
+        padding-inline-end: var(
+            --clowdy-listbox-item-end-inset,
+            calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2)
+        );
     }
 
     .item::before {
@@ -299,7 +302,7 @@
         flex-direction: column;
         min-width: 0;
         width: 100%;
-        gap: 1px;
+        gap: var(--clowdy-listbox-item-copy-gap, 1px);
     }
 
     .itemCopy .itemLabel {

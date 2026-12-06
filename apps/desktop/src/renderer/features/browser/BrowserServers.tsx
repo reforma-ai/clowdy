@@ -155,7 +155,6 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                                     row={row}
                                     handlers={handlers}
                                     actions={actions}
-                                    withAddress
                                     caption={
                                         refusal?.name === row.server.name && row.server.status === 'stopped'
                                             ? refusal.message

@@ -11,7 +11,6 @@ import { useProjectUi, useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserServersCard } from './BrowserServers';
-import { ServersMenuButton } from './BrowserServersMenu';
 import styles from './BrowserTab.module.css';
 import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
@@ -284,7 +283,6 @@ export default function BrowserTab() {
                         </div>
                     )}
                 </div>
-                <ServersMenuButton isEmptyTab={blankTab} />
             </div>
             {current?.control && current.control.phase !== 'active' && (
                 <div className={styles.toolbar}>

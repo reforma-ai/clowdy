@@ -59,12 +59,12 @@
     text-wrap: balance;
 }
 
-/* The card of a project with no server: as tall as a card with one row (two lines, the 1px between them and the row's 8px above and below, in the card's padding and border), with what to do in its middle. */
+/* The card of a project with no server: as tall as a card with one row (two lines of 30px together and the row's 8px above and below, in the card's padding and border), with what to do in its middle. */
 .emptyCard {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: calc(var(--spacing-48) + 1px + var(--spacing-8) + 2px);
+    min-height: calc(var(--spacing-30) + var(--spacing-16) + var(--spacing-8) + 2px);
     text-align: center;
 }
 
