@@ -4,17 +4,56 @@ import { createPortal } from 'react-dom';
 import type { CSSProperties, ReactNode } from 'react';
 
 /** Keep the layout anchor in the app while its contents are above native browser views. */
-export function NativeSurface({ children, clickThrough = false }: { children: ReactNode; clickThrough?: boolean }) {
+export function NativeSurface({
+    children,
+    clickThrough = false,
+    width,
+    maxHeight,
+    coverBrowserOnFallback = false,
+    focusOnShow = false,
+    hidden = false,
+    onSizeChange,
+}: {
+    children: ReactNode;
+    clickThrough?: boolean;
+    width?: number;
+    maxHeight?: number;
+    coverBrowserOnFallback?: boolean;
+    focusOnShow?: boolean;
+    hidden?: boolean;
+    onSizeChange?: (size: { width: number; height: number }) => void;
+}) {
     const anchor = useRef<HTMLDivElement>(null);
     const [child, setChild] = useState<Window | null>(null);
+    const [started, setStarted] = useState(!hidden);
     const [size, setSize] = useState<{ width: number; height: number }>();
     const [ready, setReady] = useState(false);
+    const onSize = useRef(onSizeChange);
+    onSize.current = onSizeChange;
+    useEffect(() => {
+        if (size) onSize.current?.(size);
+    }, [size]);
     const [failed, setFailed] = useState(false);
     const timeoutRef = useRef<number | undefined>(undefined);
     const id = useRef(crypto.randomUUID()).current;
     const bridge = window.desktop?.surfaceOverlay;
+    useLayoutEffect(() => {
+        const host = anchor.current;
+        if (!host || (bridge && !failed) || !onSize.current) return;
+        const report = () => {
+            const { width, height } = host.getBoundingClientRect();
+            if (width > 0 && height > 0) onSize.current?.({ width, height });
+        };
+        report();
+        const observer = new ResizeObserver(report);
+        observer.observe(host);
+        return () => observer.disconnect();
+    }, [bridge, failed]);
     useEffect(() => {
-        if (!bridge) return;
+        if (!hidden) setStarted(true);
+    }, [hidden]);
+    useEffect(() => {
+        if (!bridge || !started) return;
         let disposed = false;
         let timedOut = false;
         const popup = window.open('app://clowdy/ask-overlay.html', `clowdy-surface-${id}`, 'popup');
@@ -70,7 +109,7 @@ export function NativeSurface({ children, clickThrough = false }: { children: Re
             void bridge.setBounds(id, null).catch(console.error);
             if (!popup.closed) popup.close();
         };
-    }, [bridge, id]);
+    }, [bridge, id, started]);
 
     useEffect(() => {
         if (ready && timeoutRef.current !== undefined) {
@@ -100,27 +139,29 @@ export function NativeSurface({ children, clickThrough = false }: { children: Re
             const right = Math.min(window.innerWidth, Math.ceil(rect.right));
             const bottom = Math.min(window.innerHeight, Math.ceil(rect.bottom));
             const bounds =
-                document.visibilityState === 'visible' && right > x && bottom > y
+                !hidden && document.visibilityState === 'visible' && right > x && bottom > y
                     ? { x, y, width: right - x, height: bottom - y }
                     : null;
             const next = JSON.stringify(bounds);
             if (next !== previous) {
                 previous = next;
                 const current = ++sequence;
-                void bridge.setBounds(id, bounds, { ignoreMouseEvents: clickThrough }).then(
-                    () => {
-                        if (!disposed && sequence === current) setReady(bounds !== null);
-                    },
-                    () => {
-                        if (!disposed && sequence === current) {
-                            setFailed(true);
-                            setReady(false);
-                            setChild(null);
-                            setSize(undefined);
-                            if (!child.closed) child.close();
+                void bridge
+                    .setBounds(id, bounds, { ignoreMouseEvents: clickThrough, ...(focusOnShow ? { focusOnShow } : {}) })
+                    .then(
+                        () => {
+                            if (!disposed && sequence === current && (!hidden || bounds)) setReady(bounds !== null);
+                        },
+                        () => {
+                            if (!disposed && sequence === current) {
+                                setFailed(true);
+                                setReady(false);
+                                setChild(null);
+                                setSize(undefined);
+                                if (!child.closed) child.close();
+                            }
                         }
-                    }
-                );
+                    );
             }
             for (let node: Element | null = host; node; node = node.parentElement) {
                 if (node.getAnimations().some(animation => animation.playState === 'running')) {
@@ -158,26 +199,50 @@ export function NativeSurface({ children, clickThrough = false }: { children: Re
             document.removeEventListener('animationstart', schedule, true);
             document.removeEventListener('transitionrun', schedule, true);
         };
-    }, [bridge, child, clickThrough, id]);
+    }, [bridge, child, clickThrough, focusOnShow, hidden, id]);
 
     useLayoutEffect(() => {
         if (!child || !size || !ready || child.closed) return;
         const content = child.document.querySelector<HTMLElement>('[data-native-surface-content]');
         if (!content) return;
-        const resize = new ResizeObserver(() => {
+        const measure = () => {
             const height = content.getBoundingClientRect().height;
             if (height > 0)
                 setSize(previous => (previous && previous.height !== height ? { ...previous, height } : previous));
-        });
+        };
+        // The portal belongs to another document. Observe its layout from that window;
+        // input also measures on the opener's next frame, even if the child is throttled.
+        const Resize = (child as Window & typeof globalThis).ResizeObserver;
+        const resize = new Resize(measure);
         resize.observe(content);
-        return () => resize.disconnect();
+        let frame = 0;
+        const schedule = () => {
+            if (!frame)
+                frame = requestAnimationFrame(() => {
+                    frame = 0;
+                    measure();
+                });
+        };
+        content.addEventListener('input', schedule);
+        measure();
+        return () => {
+            resize.disconnect();
+            content.removeEventListener('input', schedule);
+            if (frame) cancelAnimationFrame(frame);
+        };
     }, [child, !!size, ready]);
 
     return (
         <div
             ref={anchor}
             data-native-surface={bridge && !failed ? (ready ? 'ready' : 'pending') : undefined}
-            style={size ? { width: size.width, height: size.height } : undefined}
+            data-browser-annotation-fallback={coverBrowserOnFallback && !hidden && (!bridge || failed) ? '' : undefined}
+            style={{
+                width: width ?? size?.width,
+                height: size?.height,
+                maxHeight,
+                visibility: hidden ? 'hidden' : undefined,
+            }}
         >
             {child && size && ready
                 ? createPortal(
@@ -185,7 +250,7 @@ export function NativeSurface({ children, clickThrough = false }: { children: Re
                           data-native-surface-content=""
                           style={
                               {
-                                  width: size.width,
+                                  width: width ?? size.width,
                                   height: clickThrough ? size.height : undefined,
                                   '--clowdy-toast-max-width': `calc(${window.innerWidth}px - var(--spacing-24))`,
                               } as CSSProperties
@@ -195,7 +260,9 @@ export function NativeSurface({ children, clickThrough = false }: { children: Re
                       </div>,
                       child.document.body
                   )
-                : children}
+                : hidden
+                  ? null
+                  : children}
         </div>
     );
 }

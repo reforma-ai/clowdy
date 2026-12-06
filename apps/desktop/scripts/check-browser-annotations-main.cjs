@@ -1,10 +1,413 @@
 const assert = require('node:assert/strict');
-const { writeFileSync } = require('node:fs');
+const { readFileSync, writeFileSync, readdirSync, mkdirSync } = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, nativeImage, protocol, ipcMain } = require('electron');
 const directory = process.env.CLOWDY_ANNOTATION_CHECK_DIR;
 if (!directory) throw new Error('Missing isolated annotation check directory');
 app.setPath('userData', path.join(directory, 'profile'));
+protocol.registerSchemesAsPrivileged([
+    { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
+
+async function checkTrustedSurface() {
+    const { attachAskOverlay, allowAskOverlay, registerAskOverlayIpc } = require(path.join(directory, 'overlay.cjs'));
+    registerAskOverlayIpc(ipcMain);
+    protocol.handle('app', request => {
+        const url = new URL(request.url);
+        if (url.pathname === '/surface.js')
+            return new Response(readFileSync(path.join(directory, 'surface.js')), {
+                headers: { 'Content-Type': 'text/javascript' },
+            });
+        if (url.pathname === '/real') {
+            const css = readdirSync(directory).find(name => name.endsWith('.css'));
+            return new Response(
+                `<!doctype html><html><head><link rel="stylesheet" href="/${css}"></head><body><div id="root"></div><script type="module" src="/real.js"></script></body></html>`,
+                { headers: { 'Content-Type': 'text/html' } }
+            );
+        }
+        if (/^\/[a-zA-Z0-9_.-]+\.(js|css|woff2?|png|svg)$/.test(url.pathname)) {
+            const ext = path.extname(url.pathname);
+            return new Response(readFileSync(path.join(directory, path.basename(url.pathname))), {
+                headers: {
+                    'Content-Type':
+                        ext === '.js' ? 'text/javascript' : ext === '.css' ? 'text/css' : 'application/octet-stream',
+                },
+            });
+        }
+        const html =
+            url.pathname === '/ask-overlay.html'
+                ? '<!doctype html><body></body>'
+                : '<!doctype html><div id="root"></div><script src="/surface.js"></script>';
+        return new Response(html, { headers: { 'Content-Type': 'text/html' } });
+    });
+    const parent = new BrowserWindow({
+        show: false,
+        width: 600,
+        height: 500,
+        webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(directory, 'surface-preload.cjs') },
+    });
+    const guest = new WebContentsView({
+        webPreferences: { sandbox: true, contextIsolation: true, offscreen: true, backgroundThrottling: false },
+    });
+    parent.contentView.addChildView(guest);
+    guest.setBounds({ x: 0, y: 40, width: 600, height: 400 });
+    try {
+        attachAskOverlay(parent);
+        parent.webContents.setWindowOpenHandler(
+            ({ url, frameName }) => allowAskOverlay(parent.webContents, url, frameName) ?? { action: 'deny' }
+        );
+        await guest.webContents.loadFile(path.join(directory, 'page.html'));
+        await parent.loadURL('app://clowdy/');
+        const until = Date.now() + 5000;
+        let child;
+        while (Date.now() < until) {
+            child = parent.getChildWindows()[0];
+            if (
+                child &&
+                !child.webContents.isLoading() &&
+                (await child.webContents.executeJavaScript('!!document.querySelector("textarea")'))
+            )
+                break;
+            await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        assert(
+            child && (await child.webContents.executeJavaScript('!!document.querySelector("textarea")')),
+            'trusted child must mount the native surface portal'
+        );
+        assert.equal(child.isVisible(), false, 'isolated fixture must never show or focus the child');
+        await child.webContents.executeJavaScript(`
+            const input = document.querySelector('textarea');
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'Private comment');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        `);
+        await new Promise(resolve => setTimeout(resolve, 50));
+        assert.equal(
+            await child.webContents.executeJavaScript('document.querySelector("output").textContent'),
+            'Private comment'
+        );
+        assert.equal(
+            await guest.webContents.executeJavaScript(
+                'document.body.innerText.includes("Private comment") || !!document.querySelector("textarea")'
+            ),
+            false
+        );
+        assert.deepEqual(guest.getBounds(), { x: 0, y: 40, width: 600, height: 400 });
+        const { BrowserAnnotationController } = require(path.join(directory, 'annotations.cjs'));
+        const update = result =>
+            parent.webContents.executeJavaScript(
+                `window.dispatchEvent(new CustomEvent('annotation-test', { detail: ${JSON.stringify(result)} }))`
+            );
+        const captures = [];
+        const nativeInputs = [];
+        const results = [];
+        const controller = new BrowserAnnotationController(event => {
+            results.push({
+                shiftHeld: event.result.shiftHeld,
+                reason: event.result.reason,
+                selection: !!event.result.selection,
+            });
+            if (event.result.shiftHeld !== undefined) void update(event.result);
+            if (event.result.selection) captures.push(event.result.selection);
+        });
+        const contents = guest.webContents;
+        const scope = { tabId: 'surface-tab', owner: 'surface-chat' };
+        const target = { contents, valid: () => !contents.isDestroyed(), visible: () => true };
+        const command = (type, extra) => controller.command({ type, ...scope, ...extra }, target);
+        await contents.executeJavaScript('document.body.style.height="1200px"');
+        assert.equal((await command('start')).active, true);
+        contents.on('before-mouse-event', (event, input) => {
+            nativeInputs.push(input);
+            if (controller.pointer(contents, input, 1)) event.preventDefault();
+        });
+        contents.on('before-input-event', (_event, input) => {
+            controller.modifiers(contents, input.shift, process.platform === 'darwin' ? input.meta : input.control);
+        });
+        const wait = async predicate => {
+            const until = Date.now() + 3000;
+            while (!(await predicate()) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
+            assert(await predicate(), 'expected hidden surface state: ' + JSON.stringify({ nativeInputs, results }));
+        };
+        const sendDrag = (x, y, x2, y2) => {
+            contents.sendInputEvent({ type: 'mouseDown', button: 'left', x, y, clickCount: 1, modifiers: ['shift'] });
+            contents.sendInputEvent({ type: 'mouseMove', x: x2, y: y2, modifiers: ['shift', 'leftbuttondown'] });
+            contents.sendInputEvent({
+                type: 'mouseUp',
+                button: 'left',
+                x: x2,
+                y: y2,
+                clickCount: 1,
+                modifiers: ['shift'],
+            });
+        };
+        contents.sendInputEvent({ type: 'keyDown', keyCode: 'Shift', modifiers: ['shift'] });
+        await wait(() => results.some(result => result.shiftHeld === true));
+        sendDrag(245, 40, 270, 65);
+        await wait(() => captures.length === 1);
+        await wait(() =>
+            parent.webContents.executeJavaScript(
+                'document.querySelector("#composer > div").style.visibility === "hidden"'
+            )
+        );
+        sendDrag(295, 100, 340, 140);
+        await wait(() => captures.length === 2);
+        assert.equal(captures[0].annotationId, captures[1].annotationId);
+        assert.equal(captures[1].target.rects.length, 2);
+        const id = captures[1].annotationId;
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' });
+        await wait(() =>
+            parent.webContents.executeJavaScript(
+                'document.querySelector("#composer > div").style.visibility !== "hidden"'
+            )
+        );
+        const locate = async () => (await command('position', { annotationId: id })).position;
+        const original = await locate();
+        assert.deepEqual(original, { x: 340, y: 140, viewport: captures[1].viewport });
+        await update({ position: original });
+        const startTop = await parent.webContents.executeJavaScript('document.querySelector("#composer").style.top');
+        await contents.executeJavaScript('window.scrollTo(0,30)');
+        await wait(() => contents.executeJavaScript('scrollY === 30'));
+        const scrolled = await locate();
+        assert.equal(scrolled?.y, original.y - 30);
+        await update({ position: scrolled });
+        await wait(
+            async () =>
+                (await parent.webContents.executeJavaScript('document.querySelector("#composer").style.top')) !==
+                startTop
+        );
+        await contents.executeJavaScript('window.scrollTo(0,300)');
+        await wait(() => contents.executeJavaScript('scrollY === 300'));
+        assert.equal(await locate(), null);
+        await update({ position: null });
+        await wait(() =>
+            parent.webContents.executeJavaScript(
+                'document.querySelector("#composer > div").style.visibility === "hidden"'
+            )
+        );
+        await contents.executeJavaScript('window.scrollTo(0,0)');
+        await wait(() => contents.executeJavaScript('scrollY === 0'));
+        assert.deepEqual(await locate(), original);
+        await update({ position: original });
+        await wait(() =>
+            parent.webContents.executeJavaScript(
+                'document.querySelector("#composer > div").style.visibility !== "hidden"'
+            )
+        );
+        assert.equal(
+            await child.webContents.executeJavaScript('document.querySelector("output").textContent'),
+            'Private comment'
+        );
+        assert.equal(parent.getChildWindows()[0], child);
+        assert.deepEqual(guest.getBounds(), { x: 0, y: 40, width: 600, height: 400 });
+        assert.equal(captures.length, 2, 'scroll must not recapture');
+        await command('stop');
+        console.log(
+            'Verified two native Shift drags with an open trusted composer, scroll away and back without recapture or text loss'
+        );
+        console.log(
+            'Verified trusted native surface portal accepts comment text without exposing it to guest or resizing the native page'
+        );
+    } finally {
+        guest.webContents.close();
+        parent.destroy();
+    }
+}
+
+async function checkRealComposer() {
+    const { attachAskOverlay, allowAskOverlay } = require(path.join(directory, 'overlay.cjs'));
+    const { BrowserAnnotationController } = require(path.join(directory, 'annotations.cjs'));
+    const shots = process.env.CLOWDY_ANNOTATION_REAL_SHOTS;
+    mkdirSync(shots, { recursive: true });
+    const parent = new BrowserWindow({
+        show: false,
+        width: 600,
+        height: 440,
+        webPreferences: {
+            sandbox: true,
+            contextIsolation: true,
+            preload: path.join(directory, 'surface-preload.cjs'),
+            backgroundThrottling: false,
+        },
+    });
+    const guest = new WebContentsView({
+        webPreferences: { sandbox: true, contextIsolation: true, offscreen: true, backgroundThrottling: false },
+    });
+    parent.contentView.addChildView(guest);
+    guest.setBounds({ x: 0, y: 40, width: 600, height: 360 });
+    const contents = guest.webContents;
+    const controller = new BrowserAnnotationController(event => {
+        void parent.webContents.executeJavaScript(
+            `window.dispatchEvent(new CustomEvent('annotation-real',{detail:${JSON.stringify(event)}}))`
+        );
+    });
+    const target = { contents, valid: () => !contents.isDestroyed(), visible: () => true };
+    ipcMain.handle('fixture:annotation', (_event, command) => controller.command(command, target));
+    attachAskOverlay(parent, (shift, force) => controller.modifiers(contents, shift, force, false));
+    parent.webContents.setWindowOpenHandler(
+        ({ url, frameName }) => allowAskOverlay(parent.webContents, url, frameName) ?? { action: 'deny' }
+    );
+    contents.on('before-mouse-event', (event, input) => {
+        if (controller.pointer(contents, input, 1)) event.preventDefault();
+    });
+    contents.on('before-input-event', (_event, input) => {
+        controller.modifiers(contents, input.shift, process.platform === 'darwin' ? input.meta : input.control);
+        if (input.code === 'Space') controller.space(contents, input.type === 'keyDown');
+    });
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const wait = async predicate => {
+        const until = Date.now() + 8000;
+        while (Date.now() < until) {
+            if (await predicate()) return;
+            await sleep(40);
+        }
+        throw new Error('Real composer fixture timed out');
+    };
+    const run = code =>
+        parent.webContents.executeJavaScript(code).catch(error => {
+            console.error('fixture expression', code);
+            throw error;
+        });
+    const click = (x, y) => {
+        contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+        contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    };
+    const child = () => parent.getChildWindows().find(win => !win.isDestroyed());
+    const visibleEditor = async () => {
+        const win = child();
+        return (
+            win &&
+            !win.webContents.isLoading() &&
+            (await win.webContents.executeJavaScript('!!document.querySelector("textarea")'))
+        );
+    };
+    const snapshot = async name => {
+        await sleep(250);
+        const win = child();
+        const dock = await run(
+            `(() => {const el=document.querySelector('#real-page [data-native-surface]'); const r=el.getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)};})()`
+        );
+        const page = await run(`document.querySelector('#real-page').getBoundingClientRect().toJSON()`);
+        assert(
+            dock.x >= page.left &&
+                dock.y >= page.top &&
+                dock.width + dock.x <= page.right &&
+                dock.height + dock.y <= page.bottom
+        );
+        win.setBounds({ x: 0, y: 0, width: dock.width, height: dock.height });
+        await sleep(100);
+        writeFileSync(
+            path.join(shots, name + '-toolbar.png'),
+            (await parent.webContents.capturePage({ x: 0, y: 0, width: 600, height: 40 })).toPNG()
+        );
+        writeFileSync(path.join(shots, name + '-page.png'), (await contents.capturePage()).toPNG());
+        writeFileSync(path.join(shots, name + '-editor.png'), (await win.webContents.capturePage()).toPNG());
+        writeFileSync(path.join(shots, name + '.json'), JSON.stringify(dock));
+        assert.equal(win.isVisible(), false);
+        return dock;
+    };
+    try {
+        await contents.loadFile(path.join(directory, 'page.html'));
+        await parent.loadURL('app://clowdy/real');
+        await wait(async () => await run(`!!document.querySelector('[aria-label="Browser comments"]')`));
+        await run(`document.querySelector('[aria-label="Browser comments"]').click()`);
+        await sleep(300);
+        assert.equal(
+            await run(`document.querySelector('[aria-label="Browser comments"]').getAttribute("aria-pressed")`),
+            'true'
+        );
+        contents.sendInputEvent({ type: 'mouseMove', x: 550, y: 300 });
+        await sleep(150);
+        writeFileSync(path.join(shots, '00-empty-gap.png'), (await contents.capturePage()).toPNG());
+        click(550, 300);
+        await sleep(150);
+        assert.equal(await run(`!!document.querySelector('#real-page [data-native-surface]')`), false);
+        click(80, 40);
+        await wait(visibleEditor);
+        const empty = await snapshot('00-placeholder');
+        assert.equal(
+            await child().webContents.executeJavaScript('document.querySelector("textarea").placeholder'),
+            'Add a comment…'
+        );
+        await child().webContents.executeJavaScript(
+            `const input=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Please adjust the spacing'); input.dispatchEvent(new Event('input',{bubbles:true}));`
+        );
+        await wait(
+            async () =>
+                await child().webContents.executeJavaScript(
+                    'document.querySelector("textarea").value==="Please adjust the spacing"'
+                )
+        );
+        const compact = await snapshot('01-new');
+        assert.equal(empty.height, compact.height);
+        const setText = text =>
+            child().webContents.executeJavaScript(
+                `(() => {const input=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,${JSON.stringify(text)}); input.dispatchEvent(new Event('input',{bubbles:true}));})()`
+            );
+        await setText('Please adjust the spacing\nKeep the heading aligned\nCheck the mobile size');
+        const multiline = await snapshot('01-multiline');
+        assert(multiline.height > compact.height, 'editor must grow for multiline comments');
+        await setText('Please adjust the spacing');
+        const shrunk = await snapshot('01-restored');
+        assert.equal(shrunk.height, compact.height);
+        assert.equal(
+            await child().webContents.executeJavaScript(
+                'document.activeElement === document.querySelector("textarea")'
+            ),
+            true
+        );
+        const hidden = () =>
+            run(`document.querySelector('#real-page [data-native-surface]').style.visibility === 'hidden'`);
+        contents.sendInputEvent({ type: 'keyDown', keyCode: 'Shift', modifiers: ['shift'] });
+        await wait(hidden);
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' });
+        await wait(async () => !(await hidden()));
+        contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+        await wait(hidden);
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+        await wait(async () => !(await hidden()));
+        assert.equal(
+            await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
+            'Please adjust the spacing'
+        );
+        assert.deepEqual(guest.getBounds(), { x: 0, y: 40, width: 600, height: 360 });
+        await run('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Short page").click()');
+        await sleep(250);
+        await snapshot('02-short');
+        await run('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Short page").click()');
+        await sleep(200);
+        await child().webContents.executeJavaScript(
+            'Array.from(document.querySelectorAll("button")).find(b=>b.getAttribute("aria-label")==="Save comment").click()'
+        );
+        await wait(async () => await run(`!!document.querySelector('[aria-label="Browser comment drafts"]')`));
+        await sleep(150);
+        click(25, 25);
+        await wait(visibleEditor);
+        await snapshot('03-saved');
+        assert.equal(
+            await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
+            'Please adjust the spacing'
+        );
+        await child().webContents.executeJavaScript(
+            `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`
+        );
+        await wait(async () => !(await run('!!document.querySelector("#real-page [data-native-surface]")')));
+        click(25, 25);
+        await wait(visibleEditor);
+        await run('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Switch chat").click()');
+        await wait(async () => !(await run('!!document.querySelector("#real-page [data-native-surface]")')));
+        assert.equal(
+            await contents.executeJavaScript('document.body.textContent.includes("Please adjust the spacing")'),
+            false
+        );
+        await run(`document.querySelector('[aria-label="Browser comments"]').click()`);
+        await sleep(250);
+        console.log(
+            'Verified actual BrowserAnnotations React editor and toolbar, saving and editing marker, short viewport, chat switch, guest privacy and unchanged page bounds'
+        );
+    } finally {
+        contents.close();
+        parent.destroy();
+    }
+}
 
 app.whenReady().then(async () => {
     const { BrowserAnnotationController } = require(path.join(directory, 'annotations.cjs'));
@@ -18,7 +421,11 @@ app.whenReady().then(async () => {
     try {
         await contents.loadFile(path.join(directory, 'page.html'));
         const delivered = [];
-        const controller = new BrowserAnnotationController(event => delivered.push(event));
+        const shiftStates = [];
+        const controller = new BrowserAnnotationController(event => {
+            if (event.result.shiftHeld !== undefined) shiftStates.push(event.result.shiftHeld);
+            else delivered.push(event);
+        });
         const target = { contents, valid: () => !contents.isDestroyed(), visible: () => true };
         const scope = { tabId: 'tab', owner: 'chat-a' };
         const scopeB = { tabId: 'tab', owner: 'chat-b' };
@@ -76,10 +483,26 @@ app.whenReady().then(async () => {
             await contents.executeJavaScript('getComputedStyle(document.querySelector("button")).color'),
             'rgb(255, 0, 0)'
         );
-        assert.match(
+        assert.equal(
             await contents.executeJavaScript('getComputedStyle(document.querySelector("button")).cursor'),
-            /data:image\/svg\+xml.*1 19, default/
+            'pointer'
         );
+        await command('dismiss');
+        contents.sendInputEvent({ type: 'mouseMove', x: 30, y: 110 });
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
+        controller.modifiers(contents, true, false);
+        await command('poll');
+        assert.equal(
+            await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'),
+            'crosshair'
+        );
+        controller.modifiers(contents, false, true);
+        await command('poll');
+        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
+        controller.modifiers(contents, false, false);
+        await command('poll');
+        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
         nativeEvents = 0;
         contents.sendInputEvent({ type: 'mouseDown', x: 80, y: 40, button: 'left', clickCount: 1 });
         contents.sendInputEvent({ type: 'mouseUp', x: 80, y: 40, button: 'left', clickCount: 1 });
@@ -103,7 +526,9 @@ app.whenReady().then(async () => {
         await command('dismiss');
         await command('markers', { markers: [saved] });
         click(25, 25);
-        assert.equal((await command('poll')).markerId, 'saved-a');
+        const clickedMarker = await command('poll');
+        assert.equal(clickedMarker.markerId, 'saved-a');
+        assert.deepEqual(clickedMarker.markerAnchor, { x: 20, y: 20, viewport: element.viewport });
         await other('start');
         await other('markers', { markers: [] });
         click(25, 25);
@@ -121,6 +546,8 @@ app.whenReady().then(async () => {
         const regions = (await command('poll')).selection;
         assert.equal(regions.target.kind, 'regions');
         assert.equal(regions.target.rects.length, 2);
+        assert.equal(region.annotationId, regions.annotationId);
+        assert(shiftStates.includes(true));
         const regionSaved = {
             ...saved,
             id: regions.annotationId,
@@ -156,6 +583,7 @@ app.whenReady().then(async () => {
         drag(25, 110, 110, 155);
         assert.equal((await command('poll')).selection.target.kind, 'text');
         assert.equal(controller.space(contents, true), true);
+        assert.equal((await command('poll')).suspended, true);
         assert.equal(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 80, y: 40 }, 1), false);
         await command('dismiss');
         contents.on('before-mouse-event', beforeMouse);
@@ -266,6 +694,8 @@ app.whenReady().then(async () => {
             writeFileSync(process.env.CLOWDY_ANNOTATION_CHECK_CAPTURE_FILE, JSON.stringify([element, text]), {
                 mode: 0o600,
             });
+        await checkTrustedSurface();
+        if (process.env.CLOWDY_ANNOTATION_REAL_SHOTS) await checkRealComposer();
         window.destroy();
         app.exit(0);
     } catch (error) {

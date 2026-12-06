@@ -1,11 +1,14 @@
 import { Button } from '@clowdy/components/Button';
-import { ListBox, ListBoxItem } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
 import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
-import { Editor } from '@clowdy/icons/16';
+import { Check, Close, Trash } from '@clowdy/icons/14';
+import { Comment, Editor } from '@clowdy/icons/16';
 import { browserAnnotationSchema, MAX_BROWSER_COMMENT_CHARS, MAX_BROWSER_COMMENTS } from '@clowdy/protocol';
 import { useEffect, useRef, useState } from 'react';
 
+import { NativeSurface } from '../../shared/NativeSurface';
 import {
     abandonDraftCapture,
     acquireDraftCapture,
@@ -22,6 +25,7 @@ import {
     useAnnotations,
 } from '../chats/composerAnnotations';
 import styles from './BrowserAnnotations.module.css';
+import { annotationComposerDock } from './browserAnnotationDock';
 
 import type { BrowserAnnotation, ProjectId } from '@clowdy/protocol';
 import type {
@@ -113,11 +117,22 @@ export function useBrowserAnnotations(
     transport: Transport | undefined,
     scope: Scope | undefined,
     createDraft?: () => void,
-    subscribe?: Subscribe
+    subscribe?: Subscribe,
+    pageArea?: { x: number; y: number; width: number; height: number }
 ) {
     const owner = scope?.owner ?? '';
     const annotations = useAnnotations(owner);
     const [mode, setMode] = useState(false);
+    const [editorHeight, setEditorHeight] = useState(44);
+    const [suspended, setSuspended] = useState(false);
+    const [shiftHeld, setShiftHeld] = useState(false);
+    const [liveAnchor, setLiveAnchor] = useState<{
+        tabId: string;
+        owner: string;
+        id: string;
+        position: BrowserAnnotationResult['position'];
+    }>();
+    const [markerAnchor, setMarkerAnchor] = useState<BrowserAnnotationResult['markerAnchor']>();
     const [editor, setEditor] = useState<{ owner: string; id?: string }>();
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
@@ -151,6 +166,7 @@ export function useBrowserAnnotations(
             const fresh = state.annotations.find(annotation => annotation.id === id);
             if (!fresh || current.current.scope?.owner !== bound.owner || !current.current.mode) return;
             setDisplayed(state);
+            setLiveAnchor(undefined);
             persistText(bound.owner, id, fresh.comment);
             setEditor({ owner: bound.owner, id });
         } catch {
@@ -160,6 +176,10 @@ export function useBrowserAnnotations(
 
     useEffect(() => {
         setError('');
+        setSuspended(false);
+        setShiftHeld(false);
+        setLiveAnchor(undefined);
+        setMarkerAnchor(undefined);
         setDisplayed(undefined);
         const saved = annotationDraftOf(owner).annotationEdit;
         setEditor(saved ? { owner, id: saved.id } : undefined);
@@ -218,6 +238,7 @@ export function useBrowserAnnotations(
                 persistText(bound.owner, undefined, draft.annotationEdit?.text ?? '');
                 if (active()) {
                     setError('');
+                    setLiveAnchor(undefined);
                     setEditor({ owner: bound.owner });
                     if (!selection.annotationId) {
                         await command({
@@ -235,6 +256,8 @@ export function useBrowserAnnotations(
             }
         }
         if (!active()) return;
+        if (result.suspended !== undefined) setSuspended(result.suspended);
+        if (result.shiftHeld !== undefined) setShiftHeld(result.shiftHeld);
         if (result.reason === 'sensitive-surface')
             setError('Comments are unavailable while a password field or embedded frame is visible');
         else if (result.reason === 'capture-too-large') setError('The screenshot is too large. Try a smaller viewport');
@@ -248,8 +271,10 @@ export function useBrowserAnnotations(
             result.markerId &&
             !mutation.current &&
             current.current.annotations.some(item => item.id === result.markerId)
-        )
+        ) {
+            setMarkerAnchor(result.markerAnchor);
             await openExisting(bound, result.markerId);
+        }
     }
 
     // Subscribe once, independently of the active owner; a late pushed capture is still
@@ -269,6 +294,8 @@ export function useBrowserAnnotations(
 
     useEffect(() => {
         if (!valid || !mode) return;
+        setSuspended(false);
+        setShiftHeld(false);
         let alive = true;
         let timer: ReturnType<typeof setTimeout>;
         let lastSequence = -1;
@@ -341,6 +368,31 @@ export function useBrowserAnnotations(
     }, [annotations, valid, mode, tabId, owner, bridge]);
 
     const enabled = mode && valid;
+    const positionId = edit?.id ?? (capture?.tabId === tabId ? capture?.id : undefined);
+    useEffect(() => {
+        if (!enabled || !edit || !positionId || !tabId) return;
+        let alive = true;
+        let timer: ReturnType<typeof setTimeout>;
+        const read = async () => {
+            try {
+                const result = await command({ type: 'position', tabId, owner, annotationId: positionId });
+                if (alive)
+                    setLiveAnchor(previous => {
+                        const next = { tabId, owner, id: positionId, position: result.position };
+                        return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+                    });
+            } catch {
+                // Keep the original capture and text; a transient position read cannot discard the draft.
+            } finally {
+                if (alive) timer = setTimeout(read, 120);
+            }
+        };
+        void read();
+        return () => {
+            alive = false;
+            clearTimeout(timer);
+        };
+    }, [enabled, !!edit, owner, tabId, positionId, bridge]);
     const finish = (key: string, id?: string) => {
         const draft = annotationDraftOf(key);
         if (draft.annotationEdit?.id === id) setAnnotationDraft(key, { ...draft, annotationEdit: undefined });
@@ -394,7 +446,6 @@ export function useBrowserAnnotations(
                 pendingByOwner.delete(bound.owner);
             }
             if (
-                !id &&
                 current.current.scope?.owner === bound.owner &&
                 current.current.scope.tabId === bound.tabId &&
                 current.current.mode
@@ -412,115 +463,186 @@ export function useBrowserAnnotations(
         }
     }
 
+    const selected = edit?.id ? undefined : capture?.selection;
+    const rect = selected?.target.kind === 'element' ? selected.target.rect : selected?.target.rects.at(-1);
+    const anchor =
+        edit?.id && markerAnchor
+            ? markerAnchor
+            : rect && selected
+              ? { x: rect.x + rect.width, y: rect.y + rect.height, viewport: selected.viewport }
+              : undefined;
+    const live =
+        liveAnchor?.tabId === tabId && liveAnchor?.owner === owner && liveAnchor?.id === positionId
+            ? liveAnchor.position
+            : undefined;
+    const dock = annotationComposerDock(pageArea, live ?? anchor, editorHeight);
+    const editorHidden = suspended || shiftHeld || live === null || dock.width < 32 || dock.maxHeight < 18;
     return {
         button: bridge && (
-            <Button
-                variant="filling"
-                color="secondary"
-                className={styles.activeToggle}
-                size="sm"
-                iconOnly
-                aria-label="Browser comments"
-                aria-pressed={enabled}
-                tooltip={
-                    enabled
-                        ? 'Click to comment or drag to select. Hold Shift to add areas and Space to use the page'
-                        : 'Point at elements to add comments'
-                }
-                tooltipPlacement="bottom"
-                isDisabled={!valid && !createDraft}
-                onPress={() => {
-                    if (!valid && createDraft) createDraft();
-                    setMode(value => !value);
-                }}
-            >
-                <Editor aria-hidden />
-            </Button>
-        ),
-        editor: valid && ((enabled && (edit || annotations.length > 0)) || error) && (
-            <div className={styles.editor} data-enabled={enabled || undefined}>
-                {enabled && !edit && (
-                    <>
-                        {annotations.length > 0 && (
-                            <ListBox
+            <>
+                <Button
+                    variant="filling"
+                    color="secondary"
+                    className={styles.activeToggle}
+                    size="sm"
+                    iconOnly
+                    aria-label="Browser comments"
+                    aria-pressed={enabled}
+                    tooltip={
+                        enabled
+                            ? 'Click to comment or drag to select. Hold Shift to add areas and Space to use the page'
+                            : 'Point at elements to add comments'
+                    }
+                    tooltipPlacement="bottom"
+                    isDisabled={!valid && !createDraft}
+                    onPress={() => {
+                        if (!valid && createDraft) createDraft();
+                        setMode(value => !value);
+                    }}
+                >
+                    <Editor aria-hidden />
+                </Button>
+                {enabled && !edit && annotations.length > 0 && (
+                    <MenuTrigger>
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            iconOnly
+                            aria-label="Browser comment drafts"
+                            tooltip="Browser comment drafts"
+                        >
+                            <Comment aria-hidden />
+                        </Button>
+                        <Popover placement="bottom end" spacing="xs" width={280}>
+                            <Menu
                                 aria-label="Browser comment drafts"
-                                onAction={id => scope && void openExisting(scope, String(id))}
+                                onAction={id => {
+                                    if (!scope) return;
+                                    setMarkerAnchor(undefined);
+                                    setLiveAnchor(undefined);
+                                    void openExisting(scope, String(id));
+                                }}
                             >
                                 {annotations.map((item, index) => (
-                                    <ListBoxItem
+                                    <MenuItem
                                         key={item.id}
                                         id={item.id}
                                         text={`${index + 1}. ${item.comment.slice(0, 120)}`}
                                         description={item.page.title || item.page.url}
                                     />
                                 ))}
-                            </ListBox>
-                        )}
-                    </>
+                            </Menu>
+                        </Popover>
+                    </MenuTrigger>
                 )}
-                {enabled && edit && (
-                    <div
-                        className={styles.form}
-                        role="group"
-                        aria-label={edit.id ? 'Edit browser comment' : 'New browser comment'}
-                    >
-                        {!edit.id && !capture && (
-                            <div role="status">Select the page again to attach a screenshot to this comment</div>
-                        )}
-                        {!edit.id && capture && (
-                            <img className={styles.preview} src={capture.selection.image} alt="Selected page area" />
-                        )}
-                        <Textarea
-                            aria-label="Comment"
-                            autoResize
-                            value={text}
-                            maxLength={MAX_BROWSER_COMMENT_CHARS}
-                            isDisabled={pending}
-                            onChange={value => {
-                                try {
-                                    persistText(owner, edit.id, value);
-                                } catch {
-                                    setError('Could not save the comment draft');
+            </>
+        ),
+        editor: valid && ((enabled && edit) || error) && (
+            <div className={styles.dock} style={{ left: dock.left, top: dock.top, width: dock.width }}>
+                <NativeSurface
+                    width={dock.width}
+                    maxHeight={dock.maxHeight}
+                    coverBrowserOnFallback
+                    focusOnShow={!!edit}
+                    hidden={editorHidden}
+                    onSizeChange={size => setEditorHeight(size.height)}
+                >
+                    <div className={styles.surface}>
+                        <div
+                            className={styles.editor}
+                            style={{ maxHeight: Math.max(0, dock.maxHeight - 8) }}
+                            onKeyDown={event => {
+                                if (event.key === 'Escape' && !event.nativeEvent.isComposing && edit && !pending) {
+                                    event.preventDefault();
+                                    void mutate('cancel');
                                 }
                             }}
-                        />
-                        {!edit.id && annotations.length >= MAX_BROWSER_COMMENTS && (
-                            <div role="status">Delete a comment before adding another</div>
-                        )}
-                        <div className={styles.actions}>
-                            {edit.id && (
-                                <Button
-                                    color="secondary"
-                                    variant="ghost"
-                                    onPress={() => void mutate('delete')}
-                                    isDisabled={pending}
-                                >
-                                    Delete
-                                </Button>
+                        >
+                            {enabled && edit && (
+                                <div role="group" aria-label={edit.id ? 'Edit browser comment' : 'New browser comment'}>
+                                    {!edit.id && !capture && (
+                                        <div role="status">
+                                            Select the page again to attach a screenshot to this comment
+                                        </div>
+                                    )}
+                                    <div className={styles.form}>
+                                        <Textarea
+                                            aria-label="Comment"
+                                            className={styles.field}
+                                            variant="inline"
+                                            size="sm"
+                                            autoResize
+                                            autoFocus
+                                            placeholder="Add a comment…"
+                                            rows={1}
+                                            value={text}
+                                            maxLength={MAX_BROWSER_COMMENT_CHARS}
+                                            isDisabled={pending}
+                                            onChange={value => {
+                                                try {
+                                                    persistText(owner, edit.id, value);
+                                                } catch {
+                                                    setError('Could not save the comment draft');
+                                                }
+                                            }}
+                                        />
+                                        <div className={styles.actions}>
+                                            {edit.id && (
+                                                <Button
+                                                    size="xs"
+                                                    color="secondary"
+                                                    variant="transparent"
+                                                    iconOnly
+                                                    aria-label="Delete comment"
+                                                    tooltip="Delete comment"
+                                                    onPress={() => void mutate('delete')}
+                                                    isDisabled={pending}
+                                                >
+                                                    <Trash aria-hidden />
+                                                </Button>
+                                            )}
+                                            <Button
+                                                size="xs"
+                                                color="secondary"
+                                                variant="transparent"
+                                                iconOnly
+                                                aria-label="Cancel"
+                                                tooltip="Cancel"
+                                                onPress={() => void mutate('cancel')}
+                                                isDisabled={pending}
+                                            >
+                                                <Close aria-hidden />
+                                            </Button>
+                                            <Button
+                                                size="xs"
+                                                variant="filled"
+                                                color="primary"
+                                                iconOnly
+                                                aria-label="Save comment"
+                                                tooltip="Save comment"
+                                                onPress={() => void mutate('save')}
+                                                isDisabled={
+                                                    pending ||
+                                                    !text.trim() ||
+                                                    (!edit.id &&
+                                                        (!capture || annotations.length >= MAX_BROWSER_COMMENTS))
+                                                }
+                                                isPending={pending}
+                                            >
+                                                <Check aria-hidden />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    {!edit.id && annotations.length >= MAX_BROWSER_COMMENTS && (
+                                        <div role="status">Delete a comment before adding another</div>
+                                    )}
+                                </div>
                             )}
-                            <Button
-                                color="secondary"
-                                variant="filling"
-                                onPress={() => void mutate('cancel')}
-                                isDisabled={pending}
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                onPress={() => void mutate('save')}
-                                isDisabled={
-                                    pending ||
-                                    !text.trim() ||
-                                    (!edit.id && (!capture || annotations.length >= MAX_BROWSER_COMMENTS))
-                                }
-                                isPending={pending}
-                            >
-                                Save comment
-                            </Button>
+                            {error && <div role="alert">{error}</div>}
                         </div>
                     </div>
-                )}
-                {error && <div role="alert">{error}</div>}
+                </NativeSurface>
             </div>
         ),
     };

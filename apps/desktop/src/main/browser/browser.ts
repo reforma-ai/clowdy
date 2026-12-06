@@ -589,8 +589,15 @@ export class BrowserViews {
             if (input.type === 'mouseDown' && !this.#window.isDestroyed())
                 this.#window.webContents.send(IPC_CHANNELS.browserPagePointer);
         });
-        contents.on('blur', () => this.#annotations.space(contents, false));
+        contents.on('blur', () => {
+            this.#annotations.space(contents, false);
+        });
         contents.on('before-input-event', (event, input) => {
+            this.#annotations.modifiers(
+                contents,
+                input.shift,
+                process.platform === 'darwin' ? input.meta : input.control
+            );
             if (
                 input.code === 'Space' &&
                 !input.meta &&
@@ -882,6 +889,11 @@ export class BrowserViews {
                   }
                 : undefined
         );
+    }
+
+    annotationModifiers(shift: boolean, forceElement: boolean): void {
+        const tab = this.#tabs.find(item => item.id === this.#selected);
+        if (tab) this.#annotations.modifiers(tab.view.webContents, shift, forceElement, false);
     }
 
     activeAnnotationChatChanged(chatId: string | null): void {

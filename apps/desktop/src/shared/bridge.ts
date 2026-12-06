@@ -281,7 +281,7 @@ export interface DesktopBridge {
         setBounds: (
             id: string,
             bounds: import('./browser').BrowserBounds | null,
-            options?: { ignoreMouseEvents?: boolean }
+            options?: { ignoreMouseEvents?: boolean; focusOnShow?: boolean }
         ) => Promise<void>;
     };
     browser?: {

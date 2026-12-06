@@ -9,6 +9,7 @@ import type { MouseInputEvent, WebContents } from 'electron';
 import type {
     BrowserAnnotationCommand,
     BrowserAnnotationEvent,
+    BrowserAnnotationPosition,
     BrowserAnnotationResult,
 } from '../../shared/browserAnnotation';
 
@@ -26,8 +27,19 @@ type Session = {
     dragging?: boolean;
     moveQueued?: boolean;
     pendingId?: string;
+    modifiers?: { shift: boolean; forceElement: boolean };
+    shiftHeld?: boolean;
     result?: BrowserAnnotationResult;
 };
+
+function validPosition(value: BrowserAnnotationPosition | null | undefined): value is BrowserAnnotationPosition {
+    return (
+        !!value &&
+        [value.x, value.y, value.viewport?.width, value.viewport?.height].every(Number.isFinite) &&
+        value.viewport.width > 0 &&
+        value.viewport.height > 0
+    );
+}
 
 export function parseAnnotationCommand(value: unknown): BrowserAnnotationCommand {
     if (!value || typeof value !== 'object') throw new Error('Invalid annotation command');
@@ -35,6 +47,13 @@ export function parseAnnotationCommand(value: unknown): BrowserAnnotationCommand
     const { type, owner, tabId } = input;
     if (typeof owner !== 'string' || !owner || owner.length > 200 || typeof tabId !== 'string' || tabId.length > 128)
         throw new Error('Invalid annotation owner');
+    if (
+        type === 'position' &&
+        typeof input.annotationId === 'string' &&
+        input.annotationId.length > 0 &&
+        input.annotationId.length <= 200
+    )
+        return { type, owner, tabId, annotationId: input.annotationId };
     if (type === 'start' || type === 'stop' || type === 'poll' || type === 'dismiss') return { type, owner, tabId };
     if (
         type === 'bind' &&
@@ -81,7 +100,14 @@ export class BrowserAnnotationController {
     }
 
     #publish(session: Session, result: BrowserAnnotationResult): void {
-        if (!result.selection && !result.markerId && !result.reason) return;
+        if (
+            !result.selection &&
+            !result.markerId &&
+            !result.reason &&
+            result.suspended === undefined &&
+            result.shiftHeld === undefined
+        )
+            return;
         if (this.notify) this.notify({ owner: session.owner, tabId: session.tabId, result });
         else session.result = { ...session.result, ...result };
     }
@@ -123,7 +149,7 @@ export class BrowserAnnotationController {
     /** Only native pointer input reaches selection actions. Ordinary site hover still receives mouse motion. */
     pointer(contents: WebContents, input: MouseInputEvent, fit: number): boolean {
         const session = this.#session;
-        if (!session || session.contents !== contents || !session.valid() || session.suspended) return false;
+        if (!session || session.contents !== contents || !session.valid()) return false;
         const phase =
             input.type === 'mouseDown'
                 ? 'down'
@@ -132,11 +158,22 @@ export class BrowserAnnotationController {
                   : input.type === 'mouseMove'
                     ? 'move'
                     : null;
-        if (!phase) return input.type === 'contextMenu';
+        if (!phase) return !session.suspended && input.type === 'contextMenu';
+        if (session.suspended && phase !== 'move') return false;
+        // Electron's native before-mouse-event can omit the optional modifiers payload.
+        // Preserve the actual keyboard state in that case instead of clearing held Shift/Cmd.
+        const modifiers = input.modifiers;
+        const shift = modifiers ? modifiers.includes('shift') : (session.modifiers?.shift ?? false);
+        const forceElement = modifiers
+            ? process.platform === 'darwin'
+                ? modifiers.some(key => key === 'meta' || key === 'command' || key === 'cmd')
+                : modifiers.some(key => key === 'control' || key === 'ctrl')
+            : (session.modifiers?.forceElement ?? false);
+        this.modifiers(contents, shift, forceElement);
         if (phase === 'down') session.dragging = input.button === 'left';
         const drag = session.dragging;
         if (phase === 'up') session.dragging = false;
-        if (phase === 'move' && session.moveQueued) return !!drag;
+        if (phase === 'move' && session.moveQueued) return !session.suspended && !!drag;
         const scale = contents.getZoomFactor() * fit;
         if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(input.x) || !Number.isFinite(input.y))
             return true;
@@ -147,7 +184,9 @@ export class BrowserAnnotationController {
                 phase,
                 x: input.x / scale,
                 y: input.y / scale,
-                shift: input.modifiers?.includes('shift') ?? false,
+                shift,
+                ...(forceElement ? { forceElement } : {}),
+                visualScale: 1 / scale,
                 button: input.button === 'right' ? 2 : input.button === 'middle' ? 1 : 0,
             }),
             phase === 'move'
@@ -155,10 +194,25 @@ export class BrowserAnnotationController {
                       session.moveQueued = false;
                   }
                 : undefined,
-            phase === 'up'
+            phase === 'up' && !session.suspended
         );
         // Drag motion is withheld while the selection is in progress; ordinary hover is not.
-        return phase !== 'move' || !!drag;
+        return !session.suspended && (phase !== 'move' || !!drag);
+    }
+
+    modifiers(contents: WebContents, shift: boolean, forceElement: boolean, guestInput = true): void {
+        const session = this.#session;
+        if (!session || session.contents !== contents || !session.valid()) return;
+        if (session.modifiers?.shift !== shift || session.modifiers.forceElement !== forceElement) {
+            session.modifiers = { shift, forceElement };
+            this.#queue(session, annotationGuestScript('modifiers', session.modifiers));
+        }
+        // Shift in the trusted comment editor must not hide the field while the user is typing.
+        // The guest's first pointer/key input may begin region selection; release always unhides it.
+        if ((!shift || guestInput) && !!session.shiftHeld !== shift) {
+            session.shiftHeld = shift;
+            this.#publish(session, { shiftHeld: shift });
+        }
     }
 
     space(contents: WebContents, down: boolean): boolean {
@@ -168,6 +222,7 @@ export class BrowserAnnotationController {
             session.suspended = down;
             session.dragging = false;
             this.#queue(session, annotationGuestScript('space', down));
+            this.#publish(session, { suspended: down });
         }
         return true;
     }
@@ -255,6 +310,18 @@ export class BrowserAnnotationController {
                 }
                 const session = this.#session;
                 if (!session || !this.#matches(command, session) || !session.valid()) return { active: false };
+                if (command.type === 'position') {
+                    const id = command.annotationId;
+                    if (session.pendingId !== id && !session.markers.has(id)) return { active: true };
+                    const position = (await this.#run(session, annotationGuestScript('position', id))) as
+                        | BrowserAnnotationPosition
+                        | null
+                        | undefined;
+                    this.#check(session);
+                    if (position === null) return { active: true, position };
+                    if (validPosition(position)) return { active: true, position };
+                    return { active: true };
+                }
                 if (command.type === 'bind') {
                     if (!session.captured.has(command.sequence)) throw new Error('Unknown annotation selection');
                     const bound = await this.#run(
@@ -299,15 +366,18 @@ export class BrowserAnnotationController {
         if (!this.#liveDocument(session) || !session.visible()) throw new Error('Page changed during capture');
         const result = await this.#run(session, annotationGuestScript('poll'));
         if (!result || typeof result !== 'object') return { active: true };
-        const { selection, markerId, reason } = result as {
+        const { selection, markerId, markerAnchor, reason } = result as {
             selection?: Record<string, unknown>;
             markerId?: unknown;
+            markerAnchor?: BrowserAnnotationResult['markerAnchor'];
             reason?: unknown;
         };
         const response: BrowserAnnotationResult = {
             active: true,
             ...(reason === 'sensitive-surface' ? { reason } : {}),
-            ...(typeof markerId === 'string' && session.markers.has(markerId) ? { markerId } : {}),
+            ...(typeof markerId === 'string' && session.markers.has(markerId)
+                ? { markerId, ...(validPosition(markerAnchor) ? { markerAnchor } : {}) }
+                : {}),
         };
         if (!selection || typeof selection.sequence !== 'number' || !Number.isSafeInteger(selection.sequence))
             return response;

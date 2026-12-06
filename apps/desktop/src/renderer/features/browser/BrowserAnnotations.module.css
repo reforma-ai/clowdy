@@ -1,12 +1,33 @@
 @reference '@clowdy/styles/rulesets';
 
+.dock {
+    position: absolute;
+    z-index: 2;
+}
+
 .editor {
-    padding: var(--spacing-8);
+    padding: var(--spacing-4) var(--spacing-4) var(--spacing-4) var(--spacing-8);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-6);
-    border-bottom: 1px solid var(--color-surface-border);
+    background: var(--color-surface);
+    border: 1px solid var(--color-surface-border);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    box-shadow: var(--shadow-sm);
+    box-sizing: border-box;
+    max-height: 132px;
+    overflow-y: auto;
     color: var(--color-text-secondary);
+}
+
+.surface {
+    box-sizing: border-box;
+    padding: var(--spacing-4);
+}
+
+.editor:focus-within {
+    border-color: var(--color-primary);
 }
 
 .activeToggle[aria-pressed='true'] {
@@ -14,27 +35,23 @@
     --clowdy-button-color--hover: var(--color-primary);
 }
 
-.editor[data-enabled] {
-    max-height: 35%;
-    overflow-y: auto;
-}
-
 .form {
     display: flex;
-    flex-direction: column;
-    gap: var(--spacing-6);
+    align-items: flex-end;
+    min-width: 0;
+    gap: var(--spacing-4);
 }
 
-.preview {
-    object-fit: contain;
-    max-width: 100%;
-    max-height: 100px;
-    align-self: start;
+.field {
+    flex: 1 1 0;
+    min-width: 0;
+    align-self: center;
 }
 
 .actions {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: var(--spacing-4);
+    flex: none;
+    gap: var(--spacing-2);
 }

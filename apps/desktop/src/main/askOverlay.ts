@@ -15,6 +15,8 @@ interface Surface {
     child?: BrowserWindow;
     bounds: BrowserBounds | null;
     ignoreMouseEvents: boolean;
+    focusHandled?: boolean;
+    forwardModifiers?: boolean;
     timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -104,7 +106,10 @@ function update(entry: Entry) {
     for (const surface of entry.surfaces.values()) updateSurface(entry, surface.child, surface.bounds);
 }
 
-export function attachAskOverlay(parent: BrowserWindow): void {
+export function attachAskOverlay(
+    parent: BrowserWindow,
+    annotationModifiers?: (shift: boolean, forceElement: boolean) => void
+): void {
     const contentsId = parent.webContents.id;
     const entry: Entry = { parent, bounds: null, opening: false, sheetOpen: false, surfaces: new Map() };
     entries.set(contentsId, entry);
@@ -117,6 +122,10 @@ export function attachAskOverlay(parent: BrowserWindow): void {
             surface.timer = undefined;
             surface.child = child;
             child.setIgnoreMouseEvents(surface.ignoreMouseEvents, { forward: true });
+            child.webContents.on('before-input-event', (_event, input) => {
+                if (surface.forwardModifiers)
+                    annotationModifiers?.(input.shift, process.platform === 'darwin' ? input.meta : input.control);
+            });
         } else if (name === ASK_OVERLAY_NAME && entry.opening) {
             entry.opening = false;
             entry.child = child;
@@ -213,15 +222,29 @@ export function registerAskOverlayIpc(ipcMain: IpcMain): void {
             options !== undefined &&
             (typeof options !== 'object' ||
                 options === null ||
-                ((options as { ignoreMouseEvents?: unknown }).ignoreMouseEvents !== undefined &&
-                    typeof (options as { ignoreMouseEvents?: unknown }).ignoreMouseEvents !== 'boolean'))
+                ['ignoreMouseEvents', 'focusOnShow'].some(key => {
+                    const value = (options as Record<string, unknown>)[key];
+                    return value !== undefined && typeof value !== 'boolean';
+                }))
         )
             throw new Error('Invalid overlay options');
         surface.bounds = validateBounds(entry, input);
+        if ((options as { focusOnShow?: boolean } | undefined)?.focusOnShow) surface.forwardModifiers = true;
         surface.ignoreMouseEvents =
             (options as { ignoreMouseEvents?: boolean } | undefined)?.ignoreMouseEvents ?? false;
         surface.child?.setIgnoreMouseEvents(surface.ignoreMouseEvents, { forward: true });
         updateSurface(entry, surface.child, surface.bounds);
+        // An interactive comment composer opens in direct response to a selection.
+        // Never activate an inactive app or refocus the child on later geometry updates.
+        if (
+            (options as { focusOnShow?: boolean } | undefined)?.focusOnShow &&
+            !surface.focusHandled &&
+            surface.bounds &&
+            surface.child?.isVisible()
+        ) {
+            surface.focusHandled = true;
+            if (entry.parent.isFocused() && !surface.ignoreMouseEvents) surface.child.focus();
+        }
     });
 }
 

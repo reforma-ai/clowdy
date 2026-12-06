@@ -8,6 +8,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
+import { fitViewport } from '../../../shared/browserDevices';
 import { useProjectUi, useRootStore } from '../../stores';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
@@ -121,7 +122,8 @@ export default function BrowserTab() {
             !current.loading
             ? () => projectUi.openDraft()
             : undefined,
-        bridge?.onAnnotationResult
+        bridge?.onAnnotationResult,
+        current?.viewport ? fitViewport(current.viewport, area) : { x: 0, y: 0, ...area }
     );
     useEffect(() => {
         projectUi.setBrowserPage(shownUrl ? { url: shownUrl, title: shownTitle } : null);
@@ -380,7 +382,6 @@ export default function BrowserTab() {
                     />
                 </PanelHeader.Actions>
             </div>
-            {comments.editor}
             {current?.find && (
                 // One bar for each tab, so a tab that is chosen starts from its own search.
                 <BrowserFindBar
@@ -457,6 +458,7 @@ export default function BrowserTab() {
                         mode={drafting ? 'new-tab' : 'navigate'}
                     />
                 )}
+                {comments.editor}
                 {current?.error && <div className={styles.message}>Couldn't load this page</div>}
                 {frozen && !current?.error && (
                     <BrowserFrozenPage page={frozen} area={area} viewport={current?.viewport} />

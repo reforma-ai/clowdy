@@ -2,6 +2,7 @@ import type { BrowserAnnotation } from '@clowdy/protocol';
 
 export type BrowserAnnotationCommand =
     | { type: 'start' | 'stop' | 'poll' | 'dismiss'; tabId: string; owner: string }
+    | { type: 'position'; tabId: string; owner: string; annotationId: string }
     | { type: 'bind'; tabId: string; owner: string; sequence: number; annotationId: string }
     | {
           type: 'markers';
@@ -21,10 +22,16 @@ export type BrowserAnnotationSelection = {
     image: string;
 };
 
+export type BrowserAnnotationPosition = { x: number; y: number; viewport: BrowserAnnotation['viewport'] };
+
 export interface BrowserAnnotationResult {
     active?: boolean;
     selection?: BrowserAnnotationSelection;
     markerId?: string;
+    markerAnchor?: BrowserAnnotationPosition;
+    position?: BrowserAnnotationPosition | null;
+    shiftHeld?: boolean;
+    suspended?: boolean;
     reason?: 'sensitive-surface' | 'capture-changed' | 'capture-too-large' | 'unavailable';
 }
 

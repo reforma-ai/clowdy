@@ -34,6 +34,7 @@ function fixture(id: number, zoom = 1) {
         isFocused: vi.fn(() => false),
         setBounds: vi.fn(),
         showInactive: vi.fn(),
+        focus: vi.fn(),
         hide: vi.fn(),
         destroy: vi.fn(),
         setIgnoreMouseEvents: vi.fn(),
@@ -85,6 +86,21 @@ describe('native Ask window', () => {
         first.parent.emit('closed');
         second.parent.emit('closed');
     });
+    it('focuses an interactive surface once only when the owning app is focused', () => {
+        const { parent, contents, child, event, surface } = fixture(412);
+        const id = '9a72820f-f986-44aa-9b99-2fbd119c4100';
+        const name = `clowdy-surface-${id}`;
+        const bounds = { x: 20, y: 30, width: 100, height: 80 };
+        allowAskOverlay(contents as never, ASK_OVERLAY_URL, name);
+        contents.emit('did-create-window', child, { frameName: name });
+        child.isVisible.mockReturnValue(true);
+        parent.isFocused.mockReturnValue(true);
+        surface(event, id, bounds, { focusOnShow: true });
+        surface(event, id, { ...bounds, x: 40 }, { focusOnShow: true });
+        expect(child.focus).toHaveBeenCalledOnce();
+        parent.emit('closed');
+    });
+
     it('provides the screen cursor only to the owning trusted app while its child exists', () => {
         const { parent, contents, child, event, cursor } = fixture(406, 1.25);
         const before = { ...event, returnValue: undefined as unknown };

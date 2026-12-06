@@ -2,7 +2,7 @@ import type { BrowserBounds } from '../../../shared/browser';
 
 /** Native views sit above the renderer, so an overlay cannot be drawn over one: while it covers the page, the page is hidden, and a picture of it is drawn in its place. */
 const OVERLAYS =
-    '[data-browser-page-overlay], [data-modal-overlay], [data-modal-clickout-layer], [data-toast], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]';
+    '[data-browser-annotation-fallback], [data-browser-page-overlay], [data-modal-overlay], [data-modal-clickout-layer], [data-toast], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]';
 
 /** The least of the page that is worth showing above a toast: a sliver of a page is no page, so a toast that leaves less than this hides it as before. */
 const MIN_PAGE_HEIGHT = 160;
@@ -115,6 +115,7 @@ export function watchBrowserBounds(
             'hidden',
             'aria-hidden',
             'data-browser-page-overlay',
+            'data-browser-annotation-fallback',
             'data-modal-overlay',
             'data-modal-clickout-layer',
             'data-toast',

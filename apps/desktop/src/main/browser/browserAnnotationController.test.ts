@@ -50,18 +50,32 @@ describe('browser annotation session boundary', () => {
     });
 
     it('suppresses native activation, forwards scaled pointer coordinates, permits hover and temporary Space interaction', async () => {
-        const { controller, contents, target, execute } = fixture();
+        const { controller, contents, target, execute, notify } = fixture();
         await controller.command({ type: 'start', ...scope }, target);
         expect(controller.pointer(contents, { type: 'mouseMove', x: 30, y: 40 }, 0.5)).toBe(false);
         expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 0.5)).toBe(true);
         expect(controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 30, y: 40 }, 0.5)).toBe(true);
+        controller.modifiers(contents, true, false, false);
+        expect(notify.mock.calls.some(([event]) => event.result.shiftHeld === true)).toBe(false);
+        controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 40, y: 50 }, 1);
+        expect(notify.mock.calls.some(([event]) => event.result.shiftHeld === true)).toBe(true);
+        controller.modifiers(contents, false, true);
+        controller.modifiers(contents, false, false);
         expect(controller.space(contents, true)).toBe(true);
         expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 0.5)).toBe(false);
         expect(controller.space(contents, false)).toBe(true);
         await controller.command({ type: 'dismiss', ...scope }, target);
         expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
             action: 'pointer',
-            input: { phase: 'down', x: 30, y: 40, shift: false, button: 0 },
+            input: { phase: 'down', x: 30, y: 40, shift: false, button: 0, visualScale: 1 },
+        });
+        expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
+            action: 'modifiers',
+            input: { shift: false, forceElement: true },
+        });
+        expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
+            action: 'pointer',
+            input: { phase: 'down', x: 20, y: 25, shift: true, button: 0, visualScale: 0.5 },
         });
     });
 

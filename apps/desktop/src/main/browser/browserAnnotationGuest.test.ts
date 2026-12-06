@@ -16,12 +16,15 @@ const point = (phase: 'down' | 'move' | 'up', x: number, y: number, shift = fals
 
 describe('annotation guest isolated program', () => {
     let element: HTMLDivElement;
+    let shadow: ShadowRoot;
     beforeEach(() => {
         element = document.createElement('div');
         document.body.append(element);
         vi.spyOn(document, 'elementFromPoint').mockReturnValue(element);
         vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 80, 60));
+        const attach = vi.spyOn(Element.prototype, 'attachShadow');
         run('install');
+        shadow = attach.mock.results[0]!.value as ShadowRoot;
     });
     afterEach(() => {
         run('stop');
@@ -39,6 +42,24 @@ describe('annotation guest isolated program', () => {
         expect(run('verify', result.selection!.sequence)).toBe(true);
         vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(21, 30, 80, 60));
         expect(run('verify', result.selection!.sequence)).toBe(false);
+    });
+
+    it('does not outline or capture document gaps, but still allows a region drag there', () => {
+        vi.spyOn(document, 'elementFromPoint').mockReturnValue(document.body);
+        point('move', 200, 200);
+        expect(shadow.querySelector('.hover, .element-label')).toBeNull();
+        point('down', 200, 200);
+        point('up', 200, 200);
+        expect(run('poll')).toEqual({});
+        point('down', 200, 200, true);
+        point('move', 250, 250, true);
+        expect(shadow.querySelector('.selected')).not.toBeNull();
+        point('up', 250, 250, true);
+        expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('regions');
+        expect(shadow.querySelector('.selected')).toBeNull();
+        expect(shadow.querySelector('.selected-element')).not.toBeNull();
+        run('modifiers', { shift: false });
+        expect(shadow.querySelector<HTMLElement>('.annotation-cursor')?.dataset.kind).toBe('');
     });
 
     it('draws and accumulates Shift rectangles, supports Space suspension and dismiss', () => {
@@ -93,7 +114,10 @@ describe('annotation guest isolated program', () => {
         run('markers', [{ id: 'comment-a', target: selection.target }]);
         point('down', 25, 35);
         point('up', 25, 35);
-        expect(run('poll')).toEqual({ markerId: 'comment-a' });
+        expect(run('poll')).toEqual({
+            markerId: 'comment-a',
+            markerAnchor: { x: 20, y: 30, viewport: { width: innerWidth, height: innerHeight } },
+        });
         run('markers', []);
         point('down', 25, 35);
         point('up', 25, 35);
@@ -118,7 +142,10 @@ describe('annotation guest isolated program', () => {
         run('markers', [{ id: 'keep', target: selection.target }]);
         point('down', 25, 35);
         point('up', 25, 35);
-        expect(run('poll')).toEqual({ markerId: 'keep' });
+        expect(run('poll')).toEqual({
+            markerId: 'keep',
+            markerAnchor: { x: 20, y: 30, viewport: { width: innerWidth, height: innerHeight } },
+        });
         element.textContent = 'changed example';
         run('markers', [{ id: 'keep', target: selection.target }]);
         point('down', 25, 35);
@@ -168,13 +195,41 @@ describe('annotation guest isolated program', () => {
             value: () => [new DOMRect(20, 30, 80, 60)],
         });
         try {
+            point('move', 30, 40);
+            const cursor = shadow.querySelector<HTMLElement>('.annotation-cursor')!;
+            const bubble = cursor.querySelector('.bubble');
+            expect(cursor.dataset.kind).toBe('text');
+            expect(shadow.querySelector('.hover')).toBeNull();
+            run('modifiers', { shift: true });
+            expect(cursor.dataset.kind).toBe('crosshair');
+            expect(cursor.querySelector('.bubble')).toBe(bubble);
+            run('modifiers', { shift: false, forceElement: true });
+            expect(cursor.dataset.kind).toBe('comment');
+            expect(shadow.querySelector('.hover')).not.toBeNull();
+            expect(shadow.querySelector('.element-label')?.textContent).toContain('div  80 × 60');
+            run('pointer', { phase: 'down', x: 30, y: 40, shift: false, forceElement: true, button: 0 });
+            run('pointer', { phase: 'up', x: 30, y: 40, shift: false, forceElement: true, button: 0 });
+            expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('element');
+            expect(shadow.querySelector('.selected-element')).not.toBeNull();
+            run('dismiss');
+            run('modifiers', { shift: false });
+            expect(cursor.dataset.kind).toBe('text');
+            expect(cursor.querySelector('.bubble')).toBe(bubble);
+            expect(shadow.querySelector('.hover')).toBeNull();
             point('down', 30, 40);
             point('up', 50, 40);
             const selection = (run('poll') as AnnotationGuestPoll).selection!;
             expect(selection.target.kind).toBe('text');
             expect(window.getSelection()?.toString()).toBe('Hello');
+            window.dispatchEvent(new Event('blur'));
+            expect(window.getSelection()?.toString()).toBe('Hello');
+            document.dispatchEvent(new Event('mouseleave'));
+            expect(cursor.dataset.kind).toBe('');
             run('space', true);
             expect(window.getSelection()?.rangeCount).toBe(0);
+            run('space', false);
+            expect(window.getSelection()?.toString()).toBe('Hello');
+            run('space', true);
             window.getSelection()?.setBaseAndExtent(node, 6, node, 11);
             run('space', false);
             run('dismiss');
@@ -192,7 +247,10 @@ describe('annotation guest isolated program', () => {
             run('markers', [{ id: 'text', target: second.target }]);
             point('down', 25, 35);
             point('up', 25, 35);
-            expect(run('poll')).toEqual({ markerId: 'text' });
+            expect(run('poll')).toEqual({
+                markerId: 'text',
+                markerAnchor: { x: 20, y: 30, viewport: { width: innerWidth, height: innerHeight } },
+            });
             node.textContent = 'Hello NEW';
             run('markers', [{ id: 'text', target: second.target }]);
             point('down', 25, 35);

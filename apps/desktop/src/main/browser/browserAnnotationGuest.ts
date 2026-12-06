@@ -6,16 +6,18 @@ type Viewport = BrowserAnnotation['viewport'];
 export type AnnotationGuestMarker = { id: string; target: Target; sequence?: number };
 export type AnnotationGuestSelection = { sequence: number; target: Target; viewport: Viewport };
 export type AnnotationGuestBind = { id: string; sequence: number };
-export type AnnotationGuestPointer = {
+export type AnnotationGuestModifiers = { shift: boolean; forceElement?: boolean };
+export type AnnotationGuestPointer = AnnotationGuestModifiers & {
     phase: 'down' | 'move' | 'up';
     x: number;
     y: number;
-    shift: boolean;
     button: number;
+    visualScale?: number;
 };
 export type AnnotationGuestPoll = {
     selection?: AnnotationGuestSelection;
     markerId?: string;
+    markerAnchor?: { x: number; y: number; viewport: Viewport };
     reason?: 'sensitive-surface';
 };
 
@@ -51,6 +53,8 @@ type Controller = {
     verify(sequence: number): boolean;
     pointer(input: AnnotationGuestPointer): void;
     space(held: boolean): void;
+    position(id: string): { x: number; y: number; viewport: Viewport } | null | undefined;
+    modifiers(input: AnnotationGuestModifiers): void;
     bind(input: AnnotationGuestBind): boolean;
     dismiss(): void;
 };
@@ -64,12 +68,16 @@ function guestController(): Controller {
     let root: HTMLElement | undefined;
     let overlay: ShadowRoot | undefined;
     let style: HTMLStyleElement | undefined;
+    let cursorNode: HTMLDivElement | undefined;
+    let visualScale = 1;
     let pending: AnnotationGuestPoll = {};
     let current: { selection: AnnotationGuestSelection; anchor: Anchor; scrollX: number; scrollY: number } | undefined;
     const selections = new Map<number, Anchor>();
     const markerAnchors = new Map<string, Anchor>();
     let visible: AnnotationGuestMarker[] = [];
     let hover: Element | undefined;
+    let lastPointer: { x: number; y: number } | undefined;
+    let modifierState: AnnotationGuestModifiers = { shift: false };
     let gesture:
         | { x: number; y: number; element: Element; text?: { node: Node; offset: number }; append: boolean }
         | undefined;
@@ -80,6 +88,7 @@ function guestController(): Controller {
     let currentCursor = '';
     let nativeOwned: { anchor: Node; focus: Node; anchorOffset: number; focusOffset: number } | undefined;
     let markerPressed: string | undefined;
+    let editingMarker = false;
     let markerHits: { id: string; x: number; y: number }[] = [];
     const excluded =
         'input, textarea, select, option, iframe, frame, object, embed, [contenteditable]:not([contenteditable="false"])';
@@ -87,7 +96,12 @@ function guestController(): Controller {
     const rect = (r: DOMRect): Rect => ({ x: r.x, y: r.y, width: r.width, height: r.height });
     const positive = (r: Rect) => r.width > 0 && r.height > 0 && Object.values(r).every(Number.isFinite);
     const safe = (element: Element | null): element is Element =>
-        !!element && element !== root && element !== document.documentElement && !element.closest(excluded);
+        !!element &&
+        element !== root &&
+        element !== document.documentElement &&
+        element !== document.body &&
+        !element.closest(excluded);
+    const textParentSafe = (element: Element | null) => element === document.body || safe(element);
     const elementAt = (x: number, y: number) => {
         const element = document.elementFromPoint(x, y);
         return safe(element) ? element : undefined;
@@ -121,9 +135,14 @@ function guestController(): Controller {
             for (const [x, y] of points) {
                 if (x === undefined || y === undefined || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight)
                     continue;
-                const element = hitAt(x, y);
+                const element = hitAt(x, y) ?? document.body;
                 if (!element) return [];
-                found.push({ element, rect: rect(element.getBoundingClientRect()), x, y });
+                found.push({
+                    element,
+                    rect: documentRect(rect(element.getBoundingClientRect())),
+                    x: x + scrollX,
+                    y: y + scrollY,
+                });
             }
         }
         return found;
@@ -143,41 +162,66 @@ function guestController(): Controller {
                 range.startContainer.isConnected &&
                 range.endContainer.isConnected &&
                 range.toString() === anchor.text &&
-                safe(range.startContainer.parentElement) &&
-                safe(range.endContainer.parentElement)
+                textParentSafe(range.startContainer.parentElement) &&
+                textParentSafe(range.endContainer.parentElement)
                 ? Array.from(range.getClientRects(), rect).filter(positive).slice(0, 32)
                 : [];
         }
         // An arbitrary region need not be attached to a single DOM node. Refuse relocation
-        // when viewport, scroll, or sampled live element geometry differs rather than assuming that fixed/scrolling layers
-        // stayed underneath those coordinates.
+        // when viewport or sampled document geometry differs. Normal top-level scrolling
+        // translates document-relative coordinates; fixed layers and nested scroll remain ambiguous.
         if (
             anchor.regionEpoch !== regionEpoch ||
             anchor.viewport.width !== innerWidth ||
             anchor.viewport.height !== innerHeight ||
-            anchor.scrollX !== scrollX ||
-            anchor.scrollY !== scrollY ||
-            anchor.samples.some(
-                sample =>
+            anchor.samples.some(sample => {
+                const x = sample.x - scrollX;
+                const y = sample.y - scrollY;
+                const visible = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+                return (
                     !sample.element.isConnected ||
-                    hitAt(sample.x, sample.y) !== sample.element ||
-                    JSON.stringify(rect(sample.element.getBoundingClientRect())) !== JSON.stringify(sample.rect)
-            )
+                    (visible && (hitAt(x, y) ?? document.body) !== sample.element) ||
+                    JSON.stringify(documentRect(rect(sample.element.getBoundingClientRect()))) !==
+                        JSON.stringify(sample.rect)
+                );
+            })
         )
             return [];
         return anchor.rects.map(viewportRect);
     }
     const intersect = (r: Rect) => r.x + r.width > 0 && r.y + r.height > 0 && r.x < innerWidth && r.y < innerHeight;
-    function box(r: Rect, extra = '') {
+    function box(r: Rect, extra = 'hover') {
         const div = document.createElement('div');
         div.className = 'outline ' + extra;
         div.style.cssText = 'left:' + r.x + 'px;top:' + r.y + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
         overlay?.append(div);
     }
+    function elementLabel(element: Element, r: Rect) {
+        if (!overlay || !positive(r) || !intersect(r)) return;
+        const label = document.createElement('div');
+        label.className = 'element-label';
+        const classes: string[] = [];
+        for (let index = 0; index < Math.min(8, element.classList.length) && classes.length < 3; index++) {
+            const value = element.classList.item(index);
+            if (value && value.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(value)) classes.push('.' + value.slice(0, 24));
+        }
+        label.textContent =
+            element.tagName.toLowerCase().slice(0, 24) +
+            classes.join('') +
+            '  ' +
+            Math.round(r.width) +
+            ' × ' +
+            Math.round(r.height);
+        overlay.append(label);
+        const width = label.getBoundingClientRect().width;
+        const height = label.getBoundingClientRect().height;
+        label.style.left = Math.max(0, Math.min(innerWidth - width, r.x)) + 'px';
+        label.style.top = Math.max(0, Math.min(innerHeight - height, r.y >= height ? r.y - height : r.y + 2)) + 'px';
+    }
     function paint() {
         if (!overlay || !root) return;
         root.style.display = suspended ? 'none' : 'block';
-        for (const node of Array.from(overlay.children)) if (node !== style) node.remove();
+        for (const node of Array.from(overlay.children)) if (node !== style && node !== cursorNode) node.remove();
         markerHits = [];
         if (suspended) return;
         // A top-frame listener cannot intercept events dispatched inside nested documents.
@@ -234,14 +278,23 @@ function guestController(): Controller {
                 e.preventDefault();
                 e.stopImmediatePropagation();
                 pending.markerId = marker.id;
+                pending.markerAnchor = { x: rs[0]!.x, y: rs[0]!.y, viewport: snapshot() };
             });
             overlay.append(button);
         }
         const nativeText = hasOwnedSelection();
-        if (current && !(current.anchor.kind === 'text' && nativeText))
-            anchorRects(current.anchor).forEach(r => box(r, 'selected'));
+        if (current && !(current.anchor.kind === 'text' && nativeText)) {
+            const anchor = current.anchor;
+            const rects = anchorRects(anchor);
+            rects.forEach(r => box(r, 'selected-element'));
+            if (anchor.kind === 'element' && rects[0]) elementLabel(anchor.element, rects[0]);
+        }
         if (preview.length) preview.forEach(r => box(r, 'selected'));
-        else if (!nativeText && hover && hover.isConnected && !gesture) box(rect(hover.getBoundingClientRect()));
+        else if (!current && !editingMarker && hover && hover.isConnected && !gesture) {
+            const r = rect(hover.getBoundingClientRect());
+            box(r);
+            elementLabel(hover, r);
+        }
     }
     const suppress = (event: Event) => {
         event.preventDefault();
@@ -250,7 +303,7 @@ function guestController(): Controller {
     const ownTarget = (event: Event) => event.target === root;
     function position(x: number, y: number) {
         const caret = document.caretPositionFromPoint?.(x, y);
-        if (!caret || caret.offsetNode.nodeType !== Node.TEXT_NODE || !safe(caret.offsetNode.parentElement))
+        if (!caret || caret.offsetNode.nodeType !== Node.TEXT_NODE || !textParentSafe(caret.offsetNode.parentElement))
             return undefined;
         const parent = caret.offsetNode.parentElement!;
         if (getComputedStyle(parent).userSelect === 'none') return undefined;
@@ -296,20 +349,20 @@ function guestController(): Controller {
         width: Math.abs(e.clientX - start.x),
         height: Math.abs(e.clientY - start.y),
     });
-    function setCursor(cursor: 'comment' | 'text' | null) {
+    function setCursor(cursor: 'comment' | 'text' | 'crosshair' | null) {
+        if (cursorNode) {
+            cursorNode.dataset.kind = cursor ?? '';
+            if (lastPointer)
+                cursorNode.style.transform = `translate(${lastPointer.x}px, ${lastPointer.y}px) scale(${visualScale})`;
+        }
         if (currentCursor === (cursor ?? '')) return;
         currentCursor = cursor ?? '';
-        // Match Reforma's white comment glyph (rounded droplet with a bottom-left hotspot).
-        const svg =
-            '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M10 1a9 9 0 0 1 0 18H3.5A2.5 2.5 0 0 1 1 16.5V10a9 9 0 0 1 9-9Z" fill="white" stroke="#3d3b39" stroke-width="1.25"/></svg>';
-        const value =
-            cursor === 'comment' ? `url("data:image/svg+xml,${encodeURIComponent(svg)}") 1 19, default` : cursor;
-        // A site can specify cursor on its own elements. Apply a temporary sheet rather
-        // than changing each page element; remove only this sheet on Space or mode exit.
+        const value = cursor === 'comment' || cursor === 'text' ? 'none' : cursor;
+        // Temporarily replace the native cursor only while our fixed, pointer-events:none glyph is active.
         try {
-            if (cursor) {
+            if (value) {
                 cursorSheet ??= new CSSStyleSheet();
-                cursorSheet.replaceSync(`* { cursor: ${value} !important; }`);
+                cursorSheet.replaceSync(`html, html * { cursor: ${value} !important; }`);
                 if (!document.adoptedStyleSheets.includes(cursorSheet))
                     document.adoptedStyleSheets = [...document.adoptedStyleSheets, cursorSheet];
             } else if (cursorSheet) {
@@ -319,28 +372,57 @@ function guestController(): Controller {
             document.documentElement.style.cursor = value ?? cursorStyle;
         }
     }
+    function leave() {
+        lastPointer = undefined;
+        hover = undefined;
+        setCursor(null);
+        paint();
+    }
+    function updateHover(force = false) {
+        if (suspended) return;
+        const point = lastPointer;
+        const text = !!point && !modifierState.forceElement && !!position(point.x, point.y);
+        const nextHover = point && !modifierState.shift && !text ? elementAt(point.x, point.y) : undefined;
+        const nextCursor = !point
+            ? null
+            : modifierState.shift
+              ? 'crosshair'
+              : current || editingMarker
+                ? null
+                : text
+                  ? 'text'
+                  : 'comment';
+        const changed = hover !== nextHover || currentCursor !== (nextCursor ?? '');
+        hover = nextHover;
+        setCursor(nextCursor);
+        // A move inside the same target changes only the cursor's transform, not its labels or markers.
+        if (force || changed) paint();
+    }
+    function modifiers(input: AnnotationGuestModifiers) {
+        modifierState = input;
+        updateHover();
+    }
     function begin(e: PointerEvent) {
         if (!e.isTrusted || suspended || ownTarget(e)) return;
         suppress(e);
         if (e.button !== 0) return;
-        const element = elementAt(e.clientX, e.clientY);
+        const element = hitAt(e.clientX, e.clientY) ?? document.body;
         if (!element) return;
         gesture = {
             x: e.clientX,
             y: e.clientY,
             element,
-            text: e.shiftKey ? undefined : position(e.clientX, e.clientY),
+            text: e.shiftKey || modifierState.forceElement ? undefined : position(e.clientX, e.clientY),
             append: e.shiftKey,
         };
-        if (!e.shiftKey) current = undefined;
         preview = [];
         clearOwnedSelection();
     }
     function move(e: PointerEvent) {
         if (!e.isTrusted || suspended || ownTarget(e)) return;
         if (!gesture) {
-            hover = elementAt(e.clientX, e.clientY);
-            setCursor(position(e.clientX, e.clientY) && !e.shiftKey ? 'text' : 'comment');
+            updateHover();
+            return;
         } else {
             // Do not hand a synthetic drag to the site. Hover remains native when not dragging.
             suppress(e);
@@ -413,17 +495,22 @@ function guestController(): Controller {
             const r = region(start, e);
             const previous =
                 start.append && current?.anchor.kind === 'regions' && anchorRects(current.anchor).length > 0
-                    ? current.anchor.rects
-                    : [];
-            if (!positive(r) || previous.length >= 32) {
+                    ? current.anchor
+                    : undefined;
+            if (!positive(r) || (previous?.rects.length ?? 0) >= 32) {
                 paint();
                 return;
             }
-            const rects = [...previous, documentRect(r)];
+            const samples = regionSamples([r]);
+            if (!samples.length) {
+                paint();
+                return;
+            }
+            const rects = [...(previous?.rects ?? []), documentRect(r)];
             anchor = {
                 kind: 'regions',
                 rects,
-                samples: regionSamples(rects.map(viewportRect)),
+                samples: [...(previous?.samples ?? []), ...samples],
                 viewport: snapshot(),
                 regionEpoch,
                 scrollX,
@@ -436,6 +523,10 @@ function guestController(): Controller {
             }
             target = { kind: 'regions', rects: anchoredRects };
         } else {
+            if (start.append || !safe(start.element)) {
+                paint();
+                return;
+            }
             anchor = { kind: 'element', element: start.element };
             const r = anchorRects(anchor)[0];
             if (!r || !intersect(r)) {
@@ -449,7 +540,7 @@ function guestController(): Controller {
         if (selections.size > 64) selections.delete(selections.keys().next().value!);
         current = { selection, anchor, scrollX, scrollY };
         pending.selection = selection;
-        paint();
+        updateHover(true);
     }
     function stopActivating(e: Event) {
         if (running && !suspended && e.isTrusted && !ownTarget(e)) suppress(e);
@@ -461,24 +552,50 @@ function guestController(): Controller {
         markerPressed = undefined;
         preview = [];
         hover = undefined;
-        setCursor(suspended ? null : 'comment');
-        paint();
+        if (suspended) {
+            setCursor(null);
+            paint();
+        } else {
+            // Restore the annotation's native text highlight only if normal interaction
+            // did not create a different text selection while Space was held.
+            const anchor = current?.anchor;
+            const native = getSelection();
+            if (anchor?.kind === 'text' && (!native || native.isCollapsed) && anchorRects(anchor).length)
+                drawRange(
+                    { node: anchor.start, offset: anchor.startOffset },
+                    { node: anchor.end, offset: anchor.endOffset }
+                );
+            updateHover(true);
+        }
     }
     function pointer(input: AnnotationGuestPointer) {
         if (observer) checkMutations(observer.takeRecords());
-        if (!running || suspended || !root?.isConnected || !Number.isFinite(input.x) || !Number.isFinite(input.y))
-            return;
+        if (!running || !root?.isConnected || !Number.isFinite(input.x) || !Number.isFinite(input.y)) return;
+        lastPointer = { x: input.x, y: input.y };
+        visualScale = input.visualScale ?? 1;
+        if (suspended) return;
+        // Track motion directly; only the two glyph parts animate, not this hotspot.
+        if (cursorNode) cursorNode.style.transform = `translate(${input.x}px, ${input.y}px) scale(${visualScale})`;
+        if (modifierState.shift !== input.shift || !!modifierState.forceElement !== !!input.forceElement) {
+            modifiers(input);
+        }
         const hit = () =>
             markerHits.find(
                 marker =>
                     input.x >= marker.x && input.x <= marker.x + 24 && input.y >= marker.y && input.y <= marker.y + 24
             )?.id;
         if (input.phase === 'down') {
-            markerPressed = hit();
+            markerPressed = input.shift ? undefined : hit();
             if (markerPressed) return;
         }
         if (input.phase === 'up' && markerPressed) {
-            if (markerPressed === hit()) pending.markerId = markerPressed;
+            if (markerPressed === hit()) {
+                editingMarker = true;
+                updateHover(true);
+                pending.markerId = markerPressed;
+                const marker = markerHits.find(item => item.id === markerPressed)!;
+                pending.markerAnchor = { x: marker.x, y: marker.y, viewport: snapshot() };
+            }
             markerPressed = undefined;
             return;
         }
@@ -494,19 +611,33 @@ function guestController(): Controller {
             preventDefault() {},
             stopImmediatePropagation() {},
         } as unknown as PointerEvent;
-        if (input.phase === 'down') begin(event);
-        else if (input.phase === 'move') move(event);
+        if (input.phase === 'down') {
+            updateHover();
+            begin(event);
+        } else if (input.phase === 'move') move(event);
         else if (input.phase === 'up') finish(event);
     }
     function reset() {
-        clearOwnedSelection();
+        if (gesture) clearOwnedSelection();
         suspended = false;
+        modifierState = { shift: false };
+        lastPointer = undefined;
         markerPressed = undefined;
         gesture = undefined;
         preview = [];
         hover = undefined;
-        setCursor('comment');
+        setCursor(null);
         paint();
+    }
+    function blur() {
+        if (gesture) clearOwnedSelection();
+        gesture = undefined;
+        markerPressed = undefined;
+        preview = [];
+        updateHover(true);
+    }
+    function mouseOut(e: MouseEvent) {
+        if (!e.relatedTarget) leave();
     }
     function layoutChanged(e: Event) {
         if (e.type === 'scroll' && e.target !== document && e.target !== window) regionEpoch++;
@@ -548,7 +679,10 @@ function guestController(): Controller {
             if (affected(anchor)) {
                 anchor.invalid = true;
                 markerAnchors.delete(id);
-                if (pending.markerId === id) delete pending.markerId;
+                if (pending.markerId === id) {
+                    delete pending.markerId;
+                    delete pending.markerAnchor;
+                }
             }
         if (gesture && records.some(record => touchesElement(record, gesture!.element))) {
             gesture = undefined;
@@ -568,11 +702,28 @@ function guestController(): Controller {
         overlay = root.attachShadow({ mode: 'closed' });
         style = document.createElement('style');
         style.textContent =
-            '.outline{box-sizing:border-box;position:absolute;pointer-events:none;border:2px solid #4f69ff;border-radius:2px}.selected{background:#4f69ff15}.saved{border-width:1px}button{all:initial;box-sizing:border-box;position:absolute;pointer-events:auto;width:24px;height:24px;border-radius:12px;background:#4f69ff;color:white;text-align:center;font:bold 13px/24px system-ui;cursor:pointer}button:focus-visible{outline:2px solid white}';
-        overlay.append(style);
+            '.outline{box-sizing:border-box;position:absolute;pointer-events:none;border:2px solid #d97348;border-radius:2px}.hover{border:1px solid #d97348b8;background:#d9734815}.selected{background:#d9734815}.selected-element{border-width:2px;background:none}.saved{border-width:1px}.element-label{position:absolute;box-sizing:border-box;pointer-events:none;max-width:min(240px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:3px 3px 0 0;padding:2px 5px;background:#d97348;color:#21150e;font:11px/14px system-ui}button{all:initial;box-sizing:border-box;position:absolute;pointer-events:auto;width:24px;height:24px;border-radius:12px;background:#d97348;color:white;border:1px solid white;box-shadow:0 1px 3px #0006;text-align:center;font:bold 13px/24px system-ui;cursor:inherit}button:focus-visible{outline:2px solid white}';
+        style.textContent +=
+            '.annotation-cursor{position:absolute;left:0;top:0;width:0;height:0;z-index:1;pointer-events:none;transform-origin:0 0}' +
+            '.annotation-cursor:not([data-kind="comment"]):not([data-kind="text"]){visibility:hidden}' +
+            '.bubble,.caret{position:absolute;display:block;pointer-events:none;transition:transform 140ms cubic-bezier(.2,0,0,1),opacity 120ms ease-out}' +
+            '.bubble{width:20px;height:20px;background:#d97348;border:1.5px solid white;box-sizing:border-box;border-radius:50% 50% 50% 3px;box-shadow:0 1px 3px #0006;transform-origin:0 100%;transform:translate(-1px,-19px)}' +
+            '.caret{width:2px;height:20px;left:-1px;top:-10px;background:#242321;box-shadow:0 0 0 1px white;opacity:0;transform:scale(.6);transform-origin:center}' +
+            '.caret:before,.caret:after{content:"";position:absolute;left:-3px;width:8px;height:2px;background:#242321;box-shadow:0 0 0 1px white;border-radius:1px}.caret:before{top:0}.caret:after{bottom:0}' +
+            '.annotation-cursor[data-kind="text"] .bubble{transform:translate(5px,-8px) scale(.55)}' +
+            '.annotation-cursor[data-kind="text"] .caret{opacity:1;transform:scale(1)}' +
+            '@media(prefers-reduced-motion:reduce){.bubble,.caret{transition:none}}';
+        cursorNode = document.createElement('div');
+        cursorNode.className = 'annotation-cursor';
+        const bubble = document.createElement('span');
+        bubble.className = 'bubble';
+        const caret = document.createElement('span');
+        caret.className = 'caret';
+        cursorNode.append(bubble, caret);
+        overlay.append(style, cursorNode);
         document.documentElement.append(root);
         cursorStyle = document.documentElement.style.cursor;
-        setCursor('comment');
+        setCursor(null);
         observer ??= new MutationObserver(checkMutations);
         observer.observe(document.documentElement, {
             subtree: true,
@@ -583,7 +734,9 @@ function guestController(): Controller {
         window.addEventListener('pointercancel', reset, true);
         for (const event of ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart'])
             window.addEventListener(event, stopActivating, true);
-        window.addEventListener('blur', reset);
+        window.addEventListener('blur', blur);
+        window.addEventListener('mouseout', mouseOut, true);
+        document.addEventListener('mouseleave', leave);
         window.addEventListener('scroll', layoutChanged, true);
         window.addEventListener('resize', layoutChanged);
         paint();
@@ -606,7 +759,9 @@ function guestController(): Controller {
         window.removeEventListener('pointercancel', reset, true);
         for (const event of ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart'])
             window.removeEventListener(event, stopActivating, true);
-        window.removeEventListener('blur', reset);
+        window.removeEventListener('blur', blur);
+        window.removeEventListener('mouseout', mouseOut, true);
+        document.removeEventListener('mouseleave', leave);
         window.removeEventListener('scroll', layoutChanged, true);
         window.removeEventListener('resize', layoutChanged);
         // Drain our own mutation records, but keep observing page-owned changes while inactive
@@ -616,9 +771,14 @@ function guestController(): Controller {
         if (observer) checkMutations(observer.takeRecords());
         root = undefined;
         overlay = undefined;
+        cursorNode = undefined;
+        lastPointer = undefined;
+        modifierState = { shift: false };
+        visualScale = 1;
         setCursor(null);
         clearOwnedSelection();
         current = undefined;
+        editingMarker = false;
         gesture = undefined;
         hover = undefined;
         preview = [];
@@ -630,6 +790,35 @@ function guestController(): Controller {
         stop,
         pointer,
         space,
+        modifiers,
+        position(id) {
+            if (observer) checkMutations(observer.takeRecords());
+            const anchor = markerAnchors.get(id);
+            if (!anchor) return undefined;
+            const rects = anchorRects(anchor);
+            if (!rects.length) return undefined;
+            const visible = rects.filter(intersect);
+            if (!visible.length) return null;
+            const editingPending = current?.anchor === anchor;
+            const r = editingPending ? visible.at(-1)! : visible[0]!;
+            return {
+                x: Math.max(
+                    0,
+                    Math.min(
+                        innerWidth,
+                        editingPending ? r.x + r.width : Math.max(0, Math.min(innerWidth - 24, r.x)) + 24
+                    )
+                ),
+                y: Math.max(
+                    0,
+                    Math.min(
+                        innerHeight,
+                        editingPending ? r.y + r.height : Math.max(0, Math.min(innerHeight - 24, r.y)) + 24
+                    )
+                ),
+                viewport: snapshot(),
+            };
+        },
         bind(input) {
             if (observer) checkMutations(observer.takeRecords());
             const anchor = selections.get(input.sequence);
@@ -640,9 +829,10 @@ function guestController(): Controller {
         },
         dismiss() {
             current = undefined;
+            editingMarker = false;
             preview = [];
             clearOwnedSelection();
-            paint();
+            updateHover(true);
         },
         poll() {
             const result = pending;
@@ -689,8 +879,26 @@ function guestController(): Controller {
 const KEY = '__clowdyAnnotationGuestV1';
 /** Only fixed actions with JSON data are evaluated in the isolated guest world. */
 export function annotationGuestScript(
-    action: 'install' | 'poll' | 'stop' | 'markers' | 'verify' | 'pointer' | 'space' | 'bind' | 'dismiss',
-    data?: AnnotationGuestMarker[] | number | AnnotationGuestPointer | boolean | AnnotationGuestBind
+    action:
+        | 'install'
+        | 'poll'
+        | 'stop'
+        | 'markers'
+        | 'verify'
+        | 'pointer'
+        | 'space'
+        | 'modifiers'
+        | 'position'
+        | 'bind'
+        | 'dismiss',
+    data?:
+        | AnnotationGuestMarker[]
+        | string
+        | number
+        | AnnotationGuestPointer
+        | AnnotationGuestModifiers
+        | boolean
+        | AnnotationGuestBind
 ): string {
     const reference = 'globalThis[' + JSON.stringify(KEY) + ']';
     switch (action) {
@@ -708,6 +916,10 @@ export function annotationGuestScript(
             return `${reference}?.dismiss()`;
         case 'pointer':
             return `${reference}?.pointer(${JSON.stringify(data)})`;
+        case 'position':
+            return `${reference}?.position(${JSON.stringify(data)})`;
+        case 'modifiers':
+            return `${reference}?.modifiers(${JSON.stringify(data)})`;
         case 'space':
             return `${reference}?.space(${JSON.stringify(data)})`;
         case 'verify':

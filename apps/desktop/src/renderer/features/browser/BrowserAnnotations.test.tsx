@@ -8,6 +8,7 @@ import { NewChatDrafts } from '../../stores/NewChatDrafts';
 import { addAnnotationReference, annotationDraftOf } from '../chats/composerAnnotations';
 import { draftOf } from '../chats/composerDrafts';
 import { annotationOwner, saveNewAnnotation, useBrowserAnnotations } from './BrowserAnnotations';
+import { annotationComposerDock } from './browserAnnotationDock';
 
 import type {
     BrowserAnnotationCommand,
@@ -20,6 +21,54 @@ import type { AnnotationDraftState, Transport } from '../../daemon/transport';
 
 describe('browser comment ownership', () => {
     afterEach(() => localStorage.clear());
+
+    it('maps a zoomed selection into the fitted page and clamps the composer within its edges', () => {
+        const area = { x: 40, y: 20, width: 400, height: 300 };
+        expect(annotationComposerDock(area, { x: 50, y: 50, viewport: { width: 200, height: 150 } })).toEqual({
+            width: 320,
+            maxHeight: 132,
+            left: 48,
+            top: 128,
+        });
+        expect(annotationComposerDock(area, { x: 190, y: 145, viewport: { width: 200, height: 150 } })).toEqual({
+            width: 320,
+            maxHeight: 132,
+            left: 112,
+            top: 170,
+        });
+    });
+
+    it('uses a side dock on a short page and constrains both dimensions in a tiny page', () => {
+        expect(
+            annotationComposerDock(
+                { x: 0, y: 0, width: 600, height: 130 },
+                { x: 100, y: 65, viewport: { width: 600, height: 130 } }
+            )
+        ).toEqual({
+            width: 320,
+            maxHeight: 114,
+            left: 108,
+            top: 8,
+        });
+        expect(
+            annotationComposerDock(
+                { x: 0, y: 0, width: 120, height: 70 },
+                { x: 110, y: 65, viewport: { width: 120, height: 70 } }
+            )
+        ).toEqual({
+            width: 104,
+            maxHeight: 54,
+            left: 8,
+            top: 8,
+        });
+    });
+
+    it('changes the dock when the single-line composer grows', () => {
+        const area = { x: 0, y: 0, width: 600, height: 130 };
+        const anchor = { x: 100, y: 65, viewport: { width: 600, height: 130 } };
+        expect(annotationComposerDock(area, anchor, 44)).toEqual({ width: 320, maxHeight: 114, left: 8, top: 73 });
+        expect(annotationComposerDock(area, anchor, 100)).toEqual({ width: 320, maxHeight: 114, left: 108, top: 15 });
+    });
 
     it('matches the existing or new-chat composer key', () => {
         expect(annotationOwner('project', 'chat', null)).toBe('chat');
@@ -194,8 +243,10 @@ describe('browser comment ownership', () => {
             listener = next;
             return unsubscribe;
         });
+        let position: BrowserAnnotationResult['position'];
         const bridge = vi.fn(
-            async (_command: BrowserAnnotationCommand): Promise<BrowserAnnotationResult> => ({ active: true })
+            async (command: BrowserAnnotationCommand): Promise<BrowserAnnotationResult> =>
+                command.type === 'position' ? { active: true, position } : { active: true }
         );
         const transport = {
             getAnnotationDraftState: vi.fn().mockResolvedValue({ revision: 0, annotations: [] }),
@@ -220,7 +271,8 @@ describe('browser comment ownership', () => {
                 transport,
                 { owner, projectId: 'project', tabId: 'tab' },
                 undefined,
-                subscribe
+                subscribe,
+                { x: 0, y: 0, width: 400, height: 300 }
             );
             return (
                 <>
@@ -259,7 +311,49 @@ describe('browser comment ownership', () => {
             });
             expect(div.querySelector('textarea')).not.toBeNull();
             await act(async () => {
-                const cancel = [...div.querySelectorAll('button')].find(button => button.textContent === 'Cancel');
+                const input = div.querySelector('textarea')!;
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+                    input,
+                    'Keep this text'
+                );
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                listener!({ ...event, result: { shiftHeld: true } });
+                await settle();
+            });
+            expect(div.querySelector('textarea')).toBeNull();
+            await act(async () => {
+                listener!({
+                    ...event,
+                    result: {
+                        selection: {
+                            ...selection,
+                            sequence: 2,
+                            target: {
+                                kind: 'regions',
+                                rects: [...selection.target.rects, { x: 90, y: 40, width: 20, height: 40 }],
+                            },
+                        },
+                    },
+                });
+                listener!({ ...event, result: { shiftHeld: false } });
+                await settle();
+            });
+            expect(div.querySelector('textarea')?.value).toBe('Keep this text');
+            await act(async () => {
+                position = null;
+                await settle(160);
+            });
+            expect(div.querySelector('textarea')).toBeNull();
+            await act(async () => {
+                position = { x: 120, y: 50, viewport: selection.viewport };
+                await settle(160);
+            });
+            expect(div.querySelector('textarea')?.value).toBe('Keep this text');
+            expect(div.querySelector('img')).toBeNull();
+            await act(async () => {
+                const cancel = [...div.querySelectorAll('button')].find(
+                    button => button.getAttribute('aria-label') === 'Cancel'
+                );
                 expect(cancel).toBeDefined();
                 cancel!.click();
                 await settle();
@@ -350,6 +444,7 @@ describe('browser comment ownership', () => {
             await press('Browser comments');
             addAnnotationReference(owner, state.annotations[0]!);
             expect(div.querySelector('textarea')?.value).toBe('Original');
+            expect(div.querySelector('img')).toBeNull();
             await act(async () => {
                 const input = div.querySelector('textarea')!;
                 const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
@@ -361,13 +456,13 @@ describe('browser comment ownership', () => {
             await press('Save comment');
             expect(state.annotations[0]?.comment).toBe('Edited');
             expect(state.annotations[0]?.screenshotId).toBe('image');
-            expect(div.querySelector('[aria-label="Browser comment drafts"]')).not.toBeNull();
+            expect(div.querySelector('textarea')).toBeNull();
             markerPending = true;
             await act(async () => {
                 await settle(200);
             });
             expect(div.querySelector('textarea')?.value).toBe('Edited');
-            await press('Delete');
+            await press('Delete comment');
             expect(state.annotations).toEqual([]);
             expect(docMentions(draftOf(owner))).toEqual([]);
             expect(replace).toHaveBeenCalledTimes(2);

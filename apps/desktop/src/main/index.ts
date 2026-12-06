@@ -985,7 +985,12 @@ function openWindow(): BrowserWindow {
     );
 
     attachContextMenu(window);
-    attachAskOverlay(window);
+    const annotationModifiers = (shift: boolean, forceElement: boolean) =>
+        browsers.get(window.id)?.annotationModifiers(shift, forceElement);
+    attachAskOverlay(window, annotationModifiers);
+    window.webContents.on('before-input-event', (_event, input) => {
+        annotationModifiers(input.shift, process.platform === 'darwin' ? input.meta : input.control);
+    });
     let approved = false;
     let closing = false;
     const cancelApprovedClose = () => {
