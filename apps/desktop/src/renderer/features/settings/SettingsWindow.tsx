@@ -1,5 +1,17 @@
 import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
-import { Book, Cloud, Folder, Globe, Info, Message, Page, PaintBucket, RobotMessage, Version } from '@clowdy/icons/14';
+import {
+    Book,
+    Cloud,
+    Folder,
+    Globe,
+    Info,
+    Lock,
+    Message,
+    Page,
+    PaintBucket,
+    RobotMessage,
+    Version,
+} from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
@@ -14,6 +26,7 @@ import { FilesPage } from './FilesPage';
 import { NotificationsPage } from './NotificationsPage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
+import styles from './SettingsWindow.module.css';
 import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
 import { SystemAccessPage } from './SystemAccessPage';
@@ -86,7 +99,7 @@ const PAGES: readonly PageView[] = [
         id: 'system-access',
         label: 'System Access',
         group: 'Clowdy',
-        icon: <Info />,
+        icon: <Lock className={styles.lock} />,
         render: () => <SystemAccessPage />,
     },
     { id: 'about', label: 'About', group: 'Clowdy', icon: <Info />, render: () => <AboutPage /> },

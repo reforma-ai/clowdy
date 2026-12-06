@@ -3,6 +3,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Globe } from '@clowdy/icons/14';
 import {
@@ -41,7 +42,7 @@ function resultMessage(result: BrowserImportResult): string {
         if (storage.status === 'failed') return `${cookies}. Couldn’t finish importing site storage.`;
         const skipped =
             storage.skipped || storage.skippedOrigins
-                ? `; skipped ${storage.skipped} entries and ${storage.skippedOrigins} sites`
+                ? `, skipping ${storage.skipped} entries and ${storage.skippedOrigins} sites`
                 : '';
         return `${cookies}. Imported ${storage.imported} site-storage entries${skipped}.`;
     }
@@ -120,13 +121,8 @@ const BrowserOptions = observer(function BrowserOptions() {
             <BrowserDataSettings />
             <SettingsLayout.Section
                 title="Import browser data"
-                description="Import cookies and supported site storage on this computer. Close the source browser and all Clowdy browser tabs and popups first. Chromium site storage is limited to visited sites; some data cannot be imported. Existing cookies may be replaced, and some sites may still ask you to sign in."
+                description="Import cookies and supported site storage on this computer. Close the source browser and all Clowdy browser tabs and popups first. Chromium site storage is limited to visited sites, and some data cannot be imported. Existing cookies may be replaced, and some sites may still ask you to sign in."
             >
-                {window.desktop?.platform === 'darwin' && (
-                    <Button size="sm" variant="ghost" onPress={() => ui.showSettingsPage('system-access')}>
-                        Safari import access
-                    </Button>
-                )}
                 {error ? (
                     <p role="status">{error}</p>
                 ) : profiles === null ? (
@@ -215,6 +211,21 @@ const BrowserOptions = observer(function BrowserOptions() {
                             );
                         })}
                     </SettingsLayout.Card>
+                )}
+                {window.desktop?.platform === 'darwin' && (
+                    <Text color="secondary">
+                        If you have trouble importing, try granting Full Disk Access in{' '}
+                        <a
+                            className={styles.link}
+                            href="#system-access"
+                            onClick={event => {
+                                event.preventDefault();
+                                ui.showSettingsPage('system-access');
+                            }}
+                        >
+                            System Access
+                        </a>
+                    </Text>
                 )}
             </SettingsLayout.Section>
         </SettingsLayout.Page>

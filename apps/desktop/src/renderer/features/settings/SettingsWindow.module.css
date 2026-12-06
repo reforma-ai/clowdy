@@ -1,0 +1,9 @@
+.lock rect,
+.lock > path {
+    fill: none;
+    stroke: currentColor;
+}
+
+.lock mask path {
+    fill: white;
+}

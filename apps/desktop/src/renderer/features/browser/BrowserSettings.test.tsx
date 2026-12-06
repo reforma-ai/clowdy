@@ -94,6 +94,18 @@ describe('browser import settings', () => {
     const switchInput = () => container.querySelector<HTMLInputElement>('input[aria-label="Built-in browser"]')!;
     const retry = () => [...container.querySelectorAll('button')].find(item => item.textContent === 'Retry')!;
 
+    it('links to System Access below the browser list on macOS', async () => {
+        setup(vi.fn().mockResolvedValue([firefox]));
+        Object.defineProperty(window.desktop, 'platform', { value: 'darwin', configurable: true });
+        const store = state.current.get() as ReturnType<typeof rootOver>;
+        await render();
+
+        const link = [...container.querySelectorAll('a')].find(item => item.textContent === 'System Access')!;
+        expect(button('Import Firefox').compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await act(async () => link.click());
+        expect(store.ui.showSettingsPage).toHaveBeenCalledWith('system-access');
+    });
+
     it('saves the chosen site access policy', async () => {
         setup(vi.fn().mockResolvedValue([]));
         await render();

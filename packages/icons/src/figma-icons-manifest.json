@@ -2879,6 +2879,12 @@
                     "fingerprint": "cf26e80e3149a3ec327a79bce086cd2cbabe4e33a93540358bddf325f35f7297",
                     "name": "spatula",
                     "sourceHash": "c0d6dda7e2a79d30089d9d49dc1eb6b1114ebd8c58c6a114b21a2fdcc63dd73f"
+                },
+                "16933:134902": {
+                    "file": "lock.svg",
+                    "fingerprint": "6e77b98cefc24b3e338093d19a6d0f6e7524d0ce94a7fe885716b94d84ce01eb",
+                    "name": "lock",
+                    "sourceHash": "341737ebf43b7997d58a6a5b100159082e563fa904bd074dc2eb7c6228a4d312"
                 }
             },
             "nodeId": "12522:118247"
