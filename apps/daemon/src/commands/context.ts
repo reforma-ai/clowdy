@@ -26,6 +26,7 @@ import type { RunDriver } from '../runs/driver';
 import type { ChatQueue } from '../runs/queue';
 import type { RunService } from '../runs/service';
 import type { ThreadService } from '../runs/threads';
+import type { ServerService } from '../servers/service';
 import type { SkillsService } from '../skills/service';
 import type { Store } from '../store';
 import type { TerminalService } from '../terminals/service';
@@ -59,6 +60,8 @@ export interface Services {
     models: ModelCatalog;
     /** The shells the app's terminal runs. */
     terminals: TerminalService;
+    /** The preview servers of a project's places: the dev servers its launch files list, run as terminals. */
+    servers: ServerService;
     /** The pull request of a place's branch, read through the person's `gh`. */
     pullRequests: PullRequests;
     createPullRequests: CreatePullRequests;

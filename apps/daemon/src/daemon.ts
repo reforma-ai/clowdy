@@ -47,6 +47,7 @@ import { ChatQueue } from './runs/queue';
 import { RunService } from './runs/service';
 import { ThreadService } from './runs/threads';
 import { toolsFor } from './runs/tools';
+import { ServerService } from './servers/service';
 import { SkillsService } from './skills/service';
 import { Store } from './store';
 import { runTerminalOperation } from './terminals/operation';
@@ -62,6 +63,7 @@ import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
 import type { EventLogPrunerOptions } from './maintenance/eventLog';
 import type { OperationRunner } from './providers/maintenance';
+import type { ServerTuning } from './servers/service';
 
 /** Set by `scripts/bundle.ts`: the version of the app bundle this daemon was built into. */
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
@@ -87,6 +89,8 @@ export interface DaemonOptions {
     models?: ModelCatalog;
     /** Replaces the terminal service; tests use it to run a shell of their own on a PTY of their own. */
     terminals?: TerminalService;
+    /** The timings of the preview servers' look at their ports and of the sweep of those whose place is gone; tests shorten them. */
+    servers?: ServerTuning;
     /** Replaces the reader of pull requests; tests use it to put a `gh` of their own in the place of the person's. */
     pullRequests?: PullRequests;
     /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
@@ -261,6 +265,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             providers,
             models,
             terminals,
+            servers: new ServerService({ ...options.servers, store, terminals }),
             pullRequests,
             createPullRequests: new CreatePullRequests(
                 agents,
@@ -315,6 +320,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
                 await services.gitClone.stop();
+                // Before the terminals, which hang their shells up and let go of what a server's group would still hold.
+                await services.servers.stopAll();
                 services.terminals.stop();
                 services.pullRequests.stop();
                 services.createPullRequests.stop();

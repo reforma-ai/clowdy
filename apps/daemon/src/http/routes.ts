@@ -51,6 +51,7 @@ import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
 import { commandResponse, failure, json } from './responses';
+import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
 
 import type {
@@ -314,6 +315,7 @@ export function createRoutes(context: RouteContext): Route[] {
     };
 
     return [
+        ...serverRoutes(context),
         {
             method: 'GET',
             pattern: /^\/v1\/health$/,
