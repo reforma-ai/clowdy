@@ -122,7 +122,7 @@ export class AgentRegistryError extends Error {
  */
 export class AgentRegistry {
     private stored: Stored = { agents: [], overrides: {} };
-    private cache?: { at: number; infos: Promise<AgentInfo[]> };
+    private cache?: { at: number; infos: Promise<AgentInfo[]>; result?: AgentInfo[] };
     private snapshots = new WeakMap<AgentInfo, object>();
     private discovery: Discovery;
     private now: () => number;
@@ -267,6 +267,12 @@ export class AgentRegistry {
         return this.spec(id)?.name ?? this.stored.agents.find(agent => agent.id === id)?.name ?? id;
     }
 
+    /** Synchronous availability from the current discovery snapshot, if one has completed. */
+    knownStatus(id: string): AgentInfo['status'] | undefined {
+        if (!this.cache || this.now() - this.cache.at > INFO_TTL_MS) return undefined;
+        return this.cache.result?.find(info => info.id === id)?.status;
+    }
+
     /** Every agent with its state on this machine. */
     async list(): Promise<AgentInfo[]> {
         for (;;) {
@@ -283,6 +289,7 @@ export class AgentRegistry {
             }
             // A refresh during discovery invalidates even callers already waiting for the old promise.
             if (this.cache === snapshot) {
+                snapshot.result = infos;
                 for (const info of infos) this.snapshots.set(info, snapshot);
                 return infos;
             }

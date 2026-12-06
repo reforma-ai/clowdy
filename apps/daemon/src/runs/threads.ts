@@ -11,7 +11,7 @@ import { getWorkspace } from '../db/workspaces';
 import { chatDepth, chatFolder, createChat, inSameTree, isBelow, requireChat } from '../domain/chats';
 import { linkChatTask, requireNotArchived, resolveTask } from '../domain/tasks';
 import { branchNameFor, checkoutBranch, readRepository, readWorktreeHead, threadBase } from '../domain/workspaces';
-import { CommandError, conflict, invalid, notFound } from '../errors';
+import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
 import { sendMessage } from './messages';
@@ -19,7 +19,17 @@ import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
 import type { Database } from 'bun:sqlite';
-import type { Chat, MessageSource, Project, QueuedMessageMode, Run, StreamItem, Task } from '@clowdy/protocol';
+import type {
+    AgentModels,
+    AgentUsage,
+    Chat,
+    MessageSource,
+    Project,
+    QueuedMessageMode,
+    Run,
+    StreamItem,
+    Task,
+} from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { NewChat } from '../domain/chats';
@@ -128,6 +138,8 @@ export interface ThreadDeps {
     attachments: AttachmentsService;
     agents: AgentRegistry;
     notices: ThreadNotices;
+    usageOf?: (id: string) => AgentUsage | undefined;
+    modelsOf?: (id: string) => AgentModels | undefined;
 }
 
 /** `thread_wait` waits this long unless asked for another time, and never longer than `MAX_WAIT_SECONDS`. */
@@ -157,6 +169,30 @@ export interface ThreadStart {
     repository: RepositoryFacts;
     /** Where the caller's worktree has HEAD, when it works in one that is there. */
     worktreeHead?: Head;
+}
+
+/** Shared quota windows apply to every model; scoped windows only to the model named by the provider. */
+export function delegationWeight(
+    usage: AgentUsage | undefined,
+    model: string,
+    reduce: number,
+    stop: number,
+    now = Date.now()
+): number {
+    const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const name = normalize(model);
+    const windows = (usage?.state === 'ok' ? usage.windows : []).filter(window => {
+        if (window.resetsAt !== undefined && window.resetsAt <= now) return false;
+        if (window.kind === 'spend') return false;
+        if (window.kind !== 'scoped') return true;
+        const scopes = [...window.id.split(':'), window.label]
+            .map(scope => normalize(scope).replace(/-models$/, ''))
+            .filter(scope => scope && !['weekly', 'week', 'session', 'primary', 'secondary'].includes(scope));
+        return scopes.some(scope => `-${name}-`.includes(`-${scope}-`));
+    });
+    const used = Math.max(0, ...windows.map(window => window.usedPercent));
+    if (!windows.length || used < reduce) return 1;
+    return used >= stop ? 0 : (stop - used) / (stop - reduce);
 }
 
 /** What a thread or a workflow worker runs on, as `ThreadService.resolveSelection` resolved it. */
@@ -339,9 +375,8 @@ export class ThreadService {
 
     /**
      * What a new thread runs on, for a caller that runs on `current`: the call's explicit agent, model and effort take precedence over the role's selection,
-     * then Default. With no selection, or inherit selected, it is the caller's own agent and, when it keeps that agent without naming a model, its model and
-     * effort. `invalid` for the fake engine, which is for demos and tests, and `unavailable` for an agent that is not in this daemon. A model that agent does
-     * not offer is not checked here: the run says so when its turn starts, and with `strictModel` it does not swap the model for another one.
+     * then Default. Empty pools inherit the caller. An unavailable configured pool is refused; a cached model list
+     * can rule out a missing model, and strictModel prevents silent substitution when the turn opens.
      */
     resolveSelection(
         current: Pick<Run, 'engine' | 'model' | 'effort'>,
@@ -349,10 +384,48 @@ export class ThreadService {
         input: Pick<SpawnInput, 'role' | 'engine' | 'model' | 'effort'>
     ): Selection {
         const settings = readDelegation(this.deps.store.db);
-        const selected = (input.role && settings[input.role]) ?? settings.default;
-        const configured = selected?.kind === 'model' ? selected : undefined;
+        const own = input.role && settings[input.role];
+        const pool = own?.length ? own : (settings.default ?? []);
+        let configured: (typeof pool)[number] | undefined;
+        if (input.engine === undefined && input.model === undefined && pool.length) {
+            const candidates = pool.flatMap(choice => {
+                const status = this.deps.agents.knownStatus(choice.engine);
+                if (
+                    (status !== undefined && status !== 'ready') ||
+                    choice.engine === 'fake' ||
+                    !this.deps.agents.isEnabled(choice.engine) ||
+                    this.deps.runs.limits.pausedUntil(choice.engine) !== undefined
+                )
+                    return [];
+                try {
+                    this.deps.runs.resolveEngine(project, choice.engine);
+                } catch {
+                    return [];
+                }
+                const known = this.deps.modelsOf?.(choice.engine);
+                const knownModel = known?.models.find(
+                    model => model.id === choice.model || model.resolvedId === choice.model
+                );
+                if (known?.state === 'ok' && !knownModel) return [];
+                const weight = delegationWeight(
+                    this.deps.usageOf?.(choice.engine),
+                    knownModel?.resolvedId ?? choice.model,
+                    settings.reduceUsageAt ?? 80,
+                    settings.stopUsageAt ?? 100
+                );
+                return weight > 0 ? [{ choice, weight }] : [];
+            });
+            const total = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);
+            if (!total)
+                throw unavailable(
+                    'No configured model is available for this role. Check provider limits or change the model pool in Delegation settings.'
+                );
+            let draw = Math.random() * total;
+            configured =
+                candidates.find(candidate => (draw -= candidate.weight) < 0)?.choice ?? candidates.at(-1)?.choice;
+        }
         const preferredEngine = input.engine ?? configured?.engine ?? current.engine;
-        const preferredModel = input.model ?? (input.engine === undefined ? configured?.model : undefined);
+        const preferredModel = input.model ?? configured?.model;
         const preferredEffort =
             input.effort ?? (input.engine === undefined && input.model === undefined ? configured?.effort : undefined);
 

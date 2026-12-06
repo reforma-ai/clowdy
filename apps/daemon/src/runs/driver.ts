@@ -908,6 +908,8 @@ export class RunDriver {
 
         const work = getRunWork(store.db, runId);
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+        const delegated =
+            ownChat?.workflowRunId !== undefined || (ownChat?.parentChatId !== undefined && work.strictModel);
         const surroundings = this.surroundings(run, work, ownChat, promptChat(store, ownChat), gitDir);
         const composed = this.compose(work, run.engine);
         const pendingAnswers = listPendingQuestionAnswers(store.db, runId).flatMap(item =>
@@ -1030,6 +1032,8 @@ export class RunDriver {
             // Do not publish a result or start a replacement before the session has closed.
             await close();
             if (live.pausedUntil !== undefined && !signal.aborted) {
+                if (delegated)
+                    throw new EngineFailure('The engine was interrupted by a usage limit', false, 'usage_limit');
                 return { kind: 'limit', until: live.pausedUntil };
             }
             store.tx(() => {
@@ -1061,6 +1065,8 @@ export class RunDriver {
             }
 
             if (live.pausedUntil !== undefined && !signal.aborted) {
+                if (delegated)
+                    throw new EngineFailure('The engine was interrupted by a usage limit', false, 'usage_limit');
                 return { kind: 'limit', until: live.pausedUntil };
             }
 
@@ -1070,13 +1076,9 @@ export class RunDriver {
                 return { kind: 'stopped' };
             }
 
-            if (
-                error instanceof EngineFailure &&
-                error.code === 'usage_limit' &&
-                !signal.aborted &&
-                !(run.chatId && getChat(store.db, run.chatId)?.workflowRunId)
-            ) {
+            if (error instanceof EngineFailure && error.code === 'usage_limit' && !signal.aborted) {
                 this.onLimit(run, { status: 'rejected' });
+                if (delegated) throw error;
                 return { kind: 'limit', until: runs.limits.pausedUntil(run.engine) as number };
             }
 

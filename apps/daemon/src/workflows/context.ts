@@ -144,6 +144,7 @@ export function storedOptions(
                 ...(selection.model !== undefined && { model: selection.model }),
                 ...(selection.effort !== undefined && { effort: selection.effort }),
                 mode: selection.mode,
+                ...(selection.strictModel && { strictModel: true }),
             },
         }),
     };

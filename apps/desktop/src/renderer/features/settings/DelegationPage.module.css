@@ -2,3 +2,34 @@
     width: calc(4ch + 2 * var(--spacing-8) + 2px);
     flex: none;
 }
+
+.modelPool {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-8);
+}
+
+.modelChip {
+    position: relative;
+    display: inline-flex;
+    min-width: 0;
+}
+
+.modelChip:is(:hover, :has(:focus-visible)) > button:first-child > span:first-child > svg:first-child {
+    visibility: hidden;
+}
+
+.removeModel {
+    position: absolute;
+    inset-inline-start: var(--spacing-4);
+    top: 50%;
+    translate: 0 -50%;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.modelChip:is(:hover, :has(:focus-visible)) .removeModel {
+    opacity: 1;
+    pointer-events: auto;
+}

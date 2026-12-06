@@ -19,7 +19,7 @@ beforeEach(async () => {
         type: 'settings.setDelegation',
         requestId: 'request-initial',
         settings: {
-            research: { kind: 'model', engine: 'retired-provider', model: 'old-model' },
+            research: [{ kind: 'model', engine: 'retired-provider', model: 'old-model' }],
         },
     });
     store = new RootStore(transport, { storage: undefined });
@@ -105,7 +105,7 @@ describe('delegation settings', () => {
         await vi.waitFor(async () =>
             expect(await transport.getRootSnapshot()).toMatchObject({
                 threadLimits: { maxActiveThreads: 31 },
-                delegation: { research: { kind: 'model', engine: 'retired-provider', model: 'old-model' } },
+                delegation: { research: [{ kind: 'model', engine: 'retired-provider', model: 'old-model' }] },
             })
         );
     });
@@ -127,15 +127,14 @@ describe('delegation settings', () => {
     });
 
     it('opens the list directly, persists a model and effort, then inherits', async () => {
-        const trigger = container.querySelector('[aria-label^="Code selection:"]')!;
+        const trigger = container.querySelector('[aria-label^="Code: Add model"]')!;
         await press(trigger);
         const dialog = document.querySelector('[role="dialog"][aria-label="Model and reasoning effort"]')!;
         const list = dialog.querySelector<HTMLElement>('[class*="listLayer"]')!;
         expect(list.hasAttribute('inert')).toBe(false);
         expect(dialog.querySelector('[role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
         const alternatives = [...list.querySelectorAll('[role="option"][data-alternative]')];
-        expect(alternatives).toHaveLength(2);
-        expect(alternatives.every(option => option.querySelector('svg'))).toBe(true);
+        expect(alternatives).toHaveLength(0);
         const first = list.querySelector<HTMLElement>('[role="option"][data-model-id]')!;
         const model = first.dataset.modelId;
         const engine = first.dataset.engine;
@@ -144,7 +143,9 @@ describe('delegation settings', () => {
         expect(dialog.querySelector('[role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
         await pressEnd(first);
         await vi.waitFor(async () =>
-            expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject({ kind: 'model', model, engine })
+            expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject([
+                { kind: 'model', model, engine },
+            ])
         );
         expect(document.querySelector('[role="dialog"]')).not.toBeNull();
         const slider = dialog.querySelector<HTMLElement>('[role="slider"]')!;
@@ -152,22 +153,51 @@ describe('delegation settings', () => {
         await act(async () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
         const effort = slider.getAttribute('aria-valuetext')!.toLowerCase();
         await vi.waitFor(async () =>
-            expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject({
-                kind: 'model',
-                model,
-                engine,
-                effort,
-            })
-        );
-        const inherit = [...dialog.querySelectorAll('[role="option"]')].find(
-            button => button.textContent === 'Inherit orchestrator'
-        )!;
-        await press(inherit);
-        await vi.waitFor(async () =>
-            expect((await transport.getRootSnapshot()).delegation?.code).toEqual({ kind: 'inherit' })
+            expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject([
+                {
+                    kind: 'model',
+                    model,
+                    engine,
+                    effort,
+                },
+            ])
         );
         await press(trigger);
-        expect(document.querySelector('[role="dialog"] [role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
+        await press(container.querySelector('[aria-label^="Remove Code model"]')!);
+        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.code).toEqual([]));
+    });
+
+    it('adds distinct models, does not duplicate an identical model, and replaces a chip', async () => {
+        const trigger = container.querySelector('[aria-label="Code: Add model"]')!;
+        const rows = () => [
+            ...document.querySelectorAll<HTMLElement>('[role="dialog"] [role="option"][data-model-id]'),
+        ];
+        await press(trigger);
+        const first = rows()[0];
+        const firstId = first.dataset.modelId;
+        await press(first);
+        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.code).toHaveLength(1));
+        await press(trigger);
+        await press(trigger);
+        await press(rows().find(row => row.dataset.modelId === firstId)!);
+        expect((await transport.getRootSnapshot()).delegation?.code).toHaveLength(1);
+        const second = rows().find(row => row.dataset.modelId !== firstId)!;
+        const secondId = second.dataset.modelId;
+        await press(second);
+        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.code).toHaveLength(2));
+        await press(trigger);
+
+        const chip = container.querySelector('[aria-label^="Code selection:"]')!;
+        await press(chip);
+        const third = rows().find(row => row.dataset.modelId !== firstId && row.dataset.modelId !== secondId)!;
+        const thirdId = third.dataset.modelId;
+        await press(third);
+        await vi.waitFor(async () =>
+            expect((await transport.getRootSnapshot()).delegation?.code?.map(model => model.model)).toEqual([
+                thirdId,
+                secondId,
+            ])
+        );
     });
 
     it('saves an effort change made while the model selection is still saving', async () => {
@@ -184,7 +214,7 @@ describe('delegation settings', () => {
             }
             return original(command);
         });
-        await press(container.querySelector('[aria-label^="Code selection:"]')!);
+        await press(container.querySelector('[aria-label^="Code: Add model"]')!);
         const dialog = document.querySelector('[role="dialog"]')!;
         await press(dialog.querySelector('[role="option"][data-model-id]')!);
         const slider = dialog.querySelector<HTMLElement>('[role="slider"]')!;
@@ -192,7 +222,7 @@ describe('delegation settings', () => {
         const effort = slider.getAttribute('aria-valuetext')!.toLowerCase();
         await act(async () => release());
         await vi.waitFor(async () =>
-            expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject({ kind: 'model', effort })
+            expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject([{ kind: 'model', effort }])
         );
     });
 
@@ -215,19 +245,15 @@ describe('delegation settings', () => {
             }
             return original(command);
         });
-        const trigger = container.querySelector('[aria-label^="Code selection:"]')!;
+        const trigger = container.querySelector('[aria-label^="Code: Add model"]')!;
         await press(trigger);
         await press(document.querySelector('[role="dialog"] [role="option"][data-model-id]')!);
         await vi.waitFor(() => expect(read).toHaveBeenCalled());
-        const inherit = [...document.querySelectorAll('[role="dialog"] [role="option"]')].find(
-            button => button.textContent === 'Inherit orchestrator'
-        )!;
-        await press(inherit);
+        await press(trigger);
+        await press(container.querySelector('[aria-label^="Remove Code model"]')!);
         await act(async () => release());
-        await vi.waitFor(async () =>
-            expect((await transport.getRootSnapshot()).delegation?.code).toEqual({ kind: 'inherit' })
-        );
-        expect(trigger.getAttribute('aria-label')).toBe('Code selection: Inherit orchestrator');
+        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.code).toEqual([]));
+        expect(trigger.getAttribute('aria-label')).toBe('Code: Add model');
     });
 
     it('restores the last saved choice when saving and reloading both fail', async () => {
@@ -237,21 +263,36 @@ describe('delegation settings', () => {
             error: { code: 'unavailable', message: 'Offline' },
         });
         vi.spyOn(transport, 'getRootSnapshot').mockRejectedValue(new Error('Offline'));
-        const trigger = container.querySelector('[aria-label^="Code selection:"]')!;
+        const trigger = container.querySelector('[aria-label^="Code: Add model"]')!;
         await press(trigger);
         await press(document.querySelector('[role="dialog"] [role="option"][data-model-id]')!);
-        await vi.waitFor(() => expect(trigger.getAttribute('aria-label')).toBe('Code selection: Use default'));
-        expect(document.querySelector('[role="dialog"] [role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
+        await vi.waitFor(() => expect(container.querySelector('[aria-label^="Remove Code model"]')).toBeNull());
     });
 
     it('shows all roles and calls out a saved provider that is unavailable', () => {
         expect(
             ['Default', 'Research', 'Code', 'Review'].map(
-                role => !!container.querySelector(`[aria-label^="${role} selection:"]`)
+                role => !!container.querySelector(`[aria-label^="${role}: Add model"]`)
             )
         ).toEqual([true, true, true, true]);
-        expect(container.textContent).toContain('The selected provider is unavailable or switched off');
+        expect(container.textContent).toContain('A selected provider is unavailable or switched off');
         expect(container.textContent).toContain('old-model');
+    });
+
+    it('saves a usage threshold change alongside role pools', async () => {
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="Reduce usage at"]')!;
+        expect(input.value).toBe('80');
+        await act(async () => {
+            input.focus();
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', bubbles: true }));
+        });
+        await vi.waitFor(async () =>
+            expect((await transport.getRootSnapshot()).delegation).toMatchObject({
+                reduceUsageAt: 81,
+                research: [{ kind: 'model', model: 'old-model' }],
+            })
+        );
     });
 
     it('sets native subagents globally through the daemon', async () => {

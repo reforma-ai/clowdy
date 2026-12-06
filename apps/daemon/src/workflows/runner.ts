@@ -63,12 +63,39 @@ export class CallRunner {
 
         if (promptProblem === undefined) {
             try {
-                selection = this.host.select(ctx.run.originChatId, {
-                    ...(options.role !== undefined && { role: options.role }),
-                    ...(options.engine !== undefined && { engine: options.engine }),
-                    ...(options.model !== undefined && { model: options.model }),
-                    ...(options.effort !== undefined && { effort: options.effort }),
-                });
+                const matches = (previous: WorkflowCall) => {
+                    const selected = previous.options.selection;
+                    return (
+                        selected?.strictModel === true &&
+                        previous.options.role === options.role &&
+                        previous.options.effort === options.effort &&
+                        previous.key ===
+                            callKey({
+                                prompt,
+                                selection: selected,
+                                ...(options.isolation !== undefined && { isolation: options.isolation }),
+                                schema: options.schema ?? null,
+                            })
+                    );
+                };
+                const recorded =
+                    options.engine === undefined && options.model === undefined
+                        ? (ctx.book.nextMatching(matches) ??
+                          (ctx.resume?.replaying
+                              ? ctx.resume.book.nextMatching(
+                                    previous => answered(previous) && matches(previous),
+                                    ctx.book
+                                )
+                              : undefined))
+                        : undefined;
+                selection =
+                    recorded?.options.selection ??
+                    this.host.select(ctx.run.originChatId, {
+                        ...(options.role !== undefined && { role: options.role }),
+                        ...(options.engine !== undefined && { engine: options.engine }),
+                        ...(options.model !== undefined && { model: options.model }),
+                        ...(options.effort !== undefined && { effort: options.effort }),
+                    });
             } catch (error) {
                 refusal = errorMessage(error);
             }

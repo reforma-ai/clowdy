@@ -1,17 +1,20 @@
+import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Completed, TaskPlaned } from '@clowdy/icons/14';
+import { Close } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../stores';
-import { ModelPicker } from '../chats/ModelPicker';
+import { ModelPicker, type PickerProvider } from '../chats/ModelPicker';
 import { useModelChoice } from '../chats/useModelChoice';
 import styles from './DelegationPage.module.css';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
 import type { DelegationSettings, RootSnapshot } from '@clowdy/protocol';
+import type { ModelChoice } from '../chats/modelSelection';
 
 const ROLES = ['default', 'research', 'code', 'review'] as const;
 const LIMITS = [
@@ -29,11 +32,103 @@ const LIMITS = [
 ] as const;
 const LABELS = { default: 'Default', research: 'Research', code: 'Code', review: 'Review' };
 const DESCRIPTIONS = {
-    default: 'Threads without a role and roles that use the default',
-    research: 'Investigate questions, explore code and gather information',
-    code: 'Implement changes and fix issues',
-    review: 'Review changes and check results',
+    default: 'Inherits the caller’s model, provider and effort when empty',
+    research: 'Investigate questions, explore code and gather information; inherits Default when empty',
+    code: 'Implement changes and fix issues; inherits Default when empty',
+    review: 'Review changes and check results; inherits Default when empty',
 };
+
+type Role = (typeof ROLES)[number];
+type RoleModel = NonNullable<DelegationSettings['default']>[number];
+const sameModel = (a: ModelChoice, b: ModelChoice) =>
+    a.engine === b.engine && a.model === b.model && a.effort === b.effort;
+
+function RoleModels({
+    role,
+    selected,
+    providers,
+    disabled,
+    update,
+}: {
+    role: Role;
+    selected: RoleModel[];
+    providers: readonly PickerProvider[];
+    disabled: boolean;
+    update: (change: (pool: RoleModel[]) => RoleModel[]) => void;
+}) {
+    // Keep the add picker anchored to its button while the new model's effort is being adjusted.
+    const [draft, setDraft] = useState<ModelChoice>();
+    const added = useRef<RoleModel | undefined>(undefined);
+    const label = LABELS[role];
+    function pick(choice: ModelChoice, previous?: RoleModel, adding = false) {
+        if (!choice.model) return;
+        const next: RoleModel = { kind: 'model', ...choice, model: choice.model };
+        update(pool => {
+            const index = previous ? pool.findIndex(model => sameModel(model, previous)) : -1;
+            if (pool.some((model, i) => i !== index && sameModel(model, next))) {
+                toast.info({ message: 'This model and effort are already in the pool' });
+                return pool;
+            }
+            if (index < 0) {
+                if (!adding) return pool;
+                added.current = next;
+                return [...pool, next];
+            }
+            if (adding) added.current = next;
+            return pool.map((model, i) => (i === index ? next : model));
+        });
+    }
+    return (
+        <div className={styles.modelPool}>
+            {!selected.length && (
+                <Text color="secondary" variant="sm">
+                    Default
+                </Text>
+            )}
+            {selected.map((model, index) => (
+                <div className={styles.modelChip} key={index}>
+                    <ModelPicker
+                        label={`${label} selection`}
+                        choice={model}
+                        providers={providers}
+                        direct
+                        disabled={disabled}
+                        onPick={choice => pick(choice, model)}
+                    />
+                    <Button
+                        className={styles.removeModel}
+                        size="xs"
+                        variant="ghost"
+                        iconOnly
+                        aria-label={`Remove ${label} model ${model.model}${model.effort ? `, ${model.effort}` : ''}`}
+                        isDisabled={disabled}
+                        onPress={() => update(pool => pool.filter(choice => !sameModel(choice, model)))}
+                    >
+                        <Close aria-hidden="true" />
+                    </Button>
+                </div>
+            ))}
+            <ModelPicker
+                label={label}
+                triggerText="Add model"
+                choice={draft ?? { engine: providers[0]?.id ?? '' }}
+                providers={providers}
+                direct
+                disabled={disabled || providers.length === 0}
+                onOpenChange={open => {
+                    if (open) {
+                        added.current = undefined;
+                        setDraft(undefined);
+                    }
+                }}
+                onPick={choice => {
+                    setDraft(choice);
+                    pick(choice, added.current, true);
+                }}
+            />
+        </div>
+    );
+}
 
 export const DelegationPage = observer(function DelegationPage() {
     const root = useRootStore();
@@ -74,6 +169,7 @@ export const DelegationPage = observer(function DelegationPage() {
     function save(update: (previous: DelegationSettings) => DelegationSettings) {
         if (!current.current) return;
         const next = update(current.current);
+        if (next === current.current) return;
         current.current = next;
         setSettings(next);
         pending.current = pending.current
@@ -192,71 +288,89 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            <SettingsLayout.Section title="Model usage">
+                <SettingsLayout.Card divided>
+                    <SettingsLayout.Row
+                        title="Reduce usage at"
+                        description="Choose models less often as their provider quota fills up"
+                    >
+                        <Input
+                            type="number"
+                            size="sm"
+                            className={styles.limitInput}
+                            minValue={0}
+                            maxValue={(settings?.stopUsageAt ?? 100) - 1}
+                            suffix="%"
+                            aria-label="Reduce usage at"
+                            isDisabled={!settings}
+                            value={settings?.reduceUsageAt ?? 80}
+                            onChange={value => {
+                                if (
+                                    Number.isSafeInteger(value) &&
+                                    value >= 0 &&
+                                    value < (current.current?.stopUsageAt ?? 100)
+                                )
+                                    save(previous => ({ ...previous, reduceUsageAt: value }));
+                            }}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Stop usage at"
+                        description="Do not choose a model whose provider quota reaches this level"
+                    >
+                        <Input
+                            type="number"
+                            size="sm"
+                            className={styles.limitInput}
+                            minValue={(settings?.reduceUsageAt ?? 80) + 1}
+                            maxValue={100}
+                            suffix="%"
+                            aria-label="Stop usage at"
+                            isDisabled={!settings}
+                            value={settings?.stopUsageAt ?? 100}
+                            onChange={value => {
+                                if (
+                                    Number.isSafeInteger(value) &&
+                                    value <= 100 &&
+                                    value > (current.current?.reduceUsageAt ?? 80)
+                                )
+                                    save(previous => ({ ...previous, stopUsageAt: value }));
+                            }}
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
             <SettingsLayout.Section title="Thread roles">
                 <SettingsLayout.Card divided>
                     {ROLES.map(role => {
-                        const selected = settings?.[role];
-                        const selectedAlternative =
-                            selected?.kind === 'model'
-                                ? undefined
-                                : (selected?.kind ?? (role === 'default' ? 'inherit' : 'default'));
-                        const choice = selected?.kind === 'model' ? selected : { engine: models.choice?.engine ?? '' };
-                        const options = [
-                            ...(role === 'default'
-                                ? []
-                                : [
-                                      {
-                                          id: 'default',
-                                          label: 'Use default',
-                                          icon: <Completed size={16} aria-hidden="true" />,
-                                      },
-                                  ]),
-                            {
-                                id: 'inherit',
-                                label: 'Inherit orchestrator',
-                                icon: <TaskPlaned size={16} aria-hidden="true" />,
-                            },
-                        ];
+                        const selected = settings?.[role] ?? [];
                         return (
                             <SettingsLayout.Row
                                 key={role}
                                 title={LABELS[role]}
                                 description={DESCRIPTIONS[role]}
+                                stacked
                                 footer={
-                                    selected?.kind === 'model' &&
                                     status === 'ready' &&
-                                    !models.providers.some(provider => provider.id === selected.engine)
-                                        ? 'The selected provider is unavailable or switched off'
+                                    selected.some(
+                                        model => !models.providers.some(provider => provider.id === model.engine)
+                                    )
+                                        ? 'A selected provider is unavailable or switched off'
                                         : undefined
                                 }
                             >
-                                <ModelPicker
-                                    label={`${LABELS[role]} selection`}
-                                    disabled={!settings}
-                                    choice={choice}
+                                <RoleModels
+                                    role={role}
+                                    selected={selected}
                                     providers={models.providers}
-                                    alternatives={{
-                                        selected: selectedAlternative,
-                                        options,
-                                        onPick: id => {
-                                            if (id !== 'default' && id !== 'inherit') return;
-                                            save(previous => {
-                                                const next = { ...previous };
-                                                if (id === 'default') delete next[role];
-                                                else next[role] = { kind: 'inherit' };
-                                                return next;
-                                            });
-                                        },
-                                    }}
-                                    onPick={choice => {
-                                        if (choice.model) {
-                                            const model = choice.model;
-                                            save(previous => ({
-                                                ...previous,
-                                                [role]: { kind: 'model', ...choice, model },
-                                            }));
-                                        }
-                                    }}
+                                    disabled={!settings}
+                                    update={change =>
+                                        save(previous => {
+                                            const pool = previous[role] ?? [];
+                                            const next = change(pool);
+                                            return next === pool ? previous : { ...previous, [role]: next };
+                                        })
+                                    }
                                 />
                             </SettingsLayout.Row>
                         );
