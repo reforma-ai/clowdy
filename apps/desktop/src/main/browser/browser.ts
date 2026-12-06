@@ -1,19 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { clipboard, dialog, Menu, shell, View, WebContentsView, webContents } from 'electron';
+import { clipboard, dialog, Menu, screen, shell, View, WebContentsView, webContents } from 'electron';
 
 import { IPC_CHANNELS } from '../../shared/bridge';
 import { localFileUrl } from '../../shared/browser';
+import { fitViewport } from '../../shared/browserDevices';
 import { browserUrl, browserUserUrl } from './browserAddressPolicy';
 import { closeBrowserContents, refuseAgentBeforeUnload } from './browserClose';
 import { controlledPages, registerControlledPage } from './browserControlledPages';
 import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser } from './browserDevices';
+import { TabEmulation } from './browserEmulation';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
 import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
+import type { BrowserViewport } from '../../shared/browserDevices';
 import type { ControlledPageCallbacks } from './browserControlledPages';
 import type { SavedBrowserSession } from './browserSessionStore';
 
@@ -43,6 +46,8 @@ interface Tab {
     find?: { text: string; ordinal: number; matches: number; requestId: number };
     /** How many times the find bar of this tab was asked for. The window focuses the field when it grows. */
     findRequests: number;
+    /** The size the page is drawn at, which belongs to the tab and is not saved. Its debugger session is kept here for as long as a size is set. */
+    emulation: TabEmulation;
 }
 
 /** An address without its fragment, to tell whether two tabs show the same file. */
@@ -140,6 +145,8 @@ export class BrowserViews {
         if (!tab || this.#closingAll) throw new Error('Browser tab is unavailable');
         const contents = tab.view.webContents;
         if (this.#agentClosing.has(contents.id)) throw new Error('Browser tab is already closing');
+        // A close is refused while a debugger is attached; the tab's own session is not the agent's to wait for.
+        tab.emulation.release();
         this.#agentClosing.add(contents.id);
         try {
             return closeBrowserContents(contents, this.#closeWaiters).then(
@@ -170,6 +177,53 @@ export class BrowserViews {
         this.#emit();
     }
 
+    /** The agent is about to attach its debugger to this tab: the tab's own session, which carries the size the page is drawn at, makes room. */
+    lendDebugger(id: string): void {
+        this.#tabs.find(tab => tab.id === id)?.emulation.lend();
+    }
+
+    /** The agent's session on this tab began or ended: the size the page is drawn at is carried by whichever session there is now. */
+    restoreEmulation(id: string): void {
+        this.#tabs.find(tab => tab.id === id)?.emulation.restore();
+    }
+
+    /** What the page is drawn at for the agent: the size it chose or the person did, or the size of the area the page fills. */
+    agentViewport(id: string): {
+        viewport?: BrowserViewport;
+        width: number;
+        height: number;
+        deviceScaleFactor: number;
+    } {
+        const tab = this.#tabs.find(item => item.id === id);
+        const viewport = tab?.emulation.viewport;
+        const area = tab?.view.getBounds();
+        return {
+            ...(viewport && { viewport }),
+            width: viewport?.width ?? area?.width ?? 0,
+            height: viewport?.height ?? area?.height ?? 0,
+            deviceScaleFactor:
+                viewport?.deviceScaleFactor ?? screen.getDisplayMatching(this.#window.getBounds()).scaleFactor,
+        };
+    }
+
+    /** The agent sets the size of a page it controls, or gives it back to the panel. It does not pause itself, as a person's change does. */
+    agentSetViewport(id: string, viewport: BrowserViewport | undefined): void {
+        const tab = this.#tabs.find(item => item.id === id);
+        if (!tab) throw new Error('Browser tab is unavailable');
+        this.#setViewport(tab, viewport);
+        this.#show();
+        this.#emit();
+    }
+
+    /**
+     * How much smaller than the page the view is drawn: a click at (x, y) in the page's own pixels is at (x, y) times this in the view, which is where input from the
+     * debugger and from the system arrives. 1 for a page that fills the area, or fits it.
+     */
+    agentInputScale(id: string): number {
+        const viewport = this.#tabs.find(tab => tab.id === id)?.emulation.viewport;
+        return viewport && this.#bounds ? fitViewport(viewport, this.#bounds).scale : 1;
+    }
+
     constructor(window: BrowserWindow, session: Session, notify: (state: BrowserState) => void) {
         this.#window = window;
         this.#session = session;
@@ -197,6 +251,7 @@ export class BrowserViews {
                     error,
                     zoom: zoomPercent(contents.getZoomLevel()),
                     control: this.agentState?.(id),
+                    ...(tab.emulation.viewport && { viewport: tab.emulation.viewport }),
                     ...(tab.favicon && { favicon: tab.favicon }),
                     ...(tab.find && {
                         find: {
@@ -308,10 +363,17 @@ export class BrowserViews {
             const visible =
                 tab.id === this.#selected && tab.space === this.#space && this.#bounds !== null && tab.error === null;
             if (visible && this.#bounds) {
-                const { width, height } = this.#bounds;
-                tab.container.setBounds(this.#bounds);
-                tab.mask.setBounds({ x: 0, y: -BROWSER_RADIUS, width, height: height + BROWSER_RADIUS });
-                tab.view.setBounds({ x: 0, y: BROWSER_RADIUS, width, height });
+                const { x, y, width, height } = this.#bounds;
+                // A page at a chosen size is drawn at that size in the middle of the area, scaled down when it is larger; one with none fills the area.
+                const viewport = tab.emulation.viewport;
+                const fit = viewport ? fitViewport(viewport, { width, height }) : undefined;
+                const rect = fit ?? { x: 0, y: 0, width, height, scale: 1 };
+                // The page's top corners are square where it meets the toolbar, so the mask reaches above it; a page that floats in the area has all four rounded.
+                const above = rect.y === 0 ? BROWSER_RADIUS : 0;
+                tab.container.setBounds({ x: x + rect.x, y: y + rect.y, width: rect.width, height: rect.height });
+                tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
+                tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.height });
+                tab.emulation.set(viewport, rect.scale);
             }
             tab.container.setVisible(visible);
         }
@@ -342,8 +404,17 @@ export class BrowserViews {
         mask.setBorderRadius(BROWSER_RADIUS);
         container.addChildView(mask);
         mask.addChildView(view);
-        const tab: Tab = { id: randomUUID(), view, container, mask, error: null, space, findRequests: 0 };
         const contents = view.webContents;
+        const tab: Tab = {
+            id: randomUUID(),
+            view,
+            container,
+            mask,
+            error: null,
+            space,
+            findRequests: 0,
+            emulation: new TabEmulation(contents),
+        };
         this.#tabs.push(tab);
         container.setVisible(false);
         this.#window.contentView.addChildView(container);
@@ -387,6 +458,8 @@ export class BrowserViews {
             this.#emit();
         });
         contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
+            // A page that crashed or a session that ended by itself leaves the size unset; a new page draws it again.
+            if (mainFrame && !inPlace) tab.emulation.ensure();
             if (mainFrame && !inPlace && url !== contents.getURL()) {
                 tab.faviconRequest?.abort();
                 tab.faviconRequest = undefined;
@@ -733,6 +806,11 @@ export class BrowserViews {
         contents.print({}, () => undefined);
     }
 
+    /** Sets what a tab's page is drawn at, or (with none) gives it back to the area. The layout of the view follows in `#show`. */
+    #setViewport(tab: Tab, viewport: BrowserViewport | undefined): void {
+        tab.emulation.set(viewport, viewport && this.#bounds ? fitViewport(viewport, this.#bounds).scale : 1);
+    }
+
     #new(url = 'about:blank'): void {
         if (this.#closingAll) throw new Error('Browser is closing');
         const safe = browserUserUrl(url);
@@ -821,6 +899,11 @@ export class BrowserViews {
                 // A zoom changes the page's layout under an agent that is working on it, as a key in the page does.
                 if (tab) this.onAgentInput?.(tab.view.webContents);
                 if (tab) this.#zoom(tab.view.webContents, command.step);
+                break;
+            case 'viewport':
+                // A new size changes the page's layout under an agent that is working on it, as a zoom does.
+                if (tab) this.onAgentInput?.(tab.view.webContents);
+                if (tab) this.#setViewport(tab, command.viewport ?? undefined);
                 break;
             case 'openFind':
                 if (tab && tab.error === null) this.#openFind(tab);

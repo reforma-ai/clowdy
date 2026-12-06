@@ -107,6 +107,43 @@ describe('browser command boundary', () => {
             expect(() => parseBrowserCommand({ type: 'find', ...bad }, 1000, 800)).toThrow();
     });
 
+    it('takes the size a page is drawn at, or none for Responsive, and refuses what is not a size', () => {
+        const phone = { width: 393, height: 852, mobile: true, deviceScaleFactor: 3, device: 'iphone-15-pro' };
+        expect(parseBrowserCommand({ type: 'viewport', viewport: phone }, 1000, 800)).toEqual({
+            type: 'viewport',
+            viewport: phone,
+        });
+        expect(parseBrowserCommand({ type: 'viewport', viewport: null }, 1000, 800)).toEqual({
+            type: 'viewport',
+            viewport: null,
+        });
+        // A custom size names no device, and anything extra is left out of what reaches the page.
+        expect(
+            parseBrowserCommand(
+                { type: 'viewport', viewport: { width: 200, height: 3840, mobile: false, deviceScaleFactor: 1, x: 1 } },
+                1000,
+                800
+            )
+        ).toEqual({ type: 'viewport', viewport: { width: 200, height: 3840, mobile: false, deviceScaleFactor: 1 } });
+        for (const bad of [
+            undefined,
+            'phone',
+            {},
+            { ...phone, width: 199 },
+            { ...phone, height: 3841 },
+            { ...phone, width: 393.5 },
+            { ...phone, width: '393' },
+            { ...phone, mobile: 'yes' },
+            { ...phone, mobile: undefined },
+            { ...phone, deviceScaleFactor: 0 },
+            { ...phone, deviceScaleFactor: 5 },
+            { ...phone, deviceScaleFactor: Number.NaN },
+            { ...phone, device: 'nokia-3310' },
+            { ...phone, device: 7 },
+        ])
+            expect(() => parseBrowserCommand({ type: 'viewport', viewport: bad }, 1000, 800)).toThrow();
+    });
+
     it('refuses a view outside its owning window', () => {
         expect(() =>
             parseBrowserCommand({ type: 'bounds', bounds: { x: 900, y: 0, width: 200, height: 100 } }, 1000, 800)

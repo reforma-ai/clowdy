@@ -401,6 +401,233 @@ async function checkPageMenu(base, BrowserViews) {
     window.destroy();
 }
 
+/**
+ * A window the checks of input and of capture can use without a person seeing it: shown (a hidden window gets no input and cannot be captured), off the screen,
+ * transparent, never focused, and deaf to the pointer. The agent's own check uses the same.
+ */
+async function openOffscreenWindow() {
+    app.setActivationPolicy?.('accessory');
+    const window = new BrowserWindow({
+        show: false,
+        x: -3000,
+        y: 0,
+        width: 1000,
+        height: 900,
+        focusable: false,
+        webPreferences: { sandbox: true },
+    });
+    window.setOpacity(0);
+    window.setIgnoreMouseEvents(true);
+    await window.loadURL('data:text/html,<html><body></body></html>');
+    window.showInactive();
+    await pause(100);
+    return window;
+}
+
+/**
+ * The size a page is drawn at (Stage 6): the person's picker sends `viewport` and the page must be that size, with the pixel ratio, touch and user agent of a device when it
+ * is one; the native view is that size, centered in the area and scaled down when it does not fit, and a click on it lands on what the page shows there; the size belongs
+ * to the tab, survives a navigation that changes the page's renderer, and ends with a reset, leaving no debugger attached.
+ */
+async function checkViewport(base, otherBase, BrowserViews) {
+    const window = await openOffscreenWindow();
+    const browser = new BrowserViews(window, session.fromPartition('persist:browser-viewport-check'), () => undefined);
+    const area = { x: 10, y: 20, width: 700, height: 500 };
+    const tabOf = id => browser.state().tabs.find(tab => tab.id === id);
+    const open = async url => {
+        const known = new Set(window.contentView.children);
+        const { selectedId } = browser.execute({ type: 'new', url });
+        const container = window.contentView.children.find(child => !known.has(child));
+        const contents = container.children[0].children[0].webContents;
+        await waitFor(() => contents.getURL() === url && !contents.isLoading(), `${url} did not load`);
+        contents.setBackgroundThrottling(false);
+        return {
+            id: selectedId,
+            contents,
+            container,
+            mask: container.children[0],
+            view: container.children[0].children[0],
+        };
+    };
+    const read = contents =>
+        contents.executeJavaScript(`({
+            width: innerWidth, height: innerHeight, ratio: devicePixelRatio, screenWidth: screen.width,
+            coarse: matchMedia('(pointer: coarse)').matches, hover: matchMedia('(hover: hover)').matches,
+            touchPoints: navigator.maxTouchPoints, agent: navigator.userAgent, mobileHint: navigator.userAgentData?.mobile
+        })`);
+    // Polls what the page reports until it matches, so a slow machine fails with what the page said instead of racing a fixed sleep.
+    const settle = async (contents, expected, message) => {
+        const deadline = Date.now() + 5000;
+        for (;;) {
+            const seen = await read(contents);
+            if (Object.entries(expected).every(([key, value]) => seen[key] === value)) return seen;
+            if (Date.now() > deadline)
+                throw new Error(`Timed out: ${message}; the page reports ${JSON.stringify(seen)}`);
+            await pause(25);
+        }
+    };
+    const pickViewport = viewport => browser.execute({ type: 'viewport', viewport });
+    const clicks = contents => contents.executeJavaScript('window.clicks');
+    // A press where the view is, as the system would send it; what the page hears is in its own pixels.
+    const press = async (contents, x, y) => {
+        await contents.executeJavaScript('window.clicks = []');
+        contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+        contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+        await pause(100);
+        return clicks(contents);
+    };
+    let agentInputs = 0;
+    browser.onAgentInput = () => agentInputs++;
+    browser.execute({ type: 'space', space: 'viewport-space' });
+    browser.execute({ type: 'bounds', bounds: area });
+
+    // 1. Responsive: the page fills the area, no size is in the state, and no debugger is held.
+    const page = await open(`${base}/viewport`);
+    assert.equal(tabOf(page.id).viewport, undefined);
+    assert.deepEqual(page.container.getBounds(), area);
+    assert.equal((await read(page.contents)).width, 700);
+    assert.equal(page.contents.debugger.isAttached(), false);
+
+    // 2. A phone that is taller than the area: the page keeps the phone's pixels (size, ratio, touch, user agent), and the view is that size scaled down and centered.
+    const iphone = { width: 393, height: 852, mobile: true, deviceScaleFactor: 3, device: 'iphone-15-pro' };
+    const before = agentInputs;
+    pickViewport(iphone);
+    assert.deepEqual(tabOf(page.id).viewport, iphone);
+    assert.equal(agentInputs, before + 1, 'a change the person made did not pause the agent');
+    const phone = await settle(
+        page.contents,
+        { width: 393, height: 852, ratio: 3 },
+        'the page is not drawn as the phone'
+    );
+    assert.equal(phone.coarse, true, 'a phone has no coarse pointer');
+    assert.equal(phone.hover, false);
+    assert.equal(phone.touchPoints, 5);
+    assert.equal(phone.screenWidth, 393);
+    assert.match(phone.agent, /iPhone; CPU iPhone OS/);
+    assert.equal(phone.mobileHint, true);
+    const scale = 500 / 852;
+    const viewWidth = Math.floor(393 * scale);
+    const viewHeight = 500;
+    const left = Math.floor((700 - viewWidth) / 2);
+    assert.deepEqual(page.container.getBounds(), { x: area.x + left, y: area.y, width: viewWidth, height: viewHeight });
+    assert.deepEqual(page.view.getBounds(), { x: 0, y: 12, width: viewWidth, height: viewHeight });
+    assert.deepEqual(page.mask.getBounds(), { x: 0, y: -12, width: viewWidth, height: viewHeight + 12 });
+    assert.equal(page.contents.debugger.isAttached(), true, 'the tab holds no session for the size it was given');
+    // The size is the tab’s: the one that was not given one is still Responsive.
+    const second = await open(`${base}/viewport?second`);
+    assert.equal(tabOf(second.id).viewport, undefined);
+    assert.deepEqual(second.container.getBounds(), area);
+    assert.equal((await read(second.contents)).width, 700);
+    assert.equal(second.contents.debugger.isAttached(), false);
+    browser.execute({ type: 'select', id: page.id });
+    assert.deepEqual(tabOf(page.id).viewport, iphone);
+    assert.deepEqual(page.container.getBounds(), { x: area.x + left, y: area.y, width: viewWidth, height: viewHeight });
+    assert.equal(second.container.getVisible(), false);
+
+    // 3. A press on the view lands on what the page shows there: the target's center, in the page's pixels, is the view's scaled by the same factor.
+    const hit = await press(page.contents, Math.round(200 * scale), Math.round(350 * scale));
+    assert.equal(hit.length, 1, `the press reached the page ${hit.length} times`);
+    assert.equal(
+        hit[0][2],
+        'target',
+        `the press at the target's center hit "${hit[0][2]}" at ${hit[0][0]},${hit[0][1]}`
+    );
+    assert(Math.abs(hit[0][0] - 200) <= 2 && Math.abs(hit[0][1] - 350) <= 2, `the press arrived at ${hit[0]}`);
+
+    // 4. The size stays through a navigation that changes the renderer, and the new page already sees it in its first script.
+    const renderer = page.contents.getOSProcessId();
+    const crossed = `${otherBase}/viewport`;
+    browser.execute({ type: 'navigate', url: crossed });
+    await waitFor(
+        () => page.contents.getURL() === crossed && !page.contents.isLoading(),
+        'the cross-origin page did not load'
+    );
+    assert.notEqual(page.contents.getOSProcessId(), renderer, 'the navigation did not change the renderer');
+    const first = await page.contents.executeJavaScript('window.first');
+    assert.deepEqual(
+        first.slice(0, 4),
+        [393, 852, 3, true],
+        `the first script of the new page saw ${JSON.stringify(first)}`
+    );
+    assert.match(first[4], /iPhone/);
+    assert.deepEqual(tabOf(page.id).viewport, iphone);
+
+    // 5. A custom size that is larger than the area: scaled down on the side that does not fit, centered, and a desktop page (its own user agent, ratio 1).
+    const wide = { width: 1000, height: 700, mobile: false, deviceScaleFactor: 1 };
+    pickViewport(wide);
+    const desktop = await settle(
+        page.contents,
+        { width: 1000, height: 700, ratio: 1, coarse: false },
+        'the page is not 1000 x 700'
+    );
+    assert.doesNotMatch(desktop.agent, /iPhone/);
+    assert.equal(desktop.touchPoints, 0);
+    const wideScale = Math.min(1, 700 / 1000, 500 / 700);
+    const wideWidth = Math.floor(1000 * wideScale);
+    const wideHeight = Math.floor(700 * wideScale);
+    assert.deepEqual(page.container.getBounds(), {
+        x: area.x + Math.floor((700 - wideWidth) / 2),
+        y: area.y + Math.floor((500 - wideHeight) / 2),
+        width: wideWidth,
+        height: wideHeight,
+    });
+    // Its top is not at the area's, so the page floats and all four corners are rounded: the mask no longer reaches above.
+    assert.deepEqual(page.view.getBounds(), { x: 0, y: 0, width: wideWidth, height: wideHeight });
+    assert.equal(browser.agentInputScale(page.id), wideScale);
+    const wideHit = await press(page.contents, Math.round(200 * wideScale), Math.round(350 * wideScale));
+    assert.equal(wideHit[0]?.[2], 'target');
+
+    // 6. The panel changes size: the scale follows it, and the page keeps its size.
+    browser.execute({ type: 'bounds', bounds: { ...area, width: 350 } });
+    const narrowScale = 350 / 1000;
+    assert.equal(browser.agentInputScale(page.id), narrowScale);
+    assert.equal(page.container.getBounds().width, Math.floor(1000 * narrowScale));
+    assert.equal(
+        (await settle(page.contents, { width: 1000, height: 700 }, 'the page lost its size when the panel did')).width,
+        1000
+    );
+    browser.execute({ type: 'bounds', bounds: area });
+
+    // 7. A size that fits is drawn at its size, centered, not scaled.
+    pickViewport({ width: 300, height: 400, mobile: false, deviceScaleFactor: 1 });
+    await settle(page.contents, { width: 300, height: 400 }, 'the page is not 300 x 400');
+    assert.deepEqual(page.container.getBounds(), { x: area.x + 200, y: area.y + 50, width: 300, height: 400 });
+    assert.equal(browser.agentInputScale(page.id), 1);
+
+    // 8. Hiding the panel and showing it again keeps the layout.
+    browser.execute({ type: 'bounds', bounds: null });
+    assert.equal(page.container.getVisible(), false);
+    browser.execute({ type: 'bounds', bounds: area });
+    assert.deepEqual(page.container.getBounds(), { x: area.x + 200, y: area.y + 50, width: 300, height: 400 });
+
+    // 9. The agent sets the same state, and the person sees it in the tab's state at once; nothing pauses.
+    const pauses = agentInputs;
+    browser.agentSetViewport(page.id, { width: 500, height: 400, mobile: false, deviceScaleFactor: 1 });
+    assert.deepEqual(tabOf(page.id).viewport, { width: 500, height: 400, mobile: false, deviceScaleFactor: 1 });
+    assert.equal(agentInputs, pauses, 'the agent paused itself');
+    await settle(page.contents, { width: 500, height: 400 }, 'the agent’s size did not reach the page');
+    assert.deepEqual(browser.agentViewport(page.id), {
+        viewport: { width: 500, height: 400, mobile: false, deviceScaleFactor: 1 },
+        width: 500,
+        height: 400,
+        deviceScaleFactor: 1,
+    });
+
+    // 10. Reset: the page is the area's again, the state has no size, and the tab holds no debugger.
+    pickViewport(null);
+    await settle(page.contents, { width: 700, height: 500, coarse: false }, 'the page did not return to the area');
+    assert.equal(tabOf(page.id).viewport, undefined);
+    assert.deepEqual(page.container.getBounds(), area);
+    assert.deepEqual(page.view.getBounds(), { x: 0, y: 12, width: 700, height: 500 });
+    assert.equal(page.contents.debugger.isAttached(), false, 'the tab still holds a session after the reset');
+    assert.match((await read(page.contents)).agent, new RegExp(String(process.versions.chrome).split('.')[0]));
+    assert.doesNotMatch((await read(page.contents)).agent, /iPhone/);
+
+    assert.equal(await browser.closeAll(), true);
+    browser.dispose();
+    window.destroy();
+}
+
 app.whenReady()
     .then(async () => {
         const { BrowserViews } = require(path.join(root, 'browser.cjs'));
@@ -414,6 +641,11 @@ app.whenReady()
                         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2QAAAABJRU5ErkJggg==',
                         'base64'
                     )
+                );
+            } else if (request.url?.startsWith('/viewport')) {
+                // What a page at a chosen size reads: its first script's view of the screen, and where a press lands.
+                response.end(
+                    '<!doctype html><meta name="viewport" content="width=device-width"><title>Viewport</title><style>body{margin:0}#target{position:absolute;left:100px;top:300px;width:200px;height:100px;background:#06c}</style><div id="target"></div><script>window.first=[innerWidth,innerHeight,devicePixelRatio,matchMedia("(pointer: coarse)").matches,navigator.userAgent];window.clicks=[];addEventListener("mousedown",e=>window.clicks.push([Math.round(e.clientX),Math.round(e.clientY),e.target.id||""]))</script>'
                 );
             } else if (request.url?.startsWith('/find')) {
                 // Three matches of `needle`, and a page tall enough that the last one is below the fold.
@@ -530,6 +762,8 @@ app.whenReady()
         restoredWindow.destroy();
         await checkEmptyTab(`http://127.0.0.1:${address.port}`, requests, BrowserViews);
         await checkPageMenu(`http://127.0.0.1:${address.port}`, BrowserViews);
+        // `localhost` is another site than `127.0.0.1`, so a page that goes there changes renderer.
+        await checkViewport(`http://127.0.0.1:${address.port}`, `http://localhost:${address.port}`, BrowserViews);
         server.close();
         console.log('Browser native check passed');
         app.exit(0);
