@@ -39,7 +39,8 @@ export function markAnnotationImage(
     image: NativeImage,
     viewport: Viewport,
     target: BrowserAnnotation['target'],
-    label?: number
+    label?: number,
+    color = '#6d6af8'
 ): NativeImage {
     const size = image.getSize(1);
     if (image.isEmpty() || size.width * size.height > 16_000_000) throw new Error('Annotation image is too large');
@@ -48,14 +49,16 @@ export function markAnnotationImage(
     const pixels = image.toBitmap({ scaleFactor: 1 });
     if (pixels.length !== size.width * size.height * 4) throw new Error('Invalid annotation image');
     // Electron's native bitmap is BGRA. Use an opaque accent with a dark outer edge for contrast.
+    const [blue, green, red] = color === '#8c8afa' ? [250, 138, 140] : [248, 106, 109];
     function paint(x: number, y: number, accent: boolean) {
         const index = (y * size.width + x) * 4;
-        pixels[index] = accent ? 255 : 40;
-        pixels[index + 1] = accent ? 105 : 40;
-        pixels[index + 2] = accent ? 79 : 40;
+        pixels[index] = accent ? blue : 40;
+        pixels[index + 1] = accent ? green : 40;
+        pixels[index + 2] = accent ? red : 40;
         pixels[index + 3] = 255;
     }
     for (const rect of rects) {
+        if (target.kind === 'text') continue;
         for (let x = rect.x; x < rect.x + rect.width; x++) {
             for (let offset = 0; offset < Math.min(3, rect.height); offset++) {
                 paint(x, rect.y + offset, offset !== 0);
@@ -116,12 +119,13 @@ export async function captureAnnotationImage(
     viewport: Viewport,
     target: BrowserAnnotation['target'],
     check: () => void,
-    label?: number
+    label?: number,
+    color = '#6d6af8'
 ): Promise<Buffer> {
     check();
     const image = await contents.capturePage();
     check();
-    const marked = markAnnotationImage(image, viewport, target, label);
+    const marked = markAnnotationImage(image, viewport, target, label, color);
     const png = marked.toPNG();
     if (png.length <= MAX_BROWSER_COMMENT_IMAGE_BYTES) return png;
     throw new Error('The marked screenshot is too large; try a smaller viewport');

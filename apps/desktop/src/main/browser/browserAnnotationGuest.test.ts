@@ -39,6 +39,8 @@ describe('annotation guest isolated program', () => {
         point('up', 35, 40);
         const result = run('poll') as AnnotationGuestPoll;
         expect(result.selection?.target).toEqual({ kind: 'element', rect: { x: 20, y: 30, width: 80, height: 60 } });
+        expect(result.selection?.pin).toMatchObject({ x: 35, y: 40 });
+        expect(shadow.querySelector('.annotation-pin')).not.toBeNull();
         expect(run('verify', result.selection!.sequence)).toBe(true);
         vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(21, 30, 80, 60));
         expect(run('verify', result.selection!.sequence)).toBe(false);
@@ -112,21 +114,21 @@ describe('annotation guest isolated program', () => {
         expect(run('bind', { id: 'comment-a', sequence: selection.sequence })).toBe(true);
         run('dismiss');
         run('markers', [{ id: 'comment-a', target: selection.target }]);
-        point('down', 25, 35);
-        point('up', 25, 35);
+        point('down', 50, 40);
+        point('up', 50, 40);
         expect(run('poll')).toEqual({
             markerId: 'comment-a',
-            markerAnchor: { x: 20, y: 30, viewport: { width: innerWidth, height: innerHeight } },
+            markerAnchor: { x: 40, y: 50, viewport: { width: innerWidth, height: innerHeight } },
         });
         run('markers', []);
-        point('down', 25, 35);
-        point('up', 25, 35);
+        point('down', 50, 40);
+        point('up', 50, 40);
         expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
         element.remove();
         await new Promise(resolve => setTimeout(resolve, 0));
         run('markers', [{ id: 'comment-a', target: selection.target }]);
-        point('down', 25, 35);
-        point('up', 25, 35);
+        point('down', 50, 40);
+        point('up', 50, 40);
         expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
     });
     it('keeps an element marker through unrelated mutations but drops changed or reparented targets', () => {
@@ -140,16 +142,16 @@ describe('annotation guest isolated program', () => {
         document.body.append(unrelated);
         unrelated.textContent = 'unrelated update';
         run('markers', [{ id: 'keep', target: selection.target }]);
-        point('down', 25, 35);
-        point('up', 25, 35);
+        point('down', 50, 40);
+        point('up', 50, 40);
         expect(run('poll')).toEqual({
             markerId: 'keep',
-            markerAnchor: { x: 20, y: 30, viewport: { width: innerWidth, height: innerHeight } },
+            markerAnchor: { x: 40, y: 50, viewport: { width: innerWidth, height: innerHeight } },
         });
         element.textContent = 'changed example';
         run('markers', [{ id: 'keep', target: selection.target }]);
-        point('down', 25, 35);
-        point('up', 25, 35);
+        point('down', 50, 40);
+        point('up', 50, 40);
         expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
         point('down', 40, 50);
         point('up', 40, 50);
@@ -158,8 +160,8 @@ describe('annotation guest isolated program', () => {
         run('dismiss');
         unrelated.append(element);
         run('markers', [{ id: 'moved', target: changed.target }]);
-        point('down', 25, 35);
-        point('up', 25, 35);
+        point('down', 50, 40);
+        point('up', 50, 40);
         expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
         unrelated.remove();
     });
@@ -199,6 +201,13 @@ describe('annotation guest isolated program', () => {
             const cursor = shadow.querySelector<HTMLElement>('.annotation-cursor')!;
             const bubble = cursor.querySelector('.bubble');
             expect(cursor.dataset.kind).toBe('text');
+            const caret = cursor.querySelector('svg.caret')!;
+            expect(caret.getAttribute('viewBox')).toBe('0 0 15 23');
+            expect(caret.querySelector('path')?.getAttribute('paint-order')).toBe('stroke fill');
+            expect(caret.querySelector('path')?.getAttribute('d')).toContain('M10.5927 3.50493');
+            run('theme', '#8c8afa');
+            expect((shadow.host as HTMLElement).style.getPropertyValue('--annotation-accent')).toBe('#8c8afa');
+            run('theme', '#6d6af8');
             expect(shadow.querySelector('.hover')).toBeNull();
             run('modifiers', { shift: true });
             expect(cursor.dataset.kind).toBe('crosshair');
@@ -206,7 +215,8 @@ describe('annotation guest isolated program', () => {
             run('modifiers', { shift: false, forceElement: true });
             expect(cursor.dataset.kind).toBe('comment');
             expect(shadow.querySelector('.hover')).not.toBeNull();
-            expect(shadow.querySelector('.element-label')?.textContent).toContain('div  80 × 60');
+            expect(shadow.querySelector('.element-tag')?.textContent).toBe('div');
+            expect(shadow.querySelector('.element-size')?.textContent).toBe('80 × 60');
             run('pointer', { phase: 'down', x: 30, y: 40, shift: false, forceElement: true, button: 0 });
             run('pointer', { phase: 'up', x: 30, y: 40, shift: false, forceElement: true, button: 0 });
             expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('element');
@@ -221,6 +231,9 @@ describe('annotation guest isolated program', () => {
             const selection = (run('poll') as AnnotationGuestPoll).selection!;
             expect(selection.target.kind).toBe('text');
             expect(window.getSelection()?.toString()).toBe('Hello');
+            expect(selection.pin).toMatchObject({ x: 50, y: 40 });
+            expect(shadow.querySelector('.outline')).toBeNull();
+            expect(shadow.querySelector('.annotation-pin')).not.toBeNull();
             window.dispatchEvent(new Event('blur'));
             expect(window.getSelection()?.toString()).toBe('Hello');
             document.dispatchEvent(new Event('mouseleave'));
@@ -245,16 +258,16 @@ describe('annotation guest isolated program', () => {
             const aside = document.createElement('aside');
             document.body.append(aside);
             run('markers', [{ id: 'text', target: second.target }]);
-            point('down', 25, 35);
-            point('up', 25, 35);
+            point('down', 60, 30);
+            point('up', 60, 30);
             expect(run('poll')).toEqual({
                 markerId: 'text',
-                markerAnchor: { x: 20, y: 30, viewport: { width: innerWidth, height: innerHeight } },
+                markerAnchor: { x: 50, y: 40, viewport: { width: innerWidth, height: innerHeight } },
             });
             node.textContent = 'Hello NEW';
             run('markers', [{ id: 'text', target: second.target }]);
-            point('down', 25, 35);
-            point('up', 25, 35);
+            point('down', 60, 30);
+            point('up', 60, 30);
             expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
             aside.remove();
 

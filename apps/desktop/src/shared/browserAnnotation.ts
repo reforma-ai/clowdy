@@ -1,7 +1,8 @@
 import type { BrowserAnnotation } from '@clowdy/protocol';
 
 export type BrowserAnnotationCommand =
-    | { type: 'start' | 'stop' | 'poll' | 'dismiss'; tabId: string; owner: string }
+    | { type: 'start' | 'stop'; tabId: string; owner: string; sessionId?: string }
+    | { type: 'poll' | 'dismiss'; tabId: string; owner: string }
     | { type: 'position'; tabId: string; owner: string; annotationId: string }
     | { type: 'bind'; tabId: string; owner: string; sequence: number; annotationId: string }
     | {
@@ -15,6 +16,7 @@ export type BrowserAnnotationCommand =
 
 export type BrowserAnnotationSelection = {
     sequence: number;
+    pin?: BrowserAnnotationPosition;
     annotationId?: string;
     target: BrowserAnnotation['target'];
     viewport: BrowserAnnotation['viewport'];
@@ -36,6 +38,7 @@ export interface BrowserAnnotationResult {
 }
 
 export interface BrowserAnnotationEvent {
+    sessionId?: string;
     tabId: string;
     owner: string;
     result: BrowserAnnotationResult;

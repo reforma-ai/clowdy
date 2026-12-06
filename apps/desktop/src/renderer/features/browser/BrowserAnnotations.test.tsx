@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { docMentions } from '@clowdy/components/RichInput';
+import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,16 +26,16 @@ describe('browser comment ownership', () => {
     it('maps a zoomed selection into the fitted page and clamps the composer within its edges', () => {
         const area = { x: 40, y: 20, width: 400, height: 300 };
         expect(annotationComposerDock(area, { x: 50, y: 50, viewport: { width: 200, height: 150 } })).toEqual({
-            width: 320,
+            width: 260,
             maxHeight: 132,
-            left: 48,
-            top: 128,
+            left: 172,
+            top: 42,
         });
         expect(annotationComposerDock(area, { x: 190, y: 145, viewport: { width: 200, height: 150 } })).toEqual({
             width: 320,
             maxHeight: 132,
-            left: 112,
-            top: 170,
+            left: 92,
+            top: 180,
         });
     });
 
@@ -47,7 +48,7 @@ describe('browser comment ownership', () => {
         ).toEqual({
             width: 320,
             maxHeight: 114,
-            left: 108,
+            left: 132,
             top: 8,
         });
         expect(
@@ -66,8 +67,8 @@ describe('browser comment ownership', () => {
     it('changes the dock when the single-line composer grows', () => {
         const area = { x: 0, y: 0, width: 600, height: 130 };
         const anchor = { x: 100, y: 65, viewport: { width: 600, height: 130 } };
-        expect(annotationComposerDock(area, anchor, 44)).toEqual({ width: 320, maxHeight: 114, left: 8, top: 73 });
-        expect(annotationComposerDock(area, anchor, 100)).toEqual({ width: 320, maxHeight: 114, left: 108, top: 15 });
+        expect(annotationComposerDock(area, anchor, 44)).toEqual({ width: 320, maxHeight: 114, left: 132, top: 31 });
+        expect(annotationComposerDock(area, anchor, 100)).toEqual({ width: 320, maxHeight: 114, left: 132, top: 8 });
     });
 
     it('matches the existing or new-chat composer key', () => {
@@ -149,6 +150,65 @@ describe('browser comment ownership', () => {
         expect(transport.uploadAnnotationImage).toHaveBeenCalledTimes(1);
     });
 
+    it('reports a refused startup as a toast and never opens a persisted empty editor on repeated toggles', async () => {
+        const report = vi.spyOn(toast, 'error').mockImplementation(() => undefined as never);
+        let attempts = 0;
+        const bridge = vi.fn(
+            async (command: BrowserAnnotationCommand): Promise<BrowserAnnotationResult> =>
+                command.type === 'start' ? { active: ++attempts > 1 } : { active: true }
+        );
+        const transport = {
+            getAnnotationDraftState: vi.fn().mockResolvedValue({ revision: 0, annotations: [] }),
+        } as unknown as Transport;
+        function Panel() {
+            const annotation = useBrowserAnnotations(bridge, transport, {
+                owner: 'startup-chat',
+                projectId: 'project',
+                tabId: 'tab',
+            });
+            return (
+                <>
+                    {annotation.button}
+                    {annotation.editor}
+                </>
+            );
+        }
+        const div = document.createElement('div');
+        document.body.append(div);
+        const root = createRoot(div);
+        const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+        try {
+            await act(async () => {
+                root.render(<Panel />);
+                await settle();
+            });
+            const toggle = async () =>
+                act(async () => {
+                    div.querySelector('button')!.click();
+                    await settle();
+                });
+            await toggle();
+            expect(div.querySelector('button')!.getAttribute('aria-pressed')).toBe('false');
+            expect(report).toHaveBeenCalledWith({ message: 'Could not start browser comments' });
+            expect(div.querySelector('textarea')).toBeNull();
+            await toggle();
+            expect(div.querySelector('button')!.getAttribute('aria-pressed')).toBe('true');
+            expect(div.querySelector('textarea')).toBeNull();
+            await toggle();
+            await toggle();
+            expect(div.querySelector('button')!.getAttribute('aria-pressed')).toBe('true');
+            expect(div.querySelector('textarea')).toBeNull();
+            expect(report).toHaveBeenCalledTimes(1);
+        } finally {
+            await act(async () => {
+                root.unmount();
+                await settle();
+            });
+            div.remove();
+            report.mockRestore();
+        }
+    });
+
     it('stops the previous chat session before starting another and cleans up on unmount', async () => {
         const commands: BrowserAnnotationCommand[] = [];
         let releasePoll: ((result: BrowserAnnotationResult) => void) | undefined;
@@ -219,7 +279,7 @@ describe('browser comment ownership', () => {
                 root.render(<Panel owner="chat-one" />);
                 await settle();
             });
-            expect(div.querySelector('textarea')).not.toBeNull();
+            expect(div.querySelector('textarea')).toBeNull();
             expect(commands.filter(command => command.type === 'start').map(command => command.owner)).toEqual([
                 'chat-one',
                 'chat-two',
@@ -294,6 +354,8 @@ describe('browser comment ownership', () => {
                 div.querySelector('button')!.click();
                 await settle();
             });
+            const oldSession = bridge.mock.calls.find(([command]) => command.type === 'start')![0];
+            if (oldSession.type === 'start') event.sessionId = oldSession.sessionId;
             await act(async () => {
                 root.render(<Panel owner="push-chat-b" />);
                 await settle();
@@ -309,6 +371,21 @@ describe('browser comment ownership', () => {
                 root.render(<Panel owner="push-chat-a" />);
                 await settle();
             });
+            expect(div.querySelector('textarea')).toBeNull();
+            const fresh = bridge.mock.calls
+                .filter(([command]) => command.type === 'start' && command.owner === 'push-chat-a')
+                .at(-1)![0];
+            const freshEvent = { ...event, sessionId: fresh.type === 'start' ? fresh.sessionId : undefined };
+            await act(async () => {
+                listener!({ ...event, result: { active: false, reason: 'unavailable' } });
+                await settle();
+            });
+            expect(div.querySelector('button')!.getAttribute('aria-pressed')).toBe('true');
+            expect(div.querySelector('textarea')).toBeNull();
+            await act(async () => {
+                listener!({ ...freshEvent, result: { selection: { ...selection, sequence: 2 } } });
+                await settle();
+            });
             expect(div.querySelector('textarea')).not.toBeNull();
             await act(async () => {
                 const input = div.querySelector('textarea')!;
@@ -317,17 +394,17 @@ describe('browser comment ownership', () => {
                     'Keep this text'
                 );
                 input.dispatchEvent(new Event('input', { bubbles: true }));
-                listener!({ ...event, result: { shiftHeld: true } });
+                listener!({ ...freshEvent, result: { shiftHeld: true } });
                 await settle();
             });
             expect(div.querySelector('textarea')).toBeNull();
             await act(async () => {
                 listener!({
-                    ...event,
+                    ...freshEvent,
                     result: {
                         selection: {
                             ...selection,
-                            sequence: 2,
+                            sequence: 3,
                             target: {
                                 kind: 'regions',
                                 rects: [...selection.target.rects, { x: 90, y: 40, width: 20, height: 40 }],
@@ -335,7 +412,7 @@ describe('browser comment ownership', () => {
                         },
                     },
                 });
-                listener!({ ...event, result: { shiftHeld: false } });
+                listener!({ ...freshEvent, result: { shiftHeld: false } });
                 await settle();
             });
             expect(div.querySelector('textarea')?.value).toBe('Keep this text');

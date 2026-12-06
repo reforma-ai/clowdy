@@ -1,14 +1,11 @@
 import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
-import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
-import { Check, Close, Trash } from '@clowdy/icons/14';
 import { Comment, Editor } from '@clowdy/icons/16';
-import { browserAnnotationSchema, MAX_BROWSER_COMMENT_CHARS, MAX_BROWSER_COMMENTS } from '@clowdy/protocol';
+import { browserAnnotationSchema, MAX_BROWSER_COMMENTS } from '@clowdy/protocol';
 import { useEffect, useRef, useState } from 'react';
 
-import { NativeSurface } from '../../shared/NativeSurface';
 import {
     abandonDraftCapture,
     acquireDraftCapture,
@@ -24,6 +21,7 @@ import {
     setAnnotationDraft,
     useAnnotations,
 } from '../chats/composerAnnotations';
+import { AnnotationSurface } from './AnnotationSurface';
 import styles from './BrowserAnnotations.module.css';
 import { annotationComposerDock } from './browserAnnotationDock';
 
@@ -36,11 +34,12 @@ import type {
 } from '../../../shared/browserAnnotation';
 import type { AnnotationDraftState, Transport } from '../../daemon/transport';
 
-type Scope = { projectId: ProjectId; owner: string; tabId: string };
+type Scope = { projectId: ProjectId; owner: string; tabId: string; sessionId?: string; epoch?: number };
 type Bridge = (command: BrowserAnnotationCommand) => Promise<BrowserAnnotationResult>;
 type Subscribe = (listener: (event: BrowserAnnotationEvent) => void) => () => void;
-type Pending = { id: string; selection: BrowserAnnotationSelection; tabId: string };
+type Pending = { id: string; selection: BrowserAnnotationSelection; tabId: string; epoch?: number };
 const pendingByOwner = new Map<string, Pending>();
+let annotationSessionEpoch = 0;
 
 export function annotationOwner(
     projectId: string,
@@ -148,8 +147,10 @@ export function useBrowserAnnotations(
     const text = annotationDraftOf(owner).annotationEdit?.text ?? '';
     const serial = useRef<Promise<unknown>>(Promise.resolve());
     const knownScopes = useRef(new Map<string, Scope>());
+    const activeSession = useRef<string | undefined>(undefined);
     const received = useRef(new Map<string, number>());
-    const scopeKey = (bound: Pick<Scope, 'owner' | 'tabId'>) => JSON.stringify([bound.owner, bound.tabId]);
+    const scopeKey = (bound: Pick<Scope, 'owner' | 'tabId' | 'sessionId'>) =>
+        JSON.stringify([bound.owner, bound.tabId, bound.sessionId ?? null]);
 
     // Serialise commands so delayed cleanup cannot tear down the session which follows it.
     function command(input: BrowserAnnotationCommand): Promise<BrowserAnnotationResult> {
@@ -160,17 +161,23 @@ export function useBrowserAnnotations(
 
     /** Saved comments remain editable even when their old document can no longer show a marker. */
     async function openExisting(bound: Scope, id: string) {
-        if (!transport || mutation.current || pendingByOwner.has(bound.owner)) return;
+        if (!transport || mutation.current) return;
+        if (pendingByOwner.has(bound.owner)) {
+            toast.error({ message: 'Finish or cancel the previous comment before editing a saved marker' });
+            return;
+        }
+        const epoch = activeSession.current;
         try {
             const state = await refreshAnnotationDraft(transport, bound.projectId, bound.owner);
             const fresh = state.annotations.find(annotation => annotation.id === id);
-            if (!fresh || current.current.scope?.owner !== bound.owner || !current.current.mode) return;
+            if (!fresh || !isActive(bound) || activeSession.current !== epoch) return;
             setDisplayed(state);
             setLiveAnchor(undefined);
             persistText(bound.owner, id, fresh.comment);
             setEditor({ owner: bound.owner, id });
         } catch {
-            if (current.current.scope?.owner === bound.owner) setError('Could not load the browser comment');
+            if (isActive(bound) && activeSession.current === epoch)
+                toast.error({ message: 'Could not load the browser comment' });
         }
     }
 
@@ -181,8 +188,8 @@ export function useBrowserAnnotations(
         setLiveAnchor(undefined);
         setMarkerAnchor(undefined);
         setDisplayed(undefined);
-        const saved = annotationDraftOf(owner).annotationEdit;
-        setEditor(saved ? { owner, id: saved.id } : undefined);
+        // A persisted draft is not permission to open a composer on an arbitrary page.
+        setEditor(undefined);
         setPending(false);
         if (!valid) return;
         let alive = true;
@@ -191,7 +198,7 @@ export function useBrowserAnnotations(
                 if (alive) setDisplayed(state);
             })
             .catch(() => {
-                if (alive) setError('Could not load browser comments');
+                if (alive) toast.error({ message: 'Could not load browser comments' });
             });
         return () => {
             alive = false;
@@ -202,7 +209,8 @@ export function useBrowserAnnotations(
         return (
             current.current.mode &&
             current.current.scope?.owner === bound.owner &&
-            current.current.scope.tabId === bound.tabId
+            current.current.scope.tabId === bound.tabId &&
+            (!bound.sessionId || bound.sessionId === activeSession.current)
         );
     }
 
@@ -221,21 +229,27 @@ export function useBrowserAnnotations(
             const draft = annotationDraftOf(bound.owner);
             if (selection.annotationId && draft.annotations.some(item => item.id === selection.annotationId)) return;
             const existing = pendingByOwner.get(bound.owner);
+            // A delayed capture from an older activation cannot replace a later chosen area.
+            if ((existing?.epoch ?? 0) > (bound.epoch ?? 0)) return;
             // A saved pin holds a particular screenshot. Do not quietly replace it
             // while the user is retrying a previous uncertain save.
             if (existing && draft.annotationCaptures?.includes(existing.id)) {
-                if (active()) setError('Finish saving or cancel the previous comment before selecting again');
+                if (active())
+                    toast.error({ message: 'Finish saving or cancel the previous comment before selecting again' });
                 return;
             }
-            if (mutation.current !== bound.owner && !draft.annotationEdit?.id) {
+            const editingSaved =
+                active() && current.current.editor?.owner === bound.owner && !!current.current.editor.id;
+            if (mutation.current !== bound.owner && !editingSaved && (active() || !draft.annotationEdit?.id)) {
                 const item = {
                     id: selection.annotationId ?? existing?.id ?? crypto.randomUUID(),
                     selection,
                     tabId: bound.tabId,
+                    epoch: bound.epoch,
                 };
                 // Captures already completed by the guest survive a later chat switch.
                 pendingByOwner.set(bound.owner, item);
-                persistText(bound.owner, undefined, draft.annotationEdit?.text ?? '');
+                persistText(bound.owner, undefined, draft.annotationEdit?.id ? '' : (draft.annotationEdit?.text ?? ''));
                 if (active()) {
                     setError('');
                     setLiveAnchor(undefined);
@@ -258,11 +272,20 @@ export function useBrowserAnnotations(
         if (!active()) return;
         if (result.suspended !== undefined) setSuspended(result.suspended);
         if (result.shiftHeld !== undefined) setShiftHeld(result.shiftHeld);
-        if (result.reason === 'sensitive-surface')
-            setError('Comments are unavailable while a password field or embedded frame is visible');
-        else if (result.reason === 'capture-too-large') setError('The screenshot is too large. Try a smaller viewport');
-        else if (result.reason === 'capture-changed') setError('The selected area changed. Select it again');
-        else if (result.reason === 'unavailable') setError('Browser comments are unavailable on this page');
+        const message =
+            result.reason === 'sensitive-surface'
+                ? 'Comments are unavailable while a password field or embedded frame is visible'
+                : result.reason === 'capture-too-large'
+                  ? 'The screenshot is too large. Try a smaller viewport'
+                  : result.reason === 'capture-changed'
+                    ? 'The selected area changed. Select it again'
+                    : result.reason === 'unavailable'
+                      ? 'Browser comments are unavailable on this page'
+                      : undefined;
+        if (message) {
+            if (current.current.editor?.owner === bound.owner && result.active !== false) setError(message);
+            else toast.error({ message });
+        }
         if (result.active === false) {
             setMode(false);
             return;
@@ -287,7 +310,7 @@ export function useBrowserAnnotations(
             const bound = knownScopes.current.get(scopeKey(event));
             if (!bound) return;
             void receive.current(bound, event.result).catch(() => {
-                if (isActive(bound)) setError('Could not save the comment draft');
+                if (isActive(bound)) toast.error({ message: 'Could not save the comment draft' });
             });
         });
     }, [subscribe]);
@@ -296,13 +319,25 @@ export function useBrowserAnnotations(
         if (!valid || !mode) return;
         setSuspended(false);
         setShiftHeld(false);
+        setError('');
+        setEditor(undefined);
+        setLiveAnchor(undefined);
+        setMarkerAnchor(undefined);
         let alive = true;
         let timer: ReturnType<typeof setTimeout>;
         let lastSequence = -1;
-        const context = { tabId: tabId!, owner, projectId: projectId! };
+        const context = {
+            tabId: tabId!,
+            owner,
+            projectId: projectId!,
+            sessionId: crypto.randomUUID(),
+            epoch: ++annotationSessionEpoch,
+        };
+        activeSession.current = context.sessionId;
         const key = scopeKey(context);
         knownScopes.current.set(key, context);
-        if (knownScopes.current.size > 128) knownScopes.current.delete(knownScopes.current.keys().next().value!);
+        knownScopes.current.set(scopeKey({ ...context, sessionId: undefined }), context);
+        while (knownScopes.current.size > 128) knownScopes.current.delete(knownScopes.current.keys().next().value!);
         const run = async () => {
             if (subscribe || !alive) return;
             try {
@@ -319,26 +354,26 @@ export function useBrowserAnnotations(
                         message.includes('marked screenshot is too large') ||
                         message.includes('Annotation image is too large')
                     ) {
-                        setError('The screenshot is too large. Try a smaller viewport');
+                        toast.error({ message: 'The screenshot is too large. Try a smaller viewport' });
                         timer = setTimeout(run, 150);
                     } else if (
                         message.includes('Selection changed') ||
                         message.includes('Page changed during capture')
                     ) {
-                        setError('The selected area changed. Select it again');
+                        toast.error({ message: 'The selected area changed. Select it again' });
                         timer = setTimeout(run, 150);
                     } else {
-                        setError('Browser comments are unavailable on this page');
+                        toast.error({ message: 'Browser comments are unavailable on this page' });
                         setMode(false);
                     }
                 }
             }
         };
-        void command({ tabId: context.tabId, owner, type: 'start' })
+        void command({ tabId: context.tabId, owner, type: 'start', sessionId: context.sessionId })
             .then(result => {
                 if (!alive) return;
                 if (result.active === false) {
-                    setError('Could not start browser comments');
+                    toast.error({ message: 'Could not start browser comments' });
                     setMode(false);
                     return;
                 }
@@ -351,14 +386,17 @@ export function useBrowserAnnotations(
             })
             .catch(() => {
                 if (alive) {
-                    setError('Could not start browser comments');
+                    toast.error({ message: 'Could not start browser comments' });
                     setMode(false);
                 }
             });
         return () => {
             alive = false;
             clearTimeout(timer);
-            void command({ tabId: context.tabId, owner, type: 'stop' }).catch(() => undefined);
+            if (activeSession.current === context.sessionId) activeSession.current = undefined;
+            void command({ tabId: context.tabId, owner, type: 'stop', sessionId: context.sessionId }).catch(
+                () => undefined
+            );
         };
     }, [valid, mode, tabId, owner, projectId, bridge, transport, subscribe]);
 
@@ -403,8 +441,9 @@ export function useBrowserAnnotations(
         const bound = scope;
         const selection = pendingByOwner.get(bound.owner);
         const snapshot = displayed;
-        const submittedText = text;
+        const submittedText = annotationDraftOf(bound.owner).annotationEdit?.text ?? text;
         const id = edit.id;
+        if (action === 'save' && !submittedText.trim()) return;
         mutation.current = bound.owner;
         setPending(true);
         setError('');
@@ -468,9 +507,10 @@ export function useBrowserAnnotations(
     const anchor =
         edit?.id && markerAnchor
             ? markerAnchor
-            : rect && selected
-              ? { x: rect.x + rect.width, y: rect.y + rect.height, viewport: selected.viewport }
-              : undefined;
+            : (selected?.pin ??
+              (rect && selected
+                  ? { x: rect.x + rect.width, y: rect.y + rect.height, viewport: selected.viewport }
+                  : undefined));
     const live =
         liveAnchor?.tabId === tabId && liveAnchor?.owner === owner && liveAnchor?.id === positionId
             ? liveAnchor.position
@@ -497,6 +537,7 @@ export function useBrowserAnnotations(
                     isDisabled={!valid && !createDraft}
                     onPress={() => {
                         if (!valid && createDraft) createDraft();
+                        setEditor(undefined);
                         setMode(value => !value);
                     }}
                 >
@@ -538,111 +579,39 @@ export function useBrowserAnnotations(
                 )}
             </>
         ),
-        editor: valid && ((enabled && edit) || error) && (
+        editor: valid && enabled && edit && (
             <div className={styles.dock} style={{ left: dock.left, top: dock.top, width: dock.width }}>
-                <NativeSurface
+                <AnnotationSurface
+                    key={`${owner}:${edit.id ?? capture?.id ?? 'pending'}`}
                     width={dock.width}
-                    maxHeight={dock.maxHeight}
-                    coverBrowserOnFallback
-                    focusOnShow={!!edit}
+                    height={Math.min(editorHeight, dock.maxHeight)}
                     hidden={editorHidden}
-                    onSizeChange={size => setEditorHeight(size.height)}
-                >
-                    <div className={styles.surface}>
-                        <div
-                            className={styles.editor}
-                            style={{ maxHeight: Math.max(0, dock.maxHeight - 8) }}
-                            onKeyDown={event => {
-                                if (event.key === 'Escape' && !event.nativeEvent.isComposing && edit && !pending) {
-                                    event.preventDefault();
-                                    void mutate('cancel');
-                                }
-                            }}
-                        >
-                            {enabled && edit && (
-                                <div role="group" aria-label={edit.id ? 'Edit browser comment' : 'New browser comment'}>
-                                    {!edit.id && !capture && (
-                                        <div role="status">
-                                            Select the page again to attach a screenshot to this comment
-                                        </div>
-                                    )}
-                                    <div className={styles.form}>
-                                        <Textarea
-                                            aria-label="Comment"
-                                            className={styles.field}
-                                            variant="inline"
-                                            size="sm"
-                                            autoResize
-                                            autoFocus
-                                            placeholder="Add a comment…"
-                                            rows={1}
-                                            value={text}
-                                            maxLength={MAX_BROWSER_COMMENT_CHARS}
-                                            isDisabled={pending}
-                                            onChange={value => {
-                                                try {
-                                                    persistText(owner, edit.id, value);
-                                                } catch {
-                                                    setError('Could not save the comment draft');
-                                                }
-                                            }}
-                                        />
-                                        <div className={styles.actions}>
-                                            {edit.id && (
-                                                <Button
-                                                    size="xs"
-                                                    color="secondary"
-                                                    variant="transparent"
-                                                    iconOnly
-                                                    aria-label="Delete comment"
-                                                    tooltip="Delete comment"
-                                                    onPress={() => void mutate('delete')}
-                                                    isDisabled={pending}
-                                                >
-                                                    <Trash aria-hidden />
-                                                </Button>
-                                            )}
-                                            <Button
-                                                size="xs"
-                                                color="secondary"
-                                                variant="transparent"
-                                                iconOnly
-                                                aria-label="Cancel"
-                                                tooltip="Cancel"
-                                                onPress={() => void mutate('cancel')}
-                                                isDisabled={pending}
-                                            >
-                                                <Close aria-hidden />
-                                            </Button>
-                                            <Button
-                                                size="xs"
-                                                variant="filled"
-                                                color="primary"
-                                                iconOnly
-                                                aria-label="Save comment"
-                                                tooltip="Save comment"
-                                                onPress={() => void mutate('save')}
-                                                isDisabled={
-                                                    pending ||
-                                                    !text.trim() ||
-                                                    (!edit.id &&
-                                                        (!capture || annotations.length >= MAX_BROWSER_COMMENTS))
-                                                }
-                                                isPending={pending}
-                                            >
-                                                <Check aria-hidden />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                    {!edit.id && annotations.length >= MAX_BROWSER_COMMENTS && (
-                                        <div role="status">Delete a comment before adding another</div>
-                                    )}
-                                </div>
-                            )}
-                            {error && <div role="alert">{error}</div>}
-                        </div>
-                    </div>
-                </NativeSurface>
+                    model={{
+                        text,
+                        editing: !!edit.id,
+                        pending,
+                        canSave: !!edit.id || (!!capture && annotations.length < MAX_BROWSER_COMMENTS),
+                        status:
+                            !edit.id && !capture
+                                ? 'Select the page again to attach a screenshot to this comment'
+                                : !edit.id && annotations.length >= MAX_BROWSER_COMMENTS
+                                  ? 'Delete a comment before adding another'
+                                  : undefined,
+                        error: error || undefined,
+                        dark: document.documentElement.classList.contains('dark'),
+                        maxHeight: dock.maxHeight,
+                    }}
+                    onAction={action => {
+                        if (action.type === 'size') setEditorHeight(action.height);
+                        else if (action.type === 'text') {
+                            try {
+                                persistText(owner, edit.id, action.text);
+                            } catch {
+                                setError('Could not save the comment draft');
+                            }
+                        } else void mutate(action.type);
+                    }}
+                />
             </div>
         ),
     };

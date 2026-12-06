@@ -4,7 +4,12 @@ type Target = BrowserAnnotation['target'];
 type Rect = Extract<Target, { kind: 'element' }>['rect'];
 type Viewport = BrowserAnnotation['viewport'];
 export type AnnotationGuestMarker = { id: string; target: Target; sequence?: number };
-export type AnnotationGuestSelection = { sequence: number; target: Target; viewport: Viewport };
+export type AnnotationGuestSelection = {
+    sequence: number;
+    target: Target;
+    viewport: Viewport;
+    pin: { x: number; y: number; viewport: Viewport };
+};
 export type AnnotationGuestBind = { id: string; sequence: number };
 export type AnnotationGuestModifiers = { shift: boolean; forceElement?: boolean };
 export type AnnotationGuestPointer = AnnotationGuestModifiers & {
@@ -33,6 +38,7 @@ type Anchor = (
           end: Node;
           startOffset: number;
           endOffset: number;
+          pinFocus?: { node: Node; offset: number; dx: number; dy: number };
       }
     | {
           kind: 'regions';
@@ -43,10 +49,11 @@ type Anchor = (
           regionEpoch: number;
           samples: RegionSample[];
       }
-) & { invalid?: boolean };
+) & { invalid?: boolean; pin?: { x: number; y: number } };
 
 type Controller = {
-    start(): void;
+    start(accent?: string): void;
+    theme(accent: string): void;
     stop(): void;
     poll(): AnnotationGuestPoll;
     markers(markers: AnnotationGuestMarker[]): void;
@@ -85,11 +92,20 @@ function guestController(): Controller {
     let observer: MutationObserver | undefined;
     let cursorStyle = '';
     let cursorSheet: CSSStyleSheet | undefined;
+    let selectionSheet: CSSStyleSheet | undefined;
+    let selectionAccent = '';
+    let accent = '#6d6af8';
     let currentCursor = '';
     let nativeOwned: { anchor: Node; focus: Node; anchorOffset: number; focusOffset: number } | undefined;
     let markerPressed: string | undefined;
     let editingMarker = false;
-    let markerHits: { id: string; x: number; y: number }[] = [];
+    let markerHits: {
+        id: string;
+        x: number;
+        y: number;
+        size: number;
+        pin: { x: number; y: number; viewport: Viewport };
+    }[] = [];
     const excluded =
         'input, textarea, select, option, iframe, frame, object, embed, [contenteditable]:not([contenteditable="false"])';
     const snapshot = () => ({ width: innerWidth, height: innerHeight });
@@ -198,25 +214,97 @@ function guestController(): Controller {
     }
     function elementLabel(element: Element, r: Rect) {
         if (!overlay || !positive(r) || !intersect(r)) return;
-        const label = document.createElement('div');
-        label.className = 'element-label';
         const classes: string[] = [];
         for (let index = 0; index < Math.min(8, element.classList.length) && classes.length < 3; index++) {
             const value = element.classList.item(index);
             if (value && value.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(value)) classes.push('.' + value.slice(0, 24));
         }
-        label.textContent =
-            element.tagName.toLowerCase().slice(0, 24) +
-            classes.join('') +
-            '  ' +
-            Math.round(r.width) +
-            ' × ' +
-            Math.round(r.height);
-        overlay.append(label);
-        const width = label.getBoundingClientRect().width;
-        const height = label.getBoundingClientRect().height;
-        label.style.left = Math.max(0, Math.min(innerWidth - width, r.x)) + 'px';
-        label.style.top = Math.max(0, Math.min(innerHeight - height, r.y >= height ? r.y - height : r.y + 2)) + 'px';
+        const label = (text: string, top: boolean) => {
+            const node = document.createElement('div');
+            node.className = 'element-label ' + (top ? 'element-tag' : 'element-size');
+            node.textContent = text;
+            overlay!.append(node);
+            const width = node.getBoundingClientRect().width;
+            const height = node.getBoundingClientRect().height;
+            const x = top ? r.x : r.x + (r.width - width) / 2;
+            const y = top ? r.y - height - 2 : r.y + r.height + 2;
+            // When the normal edge is clipped, use a side lane before covering the element.
+            if (y < 0 || y + height > innerHeight) {
+                const right = r.x + r.width + 2;
+                const left = r.x - width - 2;
+                if (right + width <= innerWidth || left >= 0) {
+                    node.style.left = (right + width <= innerWidth ? right : left) + 'px';
+                    node.style.top =
+                        Math.max(0, Math.min(innerHeight - height, top ? r.y : r.y + r.height - height)) + 'px';
+                    return;
+                }
+            }
+            node.style.left = Math.max(0, Math.min(innerWidth - width, x)) + 'px';
+            node.style.top = Math.max(0, Math.min(innerHeight - height, y)) + 'px';
+        };
+        label(element.tagName.toLowerCase().slice(0, 24) + classes.join(''), true);
+        label(Math.round(r.width) + ' × ' + Math.round(r.height), false);
+    }
+    function caretRect(node: Node, offset: number): DOMRect | undefined {
+        try {
+            const caret = document.createRange();
+            caret.setStart(node, offset);
+            caret.collapse(true);
+            const r = caret.getBoundingClientRect();
+            if (r.height > 0 && Number.isFinite(r.x) && Number.isFinite(r.y)) return r;
+        } catch {
+            // A detached or non-rendered caret is not a safe live reference.
+        }
+        return undefined;
+    }
+    function pinPosition(anchor: Anchor) {
+        if (!anchor.pin || !anchorRects(anchor).length) return undefined;
+        let { x, y } = anchor.pin;
+        if (anchor.kind === 'element') {
+            const r = anchor.element.getBoundingClientRect();
+            x = r.x + r.width * x;
+            y = r.y + r.height * y;
+        } else {
+            const focus = anchor.kind === 'text' ? anchor.pinFocus : undefined;
+            const caret = focus && caretRect(focus.node, focus.offset);
+            if (focus && caret) {
+                x = caret.x + focus.dx;
+                y = caret.y + focus.dy;
+            } else {
+                x -= scrollX;
+                y -= scrollY;
+            }
+        }
+        if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
+        const size = 24 * visualScale;
+        return {
+            x: Math.max(0, Math.min(innerWidth - size, x)),
+            y: Math.max(size, Math.min(innerHeight, y)),
+            viewport: snapshot(),
+        };
+    }
+    function paintPin(anchor: Anchor, marker?: AnnotationGuestMarker) {
+        const pin = pinPosition(anchor);
+        if (!pin || !overlay) return;
+        const size = 24 * visualScale;
+        const node = document.createElement(marker ? 'button' : 'div');
+        node.className = 'annotation-pin';
+        node.style.cssText = `left:${pin.x}px;top:${pin.y - size}px;width:${size}px;height:${size}px;font-size:${13 * visualScale}px;line-height:${size}px`;
+        if (marker && node instanceof HTMLButtonElement) {
+            node.type = 'button';
+            node.textContent = String(visible.indexOf(marker) + 1);
+            node.setAttribute('aria-label', 'Edit browser comment ' + node.textContent);
+            markerHits.push({ id: marker.id, x: pin.x, y: pin.y - size, size, pin });
+            node.addEventListener('click', event => {
+                if (!running || suspended || !event.isTrusted) return;
+                suppress(event);
+                editingMarker = true;
+                pending.markerId = marker.id;
+                pending.markerAnchor = pin;
+                updateHover(true);
+            });
+        }
+        overlay.append(node);
     }
     function paint() {
         if (!overlay || !root) return;
@@ -255,39 +343,20 @@ function guestController(): Controller {
         }
         for (const marker of visible) {
             const anchor = markerAnchors.get(marker.id);
-            const rs = anchor ? anchorRects(anchor).filter(intersect) : [];
-            if (!rs.length) continue;
-            rs.forEach(r => box(r, 'saved'));
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = String(visible.indexOf(marker) + 1);
-            button.setAttribute('aria-label', 'Edit browser comment ' + button.textContent);
-            button.style.cssText =
-                'left:' +
-                Math.max(0, Math.min(innerWidth - 24, rs[0]!.x)) +
-                'px;top:' +
-                Math.max(0, Math.min(innerHeight - 24, rs[0]!.y)) +
-                'px';
-            markerHits.push({
-                id: marker.id,
-                x: Math.max(0, Math.min(innerWidth - 24, rs[0]!.x)),
-                y: Math.max(0, Math.min(innerHeight - 24, rs[0]!.y)),
-            });
-            button.addEventListener('click', e => {
-                if (!running || suspended || !e.isTrusted) return;
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                pending.markerId = marker.id;
-                pending.markerAnchor = { x: rs[0]!.x, y: rs[0]!.y, viewport: snapshot() };
-            });
-            overlay.append(button);
+            if (!anchor) continue;
+            const rs = anchorRects(anchor).filter(intersect);
+            if (anchor.kind !== 'text') rs.forEach(r => box(r, 'saved'));
+            paintPin(anchor, marker);
         }
-        const nativeText = hasOwnedSelection();
-        if (current && !(current.anchor.kind === 'text' && nativeText)) {
+        if (current) {
             const anchor = current.anchor;
             const rects = anchorRects(anchor);
-            rects.forEach(r => box(r, 'selected-element'));
-            if (anchor.kind === 'element' && rects[0]) elementLabel(anchor.element, rects[0]);
+            // Text is represented only by its native selection; never draw a rectangle over its glyphs.
+            if (anchor.kind !== 'text') {
+                rects.forEach(r => box(r, 'selected-element'));
+                if (anchor.kind === 'element' && rects[0]) elementLabel(anchor.element, rects[0]);
+            }
+            if (!gesture) paintPin(anchor);
         }
         if (preview.length) preview.forEach(r => box(r, 'selected'));
         else if (!current && !editingMarker && hover && hover.isConnected && !gesture) {
@@ -327,9 +396,27 @@ function guestController(): Controller {
                 native.focusOffset === owned.focusOffset
         );
     }
+    function syncOwnedSelection() {
+        if (hasOwnedSelection()) {
+            selectionSheet ??= new CSSStyleSheet();
+            selectionSheet.replaceSync(
+                `::selection { background-color: ${accent}55 !important; color: inherit !important; }`
+            );
+            if (!document.adoptedStyleSheets.includes(selectionSheet))
+                document.adoptedStyleSheets = [...document.adoptedStyleSheets, selectionSheet];
+        } else if (selectionSheet) {
+            document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== selectionSheet);
+        }
+    }
     function clearOwnedSelection() {
         if (hasOwnedSelection()) getSelection()?.removeAllRanges();
         nativeOwned = undefined;
+        syncOwnedSelection();
+    }
+    function theme(value: string) {
+        accent = value === '#8c8afa' ? '#8c8afa' : '#6d6af8';
+        root?.style.setProperty('--annotation-accent', accent);
+        syncOwnedSelection();
     }
     function drawRange(start: { node: Node; offset: number }, end: { node: Node; offset: number }) {
         try {
@@ -337,6 +424,7 @@ function guestController(): Controller {
             if (!native) return undefined;
             native.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
             nativeOwned = { anchor: start.node, focus: end.node, anchorOffset: start.offset, focusOffset: end.offset };
+            syncOwnedSelection();
             if (native.isCollapsed || !native.rangeCount) return undefined;
             return native.getRangeAt(0).cloneRange();
         } catch {
@@ -427,9 +515,12 @@ function guestController(): Controller {
             // Do not hand a synthetic drag to the site. Hover remains native when not dragging.
             suppress(e);
             const start = gesture;
-            const end = start.text && position(e.clientX, e.clientY);
-            if (start.text && end) {
-                drawRange(start.text, end);
+            const end =
+                start.text &&
+                (position(e.clientX, e.clientY) ??
+                    (nativeOwned ? { node: nativeOwned.focus, offset: nativeOwned.focusOffset } : undefined));
+            if (start.text) {
+                if (end) drawRange(start.text, end);
                 preview = [];
             } else {
                 preview = [region(start, e)].filter(positive);
@@ -455,7 +546,10 @@ function guestController(): Controller {
         const dragged = Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 4;
         let anchor: Anchor;
         let target: Target;
-        const end = start.text && position(e.clientX, e.clientY);
+        const end =
+            start.text &&
+            (position(e.clientX, e.clientY) ??
+                (nativeOwned ? { node: nativeOwned.focus, offset: nativeOwned.focusOffset } : undefined));
         if (dragged && start.text && end) {
             const range = drawRange(start.text, end);
             const text = range?.toString();
@@ -491,7 +585,7 @@ function guestController(): Controller {
                 return;
             }
             target = { kind: 'text', rects, text };
-        } else if (dragged) {
+        } else if (dragged && !start.text) {
             const r = region(start, e);
             const previous =
                 start.append && current?.anchor.kind === 'regions' && anchorRects(current.anchor).length > 0
@@ -523,7 +617,7 @@ function guestController(): Controller {
             }
             target = { kind: 'regions', rects: anchoredRects };
         } else {
-            if (start.append || !safe(start.element)) {
+            if (dragged || start.append || !safe(start.element)) {
                 paint();
                 return;
             }
@@ -535,7 +629,28 @@ function guestController(): Controller {
             }
             target = { kind: 'element', rect: r };
         }
-        const selection = { sequence: ++sequence, viewport: snapshot(), target };
+        if (anchor.kind === 'element') {
+            const r = anchor.element.getBoundingClientRect();
+            anchor.pin = {
+                x: Math.max(0, Math.min(1, (e.clientX - r.x) / r.width)),
+                y: Math.max(0, Math.min(1, (e.clientY - r.y) / r.height)),
+            };
+        } else {
+            anchor.pin = { x: e.clientX + scrollX, y: e.clientY + scrollY };
+            if (anchor.kind === 'text' && end) {
+                const caret = caretRect(end.node, end.offset);
+                if (caret)
+                    anchor.pinFocus = {
+                        node: end.node,
+                        offset: end.offset,
+                        dx: e.clientX - caret.x,
+                        dy: e.clientY - caret.y,
+                    };
+            }
+        }
+        const pin = pinPosition(anchor);
+        if (!pin) return;
+        const selection = { sequence: ++sequence, viewport: snapshot(), target, pin };
         selections.set(sequence, anchor);
         if (selections.size > 64) selections.delete(selections.keys().next().value!);
         current = { selection, anchor, scrollX, scrollY };
@@ -582,7 +697,10 @@ function guestController(): Controller {
         const hit = () =>
             markerHits.find(
                 marker =>
-                    input.x >= marker.x && input.x <= marker.x + 24 && input.y >= marker.y && input.y <= marker.y + 24
+                    input.x >= marker.x &&
+                    input.x <= marker.x + marker.size &&
+                    input.y >= marker.y &&
+                    input.y <= marker.y + marker.size
             )?.id;
         if (input.phase === 'down') {
             markerPressed = input.shift ? undefined : hit();
@@ -594,7 +712,7 @@ function guestController(): Controller {
                 updateHover(true);
                 pending.markerId = markerPressed;
                 const marker = markerHits.find(item => item.id === markerPressed)!;
-                pending.markerAnchor = { x: marker.x, y: marker.y, viewport: snapshot() };
+                pending.markerAnchor = marker.pin;
             }
             markerPressed = undefined;
             return;
@@ -692,24 +810,24 @@ function guestController(): Controller {
         markerPressed = undefined;
         paint();
     }
-    function start() {
+    function start(color?: string) {
         if (running || !document.documentElement) return;
         running = true;
         suspended = false;
         root = document.createElement('div');
         root.style.cssText =
             'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden';
+        theme(color ?? accent);
         overlay = root.attachShadow({ mode: 'closed' });
         style = document.createElement('style');
         style.textContent =
-            '.outline{box-sizing:border-box;position:absolute;pointer-events:none;border:2px solid #d97348;border-radius:2px}.hover{border:1px solid #d97348b8;background:#d9734815}.selected{background:#d9734815}.selected-element{border-width:2px;background:none}.saved{border-width:1px}.element-label{position:absolute;box-sizing:border-box;pointer-events:none;max-width:min(240px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:3px 3px 0 0;padding:2px 5px;background:#d97348;color:#21150e;font:11px/14px system-ui}button{all:initial;box-sizing:border-box;position:absolute;pointer-events:auto;width:24px;height:24px;border-radius:12px;background:#d97348;color:white;border:1px solid white;box-shadow:0 1px 3px #0006;text-align:center;font:bold 13px/24px system-ui;cursor:inherit}button:focus-visible{outline:2px solid white}';
+            '.outline{box-sizing:border-box;position:absolute;pointer-events:none;border:2px solid var(--annotation-accent);border-radius:2px}.hover{border:1px solid color-mix(in srgb,var(--annotation-accent) 72%,transparent);background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected{background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected-element{border-width:2px;background:none}.saved{border-width:1px}.element-label{position:absolute;box-sizing:border-box;pointer-events:none;max-width:min(240px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;padding:2px 5px;background:var(--annotation-accent);color:white;font:11px/14px system-ui}button{all:initial;box-sizing:border-box;position:absolute;pointer-events:auto;width:24px;height:24px;border-radius:12px;background:var(--annotation-accent);color:white;border:1px solid white;box-shadow:0 1px 3px #0006;text-align:center;font:bold 13px/24px system-ui;cursor:inherit}button:focus-visible{outline:2px solid white}.annotation-pin{all:initial;box-sizing:border-box;position:absolute;pointer-events:none;background:var(--annotation-accent);border:1.5px solid white;border-radius:50% 50% 50% 3px;box-shadow:0 1px 4px #0005;text-align:center;color:white;font:bold 13px system-ui;z-index:2}button.annotation-pin{pointer-events:auto;cursor:inherit}';
         style.textContent +=
             '.annotation-cursor{position:absolute;left:0;top:0;width:0;height:0;z-index:1;pointer-events:none;transform-origin:0 0}' +
             '.annotation-cursor:not([data-kind="comment"]):not([data-kind="text"]){visibility:hidden}' +
             '.bubble,.caret{position:absolute;display:block;pointer-events:none;transition:transform 140ms cubic-bezier(.2,0,0,1),opacity 120ms ease-out}' +
-            '.bubble{width:20px;height:20px;background:#d97348;border:1.5px solid white;box-sizing:border-box;border-radius:50% 50% 50% 3px;box-shadow:0 1px 3px #0006;transform-origin:0 100%;transform:translate(-1px,-19px)}' +
-            '.caret{width:2px;height:20px;left:-1px;top:-10px;background:#242321;box-shadow:0 0 0 1px white;opacity:0;transform:scale(.6);transform-origin:center}' +
-            '.caret:before,.caret:after{content:"";position:absolute;left:-3px;width:8px;height:2px;background:#242321;box-shadow:0 0 0 1px white;border-radius:1px}.caret:before{top:0}.caret:after{bottom:0}' +
+            '.bubble{width:20px;height:20px;background:var(--annotation-accent);border:1.5px solid white;box-sizing:border-box;border-radius:50% 50% 50% 3px;box-shadow:0 1px 3px #0006;transform-origin:0 100%;transform:translate(-1px,-19px)}' +
+            '.caret{width:15px;height:23px;left:-7px;top:-11.5px;opacity:0;transform:scale(.6);transform-origin:center;filter:drop-shadow(0 0 1.25px rgba(0,0,0,.32))}' +
             '.annotation-cursor[data-kind="text"] .bubble{transform:translate(5px,-8px) scale(.55)}' +
             '.annotation-cursor[data-kind="text"] .caret{opacity:1;transform:scale(1)}' +
             '@media(prefers-reduced-motion:reduce){.bubble,.caret{transition:none}}';
@@ -717,8 +835,21 @@ function guestController(): Controller {
         cursorNode.className = 'annotation-cursor';
         const bubble = document.createElement('span');
         bubble.className = 'bubble';
-        const caret = document.createElement('span');
-        caret.className = 'caret';
+        const caret = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        caret.setAttribute('class', 'caret');
+        caret.setAttribute('width', '15');
+        caret.setAttribute('height', '23');
+        caret.setAttribute('viewBox', '0 0 15 23');
+        const caretPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        caretPath.setAttribute(
+            'd',
+            'M10.5927 3.50493L10.5458 4.50395C9.20988 4.44232 7.95629 5.05654 7.57214 6.26176V16.6348C7.95939 17.8518 9.24715 18.5648 10.5458 18.5049L10.5927 19.504C9.26973 19.5651 7.8468 18.9913 7.05847 17.8418C6.26123 18.9779 4.89446 19.5663 3.54578 19.504L3.59265 18.5049C4.88499 18.5645 6.12492 17.8596 6.57214 16.628V6.2686C6.14387 5.10461 4.88142 4.44451 3.59265 4.50395L3.54578 3.50493C4.847 3.44478 6.24293 3.97346 7.05164 5.07036C7.84611 3.92595 9.28314 3.4444 10.5927 3.50493Z'
+        );
+        caretPath.setAttribute('fill', 'black');
+        caretPath.setAttribute('stroke', 'white');
+        caretPath.setAttribute('stroke-width', '2');
+        caretPath.setAttribute('paint-order', 'stroke fill');
+        caret.append(caretPath);
         cursorNode.append(bubble, caret);
         overlay.append(style, cursorNode);
         document.documentElement.append(root);
@@ -737,6 +868,7 @@ function guestController(): Controller {
         window.addEventListener('blur', blur);
         window.addEventListener('mouseout', mouseOut, true);
         document.addEventListener('mouseleave', leave);
+        document.addEventListener('selectionchange', syncOwnedSelection);
         window.addEventListener('scroll', layoutChanged, true);
         window.addEventListener('resize', layoutChanged);
         paint();
@@ -762,6 +894,7 @@ function guestController(): Controller {
         window.removeEventListener('blur', blur);
         window.removeEventListener('mouseout', mouseOut, true);
         document.removeEventListener('mouseleave', leave);
+        document.removeEventListener('selectionchange', syncOwnedSelection);
         window.removeEventListener('scroll', layoutChanged, true);
         window.removeEventListener('resize', layoutChanged);
         // Drain our own mutation records, but keep observing page-owned changes while inactive
@@ -787,6 +920,7 @@ function guestController(): Controller {
     }
     return {
         start,
+        theme,
         stop,
         pointer,
         space,
@@ -795,29 +929,7 @@ function guestController(): Controller {
             if (observer) checkMutations(observer.takeRecords());
             const anchor = markerAnchors.get(id);
             if (!anchor) return undefined;
-            const rects = anchorRects(anchor);
-            if (!rects.length) return undefined;
-            const visible = rects.filter(intersect);
-            if (!visible.length) return null;
-            const editingPending = current?.anchor === anchor;
-            const r = editingPending ? visible.at(-1)! : visible[0]!;
-            return {
-                x: Math.max(
-                    0,
-                    Math.min(
-                        innerWidth,
-                        editingPending ? r.x + r.width : Math.max(0, Math.min(innerWidth - 24, r.x)) + 24
-                    )
-                ),
-                y: Math.max(
-                    0,
-                    Math.min(
-                        innerHeight,
-                        editingPending ? r.y + r.height : Math.max(0, Math.min(innerHeight - 24, r.y)) + 24
-                    )
-                ),
-                viewport: snapshot(),
-            };
+            return pinPosition(anchor);
         },
         bind(input) {
             if (observer) checkMutations(observer.takeRecords());
@@ -889,6 +1001,7 @@ export function annotationGuestScript(
         | 'space'
         | 'modifiers'
         | 'position'
+        | 'theme'
         | 'bind'
         | 'dismiss',
     data?:
@@ -903,7 +1016,7 @@ export function annotationGuestScript(
     const reference = 'globalThis[' + JSON.stringify(KEY) + ']';
     switch (action) {
         case 'install':
-            return `(${reference} ??= (${guestController.toString()})()).start()`;
+            return `(${reference} ??= (${guestController.toString()})()).start(${JSON.stringify(data)})`;
         case 'stop':
             return `${reference}?.stop()`;
         case 'poll':
@@ -916,6 +1029,8 @@ export function annotationGuestScript(
             return `${reference}?.dismiss()`;
         case 'pointer':
             return `${reference}?.pointer(${JSON.stringify(data)})`;
+        case 'theme':
+            return `${reference}?.theme(${JSON.stringify(data)})`;
         case 'position':
             return `${reference}?.position(${JSON.stringify(data)})`;
         case 'modifiers':

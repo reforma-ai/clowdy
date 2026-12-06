@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+import { ANNOTATION_SURFACE } from '../shared/annotationSurface';
 import {
     type DesktopBridge,
     type FindCommand,
@@ -70,6 +71,18 @@ const desktop: DesktopBridge = {
     askOverlay: {
         setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
         cursorPosition: () => ipcRenderer.sendSync(IPC_CHANNELS.askOverlayCursor),
+    },
+    annotationSurface: {
+        set: (id, model, bounds) => ipcRenderer.invoke(ANNOTATION_SURFACE.set, id, model, bounds),
+        onAction: listener => {
+            const handler = (
+                _event: unknown,
+                id: Parameters<typeof listener>[0],
+                action: Parameters<typeof listener>[1]
+            ) => listener(id, action);
+            ipcRenderer.on(ANNOTATION_SURFACE.action, handler);
+            return () => void ipcRenderer.removeListener(ANNOTATION_SURFACE.action, handler);
+        },
     },
     surfaceOverlay: {
         setBounds: (id, bounds, options) => ipcRenderer.invoke(IPC_CHANNELS.surfaceOverlayBounds, id, bounds, options),

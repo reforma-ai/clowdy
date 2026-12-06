@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { clipboard, dialog, Menu, screen, shell, View, WebContentsView, webContents } from 'electron';
+import { clipboard, dialog, Menu, nativeTheme, screen, shell, View, WebContentsView, webContents } from 'electron';
 
 import { IPC_CHANNELS } from '../../shared/bridge';
 import { localFileUrl } from '../../shared/browser';
 import { fitViewport } from '../../shared/browserDevices';
+import { setAnnotationSurfacePageVisible } from './annotationSurface';
 import { browserUrl, browserUserUrl } from './browserAddressPolicy';
 import { BrowserAnnotationController } from './browserAnnotationController';
 import { closeBrowserContents, refuseAgentBeforeUnload } from './browserClose';
@@ -241,10 +242,13 @@ export class BrowserViews {
 
     constructor(window: BrowserWindow, session: Session, notify: (state: BrowserState) => void) {
         this.#window = window;
-        this.#annotations = new BrowserAnnotationController(event => {
-            if (!window.isDestroyed() && !window.webContents.isDestroyed())
-                window.webContents.send(IPC_CHANNELS.browserAnnotationResult, event);
-        });
+        this.#annotations = new BrowserAnnotationController(
+            event => {
+                if (!window.isDestroyed() && !window.webContents.isDestroyed())
+                    window.webContents.send(IPC_CHANNELS.browserAnnotationResult, event);
+            },
+            () => nativeTheme.shouldUseDarkColors
+        );
         this.#session = session;
         this.#notify = notify;
         window.once('closed', () => this.dispose());
@@ -376,6 +380,7 @@ export class BrowserViews {
     }
 
     #show(): void {
+        let pageVisible = false;
         this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
         for (const tab of this.#tabs) {
             // The search belongs to the page that is selected: another tab, or another space, ends it.
@@ -396,7 +401,9 @@ export class BrowserViews {
                 tab.emulation.set(viewport, rect.scale);
             }
             tab.container.setVisible(visible);
+            if (visible && !this.agentState?.(tab.id)) pageVisible = true;
         }
+        setAnnotationSurfacePageVisible(this.#window, pageVisible);
     }
 
     #create(existing: WebContents | undefined, activate: boolean, space: string | null): Tab {
@@ -599,10 +606,8 @@ export class BrowserViews {
                 process.platform === 'darwin' ? input.meta : input.control
             );
             if (
-                input.code === 'Space' &&
-                !input.meta &&
-                !input.control &&
-                !input.alt &&
+                (input.code === 'Space' || input.key === ' ') &&
+                (input.type === 'keyUp' || (!input.meta && !input.control && !input.alt)) &&
                 this.#annotations.space(contents, input.type === 'keyDown')
             ) {
                 event.preventDefault();
@@ -894,6 +899,17 @@ export class BrowserViews {
     annotationModifiers(shift: boolean, forceElement: boolean): void {
         const tab = this.#tabs.find(item => item.id === this.#selected);
         if (tab) this.#annotations.modifiers(tab.view.webContents, shift, forceElement, false);
+    }
+
+    annotationSpaceFromWindow(): boolean {
+        const tab = this.#tabs.find(item => item.id === this.#selected);
+        const contents = tab?.view.webContents;
+        return !!contents && contents.isFocused() && this.#annotations.space(contents, true);
+    }
+
+    annotationSpaceReleased(): void {
+        const tab = this.#tabs.find(item => item.id === this.#selected);
+        if (tab) this.#annotations.space(tab.view.webContents, false);
     }
 
     activeAnnotationChatChanged(chatId: string | null): void {

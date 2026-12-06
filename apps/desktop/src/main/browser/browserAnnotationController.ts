@@ -16,8 +16,10 @@ import type {
 const WORLD_ID = 771;
 type Session = {
     contents: WebContents;
+    accent: string;
     tabId: string;
     owner: string;
+    sessionId?: string;
     document: BrowserDocument;
     valid: () => boolean;
     visible: () => boolean;
@@ -54,7 +56,12 @@ export function parseAnnotationCommand(value: unknown): BrowserAnnotationCommand
         input.annotationId.length <= 200
     )
         return { type, owner, tabId, annotationId: input.annotationId };
-    if (type === 'start' || type === 'stop' || type === 'poll' || type === 'dismiss') return { type, owner, tabId };
+    if (type === 'start' || type === 'stop') {
+        if (input.sessionId !== undefined && (typeof input.sessionId !== 'string' || input.sessionId.length > 100))
+            throw new Error('Invalid annotation session');
+        return { type, owner, tabId, ...(typeof input.sessionId === 'string' ? { sessionId: input.sessionId } : {}) };
+    }
+    if (type === 'poll' || type === 'dismiss') return { type, owner, tabId };
     if (
         type === 'bind' &&
         typeof input.sequence === 'number' &&
@@ -86,10 +93,23 @@ export class BrowserAnnotationController {
     #session?: Session;
     #tail: Promise<unknown> = Promise.resolve();
     #generation = 0;
-    #requested?: { tabId: string; owner: string };
+    #requested?: { tabId: string; owner: string; sessionId?: string };
     #documents = new WeakMap<WebContents, BrowserDocument>();
 
-    constructor(private readonly notify?: (event: BrowserAnnotationEvent) => void) {}
+    constructor(
+        private readonly notify?: (event: BrowserAnnotationEvent) => void,
+        private readonly darkTheme = () => false
+    ) {}
+    #accent() {
+        return this.darkTheme() ? '#8c8afa' : '#6d6af8';
+    }
+    #syncTheme(session: Session) {
+        const accent = this.#accent();
+        if (session.accent !== accent) {
+            session.accent = accent;
+            this.#queue(session, annotationGuestScript('theme', accent));
+        }
+    }
 
     #liveDocument(session: Session): boolean {
         return (
@@ -108,7 +128,13 @@ export class BrowserAnnotationController {
             result.shiftHeld === undefined
         )
             return;
-        if (this.notify) this.notify({ owner: session.owner, tabId: session.tabId, result });
+        if (this.notify)
+            this.notify({
+                owner: session.owner,
+                tabId: session.tabId,
+                ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+                result,
+            });
         else session.result = { ...session.result, ...result };
     }
 
@@ -150,6 +176,7 @@ export class BrowserAnnotationController {
     pointer(contents: WebContents, input: MouseInputEvent, fit: number): boolean {
         const session = this.#session;
         if (!session || session.contents !== contents || !session.valid()) return false;
+        this.#syncTheme(session);
         const phase =
             input.type === 'mouseDown'
                 ? 'down'
@@ -172,7 +199,10 @@ export class BrowserAnnotationController {
         this.modifiers(contents, shift, forceElement);
         if (phase === 'down') session.dragging = input.button === 'left';
         const drag = session.dragging;
-        if (phase === 'up') session.dragging = false;
+        if (phase === 'up') {
+            session.dragging = false;
+            if (!drag) return true;
+        }
         if (phase === 'move' && session.moveQueued) return !session.suspended && !!drag;
         const scale = contents.getZoomFactor() * fit;
         if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(input.x) || !Number.isFinite(input.y))
@@ -194,7 +224,7 @@ export class BrowserAnnotationController {
                       session.moveQueued = false;
                   }
                 : undefined,
-            phase === 'up' && !session.suspended
+            phase === 'up' && !!drag && !session.suspended
         );
         // Drag motion is withheld while the selection is in progress; ordinary hover is not.
         return !session.suspended && (phase !== 'move' || !!drag);
@@ -264,14 +294,17 @@ export class BrowserAnnotationController {
         command: BrowserAnnotationCommand,
         target?: { contents: WebContents; valid: () => boolean; visible: () => boolean }
     ): Promise<BrowserAnnotationResult> {
-        const same = this.#requested?.tabId === command.tabId && this.#requested.owner === command.owner;
+        const same =
+            this.#requested?.tabId === command.tabId &&
+            this.#requested.owner === command.owner &&
+            (!('sessionId' in command) || !command.sessionId || command.sessionId === this.#requested.sessionId);
         if (command.type === 'stop') {
             if (same) this.stop();
             return this.#tail.then(() => ({ active: false }));
         }
         if (command.type === 'start' && !same) {
             this.stop();
-            this.#requested = { tabId: command.tabId, owner: command.owner };
+            this.#requested = { tabId: command.tabId, owner: command.owner, sessionId: command.sessionId };
         } else if (!same) return Promise.resolve({ active: false });
         const generation = this.#generation;
         const work = this.#tail
@@ -279,7 +312,7 @@ export class BrowserAnnotationController {
             .then(async () => {
                 if (generation !== this.#generation) return { active: false };
                 if (command.type === 'start') {
-                    if (!target?.valid() || !target.visible()) return { active: false };
+                    if (!target?.valid()) return { active: false };
                     if (!this.#session) {
                         const contents = target.contents;
                         const url = URL.parse(contents.getURL());
@@ -294,13 +327,15 @@ export class BrowserAnnotationController {
                             ...target,
                             tabId: command.tabId,
                             owner: command.owner,
+                            sessionId: command.sessionId,
                             document,
+                            accent: this.#accent(),
                             captured: new Map(),
                             markers: new Set(),
                         };
                         this.#session = session;
                         try {
-                            await this.#run(session, annotationGuestScript('install'));
+                            await this.#run(session, annotationGuestScript('install', session.accent));
                             this.#check(session);
                         } catch (error) {
                             if (this.#session === session) this.stop();
@@ -311,6 +346,7 @@ export class BrowserAnnotationController {
                 const session = this.#session;
                 if (!session || !this.#matches(command, session) || !session.valid()) return { active: false };
                 if (command.type === 'position') {
+                    this.#syncTheme(session);
                     const id = command.annotationId;
                     if (session.pendingId !== id && !session.markers.has(id)) return { active: true };
                     const position = (await this.#run(session, annotationGuestScript('position', id))) as
@@ -418,7 +454,8 @@ export class BrowserAnnotationController {
             viewport,
             selected,
             checkDocument,
-            Math.min(8, session.markers.size + 1)
+            Math.min(8, session.markers.size + 1),
+            session.accent
         );
         if ((await this.#run(session, annotationGuestScript('verify', sequence))) !== true)
             throw new Error('Selection changed during capture');
@@ -433,6 +470,9 @@ export class BrowserAnnotationController {
             ...response,
             selection: {
                 sequence,
+                ...(validPosition(selection.pin as BrowserAnnotationPosition)
+                    ? { pin: selection.pin as BrowserAnnotationPosition }
+                    : {}),
                 annotationId,
                 target: selected,
                 viewport,

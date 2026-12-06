@@ -1,0 +1,33 @@
+import type { BrowserBounds } from './browser';
+
+export const ANNOTATION_SURFACE = {
+    set: 'desktop:annotation-surface-set',
+    state: 'desktop:annotation-surface-state',
+    ready: 'desktop:annotation-surface-ready',
+    action: 'desktop:annotation-surface-action',
+} as const;
+
+export interface AnnotationSurfaceModel {
+    id: string;
+    text: string;
+    editing: boolean;
+    pending: boolean;
+    canSave: boolean;
+    status?: string;
+    error?: string;
+    dark: boolean;
+    maxHeight: number;
+}
+export type AnnotationSurfaceAction =
+    | { type: 'text'; text: string }
+    | { type: 'size'; height: number }
+    | { type: 'save' | 'cancel' | 'delete' };
+export interface AnnotationSurfaceBridge {
+    set(id: string, model: AnnotationSurfaceModel | null, bounds: BrowserBounds | null): Promise<void>;
+    onAction(listener: (id: string, action: AnnotationSurfaceAction) => void): () => void;
+}
+export interface AnnotationSurfaceChildBridge {
+    ready(): Promise<AnnotationSurfaceModel | null>;
+    onState(listener: (model: AnnotationSurfaceModel) => void): () => void;
+    action(id: string, action: AnnotationSurfaceAction): void;
+}

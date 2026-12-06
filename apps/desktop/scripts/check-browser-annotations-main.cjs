@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { readFileSync, writeFileSync, readdirSync, mkdirSync } = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { app, BrowserWindow, WebContentsView, nativeImage, protocol, ipcMain } = require('electron');
 const directory = process.env.CLOWDY_ANNOTATION_CHECK_DIR;
 if (!directory) throw new Error('Missing isolated annotation check directory');
@@ -18,16 +19,16 @@ async function checkTrustedSurface() {
             return new Response(readFileSync(path.join(directory, 'surface.js')), {
                 headers: { 'Content-Type': 'text/javascript' },
             });
-        if (url.pathname === '/real') {
+        if (url.pathname === '/real' || url.pathname === '/annotation-overlay.html') {
             const css = readdirSync(directory).find(name => name.endsWith('.css'));
             return new Response(
-                `<!doctype html><html><head><link rel="stylesheet" href="/${css}"></head><body><div id="root"></div><script type="module" src="/real.js"></script></body></html>`,
+                `<!doctype html><html><head><link rel="stylesheet" href="/${css}"></head><body ${url.pathname === '/annotation-overlay.html' ? 'style="margin:0;background:transparent;overflow:hidden"' : ''}><div id="root"></div><script type="module" src="/${url.pathname === '/real' ? 'real' : 'annotation-overlay'}.js"></script></body></html>`,
                 { headers: { 'Content-Type': 'text/html' } }
             );
         }
-        if (/^\/[a-zA-Z0-9_.-]+\.(js|css|woff2?|png|svg)$/.test(url.pathname)) {
+        if (/^\/(?:assets\/)?[a-zA-Z0-9_.-]+\.(js|css|woff2?|png|svg)$/.test(url.pathname)) {
             const ext = path.extname(url.pathname);
-            return new Response(readFileSync(path.join(directory, path.basename(url.pathname))), {
+            return new Response(readFileSync(path.join(directory, url.pathname.slice(1))), {
                 headers: {
                     'Content-Type':
                         ext === '.js' ? 'text/javascript' : ext === '.css' ? 'text/css' : 'application/octet-stream',
@@ -213,12 +214,20 @@ async function checkTrustedSurface() {
 }
 
 async function checkRealComposer() {
-    const { attachAskOverlay, allowAskOverlay } = require(path.join(directory, 'overlay.cjs'));
+    const { attachAnnotationSurface, registerAnnotationSurfaceIpc } = require(
+        path.join(directory, 'annotation-native.cjs')
+    );
+    const physical = process.env.CLOWDY_ANNOTATION_VISIBLE === '1';
+    const directSpace = process.env.CLOWDY_ANNOTATION_SPACE_DIRECT === '1';
+    const focusOnly = physical && process.env.CLOWDY_ANNOTATION_FOCUS_ONLY === '1';
+    const helper = process.env.CLOWDY_FOCUS_HELPER;
+    registerAnnotationSurfaceIpc(ipcMain, path.join(directory, 'annotation-preload.cjs'), !physical);
     const { BrowserAnnotationController } = require(path.join(directory, 'annotations.cjs'));
     const shots = process.env.CLOWDY_ANNOTATION_REAL_SHOTS;
     mkdirSync(shots, { recursive: true });
     const parent = new BrowserWindow({
         show: false,
+        title: 'Clowdy Annotation Focus Fixture',
         width: 600,
         height: 440,
         webPreferences: {
@@ -229,28 +238,46 @@ async function checkRealComposer() {
         },
     });
     const guest = new WebContentsView({
-        webPreferences: { sandbox: true, contextIsolation: true, offscreen: true, backgroundThrottling: false },
+        webPreferences: { sandbox: true, contextIsolation: true, offscreen: !physical, backgroundThrottling: false },
     });
     parent.contentView.addChildView(guest);
     guest.setBounds({ x: 0, y: 40, width: 600, height: 360 });
     const contents = guest.webContents;
-    const controller = new BrowserAnnotationController(event => {
-        void parent.webContents.executeJavaScript(
-            `window.dispatchEvent(new CustomEvent('annotation-real',{detail:${JSON.stringify(event)}}))`
-        );
-    });
+    let lastSelection;
+    let darkTheme = false;
+    const controller = new BrowserAnnotationController(
+        event => {
+            if (event.result.selection) lastSelection = event.result.selection;
+            void parent.webContents.executeJavaScript(
+                `window.dispatchEvent(new CustomEvent('annotation-real',{detail:${JSON.stringify(event)}}))`
+            );
+        },
+        () => darkTheme
+    );
     const target = { contents, valid: () => !contents.isDestroyed(), visible: () => true };
     ipcMain.handle('fixture:annotation', (_event, command) => controller.command(command, target));
-    attachAskOverlay(parent, (shift, force) => controller.modifiers(contents, shift, force, false));
-    parent.webContents.setWindowOpenHandler(
-        ({ url, frameName }) => allowAskOverlay(parent.webContents, url, frameName) ?? { action: 'deny' }
+    attachAnnotationSurface(
+        parent,
+        (shift, force) => controller.modifiers(contents, shift, force, false),
+        () => controller.space(contents, false)
     );
+    const keyEvents = [];
+    parent.webContents.on('before-input-event', (event, input) => {
+        if (input.code === 'Space' || input.key === ' ') {
+            keyEvents.push({ source: 'parent', type: input.type, code: input.code });
+            if (input.type === 'keyUp') controller.space(contents, false);
+            else if (contents.isFocused() && controller.space(contents, true)) event.preventDefault();
+        }
+    });
+    parent.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('before-mouse-event', (event, input) => {
         if (controller.pointer(contents, input, 1)) event.preventDefault();
     });
     contents.on('before-input-event', (_event, input) => {
+        if (input.code === 'Space' || input.key === ' ')
+            keyEvents.push({ source: 'guest', type: input.type, code: input.code });
         controller.modifiers(contents, input.shift, process.platform === 'darwin' ? input.meta : input.control);
-        if (input.code === 'Space') controller.space(contents, input.type === 'keyDown');
+        if (input.code === 'Space' || input.key === ' ') controller.space(contents, input.type === 'keyDown');
     });
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const wait = async predicate => {
@@ -270,7 +297,14 @@ async function checkRealComposer() {
         contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
         contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
     };
-    const child = () => parent.getChildWindows().find(win => !win.isDestroyed());
+    const nativeWindowCount = BrowserWindow.getAllWindows().length;
+    const child = () =>
+        parent.contentView.children.find(
+            view =>
+                view.webContents &&
+                !view.webContents.isDestroyed() &&
+                view.webContents.getURL().includes('annotation-overlay.html')
+        );
     const visibleEditor = async () => {
         const win = child();
         return (
@@ -292,44 +326,256 @@ async function checkRealComposer() {
                 dock.width + dock.x <= page.right &&
                 dock.height + dock.y <= page.bottom
         );
-        win.setBounds({ x: 0, y: 0, width: dock.width, height: dock.height });
+        assert.deepEqual(win.getBounds(), dock, 'sibling native view must use the measured anchor bounds');
+        const viewport = await win.webContents.executeJavaScript('({width:innerWidth,height:innerHeight})');
+        if (!physical && (viewport.width !== dock.width || viewport.height !== dock.height)) {
+            if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+            await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+                width: dock.width,
+                height: dock.height,
+                deviceScaleFactor: 1,
+                mobile: false,
+            });
+        }
         await sleep(100);
         writeFileSync(
             path.join(shots, name + '-toolbar.png'),
             (await parent.webContents.capturePage({ x: 0, y: 0, width: 600, height: 40 })).toPNG()
         );
         writeFileSync(path.join(shots, name + '-page.png'), (await contents.capturePage()).toPNG());
-        writeFileSync(path.join(shots, name + '-editor.png'), (await win.webContents.capturePage()).toPNG());
+        writeFileSync(
+            path.join(shots, name + '-editor.png'),
+            (await win.webContents.capturePage({ x: 0, y: 0, width: dock.width, height: dock.height })).toPNG()
+        );
         writeFileSync(path.join(shots, name + '.json'), JSON.stringify(dock));
-        assert.equal(win.isVisible(), false);
+        assert.equal(parent.isVisible(), physical);
+        if (physical) {
+            assert(parent.isFocused(), 'candidate main window must remain active');
+            const id = execFileSync(helper, ['window', String(process.pid)], { encoding: 'utf8' }).trim();
+            assert(id, 'candidate window id unavailable');
+            execFileSync('/usr/sbin/screencapture', ['-x', '-l', id, path.join(shots, name + '-window.png')]);
+        }
+        assert.equal(parent.getChildWindows().length, 0);
+        assert.equal(BrowserWindow.getAllWindows().length, nativeWindowCount);
         return dock;
     };
     try {
         await contents.loadFile(path.join(directory, 'page.html'));
+        await contents.executeJavaScript('document.body.style.height="1200px"');
+        if (!physical) {
+            contents.debugger.attach('1.3');
+            await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+                width: 600,
+                height: 360,
+                deviceScaleFactor: 1,
+                mobile: false,
+            });
+        }
         await parent.loadURL('app://clowdy/real');
         await wait(async () => await run(`!!document.querySelector('[aria-label="Browser comments"]')`));
+        if (physical) {
+            writeFileSync(
+                path.join(directory, 'front-focus.txt'),
+                execFileSync(helper, ['front'], { encoding: 'utf8' })
+            );
+            parent.setTitle('Clowdy Annotation Focus Fixture');
+            parent.center();
+            parent.show();
+            app.focus({ steal: true });
+            parent.focus();
+            await wait(() => parent.isFocused());
+        }
+        if (focusOnly) {
+            const assertActive = () => {
+                assert(parent.isFocused(), 'candidate main window lost activation');
+                assert.equal(parent.getChildWindows().length, 0);
+                assert.equal(BrowserWindow.getAllWindows().length, nativeWindowCount);
+            };
+            const windowShot = name => {
+                assertActive();
+                const id = execFileSync(helper, ['window', String(process.pid)], { encoding: 'utf8' }).trim();
+                assert(id);
+                execFileSync('/usr/sbin/screencapture', ['-x', '-l', id, path.join(shots, name + '.png')]);
+            };
+            const osClick = (x, y) => {
+                assertActive();
+                const origin = parent.getContentBounds();
+                execFileSync(helper, ['click', String(origin.x + x), String(origin.y + y)]);
+            };
+            const toolbar = await run(
+                `(() => {const r=document.querySelector('[aria-label="Browser comments"]').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`
+            );
+            for (let i = 0; i < 5; i++) {
+                osClick(toolbar.x, toolbar.y);
+                const pressed = i % 2 === 0 ? 'true' : 'false';
+                await wait(
+                    async () =>
+                        await run(
+                            `document.querySelector('[aria-label="Browser comments"]').getAttribute('aria-pressed') === '${pressed}'`
+                        )
+                );
+                await sleep(100);
+                assertActive();
+                assert.equal(child(), undefined);
+                assert.equal(
+                    await run(`document.body.textContent.includes('Could not start browser comments')`),
+                    false
+                );
+            }
+            console.log('Five physical toolbar toggles: active window, no unsolicited composer or startup toast');
+            osClick(80, 80);
+            await wait(visibleEditor);
+            const bounds = child().getBounds();
+            osClick(bounds.x + 20, bounds.y + 20);
+            execFileSync(helper, ['type', 'Focused comment']);
+            await wait(
+                async () =>
+                    await child().webContents.executeJavaScript(
+                        'document.querySelector("textarea").value === "Focused comment"'
+                    )
+            );
+            assertActive();
+            assert(child().webContents.isFocused());
+            windowShot('01-focused-window');
+            osClick(550, 340);
+            await wait(() => contents.isFocused());
+            assertActive();
+            const hidden = () =>
+                run(`document.querySelector('#real-page [data-native-surface]').style.visibility === 'hidden'`);
+            contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+            await wait(hidden);
+            assertActive();
+            assert(!child() || !child().getVisible());
+            windowShot('02-space-down-window');
+            contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+            await wait(async () => !(await hidden()));
+            await wait(visibleEditor);
+            assertActive();
+            assert.equal(
+                await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
+                'Focused comment'
+            );
+            assert.deepEqual(child().getBounds(), bounds);
+            windowShot('03-space-restored-window');
+            console.log(
+                'Focus-only physical candidate: OS click and typing, same active native window during direct Electron Space down/up; routing',
+                keyEvents
+            );
+            return;
+        }
         await run(`document.querySelector('[aria-label="Browser comments"]').click()`);
         await sleep(300);
         assert.equal(
             await run(`document.querySelector('[aria-label="Browser comments"]').getAttribute("aria-pressed")`),
             'true'
         );
+        for (let i = 0; i < 3; i++) {
+            await run(`document.querySelector('[aria-label="Browser comments"]').click()`);
+            await sleep(70);
+            assert.equal(await run(`!!document.querySelector('#real-page [data-native-surface]')`), false);
+            await run(`document.querySelector('[aria-label="Browser comments"]').click()`);
+            await sleep(100);
+            assert.equal(
+                await run(`document.querySelector('[aria-label="Browser comments"]').getAttribute('aria-pressed')`),
+                'true'
+            );
+            assert.equal(await run(`!!document.querySelector('#real-page [data-native-surface]')`), false);
+            assert.equal(child(), undefined);
+        }
+        contents.sendInputEvent({ type: 'mouseUp', button: 'left', x: 80, y: 40, clickCount: 1 });
+        await sleep(100);
+        assert.equal(child(), undefined);
         contents.sendInputEvent({ type: 'mouseMove', x: 550, y: 300 });
         await sleep(150);
         writeFileSync(path.join(shots, '00-empty-gap.png'), (await contents.capturePage()).toPNG());
         click(550, 300);
         await sleep(150);
         assert.equal(await run(`!!document.querySelector('#real-page [data-native-surface]')`), false);
-        click(80, 40);
+        const cancel = async () => {
+            await child().webContents.executeJavaScript(
+                `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`
+            );
+            await wait(async () => !(await run('!!document.querySelector("#real-page [data-native-surface]")')));
+        };
+        click(330, 120);
+        await wait(visibleEditor);
+        assert.equal(lastSelection.target.kind, 'element');
+        assert.equal(lastSelection.pin.x, 330);
+        assert.equal(lastSelection.pin.y, 120);
+        assert(
+            nativeImage
+                .createFromDataURL(lastSelection.image)
+                .toBitmap()
+                .includes(Buffer.from([248, 106, 109, 255]))
+        );
+        await snapshot('00-large-element');
+        await cancel();
+        contents.sendInputEvent({ type: 'mouseMove', x: 50, y: 110 });
+        await sleep(250);
+        writeFileSync(path.join(shots, '00-caret.png'), (await contents.capturePage()).toPNG());
+        contents.sendInputEvent({ type: 'mouseDown', x: 25, y: 110, button: 'left', clickCount: 1 });
+        contents.sendInputEvent({ type: 'mouseMove', x: 110, y: 155, modifiers: ['leftbuttondown'] });
+        contents.sendInputEvent({ type: 'mouseUp', x: 110, y: 155, button: 'left', clickCount: 1 });
+        await wait(visibleEditor);
+        assert.equal(lastSelection.target.kind, 'text');
+        assert.equal(lastSelection.pin.x, 110);
+        assert.equal(lastSelection.pin.y, 155);
+        assert(await contents.executeJavaScript('getSelection().toString().length>10'));
+        await wait(
+            async () =>
+                await child().webContents.executeJavaScript(
+                    'document.activeElement===document.querySelector("textarea")'
+                )
+        );
+        assert(
+            await contents.executeJavaScript(
+                'getComputedStyle(document.querySelector("p"),"::selection").backgroundColor.includes("109, 106, 248")'
+            )
+        );
+        await snapshot('00-text-selection');
+        const selectionId = lastSelection.annotationId;
+        await contents.executeJavaScript('window.scrollTo(0,40)');
+        const scope = { tabId: 'fixture-tab', owner: 'fixture-chat' };
+        await wait(
+            async () =>
+                (await controller.command({ type: 'position', ...scope, annotationId: selectionId }, target)).position
+                    ?.y === 115
+        );
+        await snapshot('00-text-scrolled');
+        await contents.executeJavaScript('window.scrollTo(0,0)');
+        await wait(
+            async () =>
+                (await controller.command({ type: 'position', ...scope, annotationId: selectionId }, target)).position
+                    ?.y === 155
+        );
+        await cancel();
+        click(580, 260);
+        await wait(visibleEditor);
+        assert.equal(lastSelection.target.kind, 'element');
+        assert.equal(lastSelection.pin.x, 576);
+        await snapshot('00-edge');
+        await cancel();
+        if (physical) {
+            const origin = parent.getContentBounds();
+            execFileSync(helper, ['click', String(origin.x + 80), String(origin.y + 40 + 40)]);
+        } else click(80, 40);
         await wait(visibleEditor);
         const empty = await snapshot('00-placeholder');
         assert.equal(
             await child().webContents.executeJavaScript('document.querySelector("textarea").placeholder'),
             'Add a comment…'
         );
-        await child().webContents.executeJavaScript(
-            `const input=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Please adjust the spacing'); input.dispatchEvent(new Event('input',{bubbles:true}));`
-        );
+        if (physical) {
+            const origin = parent.getContentBounds(),
+                bounds = child().getBounds();
+            execFileSync(helper, ['click', String(origin.x + bounds.x + 20), String(origin.y + bounds.y + 20)]);
+            assert(parent.isFocused());
+            execFileSync(helper, ['type', 'Please adjust the spacing']);
+            assert(parent.isFocused());
+        } else
+            await child().webContents.executeJavaScript(
+                `const input=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Please adjust the spacing'); input.dispatchEvent(new Event('input',{bubbles:true}));`
+            );
         await wait(
             async () =>
                 await child().webContents.executeJavaScript(
@@ -360,14 +606,52 @@ async function checkRealComposer() {
         await wait(hidden);
         contents.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' });
         await wait(async () => !(await hidden()));
+        if (physical && !directSpace) {
+            const origin = parent.getContentBounds();
+            // Focus the guest using a real pointer at a blank area; this must not create another comment.
+            execFileSync(helper, ['click', String(origin.x + 550), String(origin.y + 40 + 300)]);
+            await wait(() => contents.isFocused());
+            assert(parent.isFocused());
+            await sleep(100);
+            child().webContents.on('before-input-event', (_event, input) => {
+                if (input.code === 'Space' || input.key === ' ')
+                    keyEvents.push({ source: 'composer', type: input.type, code: input.code });
+            });
+            execFileSync(helper, ['key', '49', 'down']);
+            try {
+                await wait(hidden);
+            } catch (error) {
+                console.error('Physical Space routing', keyEvents, {
+                    guest: contents.isFocused(),
+                    parent: parent.webContents.isFocused(),
+                    composer: child()?.webContents.isFocused(),
+                });
+                throw error;
+            } finally {
+                execFileSync(helper, ['key', '49', 'up']);
+            }
+        } else {
+            if (physical) {
+                const origin = parent.getContentBounds();
+                execFileSync(helper, ['click', String(origin.x + 550), String(origin.y + 40 + 300)]);
+                await wait(() => contents.isFocused());
+                assert(parent.isFocused());
+            }
+            contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+            await wait(hidden);
+            contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+        }
+        await wait(async () => !(await hidden()));
+        if (physical) await snapshot('01-space-restored');
         contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
         await wait(hidden);
-        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+        parent.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
         await wait(async () => !(await hidden()));
         assert.equal(
             await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
             'Please adjust the spacing'
         );
+        if (physical) assert(parent.isFocused());
         assert.deepEqual(guest.getBounds(), { x: 0, y: 40, width: 600, height: 360 });
         await run('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Short page").click()');
         await sleep(250);
@@ -379,9 +663,28 @@ async function checkRealComposer() {
         );
         await wait(async () => await run(`!!document.querySelector('[aria-label="Browser comment drafts"]')`));
         await sleep(150);
-        click(25, 25);
+        click(90, 30);
         await wait(visibleEditor);
         await snapshot('03-saved');
+        darkTheme = true;
+        await run('document.documentElement.classList.add("dark")');
+        await sleep(300);
+        await snapshot('04-dark-saved');
+        await cancel();
+        click(330, 120);
+        await wait(visibleEditor);
+        assert(
+            nativeImage
+                .createFromDataURL(lastSelection.image)
+                .toBitmap()
+                .includes(Buffer.from([250, 138, 140, 255]))
+        );
+        await snapshot('05-dark-new');
+        await cancel();
+        darkTheme = false;
+        await run('document.documentElement.classList.remove("dark")');
+        click(90, 30);
+        await wait(visibleEditor);
         assert.equal(
             await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
             'Please adjust the spacing'
@@ -390,13 +693,19 @@ async function checkRealComposer() {
             `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`
         );
         await wait(async () => !(await run('!!document.querySelector("#real-page [data-native-surface]")')));
-        click(25, 25);
+        click(90, 30);
         await wait(visibleEditor);
         await run('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Switch chat").click()');
         await wait(async () => !(await run('!!document.querySelector("#real-page [data-native-surface]")')));
         assert.equal(
             await contents.executeJavaScript('document.body.textContent.includes("Please adjust the spacing")'),
             false
+        );
+        assert.equal(
+            await contents.executeJavaScript(
+                'typeof window.annotationSurface==="undefined" && typeof window.desktop==="undefined"'
+            ),
+            true
         );
         await run(`document.querySelector('[aria-label="Browser comments"]').click()`);
         await sleep(250);
@@ -525,17 +834,17 @@ app.whenReady().then(async () => {
         assert.equal((await command('bind', { sequence: element.sequence, annotationId: saved.id })).active, true);
         await command('dismiss');
         await command('markers', { markers: [saved] });
-        click(25, 25);
+        click(90, 30);
         const clickedMarker = await command('poll');
         assert.equal(clickedMarker.markerId, 'saved-a');
-        assert.deepEqual(clickedMarker.markerAnchor, { x: 20, y: 20, viewport: element.viewport });
+        assert.deepEqual(clickedMarker.markerAnchor, { x: 80, y: 40, viewport: element.viewport });
         await other('start');
         await other('markers', { markers: [] });
-        click(25, 25);
+        click(90, 30);
         assert.equal((await other('poll')).markerId, undefined);
         await command('start');
         await command('markers', { markers: [saved] });
-        click(25, 25);
+        click(90, 30);
         assert.equal((await command('poll')).markerId, 'saved-a');
 
         await command('dismiss');
@@ -557,15 +866,15 @@ app.whenReady().then(async () => {
         };
         await command('dismiss');
         await command('markers', { markers: [regionSaved] });
-        click(248, 43);
+        click(350, 130);
         assert.equal((await command('poll')).markerId, regionSaved.id);
         window.setSize(640, 500);
         await new Promise(resolve => setTimeout(resolve, 100));
-        click(248, 43);
+        click(350, 130);
         assert.equal((await command('poll')).markerId, undefined);
         window.setSize(600, 500);
         await new Promise(resolve => setTimeout(resolve, 100));
-        click(248, 43);
+        click(350, 130);
         assert.equal((await command('poll')).markerId, regionSaved.id);
         await command('markers', { markers: [saved] });
 
@@ -602,13 +911,13 @@ app.whenReady().then(async () => {
         await command('dismiss');
         await contents.executeJavaScript('document.body.append(document.createElement("div"))');
         await command('markers', { markers: [saved] });
-        click(25, 25);
+        click(90, 30);
         assert.equal((await command('poll')).markerId, saved.id);
         await contents.executeJavaScript(
             'document.querySelector("button").replaceWith(document.querySelector("button").cloneNode(true))'
         );
         await command('markers', { markers: [saved] });
-        click(25, 25);
+        click(90, 30);
         assert.equal((await command('poll')).markerId, undefined);
         await command('markers', { markers: [] });
         await command('dismiss');
