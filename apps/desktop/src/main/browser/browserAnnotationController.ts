@@ -1,0 +1,383 @@
+import { randomUUID } from 'node:crypto';
+import { browserAnnotationSchema, MAX_BROWSER_COMMENTS, MAX_BROWSER_URL_CHARS } from '@clowdy/protocol';
+
+import { annotationGuestScript } from './browserAnnotationGuest';
+import { captureAnnotationImage } from './browserAnnotationImage';
+
+import type { BrowserAnnotation, BrowserDocument } from '@clowdy/protocol';
+import type { MouseInputEvent, WebContents } from 'electron';
+import type {
+    BrowserAnnotationCommand,
+    BrowserAnnotationEvent,
+    BrowserAnnotationResult,
+} from '../../shared/browserAnnotation';
+
+const WORLD_ID = 771;
+type Session = {
+    contents: WebContents;
+    tabId: string;
+    owner: string;
+    document: BrowserDocument;
+    valid: () => boolean;
+    visible: () => boolean;
+    captured: Map<number, BrowserAnnotation['target']>;
+    markers: Set<string>;
+    suspended?: boolean;
+    dragging?: boolean;
+    moveQueued?: boolean;
+    pendingId?: string;
+    result?: BrowserAnnotationResult;
+};
+
+export function parseAnnotationCommand(value: unknown): BrowserAnnotationCommand {
+    if (!value || typeof value !== 'object') throw new Error('Invalid annotation command');
+    const input = value as Record<string, unknown>;
+    const { type, owner, tabId } = input;
+    if (typeof owner !== 'string' || !owner || owner.length > 200 || typeof tabId !== 'string' || tabId.length > 128)
+        throw new Error('Invalid annotation owner');
+    if (type === 'start' || type === 'stop' || type === 'poll' || type === 'dismiss') return { type, owner, tabId };
+    if (
+        type === 'bind' &&
+        typeof input.sequence === 'number' &&
+        Number.isSafeInteger(input.sequence) &&
+        input.sequence > 0 &&
+        typeof input.annotationId === 'string' &&
+        input.annotationId.length <= 200
+    )
+        return { type, owner, tabId, sequence: input.sequence, annotationId: input.annotationId };
+    if (type === 'markers' && Array.isArray(input.markers) && input.markers.length <= MAX_BROWSER_COMMENTS) {
+        const markers = input.markers.map(marker => browserAnnotationSchema.parse(marker));
+        if (markers.some(marker => marker.owner.draftId !== owner)) throw new Error('Invalid annotation owner');
+        const { sequence, annotationId } = input;
+        if (sequence === undefined && annotationId === undefined) return { type, owner, tabId, markers };
+        if (
+            typeof sequence === 'number' &&
+            Number.isSafeInteger(sequence) &&
+            sequence > 0 &&
+            typeof annotationId === 'string' &&
+            markers.some(marker => marker.id === annotationId)
+        )
+            return { type, owner, tabId, markers, sequence, annotationId };
+    }
+    throw new Error('Invalid annotation command');
+}
+
+/** Window-local annotation session. Only fixed code runs in the guest isolated world. */
+export class BrowserAnnotationController {
+    #session?: Session;
+    #tail: Promise<unknown> = Promise.resolve();
+    #generation = 0;
+    #requested?: { tabId: string; owner: string };
+    #documents = new WeakMap<WebContents, BrowserDocument>();
+
+    constructor(private readonly notify?: (event: BrowserAnnotationEvent) => void) {}
+
+    #liveDocument(session: Session): boolean {
+        return (
+            session.valid() &&
+            !session.contents.isDestroyed() &&
+            this.#documents.get(session.contents) === session.document
+        );
+    }
+
+    #publish(session: Session, result: BrowserAnnotationResult): void {
+        if (!result.selection && !result.markerId && !result.reason) return;
+        if (this.notify) this.notify({ owner: session.owner, tabId: session.tabId, result });
+        else session.result = { ...session.result, ...result };
+    }
+
+    #queue(session: Session, code: string, onSettled?: () => void, committed = false): void {
+        this.#tail = this.#tail
+            .catch(() => undefined)
+            .then(async () => {
+                // All operations accepted before a chat-only switch run before its queued stop.
+                // A changed document or tab can never receive the old native gesture.
+                if (!this.#liveDocument(session)) {
+                    if (committed) this.#publish(session, { active: true, reason: 'capture-changed' });
+                    return;
+                }
+                await this.#run(session, code);
+                if (committed) {
+                    try {
+                        this.#publish(session, await this.#captureCommitted(session));
+                    } catch (error) {
+                        const message = error instanceof Error ? error.message : '';
+                        this.#publish(session, {
+                            active: true,
+                            reason: message.includes('too large')
+                                ? 'capture-too-large'
+                                : message.includes('changed') || message.includes('anchor')
+                                  ? 'capture-changed'
+                                  : 'unavailable',
+                        });
+                    }
+                }
+            })
+            .catch(() => {
+                this.#publish(session, { active: false, reason: 'unavailable' });
+                if (this.#session === session) this.stop();
+            })
+            .finally(onSettled);
+    }
+
+    /** Only native pointer input reaches selection actions. Ordinary site hover still receives mouse motion. */
+    pointer(contents: WebContents, input: MouseInputEvent, fit: number): boolean {
+        const session = this.#session;
+        if (!session || session.contents !== contents || !session.valid() || session.suspended) return false;
+        const phase =
+            input.type === 'mouseDown'
+                ? 'down'
+                : input.type === 'mouseUp'
+                  ? 'up'
+                  : input.type === 'mouseMove'
+                    ? 'move'
+                    : null;
+        if (!phase) return input.type === 'contextMenu';
+        if (phase === 'down') session.dragging = input.button === 'left';
+        const drag = session.dragging;
+        if (phase === 'up') session.dragging = false;
+        if (phase === 'move' && session.moveQueued) return !!drag;
+        const scale = contents.getZoomFactor() * fit;
+        if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(input.x) || !Number.isFinite(input.y))
+            return true;
+        if (phase === 'move') session.moveQueued = true;
+        this.#queue(
+            session,
+            annotationGuestScript('pointer', {
+                phase,
+                x: input.x / scale,
+                y: input.y / scale,
+                shift: input.modifiers?.includes('shift') ?? false,
+                button: input.button === 'right' ? 2 : input.button === 'middle' ? 1 : 0,
+            }),
+            phase === 'move'
+                ? () => {
+                      session.moveQueued = false;
+                  }
+                : undefined,
+            phase === 'up'
+        );
+        // Drag motion is withheld while the selection is in progress; ordinary hover is not.
+        return phase !== 'move' || !!drag;
+    }
+
+    space(contents: WebContents, down: boolean): boolean {
+        const session = this.#session;
+        if (!session || session.contents !== contents || !session.valid()) return false;
+        if (session.suspended !== down) {
+            session.suspended = down;
+            session.dragging = false;
+            this.#queue(session, annotationGuestScript('space', down));
+        }
+        return true;
+    }
+
+    resetDocument(contents: WebContents): void {
+        this.#documents.delete(contents);
+        if (this.#session?.contents === contents || !this.#session) this.stop();
+    }
+
+    stop(): void {
+        this.#generation++;
+        this.#requested = undefined;
+        const session = this.#session;
+        this.#session = undefined;
+        if (session) {
+            this.#tail = this.#tail
+                .catch(() => undefined)
+                .then(() => this.#run(session, annotationGuestScript('stop')))
+                .catch(() => undefined);
+        }
+    }
+
+    stopUnlessOwner(chatId: string | null): void {
+        const requested = this.#requested;
+        if (requested && (chatId === null ? !requested.owner.startsWith('@new-chat:') : requested.owner !== chatId))
+            this.stop();
+    }
+
+    stopUnless(tabId: string | null, allowed: boolean): void {
+        if (this.#requested && (!allowed || this.#requested.tabId !== tabId)) this.stop();
+    }
+
+    async #run(session: Session, code: string): Promise<unknown> {
+        if (session.contents.isDestroyed()) return undefined;
+        return session.contents.executeJavaScriptInIsolatedWorld(WORLD_ID, [{ code }]);
+    }
+
+    command(
+        command: BrowserAnnotationCommand,
+        target?: { contents: WebContents; valid: () => boolean; visible: () => boolean }
+    ): Promise<BrowserAnnotationResult> {
+        const same = this.#requested?.tabId === command.tabId && this.#requested.owner === command.owner;
+        if (command.type === 'stop') {
+            if (same) this.stop();
+            return this.#tail.then(() => ({ active: false }));
+        }
+        if (command.type === 'start' && !same) {
+            this.stop();
+            this.#requested = { tabId: command.tabId, owner: command.owner };
+        } else if (!same) return Promise.resolve({ active: false });
+        const generation = this.#generation;
+        const work = this.#tail
+            .catch(() => undefined)
+            .then(async () => {
+                if (generation !== this.#generation) return { active: false };
+                if (command.type === 'start') {
+                    if (!target?.valid() || !target.visible()) return { active: false };
+                    if (!this.#session) {
+                        const contents = target.contents;
+                        const url = URL.parse(contents.getURL());
+                        if (!url || !['http:', 'https:', 'file:'].includes(url.protocol)) return { active: false };
+                        const document =
+                            this.#documents.get(contents) ??
+                            (url.protocol === 'file:'
+                                ? { kind: 'local-file' as const, generation: randomUUID() }
+                                : { kind: 'site' as const, origin: url.origin, generation: randomUUID() });
+                        this.#documents.set(contents, document);
+                        const session: Session = {
+                            ...target,
+                            tabId: command.tabId,
+                            owner: command.owner,
+                            document,
+                            captured: new Map(),
+                            markers: new Set(),
+                        };
+                        this.#session = session;
+                        try {
+                            await this.#run(session, annotationGuestScript('install'));
+                            this.#check(session);
+                        } catch (error) {
+                            if (this.#session === session) this.stop();
+                            throw error;
+                        }
+                    }
+                }
+                const session = this.#session;
+                if (!session || !this.#matches(command, session) || !session.valid()) return { active: false };
+                if (command.type === 'bind') {
+                    if (!session.captured.has(command.sequence)) throw new Error('Unknown annotation selection');
+                    const bound = await this.#run(
+                        session,
+                        annotationGuestScript('bind', { id: command.annotationId, sequence: command.sequence })
+                    );
+                    if (bound !== true) throw new Error('Selection anchor is no longer available');
+                    this.#check(session);
+                }
+                if (command.type === 'dismiss') {
+                    session.pendingId = undefined;
+                    await this.#run(session, annotationGuestScript('dismiss'));
+                }
+                if (command.type === 'markers') {
+                    const markers = command.markers
+                        .filter(marker => marker.page.document.generation === session.document.generation)
+                        .map(marker => ({
+                            id: marker.id,
+                            target: marker.target,
+                            ...(marker.id === command.annotationId &&
+                            command.sequence !== undefined &&
+                            JSON.stringify(session.captured.get(command.sequence)) === JSON.stringify(marker.target)
+                                ? { sequence: command.sequence }
+                                : {}),
+                        }));
+                    await this.#run(session, annotationGuestScript('markers', markers));
+                    this.#check(session);
+                    session.markers = new Set(markers.map(marker => marker.id));
+                }
+                if (command.type !== 'poll') return { active: true };
+                // Poll is delivery-only compatibility for an isolated fixture without a notifier.
+                const result = session.result;
+                session.result = undefined;
+                return result ?? { active: true };
+            });
+        this.#tail = work;
+        return work;
+    }
+
+    /** Runs in the same serialized operation as native pointer-up, before any later guest input. */
+    async #captureCommitted(session: Session): Promise<BrowserAnnotationResult> {
+        if (!this.#liveDocument(session) || !session.visible()) throw new Error('Page changed during capture');
+        const result = await this.#run(session, annotationGuestScript('poll'));
+        if (!result || typeof result !== 'object') return { active: true };
+        const { selection, markerId, reason } = result as {
+            selection?: Record<string, unknown>;
+            markerId?: unknown;
+            reason?: unknown;
+        };
+        const response: BrowserAnnotationResult = {
+            active: true,
+            ...(reason === 'sensitive-surface' ? { reason } : {}),
+            ...(typeof markerId === 'string' && session.markers.has(markerId) ? { markerId } : {}),
+        };
+        if (!selection || typeof selection.sequence !== 'number' || !Number.isSafeInteger(selection.sequence))
+            return response;
+        const sequence = selection.sequence;
+        const page = {
+            url: session.contents.getURL().slice(0, MAX_BROWSER_URL_CHARS),
+            title: session.contents.getTitle().slice(0, 512),
+            document: session.document,
+            frame: session.document,
+        };
+        const parsed = browserAnnotationSchema.safeParse({
+            version: 1,
+            id: 'pending',
+            owner: { projectId: 'pending', draftId: session.owner },
+            comment: 'pending',
+            page,
+            viewport: selection.viewport,
+            target: selection.target,
+            screenshotId: 'pending',
+        });
+        if (!parsed.success) throw new Error('Invalid browser selection');
+        const { viewport, target: selected } = parsed.data;
+        const checkDocument = () => {
+            if (
+                !session.valid() ||
+                !session.visible() ||
+                session.contents.isDestroyed() ||
+                this.#documents.get(session.contents) !== session.document ||
+                session.contents.getURL() !== page.url
+            )
+                throw new Error('Page changed during capture');
+        };
+
+        if ((await this.#run(session, annotationGuestScript('verify', sequence))) !== true)
+            throw new Error('Selection changed before capture');
+        const image = await captureAnnotationImage(
+            session.contents,
+            viewport,
+            selected,
+            checkDocument,
+            Math.min(8, session.markers.size + 1)
+        );
+        if ((await this.#run(session, annotationGuestScript('verify', sequence))) !== true)
+            throw new Error('Selection changed during capture');
+        checkDocument();
+        const annotationId = (session.pendingId ??= randomUUID());
+        if ((await this.#run(session, annotationGuestScript('bind', { id: annotationId, sequence }))) !== true)
+            throw new Error('Selection anchor is no longer available');
+        checkDocument();
+        session.captured.set(sequence, selected);
+        if (session.captured.size > 32) session.captured.delete(session.captured.keys().next().value!);
+        return {
+            ...response,
+            selection: {
+                sequence,
+                annotationId,
+                target: selected,
+                viewport,
+                page,
+                image: `data:image/png;base64,${image.toString('base64')}`,
+            },
+        };
+    }
+
+    #matches(command: BrowserAnnotationCommand, session: Session): boolean {
+        return command.tabId === session.tabId && command.owner === session.owner;
+    }
+
+    #check(session: Session): void {
+        if (this.#session !== session || !session.valid() || session.contents.isDestroyed())
+            throw new Error('Browser annotation session changed');
+    }
+}

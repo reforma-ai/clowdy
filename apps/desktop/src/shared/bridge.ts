@@ -1,5 +1,6 @@
 import type { Theme } from '@clowdy/constants';
 import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
+import type { BrowserAnnotationCommand, BrowserAnnotationEvent, BrowserAnnotationResult } from './browserAnnotation';
 import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
 import type { BrowsingDataChoice } from './browsingData';
 import type { LinkDestinations } from './linkDestinations';
@@ -24,6 +25,8 @@ export const IPC_CHANNELS = {
     browserControlRequested: 'desktop:browser-control-requested',
     browserActiveChat: 'desktop:browser-active-chat',
     browserFreeze: 'desktop:browser-freeze',
+    browserAnnotation: 'desktop:browser-annotation',
+    browserAnnotationResult: 'desktop:browser-annotation-result',
     browserLinkPreference: 'desktop:browser-link-preference',
     browserDownloads: 'desktop:browser-downloads',
     browserDownloaded: 'desktop:browser-downloaded',
@@ -283,6 +286,8 @@ export interface DesktopBridge {
     };
     browser?: {
         command: (command: BrowserCommand) => Promise<BrowserState>;
+        annotation?: (command: BrowserAnnotationCommand) => Promise<BrowserAnnotationResult>;
+        onAnnotationResult?: (listener: (event: BrowserAnnotationEvent) => void) => () => void;
         importSources: () => Promise<BrowserImportProfile[]>;
         importData: (id: string) => Promise<BrowserImportResult>;
         onState: (listener: (state: BrowserState) => void) => () => void;

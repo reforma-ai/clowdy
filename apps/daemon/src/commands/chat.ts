@@ -190,6 +190,15 @@ function makeChat(services: Services, command: CommandOf<'chat.create'>, reposit
 
     if (task) linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
 
+    if (command.annotationDraft) {
+        services.attachments.bindAnnotationDraft(
+            project.id,
+            chat.id,
+            command.annotationDraft.draftId,
+            command.annotationDraft.screenshotIds
+        );
+    }
+
     return chat;
 }
 
@@ -291,6 +300,8 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             mode: command.mode,
             editorContext: command.editorContext,
             browserContext: command.browserContext,
+            annotations: command.annotations,
+            annotationRevision: command.annotationRevision,
             reply: command.reply,
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,

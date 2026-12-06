@@ -188,6 +188,31 @@ eachProtocol('a turn on an ACP agent', protocol => {
             rmSync(folder, { recursive: true, force: true });
         }
     });
+    test('rejects unsupported browser comment images before prompting the agent', async () => {
+        const folder = mkdtempSync(join(tmpdir(), 'clowdy-comment-image-'));
+        const path = join(folder, 'image.png');
+        const bytes = Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=',
+            'base64'
+        );
+        writeFileSync(path, bytes);
+        try {
+            const { session } = use({ agentEnv: { FAKE_ACP_IMAGES: '0' } }).start('say ok', {
+                files: [{ path, mediaType: 'image/png', size: bytes.length, annotation: true }],
+            });
+            const events = await collect(session);
+            await session.close();
+            expect(events).toContainEqual(
+                expect.objectContaining({
+                    type: 'error',
+                    message: expect.stringContaining('cannot receive browser comment images'),
+                })
+            );
+            expect(textOf(events)).not.toContain('ok');
+        } finally {
+            rmSync(folder, { recursive: true, force: true });
+        }
+    });
     test('reports a question creation failure to the agent as an error', async () => {
         const { session } = use().start('question', {
             tools: [

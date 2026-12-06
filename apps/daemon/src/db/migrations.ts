@@ -872,4 +872,45 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 51,
+        up(db) {
+            db.run(`ALTER TABLE attachments ADD COLUMN annotation_draft_id TEXT;
+                ALTER TABLE attachments ADD COLUMN annotation_retained INTEGER NOT NULL DEFAULT 0;
+                CREATE INDEX attachments_annotation_draft ON attachments(annotation_draft_id) WHERE annotation_draft_id IS NOT NULL;
+                CREATE TABLE annotation_draft_bindings (
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    draft_id TEXT NOT NULL,
+                    chat_id TEXT NOT NULL,
+                    PRIMARY KEY (project_id, draft_id)
+                );`);
+        },
+    },
+    {
+        version: 52,
+        up(db) {
+            db.run(`CREATE TABLE annotation_capture_pins (
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                pin_id TEXT NOT NULL,
+                draft_id TEXT NOT NULL,
+                active INTEGER NOT NULL,
+                image_id TEXT,
+                touched_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (project_id, pin_id)
+            );
+            CREATE INDEX annotation_capture_pins_draft ON annotation_capture_pins(project_id, draft_id) WHERE active = 1;`);
+        },
+    },
+    {
+        version: 53,
+        up(db) {
+            db.run(`CREATE TABLE annotation_draft_state (
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                draft_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                annotations TEXT NOT NULL,
+                PRIMARY KEY (project_id, draft_id)
+            );`);
+        },
+    },
 ];

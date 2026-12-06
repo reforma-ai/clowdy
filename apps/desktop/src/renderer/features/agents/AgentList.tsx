@@ -41,6 +41,7 @@ import {
     type BranchPullRequests,
     branchPullRequestsOf,
 } from '../changes/branchPullRequests';
+import { abandonDraftCapture, reconcileAnnotationCaptures } from '../chats/annotationCapture';
 import { archiveChat, archiveRun } from '../chats/archiveChat';
 import { ChatMenu } from '../chats/ChatMenu';
 import { chatProvider, chatWritability } from '../chats/chatProvider';
@@ -49,6 +50,7 @@ import { perform } from '../chats/commands';
 import { draftOf, messageOf, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { deleteChat } from '../chats/deleteChat';
+import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
 import { downloadChat } from '../chats/download';
 import { isDraftSending } from '../chats/draftSending';
 import { forkChat } from '../chats/forkChat';
@@ -179,6 +181,7 @@ export function AgentList({
     const ui = useProjectUi();
     const runLabel = useRunLabel();
     const [archiveOpenKey, setArchiveOpenKey] = useState<string | null>(null);
+    const [discardingDrafts, setDiscardingDrafts] = useState<ReadonlySet<string>>(new Set());
     const archiving = useRef(new Set<ChatId>());
     const [archivingIds, setArchivingIds] = useState<ReadonlySet<ChatId>>(new Set());
     const [renamingId, setRenamingId] = useState<ChatId | null>(null);
@@ -300,6 +303,21 @@ export function AgentList({
     const groupedByWorktree = ui.groupByWorktree;
     const actual = sidebarWorktrees;
     const draftItems = ui.newChatDrafts.drafts;
+    useEffect(() => {
+        const reconcile = () => {
+            for (const draft of ui.newChatDrafts.drafts) {
+                if (draft.annotationCaptures?.length && !draft.deleting)
+                    void reconcileAnnotationCaptures(
+                        root.transport,
+                        project.id,
+                        `@new-chat:${project.id}:${draft.id}`
+                    ).catch(() => {});
+            }
+        };
+        reconcile();
+        window.addEventListener('focus', reconcile);
+        return () => window.removeEventListener('focus', reconcile);
+    }, [project.id, root.transport, ui]);
     const draftFolder = (draft: NewChatDraft) =>
         folders.find(folder => folder.id === draft.folderId)?.id ?? mainFolder(project.project).id;
     const additionalDraftKey = (draft: NewChatDraft) =>
@@ -739,6 +757,13 @@ export function AgentList({
         const hasContent =
             messageOf(draft.doc) !== '' ||
             Boolean(draft.attachments?.length) ||
+            Boolean(
+                draft.annotations?.length ||
+                    draft.annotationEdit ||
+                    draft.annotationCaptures?.length ||
+                    draft.deleting ||
+                    draft.boundChatId
+            ) ||
             filesOf(draftKey).length > 0 ||
             ui.pendingFilesFor(draft.id).length > 0;
         const label =
@@ -759,10 +784,16 @@ export function AgentList({
                 endAffix={
                     <>
                         {!isDraftSending(draftKey) &&
+                        !discardingDrafts.has(draft.id) &&
                         !draft.operation &&
                         !draft.firstMessage &&
+                        !draft.createdChat &&
+                        !draft.boundChatId &&
                         isUntouched(draft) &&
                         !draft.attachments?.length &&
+                        !draft.annotations?.length &&
+                        !draft.annotationEdit &&
+                        !draft.annotationCaptures?.length &&
                         !draft.reply &&
                         filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&
                         ui.pendingFilesFor(draft.id).length === 0 ? (
@@ -770,10 +801,57 @@ export function AgentList({
                                 <RowActionButton
                                     icon={<Close />}
                                     label="Close draft"
-                                    onPress={() => {
-                                        ui.newChatDrafts.remove(draft.id);
-                                        if (ui.draftId === draft.id && !root.history.backInProject())
-                                            ui.openChat(ui.chatId);
+                                    onPress={async () => {
+                                        setDiscardingDrafts(current => new Set(current).add(draft.id));
+                                        try {
+                                            if (
+                                                await discardAnnotationDraft(
+                                                    ui.newChatDrafts,
+                                                    root.transport,
+                                                    project.id,
+                                                    draft.id,
+                                                    draftKey
+                                                )
+                                            ) {
+                                                if (ui.draftId === draft.id && !root.history.backInProject())
+                                                    ui.openChat(ui.chatId);
+                                            }
+                                        } finally {
+                                            setDiscardingDrafts(current => {
+                                                const next = new Set(current);
+                                                next.delete(draft.id);
+                                                return next;
+                                            });
+                                        }
+                                    }}
+                                />
+                            </RowControls>
+                        ) : null}
+                        {!isDraftSending(draftKey) &&
+                        !discardingDrafts.has(draft.id) &&
+                        !draft.deleting &&
+                        draft.annotationCaptures?.length ? (
+                            <RowControls className={styles.actionControls}>
+                                <RowActionButton
+                                    icon={<Close />}
+                                    label="Cancel pending captures"
+                                    onPress={async () => {
+                                        setDiscardingDrafts(current => new Set(current).add(draft.id));
+                                        try {
+                                            const results = await Promise.allSettled(
+                                                draft.annotationCaptures!.map(pin =>
+                                                    abandonDraftCapture(root.transport, project.id, draftKey, pin)
+                                                )
+                                            );
+                                            if (results.some(result => result.status === 'rejected'))
+                                                toast.warning({ message: 'Could not cancel every capture; try again' });
+                                        } finally {
+                                            setDiscardingDrafts(current => {
+                                                const next = new Set(current);
+                                                next.delete(draft.id);
+                                                return next;
+                                            });
+                                        }
                                     }}
                                 />
                             </RowControls>

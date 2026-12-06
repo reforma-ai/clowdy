@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { Composer } from './Composer';
+import { annotationsOf } from './composerAnnotations';
 import { filesOf } from './composerFiles';
 import { replyQuoteOf, setReplyQuote } from './composerQuotes';
 import { modelStore } from './modelTestKit';
@@ -25,7 +26,13 @@ const queued = (id: string, text: string, fields: Partial<QueuedMessage> = {}): 
     ...fields,
 });
 const notes = { id: 'a-notes', name: 'notes.txt', mediaType: 'text/plain', size: 5 };
+const daemonComments = new Map<string, import('@clowdy/protocol').BrowserAnnotation[]>();
+const queuedComments = new Map<string, import('@clowdy/protocol').BrowserAnnotation[]>();
 const transport = {
+    getAnnotationDraftState: vi.fn(async (_project: string, _key: string) => ({
+        revision: daemonComments.has(_key) ? 1 : 0,
+        annotations: daemonComments.get(_key) ?? [],
+    })),
     getAttachment: vi.fn(async () => new Blob(['file'])),
     getDocsTree: vi.fn(async () => []),
     getProjectFiles: vi.fn(async () => []),
@@ -37,11 +44,15 @@ let root: Root;
 let sent: CommandInput[];
 let chatNumber = 0;
 
-async function mount(chat: Chat, status: Run['status'] = 'running') {
+async function mount(chat: Chat, status: Run['status'] = 'running', result: CommandResult = accepted) {
+    for (const item of chat.queue ?? []) queuedComments.set(chat.id + ':' + item.id, item.annotations ?? []);
     const command = vi.fn(async (input: CommandInput) => {
         sent.push(input);
+        if (result.ok && input.type === 'chat.removeQueued' && input.keepFiles) {
+            daemonComments.set(chat.id, queuedComments.get(chat.id + ':' + input.itemId) ?? []);
+        }
 
-        return accepted;
+        return result;
     });
     const store = {
         command,
@@ -105,6 +116,68 @@ afterEach(() => {
 });
 
 describe('the queue in the composer', () => {
+    it('retries an uncertain queue removal after reopening and restores its entire message', async () => {
+        const doc = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const chat = chatWith([]);
+        const annotation = {
+            version: 1 as const,
+            id: 'note',
+            owner: { projectId: 'p', draftId: chat.id },
+            comment: 'change',
+            page: { url: 'https://example.com', document: doc, frame: doc },
+            viewport: { width: 800, height: 600 },
+            target: { kind: 'regions' as const, rects: [{ x: 1, y: 2, width: 3, height: 4 }] },
+            screenshotId: 'image',
+        };
+        const attachment = { id: 'file-1', name: 'file.txt', mediaType: 'text/plain', size: 4 };
+        const item = queued('q-1', 'Queued words', { annotations: [annotation], attachments: [attachment] });
+        await mount({ ...chat, queue: [item] }, 'running', {
+            ok: false,
+            requestId: 'unsent',
+            error: { code: 'unavailable', message: 'Offline' },
+        });
+        await act(async () => previewOf('Queued words').click());
+        const first = sent[0];
+        expect(annotationsOf(chat.id)).toEqual([]);
+        await act(async () => {
+            (
+                container.querySelector<HTMLElement>('[contenteditable="true"]') as HTMLElement & { editor: Editor }
+            ).editor.commands.insertContent('New text');
+        });
+        act(() => root.unmount());
+        root = createRoot(container);
+        await mount({ ...chat, queue: [] });
+        expect(sent[1]).toEqual(first);
+        expect(fieldText()).toBe('Queued words\n\nNew text');
+        expect(filesOf(chat.id)).toEqual([expect.objectContaining({ attachment })]);
+        expect(annotationsOf(chat.id)).toEqual([annotation]);
+    });
+
+    it('returns a queued comment to the draft only when removal succeeds', async () => {
+        const doc = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const chat = chatWith([]);
+        const annotation = {
+            version: 1 as const,
+            id: 'note',
+            owner: { projectId: 'p', draftId: chat.id },
+            comment: 'change',
+            page: { url: 'https://example.com', document: doc, frame: doc },
+            viewport: { width: 800, height: 600 },
+            target: { kind: 'regions' as const, rects: [{ x: 1, y: 2, width: 3, height: 4 }] },
+            screenshotId: 'image',
+        };
+        const refusal: CommandResult = {
+            ok: false,
+            requestId: 'request-1',
+            error: { code: 'conflict', message: 'refused' },
+        };
+        await mount({ ...chat, queue: [queued('q-1', 'Queued', { annotations: [annotation] })] }, 'running', refusal);
+        await act(async () => previewOf('Queued').click());
+        expect(annotationsOf(chat.id)).toEqual([]);
+        await mount({ ...chat, queue: [queued('q-1', 'Queued', { annotations: [annotation] })] });
+        await act(async () => previewOf('Queued').click());
+        expect(annotationsOf(chat.id)).toEqual([annotation]);
+    });
     it('shows a paperclip before the text and uses an icon-only Steer action while busy', async () => {
         await mount(
             chatWith([
@@ -172,7 +245,15 @@ describe('the queue in the composer', () => {
         await mount(chat);
         await act(async () => buttonIn(rowOf('Then the footer'), 'Edit')!.click());
 
-        expect(sent).toEqual([{ type: 'chat.removeQueued', chatId: chat.id, itemId: 'q-1', keepFiles: true }]);
+        expect(sent).toEqual([
+            {
+                type: 'chat.removeQueued',
+                requestId: expect.any(String),
+                chatId: chat.id,
+                itemId: 'q-1',
+                keepFiles: true,
+            },
+        ]);
         expect(fieldText()).toBe('Then the footer');
         expect(filesOf(chat.id)).toEqual([
             expect.objectContaining({ name: 'notes.txt', status: 'ready', attachment: notes }),
@@ -185,7 +266,15 @@ describe('the queue in the composer', () => {
         await mount(chat);
         await act(async () => previews()[0].click());
 
-        expect(sent).toEqual([{ type: 'chat.removeQueued', chatId: chat.id, itemId: 'q-1', keepFiles: true }]);
+        expect(sent).toEqual([
+            {
+                type: 'chat.removeQueued',
+                requestId: expect.any(String),
+                chatId: chat.id,
+                itemId: 'q-1',
+                keepFiles: true,
+            },
+        ]);
         expect(replyQuoteOf(chat.id)).toEqual(reply);
         expect(fieldText()).toBe('Why?');
     });

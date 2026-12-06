@@ -3,7 +3,7 @@ import { type ComposerDoc, emptyComposerDoc } from '@clowdy/components/RichInput
 import { browserStorage, readStored } from '../../stores/storage';
 import { saveDraftStorage } from './draftStorage';
 
-import type { Command } from '@clowdy/protocol';
+import type { BrowserAnnotation, Command, QueuedMessage } from '@clowdy/protocol';
 import type { ReplyMessage } from '../../stream/MessageActions';
 import type { DraftFile } from './composerFiles';
 
@@ -12,12 +12,17 @@ export interface PendingSend {
     command: Send;
     doc: ComposerDoc;
     files: readonly DraftFile[];
+    annotations?: readonly BrowserAnnotation[];
     reply?: ReplyMessage;
 }
 interface State {
     doc: ComposerDoc;
     files: readonly DraftFile[];
+    annotations?: readonly BrowserAnnotation[];
+    annotationEdit?: { id?: string; text: string };
+    annotationCaptures?: readonly string[];
     pending?: PendingSend;
+    pendingQueueEdit?: { command: Extract<Command, { type: 'chat.removeQueued' }>; item: QueuedMessage };
     reply?: ReplyMessage;
 }
 const states = new Map<string, State>();

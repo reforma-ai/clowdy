@@ -1,9 +1,11 @@
 import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
 import { makeAutoObservable, runInAction } from 'mobx';
 
+import { annotationDraftOf, subscribeAnnotations } from '../features/chats/composerAnnotations';
 import { draftOf, messageOf, subscribeDrafts } from '../features/chats/composerDrafts';
 import { filesOf, subscribeDraftFiles } from '../features/chats/composerFiles';
 import { replyQuoteOf, subscribeReplyQuotes } from '../features/chats/composerQuotes';
+import { existingState } from '../features/chats/existingChatJournal';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 
 import type { ActivityChat, ActivityRun, ActivitySnapshot, ClowdyEvent, Project, ProjectId } from '@clowdy/protocol';
@@ -61,6 +63,7 @@ export class ActivityStore {
     readonly #unsubscribeDrafts: () => void;
     readonly #unsubscribeFiles: () => void;
     readonly #unsubscribeQuotes: () => void;
+    readonly #unsubscribeAnnotations: () => void;
 
     constructor(private readonly context: ActivityContext) {
         makeAutoObservable<ActivityStore, 'context'>(this, {
@@ -70,6 +73,7 @@ export class ActivityStore {
         this.#unsubscribeDrafts = subscribeDrafts(changed);
         this.#unsubscribeFiles = subscribeDraftFiles(changed);
         this.#unsubscribeQuotes = subscribeReplyQuotes(changed);
+        this.#unsubscribeAnnotations = subscribeAnnotations(changed);
     }
 
     get status(): 'loading' | 'ready' | 'unavailable' {
@@ -236,7 +240,14 @@ export class ActivityStore {
         for (const chat of chats) {
             const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
             const space = byProject.get(chat.projectId);
-            const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0 || !!replyQuoteOf(chat.id);
+            const comments = annotationDraftOf(chat.id);
+            const draft =
+                messageOf(draftOf(chat.id)) !== '' ||
+                filesOf(chat.id).length > 0 ||
+                !!replyQuoteOf(chat.id) ||
+                comments.annotations.length > 0 ||
+                !!existingState(chat.id).pendingQueueEdit ||
+                !!comments.annotationEdit;
             if (space && draft) {
                 const existing = space.entries.find(entry => entry.kind === 'chat' && entry.chatId === chat.id);
                 if (existing) existing.draft = true;
@@ -416,6 +427,11 @@ export class ActivityStore {
                     !messageOf(draft.doc) &&
                     !draft.files?.length &&
                     !draft.hasFiles &&
+                    !draft.annotations?.length &&
+                    !draft.annotationEdit &&
+                    !draft.annotationCaptures?.length &&
+                    !draft.deleting &&
+                    !draft.boundChatId &&
                     !draft.reply &&
                     !draft.firstMessage &&
                     !draft.operation &&
@@ -509,6 +525,7 @@ export class ActivityStore {
 
     dispose(): void {
         this.#unsubscribeDrafts();
+        this.#unsubscribeAnnotations();
         this.#unsubscribeFiles();
         this.#unsubscribeQuotes();
     }

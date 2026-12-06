@@ -1,4 +1,6 @@
+import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
+import { Text } from '@clowdy/components/Text';
 import { useRef, useState } from 'react';
 
 import { useProjectState, useProjectUi } from '../../stores';
@@ -60,6 +62,20 @@ export function EmptyAsk() {
         <div className={styles.empty}>
             <ChatGreeting />
             <ContentColumn className={styles.emptyComposer}>
+                {current.boundChatId && (
+                    <div role="status">
+                        <Text color="secondary">
+                            {current.boundChatMissing
+                                ? 'The chat for this draft was deleted. Copy unsent text and recreate comments in a new chat'
+                                : 'This draft was started in another window. Copy unsent text and recreate comments in that chat'}
+                        </Text>
+                        {!current.boundChatMissing && (
+                            <Button variant="inline" onPress={() => side.add(current.boundChatId!, true, true)}>
+                                Open chat
+                            </Button>
+                        )}
+                    </div>
+                )}
                 <Composer
                     chat={undefined}
                     run={undefined}

@@ -1,11 +1,13 @@
 import { cpus } from 'node:os';
 import {
     archiveRetentionSchema,
+    browserAnnotationSchema,
     browserSettingsUpdateSchema,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
     MAX_ATTACHMENT_BYTES,
+    MAX_BROWSER_COMMENTS,
     mainFolder,
     PROTOCOL_VERSION,
     parseArchiveRetention,
@@ -100,7 +102,7 @@ export interface RouteContext {
 }
 
 export interface Route {
-    method: 'GET' | 'POST' | 'DELETE';
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE';
     pattern: RegExp;
     /** Only the health check is open. */
     open?: boolean;
@@ -1224,6 +1226,154 @@ export function createRoutes(context: RouteContext): Route[] {
                         workspacePlaceOf(project, url)
                     )
                 );
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-draft-state$/,
+            handle: (_request, url, [id]) =>
+                json(
+                    attachments.annotationDraftState(
+                        requireProject(store, id).id,
+                        url.searchParams.get('draftId') ?? ''
+                    )
+                ),
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-draft-state$/,
+            handle: async (request, url, [id]) => {
+                const body = await readJson(
+                    request,
+                    z.object({
+                        revision: z.number().int().nonnegative(),
+                        annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS),
+                    })
+                );
+                return json(
+                    attachments.replaceAnnotationDraft(
+                        requireProject(store, id).id,
+                        url.searchParams.get('draftId') ?? '',
+                        body.revision,
+                        body.annotations
+                    )
+                );
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-drafts$/,
+            handle: (_request, url, [id]) =>
+                json(
+                    attachments.annotationDraftBinding(
+                        requireProject(store, id).id,
+                        url.searchParams.get('draftId') ?? ''
+                    )
+                ),
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-drafts$/,
+            handle: (_request, url, [id]) => {
+                attachments.discardAnnotationDraft(requireProject(store, id).id, url.searchParams.get('draftId') ?? '');
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
+            handle: (_request, url, [id, pinId]) =>
+                url.searchParams.get('status') === '1'
+                    ? json({
+                          status: attachments.annotationPinStatus(
+                              requireProject(store, id).id,
+                              url.searchParams.get('draftId') ?? '',
+                              pinId
+                          ),
+                      })
+                    : json({
+                          image:
+                              attachments.annotationPinImage(
+                                  requireProject(store, id).id,
+                                  url.searchParams.get('draftId') ?? '',
+                                  pinId
+                              ) ?? null,
+                      }),
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
+            handle: (_request, url, [id, pinId]) => {
+                attachments.acquireAnnotationPin(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    pinId
+                );
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
+            handle: (_request, url, [id, pinId]) => {
+                attachments.finishAnnotationCapture(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    pinId,
+                    url.searchParams.get('onlyEmpty') === '1',
+                    url.searchParams.get('discard') === '1'
+                );
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-images$/,
+            maxBody: 3 * 1024 * 1024 + UPLOAD_BODY_SLACK,
+            handle: async (request, url, [id]) =>
+                json(
+                    await attachments.uploadAnnotation(
+                        requireProject(store, id),
+                        url.searchParams.get('draftId') ?? '',
+                        {
+                            name: url.searchParams.get('name'),
+                            contentType: request.headers.get('content-type'),
+                            body: request.body,
+                            declaredLength: declaredLength(request),
+                        },
+                        url.searchParams.get('pinId') ?? ''
+                    )
+                ),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-images\/([^/]+)$/,
+            handle: (_request, url, [id, attachmentId]) => {
+                const { record, bytes } = attachments.readAnnotationContent(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    attachmentId
+                );
+                return new Response(new Uint8Array(bytes), {
+                    headers: {
+                        'content-type': servedMediaType(record.mediaType),
+                        'content-disposition': contentDisposition(record.name),
+                        'x-content-type-options': 'nosniff',
+                        'content-security-policy': 'sandbox',
+                    },
+                });
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-images\/([^/]+)$/,
+            handle: (_request, url, [id, attachmentId]) => {
+                attachments.removeAnnotation(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    attachmentId
+                );
+                return json({ ok: true });
             },
         },
         {

@@ -82,6 +82,14 @@ function planEdit(services: Services, chatId: string, itemId: string, input: Edi
         throw conflict('Stop the agent to edit this message');
     }
 
+    if (
+        listItems(store.db, run.id, item.seq - 1).some(
+            entry => entry.body.kind === 'user' && entry.body.annotations?.length
+        )
+    ) {
+        throw invalid('Messages containing browser comments cannot be rewritten yet');
+    }
+
     const attachmentIds = input.attachmentIds ?? [];
 
     if (!input.text.trim() && attachmentIds.length === 0) {

@@ -9,7 +9,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
 import { useProjectUi, useRootStore } from '../../stores';
+import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { annotationOwner, useBrowserAnnotations } from './BrowserAnnotations';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserFindBar } from './BrowserFindBar';
 import { BrowserFrozenPage } from './BrowserFrozenPage';
@@ -41,7 +43,8 @@ interface Draft {
 }
 
 export default function BrowserTab() {
-    const { ui } = useRootStore();
+    const root = useRootStore();
+    const { ui, transport } = root;
     const projectUi = useProjectUi();
     const bridge = window.desktop?.browser;
     const [state, setState] = useState<BrowserState>(empty);
@@ -79,6 +82,47 @@ export default function BrowserTab() {
     // The page on show, for the message the person sends beside it: not the new tab page, a blank page or the offer that covers the panel.
     const shownUrl = current && !welcomeOpen && current.url !== 'about:blank' ? current.url : null;
     const shownTitle = current?.title ?? '';
+    // Match the chat actually shown by Agents, including a remembered chat that
+    // has disappeared and the first chat shown in its place. A sub-agent has no composer.
+    const project = root.selectedProject;
+    const selection =
+        project && project.id === projectUi.projectId
+            ? resolveSelection(
+                  project.chats,
+                  visibleChats([...project.chats.values()], projectUi.chatOrder),
+                  project.runs,
+                  projectUi.chatId,
+                  projectUi.runId,
+                  projectUi.draft
+              )
+            : undefined;
+    const owner = !selection?.run
+        ? annotationOwner(
+              projectUi.projectId,
+              selection?.chat?.id ?? (selection ? null : projectUi.chatId),
+              projectUi.draftId
+          )
+        : '';
+
+    const comments = useBrowserAnnotations(
+        bridge?.annotation,
+        transport,
+        owner && current && shownUrl && !current.control && !current.error && !current.loading
+            ? { owner, projectId: projectUi.projectId, tabId: current.id }
+            : undefined,
+        !owner &&
+            projectUi.projectId &&
+            !projectUi.runId &&
+            !selection?.run &&
+            current &&
+            shownUrl &&
+            !current.control &&
+            !current.error &&
+            !current.loading
+            ? () => projectUi.openDraft()
+            : undefined,
+        bridge?.onAnnotationResult
+    );
     useEffect(() => {
         projectUi.setBrowserPage(shownUrl ? { url: shownUrl, title: shownTitle } : null);
         return () => projectUi.setBrowserPage(null);
@@ -325,6 +369,7 @@ export default function BrowserTab() {
                     )}
                 </div>
                 <PanelHeader.Actions>
+                    {comments.button}
                     <ViewportButton hasPage={!!current} viewport={current?.viewport} area={area} send={send} />
                     <PageMenuButton
                         hasPage={!!current}
@@ -335,6 +380,7 @@ export default function BrowserTab() {
                     />
                 </PanelHeader.Actions>
             </div>
+            {comments.editor}
             {current?.find && (
                 // One bar for each tab, so a tab that is chosen starts from its own search.
                 <BrowserFindBar

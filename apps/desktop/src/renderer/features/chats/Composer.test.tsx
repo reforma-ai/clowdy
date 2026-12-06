@@ -8,10 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { busyEnter } from './busyEnter';
 import { Composer, type ComposerProps } from './Composer';
+import { annotationsOf, setAnnotations } from './composerAnnotations';
 import { setReplyQuote } from './composerQuotes';
 import { modelStore } from './modelTestKit';
 
 import type {
+    BrowserAnnotation,
     Chat,
     ChatWorkspace,
     CommandResult,
@@ -41,6 +43,20 @@ const refused: CommandResult = {
     requestId: 'request-1',
     error: { code: 'unavailable', message: 'The daemon cannot be reached' },
 };
+const comment = (chatId: string, id: string): BrowserAnnotation => ({
+    version: 1,
+    id,
+    owner: { projectId: 'p', draftId: chatId },
+    comment: `Comment ${id}`,
+    page: {
+        url: 'https://example.com',
+        document: { kind: 'opaque', generation: '12345678-1234-4123-8123-123456789abc' },
+        frame: { kind: 'opaque', generation: '12345678-1234-4123-8123-123456789abc' },
+    },
+    viewport: { width: 800, height: 600 },
+    target: { kind: 'regions', rects: [{ x: 1, y: 2, width: 3, height: 4 }] },
+    screenshotId: `image-${id}`,
+});
 
 const tasks = [
     { id: 't-24', number: 24, key: 'CAR-24', title: 'Rebuild the form as one view', statusId: 'done' },
@@ -91,6 +107,10 @@ const findFiles = async (_projectId: string, query: string) =>
         .filter(path => path.includes(query))
         .map(path => ({ folderId: 'fld_p', path }));
 const transport = {
+    getAnnotationDraftState: vi.fn(async (_project: string, key: string) => ({
+        revision: 0,
+        annotations: [...annotationsOf(key)],
+    })),
     getPromptSuggestion: vi.fn(async () => ({ finishedAt: 123, text: 'Check the result' })),
     getDocsTree: vi.fn(async (): Promise<DocsTree> => docs),
     getProjectFiles: vi.fn(findFiles),
@@ -106,8 +126,18 @@ async function mount(
 ) {
     const command = vi.fn(async (input: CommandInput) => {
         sent.push(input);
-
-        return result;
+        const response = await result;
+        if (input.type === 'chat.send' && input.annotations?.length) {
+            const current = annotationsOf(input.chatId);
+            const submitted = input.annotations;
+            setAnnotations(
+                input.chatId,
+                response.ok
+                    ? current.filter(item => !submitted.some(sent => sent.id === item.id))
+                    : [...submitted.filter(item => !current.some(other => other.id === item.id)), ...current]
+            );
+        }
+        return response;
     });
     const store = {
         command,
@@ -335,6 +365,7 @@ describe('Composer', () => {
             sent: [
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'My message',
@@ -400,6 +431,7 @@ describe('Composer', () => {
         expect(sent).toEqual([
             {
                 type: 'chat.send',
+                annotationRevision: 0,
                 requestId: expect.any(String),
                 chatId: chat.id,
                 text: 'Add a cancel button',
@@ -425,6 +457,34 @@ describe('Composer', () => {
         await press('Enter');
 
         expect(sent).toEqual([]);
+    });
+
+    it('sends comments without text or mention chips', async () => {
+        const first = comment(chat.id, 'first');
+        setAnnotations(chat.id, [first]);
+        await mount(accepted);
+        await press('Enter');
+        expect(sent).toMatchObject([
+            { type: 'chat.send', annotationRevision: 0, chatId: chat.id, text: '', annotations: [first] },
+        ]);
+        expect(annotationsOf(chat.id)).toEqual([]);
+    });
+
+    it('restores refused comments alongside comments added during the send', async () => {
+        let finish!: (result: CommandResult) => void;
+        const pending = new Promise<CommandResult>(resolve => {
+            finish = resolve;
+        });
+        const first = comment(chat.id, 'first');
+        const later = comment(chat.id, 'later');
+        setAnnotations(chat.id, [first]);
+        await mount(pending);
+        await press('Enter');
+        act(() => {
+            setAnnotations(chat.id, [later]);
+        });
+        await act(async () => finish(refused));
+        expect(annotationsOf(chat.id)).toEqual([first, later]);
     });
 
     it('puts the words back when the daemon refuses the message', async () => {
@@ -565,6 +625,7 @@ describe('Composer', () => {
         expect(sent).toEqual([
             {
                 type: 'chat.send',
+                annotationRevision: 0,
                 requestId: expect.any(String),
                 chatId: chat.id,
                 text: 'Make the **title** bigger',
@@ -584,7 +645,14 @@ describe('Composer', () => {
         await act(async () => button('Send')!.click());
 
         expect(sent).toEqual([
-            { type: 'chat.send', requestId: expect.any(String), chatId: chat.id, text: 'Hello', mode: 'steer' },
+            {
+                type: 'chat.send',
+                annotationRevision: 0,
+                requestId: expect.any(String),
+                chatId: chat.id,
+                text: 'Hello',
+                mode: 'steer',
+            },
         ]);
     });
 
@@ -671,7 +739,14 @@ describe('Composer', () => {
             await press('Enter');
 
             expect(sent).toEqual([
-                { type: 'chat.send', requestId: expect.any(String), chatId: chat.id, text: 'Do CAR-24', mode: 'steer' },
+                {
+                    type: 'chat.send',
+                    annotationRevision: 0,
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Do CAR-24',
+                    mode: 'steer',
+                },
             ]);
         });
 
@@ -687,6 +762,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Continue from `chat:other`',
@@ -707,6 +783,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Look at @src/booking/price.ts',
@@ -724,6 +801,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Follow @.clowdy/docs/decisions/pricing.md',
@@ -758,6 +836,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Read @/work/api/.clowdy/docs/endpoints.md',
@@ -789,6 +868,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Compare @/work/api/src/routes/price.ts and @src/booking/price.ts',
@@ -823,6 +903,7 @@ describe('Composer', () => {
                 expect(sent).toEqual([
                     {
                         type: 'chat.send',
+                        annotationRevision: 0,
                         requestId: expect.any(String),
                         chatId: chat.id,
                         text: 'Look at @src/booking/price.ts',
@@ -911,6 +992,7 @@ describe('Composer', () => {
                 expect(sent).toEqual([
                     {
                         type: 'chat.send',
+                        annotationRevision: 0,
                         requestId: expect.any(String),
                         chatId: chat.id,
                         text: 'Compare @src/routes/price.ts and @/work/p/src/booking/price.ts',
@@ -945,6 +1027,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: '/review the diff',
@@ -964,6 +1047,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: '$review the diff',
@@ -992,6 +1076,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Mail me@home or @zzz',
@@ -1010,7 +1095,14 @@ describe('Composer', () => {
             await press('Enter');
 
             expect(sent).toEqual([
-                { type: 'chat.send', requestId: expect.any(String), chatId: chat.id, text: 'Do CAR-24', mode: 'steer' },
+                {
+                    type: 'chat.send',
+                    annotationRevision: 0,
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Do CAR-24',
+                    mode: 'steer',
+                },
             ]);
         });
     });
@@ -1101,6 +1193,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Use the blue one',
@@ -1138,6 +1231,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'How is the test run going?',
@@ -1163,6 +1257,7 @@ describe('Composer', () => {
             expect(sent).toEqual([
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Use the blue one',
@@ -1170,6 +1265,7 @@ describe('Composer', () => {
                 },
                 {
                     type: 'chat.send',
+                    annotationRevision: 0,
                     requestId: expect.any(String),
                     chatId: chat.id,
                     text: 'Then the footer',
@@ -1197,7 +1293,14 @@ describe('Composer', () => {
             await act(async () => button('Send')!.click());
 
             expect(sent).toEqual([
-                { type: 'chat.send', requestId: expect.any(String), chatId: chat.id, text: 'Later', mode: 'queue' },
+                {
+                    type: 'chat.send',
+                    annotationRevision: 0,
+                    requestId: expect.any(String),
+                    chatId: chat.id,
+                    text: 'Later',
+                    mode: 'queue',
+                },
             ]);
         });
 

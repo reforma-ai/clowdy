@@ -873,6 +873,95 @@ export class HttpTransport implements Transport {
         if (!response.ok) throw await refusal(this.#body(response), route);
     }
 
+    getAnnotationDraftState(
+        projectId: ProjectId,
+        draftId: string
+    ): Promise<import('./transport').AnnotationDraftState> {
+        return this.#get(`${ROUTES.projectAnnotationDraftState(projectId)}?draftId=${encodeURIComponent(draftId)}`);
+    }
+
+    async replaceAnnotationDraftState(
+        projectId: ProjectId,
+        draftId: string,
+        state: import('./transport').AnnotationDraftState
+    ): Promise<import('./transport').AnnotationDraftState> {
+        const route = `${ROUTES.projectAnnotationDraftState(projectId)}?draftId=${encodeURIComponent(draftId)}`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'PUT',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(state),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return response.json();
+    }
+
+    async deleteAnnotationDraft(projectId: ProjectId, draftId: string): Promise<void> {
+        const route = `${ROUTES.projectAnnotationDrafts(projectId)}?draftId=${encodeURIComponent(draftId)}`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    getAnnotationDraft(projectId: ProjectId, draftId: string): Promise<import('./transport').AnnotationDraftStatus> {
+        return this.#get(`${ROUTES.projectAnnotationDrafts(projectId)}?draftId=${encodeURIComponent(draftId)}`);
+    }
+
+    async acquireAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}`;
+        const response = await this.#fetch(this.#base + route, { method: 'PUT', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async getAnnotationCaptureStatus(
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string
+    ): Promise<'active' | 'inactive' | 'missing'> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}&status=1`;
+        return (await this.#get<{ status: 'active' | 'inactive' | 'missing' }>(route)).status;
+    }
+
+    async getAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<Attachment | null> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}`;
+        const result = await this.#get<{ image: Attachment | null }>(route);
+        return result.image;
+    }
+
+    async releaseAnnotationCapture(
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string,
+        discard = false
+    ): Promise<void> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}${discard ? '&discard=1' : ''}`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async cancelAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}&onlyEmpty=1`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async uploadAnnotationImage(projectId: ProjectId, draftId: string, pinId: string, file: File): Promise<Attachment> {
+        const params = new URLSearchParams({ draftId, pinId, name: file.name });
+        const route = `${ROUTES.projectAnnotationImages(projectId)}?${params}`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': file.type || 'application/octet-stream' },
+            body: file,
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as Attachment;
+    }
+
+    async getAnnotationImage(projectId: ProjectId, draftId: string, imageId: string): Promise<Blob> {
+        const route = `${ROUTES.projectAnnotationImage(projectId, imageId)}?draftId=${encodeURIComponent(draftId)}`;
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return this.#body(response).blob();
+    }
+
     getSkills(projectId?: ProjectId): Promise<SkillCatalog> {
         return this.#get(
             projectId === undefined ? ROUTES.skills : `${ROUTES.skills}?projectId=${encodeURIComponent(projectId)}`

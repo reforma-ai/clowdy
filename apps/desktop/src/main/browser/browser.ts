@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from '../../shared/bridge';
 import { localFileUrl } from '../../shared/browser';
 import { fitViewport } from '../../shared/browserDevices';
 import { browserUrl, browserUserUrl } from './browserAddressPolicy';
+import { BrowserAnnotationController } from './browserAnnotationController';
 import { closeBrowserContents, refuseAgentBeforeUnload } from './browserClose';
 import { controlledPages, registerControlledPage } from './browserControlledPages';
 import { isRemoteLoopback } from './browserControlPolicy';
@@ -16,6 +17,7 @@ import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZ
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
+import type { BrowserAnnotationCommand } from '../../shared/browserAnnotation';
 import type { BrowserViewport } from '../../shared/browserDevices';
 import type { ControlledPageCallbacks } from './browserControlledPages';
 import type { SavedBrowserSession } from './browserSessionStore';
@@ -76,6 +78,7 @@ export class BrowserViews {
     /** The selected tab of each space that is not shown. */
     readonly #selection = new Map<string | null, string>();
     #bounds: BrowserBounds | null = null;
+    readonly #annotations: BrowserAnnotationController;
     onAgentInput?: (contents: WebContents) => void;
     onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done' | 'retry' | 'close') => void;
     agentState?: (id: string) => BrowserTabState['control'];
@@ -185,6 +188,7 @@ export class BrowserViews {
     }
 
     agentChanged(): void {
+        this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
         this.#emit();
     }
 
@@ -237,6 +241,10 @@ export class BrowserViews {
 
     constructor(window: BrowserWindow, session: Session, notify: (state: BrowserState) => void) {
         this.#window = window;
+        this.#annotations = new BrowserAnnotationController(event => {
+            if (!window.isDestroyed() && !window.webContents.isDestroyed())
+                window.webContents.send(IPC_CHANNELS.browserAnnotationResult, event);
+        });
         this.#session = session;
         this.#notify = notify;
         window.once('closed', () => this.dispose());
@@ -368,6 +376,7 @@ export class BrowserViews {
     }
 
     #show(): void {
+        this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
         for (const tab of this.#tabs) {
             // The search belongs to the page that is selected: another tab, or another space, ends it.
             if (tab.find && (tab.id !== this.#selected || tab.space !== this.#space)) this.#endFind(tab);
@@ -434,6 +443,7 @@ export class BrowserViews {
         } else if (activate || !this.#selection.has(space)) this.#selection.set(space, tab.id);
         this.#secure(contents);
         contents.once('destroyed', () => {
+            this.#annotations.resetDocument(contents);
             tab.faviconRequest?.abort();
             const index = this.#tabs.indexOf(tab);
             if (index < 0) return;
@@ -463,12 +473,14 @@ export class BrowserViews {
         });
         contents.on('did-stop-loading', () => this.#emit());
         contents.on('render-process-gone', () => {
+            this.#annotations.resetDocument(contents);
             tab.error = 'Page stopped';
             tab.find = undefined;
             this.#show();
             this.#emit();
         });
         contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
+            if (mainFrame) this.#annotations.resetDocument(contents);
             // A page that crashed or a session that ended by itself leaves the size unset; a new page draws it again.
             if (mainFrame && !inPlace) tab.emulation.ensure();
             if (mainFrame && !inPlace && url !== contents.getURL()) {
@@ -567,12 +579,28 @@ export class BrowserViews {
             if (!browserUrl(event.url) || this.#remoteBlocked(contents, event.url)) event.preventDefault();
         });
         contents.on('will-attach-webview', event => event.preventDefault());
-        contents.on('before-mouse-event', (_event, input) => {
+        contents.on('before-mouse-event', (event, input) => {
+            const tab = this.#tabs.find(item => item.view.webContents === contents);
+            if (tab && this.#annotations.pointer(contents, input, this.agentInputScale(tab.id))) {
+                event.preventDefault();
+                return;
+            }
             if (['mouseDown', 'mouseUp', 'mouseWheel'].includes(input.type)) this.onAgentInput?.(contents);
             if (input.type === 'mouseDown' && !this.#window.isDestroyed())
                 this.#window.webContents.send(IPC_CHANNELS.browserPagePointer);
         });
+        contents.on('blur', () => this.#annotations.space(contents, false));
         contents.on('before-input-event', (event, input) => {
+            if (
+                input.code === 'Space' &&
+                !input.meta &&
+                !input.control &&
+                !input.alt &&
+                this.#annotations.space(contents, input.type === 'keyDown')
+            ) {
+                event.preventDefault();
+                return;
+            }
             this.onAgentInput?.(contents);
             if (input.type !== 'keyDown') return;
             const modifier = process.platform === 'darwin' ? input.meta : input.control;
@@ -832,6 +860,34 @@ export class BrowserViews {
         void tab.view.webContents.loadURL(safe).catch(() => undefined);
     }
 
+    annotation(command: BrowserAnnotationCommand) {
+        const tab = this.#tabs.find(item => item.id === command.tabId);
+        const valid = () =>
+            !!tab &&
+            this.#tabs.includes(tab) &&
+            tab.space === this.#space &&
+            this.#selected === tab.id &&
+            tab.error === null &&
+            !tab.lazy &&
+            !tab.view.webContents.isDestroyed() &&
+            !this.agentState?.(tab.id) &&
+            !this.#closingAll;
+        return this.#annotations.command(
+            command,
+            tab
+                ? {
+                      contents: tab.view.webContents,
+                      valid,
+                      visible: () => valid() && this.controlVisible,
+                  }
+                : undefined
+        );
+    }
+
+    activeAnnotationChatChanged(chatId: string | null): void {
+        this.#annotations.stopUnlessOwner(chatId);
+    }
+
     execute(command: BrowserCommand): BrowserState {
         const tab = this.#tabs.find(item => item.id === this.#selected);
         switch (command.type) {
@@ -1038,11 +1094,13 @@ export class BrowserViews {
     }
 
     hide(): void {
+        this.#annotations.stop();
         this.#bounds = null;
         this.#show();
     }
 
     dispose(): void {
+        this.#annotations.stop();
         this.#closingAll = true;
         for (const tab of this.#tabs.splice(0)) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
         this.#selected = null;
