@@ -288,6 +288,43 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            <SettingsLayout.Section title="Thread roles">
+                <SettingsLayout.Card divided>
+                    {ROLES.map(role => {
+                        const selected = settings?.[role] ?? [];
+                        return (
+                            <SettingsLayout.Row
+                                key={role}
+                                title={LABELS[role]}
+                                description={DESCRIPTIONS[role]}
+                                stacked
+                                footer={
+                                    status === 'ready' &&
+                                    selected.some(
+                                        model => !models.providers.some(provider => provider.id === model.engine)
+                                    )
+                                        ? 'A selected provider is unavailable or switched off'
+                                        : undefined
+                                }
+                            >
+                                <RoleModels
+                                    role={role}
+                                    selected={selected}
+                                    providers={models.providers}
+                                    disabled={!settings}
+                                    update={change =>
+                                        save(previous => {
+                                            const pool = previous[role] ?? [];
+                                            const next = change(pool);
+                                            return next === pool ? previous : { ...previous, [role]: next };
+                                        })
+                                    }
+                                />
+                            </SettingsLayout.Row>
+                        );
+                    })}
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
             <SettingsLayout.Section title="Model usage">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
@@ -338,43 +375,6 @@ export const DelegationPage = observer(function DelegationPage() {
                             }}
                         />
                     </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="Thread roles">
-                <SettingsLayout.Card divided>
-                    {ROLES.map(role => {
-                        const selected = settings?.[role] ?? [];
-                        return (
-                            <SettingsLayout.Row
-                                key={role}
-                                title={LABELS[role]}
-                                description={DESCRIPTIONS[role]}
-                                stacked
-                                footer={
-                                    status === 'ready' &&
-                                    selected.some(
-                                        model => !models.providers.some(provider => provider.id === model.engine)
-                                    )
-                                        ? 'A selected provider is unavailable or switched off'
-                                        : undefined
-                                }
-                            >
-                                <RoleModels
-                                    role={role}
-                                    selected={selected}
-                                    providers={models.providers}
-                                    disabled={!settings}
-                                    update={change =>
-                                        save(previous => {
-                                            const pool = previous[role] ?? [];
-                                            const next = change(pool);
-                                            return next === pool ? previous : { ...previous, [role]: next };
-                                        })
-                                    }
-                                />
-                            </SettingsLayout.Row>
-                        );
-                    })}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
         </SettingsLayout.Page>
