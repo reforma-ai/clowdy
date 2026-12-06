@@ -43,7 +43,7 @@ function ServerSetup() {
                     <Text variant="sm" color="secondary">
                         Install and sign in to your coding agent separately on the server
                     </Text>
-                    <div>
+                    <Text as="div" variant="sm">
                         <Button
                             variant="inline"
                             color="primary"
@@ -54,7 +54,7 @@ function ServerSetup() {
                         >
                             Manual server setup guide
                         </Button>
-                    </div>
+                    </Text>
                 </SettingsLayout.Block>
             </SettingsLayout.Card>
         </SettingsLayout.Section>

@@ -1,14 +1,24 @@
+import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import { useEffect, useState } from 'react';
 
 import type { SystemAccessKind, SystemAccessStatus } from '../../../shared/bridge';
 
-const labels = {
-    allowed: 'Allowed for Clowdy',
-    unknown: 'Status unknown',
-} as const;
+function AccessTitle({ title, status }: { title: string; status?: SystemAccessStatus['accessibility'] }) {
+    const allowed = status === 'allowed';
+
+    return (
+        <Box as="span" align="center" gap="sm" wrap>
+            <span>{title}</span>
+            <Chip tone={allowed ? 'success' : 'neutral'} shape="pill">
+                {allowed ? 'Allowed' : 'Unknown'}
+            </Chip>
+        </Box>
+    );
+}
 const issues = {
     accessibility: 'The computer helper could not use Accessibility',
     screen: 'The computer helper could not use Screen Recording',
@@ -58,16 +68,16 @@ export function SystemAccessPage() {
             >
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
-                        title="Accessibility"
-                        description={`${labels[status?.accessibility ?? 'unknown']} — lets computer control interact with apps`}
+                        title={<AccessTitle title="Accessibility" status={status?.accessibility} />}
+                        description="Lets computer control interact with apps"
                     >
                         <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('accessibility')}>
                             Open Accessibility settings
                         </Button>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Screen Recording"
-                        description={`${labels[status?.screen ?? 'unknown']} — lets computer control capture screenshots`}
+                        title={<AccessTitle title="Screen Recording" status={status?.screen} />}
+                        description="Lets computer control capture screenshots"
                     >
                         <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('screen')}>
                             Open Screen Recording settings
@@ -101,16 +111,16 @@ export function SystemAccessPage() {
             <SettingsLayout.Section title="Other access">
                 <SettingsLayout.Card divided>
                     <SettingsLayout.Row
-                        title="Notifications"
-                        description="Status unknown — allow system notifications for agent activity; test delivery in Notifications settings"
+                        title={<AccessTitle title="Notifications" />}
+                        description="Allow system notifications for agent activity; test delivery in Notifications settings"
                     >
                         <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('notifications')}>
                             Open notification settings
                         </Button>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
-                        title="Full Disk Access"
-                        description="Status unknown — may be needed to import Safari data"
+                        title={<AccessTitle title="Full Disk Access" />}
+                        description="May be needed to import Safari data"
                     >
                         <Button size="sm" variant="ghost" isDisabled={!bridge} onPress={() => open('disk')}>
                             Open Full Disk Access settings
