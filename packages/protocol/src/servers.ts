@@ -23,7 +23,8 @@ import type { TerminalId } from './terminals';
  *                                            already `starting` or `running` is answered as it is, nothing is started twice. `not_found` for a name that no file lists,
  *                                            `invalid` (the entry's `problem`) for an entry that cannot run, `conflict` (`details.reason: 'external'`, `details.port`) when
  *                                            the port already answers and the program is not this server's: the port is never changed. `conflict` (`details.reason: 'limit'`)
- *                                            past `MAX_TERMINALS` running terminals, and `unavailable` as `GET` says.
+ *                                            past `MAX_TERMINALS` running terminals, and `unavailable` as `GET` says. A `not_found` that carries `details.reason: 'unlisted'`
+ *                                            is the name no file lists; any other `not_found` is the project, folder or worktree that is not there.
  * POST /v1/servers/stop                   -> ServerInfo. Body `ServerStopRequest`. Ends the server's process tree (the terminal ends and is forgotten). A server that
  *                                            is not running is answered as it is, so a second stop is nothing; one that is `external` is not this daemon's to stop
  *                                            (`conflict`, `details.reason: 'external'`). `not_found` for a name no file lists and no server of the daemon has.
@@ -33,11 +34,14 @@ import type { TerminalId } from './terminals';
 export type ServerStatus =
     /** Not running, and nothing answers on its port. */
     | 'stopped'
-    /** The daemon's process is alive and the port does not answer yet. */
+    /** The daemon's process is alive and the port does not answer yet. A server that keeps silent past a wait of about 30 seconds stays `starting`, and `problem` says that nothing answers. */
     | 'starting'
     /** The daemon's process is alive and the port answers; with no `port`, alive is enough. */
     | 'running'
-    /** The port answers but the program is not the daemon's: it can be opened and not stopped, and a start is refused. */
+    /**
+     * The port answers but the program is not this place's: it can be opened and not stopped, and a start is refused. It may be a server this daemon runs in another place (the same
+     * entry in a folder and in its worktree share a port): `problem` then says which.
+     */
     | 'external'
     /** The process ended on its own: `problem` says how, and the terminal still holds its output until the server is started or stopped again. */
     | 'failed'
@@ -64,7 +68,8 @@ export interface ServerInfo {
     status: ServerStatus;
     /**
      * One phrase, no period, for the states that have something to explain: why the entry is `invalid`, how the process ended (`failed`), what holds the port
-     * (`external`). `null` otherwise.
+     * (`external`: `Port 3000 is in use by buzz-api in another folder`, or `... in the worktree <branch>`, when the holder is a server of this daemon; `null` when the daemon does
+     * not know what holds it), that nothing answers yet (`starting` for longer than the wait: `Not answering on port 3000 yet`). `null` otherwise.
      */
     problem: string | null;
     /** The terminal that holds the server's output: set while it runs and after it failed. `null` when none exists. */

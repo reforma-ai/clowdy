@@ -145,6 +145,17 @@ describe('reading the launch files of a place', () => {
         expect(entries.map(entry => [entry.name, entry.cwd, entry.problem])).toEqual([['api', 'apps/api', null]]);
     });
 
+    test.each(['..', '../outside', process.platform === 'win32' ? 'C:\\nothing-here' : '/nothing-here'])(
+        'reads the cwd %s that leads out of the place as leaving it, there or not',
+        async cwd => {
+            const root = folderWith({ [CLAUDE]: launch({ name: 'bad', runtimeExecutable: 'bun', cwd }) });
+
+            const { entries } = await readServerEntries({ path: root });
+
+            expect(entries.map(entry => entry.problem)).toEqual(['cwd leads out of the project folder']);
+        }
+    );
+
     test.each([
         ['text that is not JSON', '{ "configurations": [ ] '],
         ['an empty file', ''],

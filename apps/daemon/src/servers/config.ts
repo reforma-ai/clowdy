@@ -314,6 +314,12 @@ async function readCwd(raw: Record<string, unknown>, entry: ServerEntry, root: s
     }
 
     const wanted = resolve(root, raw.cwd.replaceAll(WORKSPACE_FOLDER, root));
+
+    // A folder that is not there can lead out of the place all the same, and that is the reason to give.
+    if (!isBelow(root, wanted, { allowSelf: true })) {
+        return 'cwd leads out of the project folder';
+    }
+
     let real: string;
 
     try {

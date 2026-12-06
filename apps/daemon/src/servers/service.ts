@@ -1,9 +1,10 @@
 import { createConnection } from 'node:net';
 import { SERVER_TERMINAL_COLS, SERVER_TERMINAL_ROWS } from '@clowdy/protocol';
 
+import { getWorkspace } from '../db/workspaces';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
-import { conflict, invalid, notFound } from '../errors';
+import { CommandError, conflict, invalid } from '../errors';
 import { killTree, processGroupAlive } from '../process/kill';
 import { shellFamily, typedCommand } from '../terminals/commandLine';
 import { readServerEntries } from './config';
@@ -24,6 +25,8 @@ export interface ServerTuning {
     sweepMs?: number;
     /** How long a server that was asked to end has before it is killed. */
     stopGraceMs?: number;
+    /** How long a server that runs may take to answer on its port before its row says that it does not. */
+    answerWaitMs?: number;
 }
 
 export interface ServerServiceOptions extends ServerTuning {
@@ -39,6 +42,8 @@ interface ServerRun {
     name: string;
     terminalId: string;
     started: ServerEntry;
+    /** When it was started, on the clock that does not jump (`performance.now()`). */
+    startedAt: number;
     /** What the entry said when the server started: a later `fingerprint` that differs means the file changed since. */
     fingerprint: string;
     /** Set once the server is being ended: the end, which everything that asks to end it shares. */
@@ -49,6 +54,8 @@ const DEFAULT_PROBE_TIMEOUT_MS = 300;
 const DEFAULT_PROBE_CACHE_MS = 1000;
 const DEFAULT_SWEEP_MS = 5000;
 const DEFAULT_STOP_GRACE_MS = 3000;
+/** How long a server that runs may take to answer on its port before its row says that it does not. The server is left alone: it may be slow, or listen somewhere else on purpose. */
+export const DEFAULT_ANSWER_WAIT_MS = 30_000;
 
 /**
  * The preview servers of a project's places. A place lists them in its launch files (`config.ts`); the daemon runs one only when asked (`start`), as a terminal whose shell types
@@ -61,12 +68,13 @@ export class ServerService {
     readonly #probeTimeoutMs: number;
     readonly #probeCacheMs: number;
     readonly #stopGraceMs: number;
+    readonly #answerWaitMs: number;
     readonly #sweeper: ReturnType<typeof setInterval>;
     /** The servers the daemon started, by place and then by name. */
     readonly #runs = new Map<string, Map<string, ServerRun>>();
     /** The starts under way, so that a second one asked for while the first waits is the first. */
     readonly #starting = new Map<string, Promise<ServerInfo>>();
-    /** What the last look at a port found, by port, and when. */
+    /** What the last look at a port found, by port, and when (`performance.now()`: a clock that is set back does not keep a look alive). */
     readonly #probes = new Map<number, { at: number; answers: Promise<boolean> }>();
 
     constructor(options: ServerServiceOptions) {
@@ -75,6 +83,7 @@ export class ServerService {
         this.#probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
         this.#probeCacheMs = options.probeCacheMs ?? DEFAULT_PROBE_CACHE_MS;
         this.#stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
+        this.#answerWaitMs = options.answerWaitMs ?? DEFAULT_ANSWER_WAIT_MS;
         this.#sweeper = setInterval(() => this.#sweep(), options.sweepMs ?? DEFAULT_SWEEP_MS);
         this.#sweeper.unref?.();
     }
@@ -90,7 +99,7 @@ export class ServerService {
 
             claimed.add(entry.name);
 
-            return this.#row(entry, run);
+            return this.#row(entry, run, project.id, place);
         });
 
         // What runs while its entry is gone from the files stays listed until it is stopped.
@@ -140,7 +149,7 @@ export class ServerService {
         const row = await this.#find(project, place, name);
 
         if (!row) {
-            throw notFound('Server', name);
+            throw unlisted(name);
         }
 
         if (row.status === 'external') {
@@ -183,7 +192,7 @@ export class ServerService {
         }
 
         if (!entry) {
-            throw notFound('Server', name);
+            throw unlisted(name);
         }
 
         if (entry.problem !== null || !entry.command) {
@@ -192,7 +201,7 @@ export class ServerService {
 
         const { port, command } = entry;
 
-        if (port !== null && (await this.#answers(port, true))) {
+        if (port !== null && (await this.#answers(port, 0))) {
             throw conflict(`Port ${port} is already in use`, { reason: 'external', port });
         }
 
@@ -227,6 +236,7 @@ export class ServerService {
             name,
             terminalId: terminal.id,
             started: entry,
+            startedAt: performance.now(),
             fingerprint: fingerprint(entry),
         };
         const runs = this.#runs.get(placeKey(project.id, place)) ?? new Map<string, ServerRun>();
@@ -243,7 +253,12 @@ export class ServerService {
     }
 
     /** One listed entry: what it is doing now, from its process when it has one and from its port. */
-    async #row(entry: ServerEntry, run: ServerRun | undefined): Promise<ServerInfo | undefined> {
+    async #row(
+        entry: ServerEntry,
+        run: ServerRun | undefined,
+        projectId: string,
+        place: Place
+    ): Promise<ServerInfo | undefined> {
         const session = run && this.#terminals.find(run.terminalId);
 
         // The terminal was closed, which ended the server.
@@ -266,10 +281,11 @@ export class ServerService {
         }
 
         // A look that was made before the process ended says nothing of the port now.
-        const answers = entry.port !== null && (await this.#answers(entry.port, false, session?.endedAt));
+        const { port } = entry;
+        const sinceEnded = session?.endedAt === undefined ? undefined : Date.now() - session.endedAt;
 
-        if (answers) {
-            return snapshot(entry, 'external', run?.terminalId ?? null, `Port ${entry.port} is already in use`);
+        if (port !== null && (await this.#answers(port, sinceEnded))) {
+            return snapshot(entry, 'external', run?.terminalId ?? null, this.#holderOf(port, projectId, place) ?? null);
         }
 
         if (run && session) {
@@ -283,8 +299,47 @@ export class ServerService {
     async #alive(run: ServerRun, changed: boolean): Promise<ServerInfo> {
         const { started } = run;
         const answers = started.port === null || (await this.#answers(started.port));
+        // The server is left alone, as it may be slow or listen elsewhere on purpose: its row says that it has not answered.
+        const silent = !answers && performance.now() - run.startedAt > this.#answerWaitMs;
 
-        return { ...snapshot(started, answers ? 'running' : 'starting', run.terminalId), changed };
+        return {
+            ...snapshot(
+                started,
+                answers ? 'running' : 'starting',
+                run.terminalId,
+                silent ? `Not answering on port ${started.port} yet` : null
+            ),
+            changed,
+        };
+    }
+
+    /**
+     * What holds the port when it is a server of this daemon: its name and where it runs, so that the same example in a folder and in its worktree (one port) does not read as a program
+     * outside Clowdy. `undefined` when no server of the daemon is known to hold it.
+     */
+    #holderOf(port: number, projectId: string, place: Place): string | undefined {
+        for (const runs of this.#runs.values()) {
+            for (const run of runs.values()) {
+                if (run.started.port !== port || !this.#terminals.find(run.terminalId)?.isRunning) {
+                    continue;
+                }
+
+                const same =
+                    run.projectId === projectId &&
+                    run.folderId === place.folder.id &&
+                    run.workspaceId === place.workspace?.id;
+                const branch = run.workspaceId ? getWorkspace(this.#store.db, run.workspaceId)?.branch : undefined;
+                const where = same
+                    ? ''
+                    : run.workspaceId
+                      ? ` in ${branch ? `the worktree ${branch}` : 'another worktree'}`
+                      : ' in another folder';
+
+                return `Port ${port} is in use by ${run.name}${where}`;
+            }
+        }
+
+        return undefined;
     }
 
     /** A server whose entry is no longer in the files. One that runs stays; one that failed goes with its entry, unless a file that cannot be read may still hold it. */
@@ -310,12 +365,15 @@ export class ServerService {
         return undefined;
     }
 
-    /** Whether something answers on the port, as a look not older than the cache says; `fresh` or a `notBefore` time asks for a newer one. */
-    #answers(port: number, fresh = false, notBefore = 0): Promise<boolean> {
-        const now = Date.now();
+    /**
+     * Whether something answers on the port, as a look not older than `within` ms says (the cache's age unless told less: 0 asks for a new one, and the time since a process ended says that
+     * a look from before it ended is no use). Ages are of the clock that does not jump.
+     */
+    #answers(port: number, within = this.#probeCacheMs): Promise<boolean> {
+        const now = performance.now();
         const last = this.#probes.get(port);
 
-        if (last && !fresh && now - last.at < this.#probeCacheMs && last.at >= notBefore) {
+        if (last && now - last.at < Math.min(within, this.#probeCacheMs)) {
             return last.answers;
         }
 
@@ -451,6 +509,10 @@ function snapshot(
     };
 }
 
+/** No file lists a server of this name; `reason` tells it from a place that is not there, which a client words differently. */
+const unlisted = (name: string) =>
+    new CommandError('not_found', `Server ${name} does not exist`, { reason: 'unlisted' });
+
 /** How a server that ended on its own is told to the person. */
 function exitReason(code: number | undefined): string {
     if (code === 127) {
@@ -462,10 +524,10 @@ function exitReason(code: number | undefined): string {
 
 /** Waits until `done` holds, at most `limit` ms. */
 async function waitUntil(done: () => boolean, limit: number): Promise<boolean> {
-    const deadline = Date.now() + limit;
+    const deadline = performance.now() + limit;
 
     while (!done()) {
-        if (Date.now() > deadline) {
+        if (performance.now() > deadline) {
             return false;
         }
 

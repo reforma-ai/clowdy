@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -349,15 +349,25 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
         await until(async () => (await served(port)) === undefined, 'the server to stop answering');
     });
 
-    test.each(['start', 'stop'] as const)('answers not_found when a %s names a server no file lists', async action => {
+    test.each(['start', 'stop'] as const)(
+        'answers not_found, told apart from a missing place, when a %s names a server no file lists',
+        async action => {
+            write(root, { [CLAUDE]: launch({ name: 'api', runtimeExecutable: 'bun' }) });
+
+            const response = await post(action, 'missing');
+            const { error } = (await response.json()) as { error: { code: string; details: unknown } };
+
+            expect([response.status, error.code, error.details]).toEqual([404, 'not_found', { reason: 'unlisted' }]);
+        }
+    );
+
+    test('answers not_found without that reason when the worktree of a start is not known', async () => {
         write(root, { [CLAUDE]: launch({ name: 'api', runtimeExecutable: 'bun' }) });
 
-        const response = await post(action, 'missing');
+        const response = await post('start', 'api', 'wks_gone');
+        const { error } = (await response.json()) as { error: { code: string; details?: unknown } };
 
-        expect([response.status, ((await response.json()) as { error: { code: string } }).error.code]).toEqual([
-            404,
-            'not_found',
-        ]);
+        expect([response.status, error.code, error.details]).toEqual([404, 'not_found', undefined]);
     });
 
     describe('a port that something else holds', () => {
@@ -371,7 +381,8 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
         });
 
         test('lists the server as external and refuses to start it without running or moving anything', async () => {
-            expect(await row('api')).toMatchObject({ status: 'external', port, terminalId: null });
+            // The daemon does not know what holds the port, so it names no holder.
+            expect(await row('api')).toMatchObject({ status: 'external', port, terminalId: null, problem: null });
 
             const refused = await post('start', 'api');
 
@@ -395,6 +406,105 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
 
             await untilStatus('api', 'stopped');
         });
+    });
+
+    test('names the server of this place that holds the port of another entry', async () => {
+        const port = await freePort();
+
+        writeBuzz(root);
+        write(root, { [CLAUDE]: launch(bunDev('api', 'apps/api', port), bunDev('twin', 'apps/api', port)) });
+        await post('start', 'api');
+        await untilStatus('api', 'running');
+
+        const twin = await untilStatus('twin', 'external');
+
+        expect(twin.problem).toContain('api');
+        expect(twin.problem).not.toContain('another');
+        expect((await post('start', 'twin')).status).toBe(409);
+    });
+
+    describe('a server that does not answer on its port', () => {
+        test('stays starting for good when it listens elsewhere, says so once its wait is over, and can still be stopped', async () => {
+            const [wanted, elsewhere] = [await freePort(), await freePort()];
+
+            await setup({ servers: { answerWaitMs: 400 } });
+            writeBuzz(root);
+            write(root, {
+                [CLAUDE]: launch(
+                    bunDev('api', 'apps/api', wanted, { env: { GREETING: 'hi', PORT: String(elsewhere) } })
+                ),
+            });
+
+            await post('start', 'api');
+            await until(async () => (await served(elsewhere)) !== undefined, 'the server to listen elsewhere');
+
+            const waiting = await until(
+                async () => {
+                    const found = await row('api');
+
+                    return found?.problem ? found : undefined;
+                },
+                'the row to say that nothing answers',
+                3000
+            );
+
+            expect(waiting).toMatchObject({
+                status: 'starting',
+                port: wanted,
+                problem: expect.stringContaining(`${wanted}`),
+            });
+            expect(await post('stop', 'api').then(response => response.json())).toMatchObject({ status: 'stopped' });
+            await until(async () => (await served(elsewhere)) === undefined, 'the server to stop answering');
+        });
+
+        test('says nothing of it while the wait lasts, and no more once the port answers', async () => {
+            const port = await freePort();
+
+            await setup({ servers: { answerWaitMs: 500 } });
+            writeBuzz(root);
+            write(root, {
+                [CLAUDE]: launch({
+                    name: 'api',
+                    runtimeExecutable: 'sh',
+                    runtimeArgs: ['-c', `sleep 1.5 && exec "${process.execPath}" apps/api/server.ts`],
+                    port,
+                }),
+            });
+
+            const started = (await (await post('start', 'api')).json()) as ServerInfo;
+            const waiting = await until(
+                async () => {
+                    const found = await row('api');
+
+                    return found?.problem ? found : undefined;
+                },
+                'the row to say that nothing answers',
+                3000
+            );
+            const running = await untilStatus('api', 'running');
+
+            expect([started.problem, waiting.status, running.problem]).toEqual([null, 'starting', null]);
+        });
+    });
+
+    test('looks at a port again after the system clock jumps back', async () => {
+        await setup({ servers: { probeCacheMs: 200 } });
+        const holder = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+        const { port } = holder;
+
+        holders.push(holder);
+        write(root, { [CLAUDE]: launch({ name: 'api', runtimeExecutable: process.execPath, port }) });
+        expect((await row('api'))?.status).toBe('external');
+
+        try {
+            setSystemTime(new Date(Date.now() - 3_600_000));
+            holders.pop()?.stop(true);
+            await Bun.sleep(300);
+
+            expect((await row('api'))?.status).toBe('stopped');
+        } finally {
+            setSystemTime();
+        }
     });
 
     describe('a server that ends on its own', () => {
@@ -608,6 +718,36 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
                 ['own', CLOWDY],
                 ['inherited', CLAUDE],
             ]);
+        });
+
+        test('names the worktree that holds the port of the same server of the checkout, and refuses to start or stop it', async () => {
+            const port = await freePort();
+
+            write(repo, { [CLAUDE]: launch(bunDev('api', 'apps/api', port)) });
+            await post('start', 'api', workspaceId);
+            await untilStatus('api', 'running', workspaceId);
+
+            const outside = await untilStatus('api', 'external');
+            const [starting, stopping] = [await post('start', 'api'), await post('stop', 'api')];
+
+            expect(outside).toMatchObject({ port, terminalId: null });
+            expect(outside.problem).toContain('api');
+            expect(outside.problem).toContain('preview');
+            expect([starting.status, stopping.status]).toEqual([409, 409]);
+            expect((await row('api', workspaceId))?.status).toBe('running');
+        });
+
+        test('names the folder that holds the port of the same server of a worktree', async () => {
+            const port = await freePort();
+
+            write(repo, { [CLAUDE]: launch(bunDev('api', 'apps/api', port)) });
+            await post('start', 'api');
+            await untilStatus('api', 'running');
+
+            const outside = await untilStatus('api', 'external', workspaceId);
+
+            expect(outside.problem).toContain('api');
+            expect(outside.problem).toContain('another folder');
         });
 
         test('ends the server when its worktree is removed', async () => {
