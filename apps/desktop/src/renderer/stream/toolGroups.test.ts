@@ -140,15 +140,36 @@ describe('summarizeTools', () => {
         );
     });
 
-    it('says the browser calls of a mixed run as one clause, whatever each of them did', () => {
-        const click = call('browser', { title: 'Click', operations: ['click'] });
-        const look = call('browser', { title: 'Look', operations: ['read'] });
+    it('tells what the browser calls did, in the order they first did it, and counts what they did more than once', () => {
+        const browser = (...operations: string[]) => call('browser', { title: 'Step', operations });
 
-        expect(summarizeTools([run(), click, look, read('a.ts')])).toBe(
-            'Ran 1 command, used the browser, explored 1 file'
+        expect(summarizeTools([browser('click', 'read')])).toBe('Clicked');
+        expect(
+            summarizeTools([
+                browser('click', 'read'),
+                browser('scroll'),
+                browser('click', 'type', 'read'),
+                browser('drag', 'read'),
+                browser('click'),
+            ])
+        ).toBe('Clicked 3 times, scrolled, typed, dragged');
+        expect(summarizeTools([browser('navigate', 'read'), browser('read'), browser('wait')])).toBe(
+            'Opened a page, looked at the page, waited'
         );
-        expect(summarizeTools([click, look])).toBe('Used the browser');
-        expect(toolGroupIcon([run(), click])).toBe('tool');
+        expect(summarizeTools([run(), browser('click'), read('a.ts')])).toBe('Ran 1 command, clicked, explored 1 file');
+        expect(toolGroupIcon([run(), browser('click')])).toBe('tool');
+    });
+
+    it('says the browser calls that do not say what they did, or what is not known of, as used the browser', () => {
+        const unnamed = call('browser', { title: 'Step' });
+
+        expect(summarizeTools([unnamed, unnamed])).toBe('Used the browser');
+        expect(summarizeTools([unnamed, call('browser', { operations: ['teleport'] }), run()])).toBe(
+            'Used the browser, ran 1 command'
+        );
+        expect(summarizeTools([call('browser', { operations: ['click'] }, { state: 'running' })])).toBe(
+            'Used the browser'
+        );
     });
 
     it('says the other tools it cannot tell apart as used', () => {

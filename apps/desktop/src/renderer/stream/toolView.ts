@@ -131,9 +131,16 @@ const BROWSER_ICONS: readonly (readonly [string, ToolIcon])[] = [
     ['read', 'look'],
 ];
 
+/** What a browser call did, in the order it did it, as the daemon says (`input.operations`: `navigate`, `click`, `type`...). Nothing when it does not say. */
+export function browserOperations(input: unknown): string[] {
+    const operations = isRecord(input) && Array.isArray(input.operations) ? input.operations : [];
+
+    return operations.filter((operation): operation is string => typeof operation === 'string');
+}
+
 /** The icon of a browser call: what it did, when the daemon said (`input.operations`), else the globe. */
 export function browserIcon(input: unknown): ToolIcon {
-    const operations = isRecord(input) && Array.isArray(input.operations) ? input.operations : [];
+    const operations = browserOperations(input);
 
     return BROWSER_ICONS.find(([operation]) => operations.includes(operation))?.[1] ?? 'web';
 }

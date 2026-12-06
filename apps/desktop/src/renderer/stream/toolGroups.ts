@@ -1,7 +1,7 @@
 import { capitalize, plural } from '@clowdy/lib';
 
 import { clowdyCommand } from './clowdyActivity';
-import { classifyTool, describeTool, isBrowserCall } from './toolView';
+import { browserOperations, classifyTool, describeTool, isBrowserCall } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 import type { ToolIcon } from './toolView';
@@ -9,10 +9,12 @@ import type { ToolIcon } from './toolView';
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
 /** What a summary says one verb of: `ran 18 commands`, `explored 3 files, 2 searches`. */
-type Clause = 'explore' | 'run' | 'edit' | 'browse' | 'other';
+type Clause = 'explore' | 'run' | 'edit' | 'other';
 
 interface Tally {
     clause: Clause;
+    /** What a browser call did (`click`), or nothing when it did not say: the clause is the words of that (`BROWSER_CLAUSES`). */
+    browser?: string;
     /** What a Clowdy command did, for the clause that tells it (`started 2 threads`); it takes the place of the clause's own words. */
     clowdy?: { verb: string; noun?: readonly [string, string] };
     files: Set<string>;
@@ -97,6 +99,33 @@ export function clowdyGroupOf(calls: readonly ToolBody[]): string | undefined {
     return groups.size === 1 ? [...groups][0] : undefined;
 }
 
+/**
+ * What the browser's calls did, in the words of a summary: `clicked`, `clicked 3 times`. A call lists the operations it did (`input.operations`), and each is counted once for it;
+ * `read` (a look at the page) is what most calls end with, so it speaks only for a call that did nothing else. A call that does not say what it did is `used the browser`.
+ */
+const BROWSER_CLAUSES: Record<string, (count: number) => string> = {
+    navigate: count => (count === 1 ? 'opened a page' : `opened ${count} pages`),
+    click: count => (count === 1 ? 'clicked' : `clicked ${count} times`),
+    drag: count => (count === 1 ? 'dragged' : `dragged ${count} times`),
+    type: count => (count === 1 ? 'typed' : `typed ${count} times`),
+    select: count => (count === 1 ? 'selected an option' : `selected ${count} options`),
+    scroll: count => (count === 1 ? 'scrolled' : `scrolled ${count} times`),
+    hover: count => (count === 1 ? 'hovered' : `hovered ${count} times`),
+    app: count => (count === 1 ? 'used an app' : `used an app ${count} times`),
+    wait: count => (count === 1 ? 'waited' : `waited ${count} times`),
+    read: count => (count === 1 ? 'looked at the page' : `looked at the page ${count} times`),
+};
+
+/** The clauses a browser call counts for: what it did besides looking, or the look alone, or `''` for a call that does not say. */
+function browserKinds(call: ToolBody): string[] {
+    const known = [...new Set(browserOperations(call.input))].filter(operation => operation in BROWSER_CLAUSES);
+    const acted = known.filter(operation => operation !== 'read');
+
+    return acted.length ? acted : known.length ? known : [''];
+}
+
+const emptyTally = () => ({ files: new Set<string>(), folders: new Set<string>(), searches: 0, calls: 0 });
+
 /** A call that names no file counts for itself: reading two unnamed files is two files. */
 const unique = (call: ToolBody, target?: string) => target ?? call.toolCallId;
 
@@ -128,25 +157,32 @@ export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
  * `Ran 18 commands, explored 3 files, 2 searches`. Counts distinct files and folders.
  */
 export function summarizeTools(calls: readonly ToolBody[]): string {
-    if (calls.length && calls.every(call => isBrowserCall(call.name))) return 'Used the browser';
     const tallies = new Map<string, Tally>();
 
     for (const call of calls) {
         if (call.state === 'running') continue;
 
+        if (isBrowserCall(call.name)) {
+            for (const kind of browserKinds(call)) {
+                const key = `browser ${kind}`;
+                const tally = tallies.get(key) ?? { clause: 'other', browser: kind, ...emptyTally() };
+
+                tallies.set(key, tally);
+                tally.calls++;
+            }
+
+            continue;
+        }
+
         const { activity, target } = classifyTool(call.name, call.input);
         const clowdy = clowdyClause(call);
-        // Every call of the browser is one kind of work, whatever it did: the rows inside say how.
-        const clause: Clause = isBrowserCall(call.name) ? 'browse' : CLAUSE_OF[activity];
+        const clause: Clause = CLAUSE_OF[activity];
         // The commands of the groups with no topic of their own (`board`, `git`) are one clause, `used Clowdy`.
         const key = clowdy ? `clowdy ${clowdy.noun?.[0] ?? ''} ${clowdy.verb}` : clause;
         const tally = tallies.get(key) ?? {
             clause,
             ...(clowdy && { clowdy: { verb: clowdy.verb, ...(clowdy.noun && { noun: clowdy.noun }) } }),
-            files: new Set<string>(),
-            folders: new Set<string>(),
-            searches: 0,
-            calls: 0,
+            ...emptyTally(),
         };
 
         tallies.set(key, tally);
@@ -158,6 +194,8 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
     }
 
     const clauses = [...tallies.values()].map(tally => {
+        if (tally.browser !== undefined) return BROWSER_CLAUSES[tally.browser]?.(tally.calls) ?? 'used the browser';
+
         if (tally.clowdy) {
             const { verb, noun } = tally.clowdy;
 
@@ -178,12 +216,13 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
 
                 return `explored ${parts.filter(Boolean).join(', ')}`;
             }
-            case 'browse':
-                return 'used the browser';
             case 'other':
                 return `used ${plural(tally.calls, 'tool', 'tools')}`;
         }
     });
+
+    // A run of browser calls, none of them done, says no more than the browser.
+    if (!clauses.length && calls.length && calls.every(call => isBrowserCall(call.name))) return 'Used the browser';
 
     return clauses.length ? capitalize(clauses.join(', ')) : 'Tools';
 }
