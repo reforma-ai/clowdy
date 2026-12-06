@@ -16,6 +16,8 @@ import {
     turnScopeTrees,
 } from '@clowdy/protocol';
 
+import { FIXTURE_SHOT_PREFIX } from './fixtureScreenshot';
+
 import type {
     AgentInfo,
     AgentModels,
@@ -1961,6 +1963,141 @@ export function withFixtureLastRun(data: FixtureData, now = Date.now()): Fixture
             updatedAt: ago(10),
         });
     }
+
+    return data;
+}
+
+export const FIXTURE_BROWSER_CHAT_ID = 'c-13';
+export const FIXTURE_BROWSER_RUN_ID = 'r-orch-13';
+
+/**
+ * Adds to `data` a chat whose finished turn drove the browser, and gives it back: it opened a page, clicked, dragged, scrolled and opened a second page, so the stream shows the cards of the
+ * sites it opened (the last one outside the `Worked for` fold, the first inside it) and the browser rows with their icons and screenshots (`fixtureScreenshot` draws them). Not in
+ * `createFixtureData`, for the reason `withFixtureFork` gives: a chat more in the car project moves the counts and the order other screens' tests read.
+ */
+export function withFixtureBrowser(data: FixtureData, now = Date.now()): FixtureData {
+    const ago = (minutes: number) => now - minutes * MINUTE;
+    const orchestrator = data.runs.find(run => run.id === 'r-orch-1') as Run;
+    const runId = FIXTURE_BROWSER_RUN_ID;
+    const title = 'Check the booking page in the browser';
+    const said =
+        'The booking page opens and its menu closes. The price slider moves, the footer is at the bottom, and the preview build is up at `localhost:5280`.';
+    const shot = (index: number) => [{ id: `${FIXTURE_SHOT_PREFIX}-${index}`, mimeType: 'image/png' as const }];
+    const call = (name: string, input: Record<string, unknown>, images?: number): StreamItemBody => ({
+        kind: 'tool',
+        toolCallId: `tc-browser-${name}`,
+        name: 'browser',
+        state: 'done',
+        input,
+        ...(images && { images: shot(images) }),
+    });
+    const entries: Array<[number, StreamItemBody]> = [
+        [
+            12,
+            {
+                kind: 'user',
+                text: 'Open the booking page, close its menu and move the price slider, then open the preview build.',
+            },
+        ],
+        [
+            11.5,
+            call(
+                'open',
+                {
+                    title: 'Open the booking page',
+                    code: "await tab.goto('https://example.com/booking')",
+                    url: 'https://example.com/booking',
+                    pageTitle: 'Book a car | Example Rentals',
+                    operations: ['navigate', 'read'],
+                },
+                1
+            ),
+        ],
+        [
+            11,
+            call(
+                'menu',
+                {
+                    title: 'Close the menu in the open tab',
+                    code: "await tab.click('#menu')",
+                    operations: ['click', 'read'],
+                },
+                2
+            ),
+        ],
+        [
+            10.5,
+            call(
+                'slider',
+                {
+                    title: 'Drag the price slider',
+                    code: "await tab.drag('#slider', 40, 0)",
+                    operations: ['drag', 'read'],
+                },
+                3
+            ),
+        ],
+        [
+            10,
+            call('footer', {
+                title: 'Scroll to the footer',
+                code: 'await tab.scroll({ pixels: 2000 })',
+                operations: ['scroll'],
+            }),
+        ],
+        [
+            9.5,
+            call(
+                'preview',
+                {
+                    title: 'Open the preview build',
+                    code: "await tab.goto('http://localhost:5280/')",
+                    url: 'http://localhost:5280/',
+                    pageTitle: 'Buzz',
+                    operations: ['navigate', 'read'],
+                },
+                4
+            ),
+        ],
+        [9, { kind: 'assistant', done: true, text: said }],
+    ];
+
+    data.items[runId] = entries.map(
+        ([minutes, body], index): StreamItem => ({
+            id: `${runId}-${index + 1}`,
+            runId,
+            seq: index + 1,
+            at: ago(minutes),
+            body,
+        })
+    );
+    data.runs.push({
+        id: runId,
+        projectId: orchestrator.projectId,
+        rootRunId: runId,
+        chatId: FIXTURE_BROWSER_CHAT_ID,
+        role: 'orchestrator',
+        name: 'Orchestrator 13',
+        summary: title,
+        status: 'succeeded',
+        engine: orchestrator.engine,
+        ...(orchestrator.model && { model: orchestrator.model }),
+        result: said,
+        createdAt: ago(12),
+        startedAt: ago(12),
+        finishedAt: ago(9),
+    });
+    data.chats.push({
+        id: FIXTURE_BROWSER_CHAT_ID,
+        projectId: orchestrator.projectId,
+        title,
+        mode: 'autopilot',
+        engine: orchestrator.engine,
+        ...(orchestrator.model && { model: orchestrator.model }),
+        orchestratorRunId: runId,
+        createdAt: ago(12),
+        updatedAt: ago(9),
+    });
 
     return data;
 }

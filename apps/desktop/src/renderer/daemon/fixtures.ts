@@ -1,4 +1,10 @@
-import { createFixtureData, withFixtureLastRun, withFixtureWorkspace, withFixtureWorktrees } from './fixtureData';
+import {
+    createFixtureData,
+    withFixtureBrowser,
+    withFixtureLastRun,
+    withFixtureWorkspace,
+    withFixtureWorktrees,
+} from './fixtureData';
 import { FIXTURE_BRANCH_SCRIPTS } from './fixtureGitBranches';
 import { FIXTURE_CLONE_SCRIPTS } from './fixtureGitClone';
 import { FIXTURE_GITHUB_INSTALL_SCRIPTS, FIXTURE_GITHUB_SIGNIN_SCRIPTS } from './fixtureGitHubSetup';
@@ -28,6 +34,7 @@ export interface FixtureOptions {
     timeline: boolean;
     worktree?: true;
     worktrees?: true;
+    browser?: true;
     clean?: true;
     base?: true;
     commit?: FixtureCommitScript;
@@ -63,7 +70,7 @@ const oneOf = <T extends string>(value: string | null, words: readonly T[]): T |
 
 /**
  * The fixtures the page's address asks for with `?fixtures` (`?fixtures=static` leaves out the timed events, `&worktree` adds the chat that works in a dirty worktree, `?chat=c-9`, whose changes
- * the side panel's Changes tab shows; `&commit=signing|hook|slow` and `&message=failed|slow` say how a commit and a request for its message end there, which the screenshots of the commit
+ * the side panel's Changes tab shows; `&browser` adds `?chat=c-13`, whose finished turn drove the browser (the cards of the sites it opened and the rows of its calls); `&commit=signing|hook|slow` and `&message=failed|slow` say how a commit and a request for its message end there, which the screenshots of the commit
  * box use; `&discard=slow|refused|hook` says how a discard of a file's changes ends (it takes a while, git refuses the file, a post-checkout hook fails after the file is back); `&init=slow|failed` says how Create repository ends in a folder that is none (it takes a while, or the first commit fails); `&publish=slow|failed|taken` says how Publish Repository ends for a repository with no `origin` (`&remote=no_origin`): it takes a while, it makes the repository and then fails to push the branch (so `origin` is set and the sync button offers Publish branch), or the folder's own name is already a repository of the account; `&github=slow|no_gh|not_signed_in|failed|no_git|none|no_installer` says what the machine has, which the dialog's read of the GitHub account and Settings > Source control > GitHub both show: the read takes a while, `gh` is not installed, it has no login for github.com, the read cannot be asked, `git` is not installed, neither is, or `gh` is not installed and the machine has no installer for it (the guide); `&install=running|failed` and `&signin=running|failed` say how an install of `git` or `gh` from that block and its sign-in end (they never end, or they fail; they go through without it); `&remote=slow|behind|ahead|level|never|diverged|rejected|signing|offline|renamed|no_origin|detached|unborn` says how a fetch, a pull and a push end and where the branch stands against its upstream
  * and when the repository last fetched (the sync button's states), `&pr=none|open|draft|merged|closed|no_gh|not_signed_in|no_remote|unavailable` what GitHub says of the worktree's branch (`open` by default,
  * `none` is the one that offers Create PR), `&clean` leaves the worktree with nothing uncommitted (hiding the commit form), and `&base` puts the worktree on `main`, the branch the work is compared with; `&branches=remote,held,dirty,refused,slow,warned,merged,idle`, any of the
@@ -92,6 +99,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         timeline: params.get('fixtures') !== 'static',
         ...(params.has('worktree') && { worktree: true as const }),
         ...(params.has('worktrees') && { worktrees: true as const }),
+        ...(params.has('browser') && { browser: true as const }),
         ...(params.has('clean') && { clean: true as const }),
         ...(params.has('base') && { base: true as const }),
         ...(commit && { commit }),
@@ -128,11 +136,12 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         base,
         clone,
     } = options;
-    const data = options.worktrees
+    const fixtures = options.worktrees
         ? withFixtureWorktrees(createFixtureData())
         : options.worktree
           ? withFixtureLastRun(withFixtureWorkspace(createFixtureData()))
           : createFixtureData();
+    const data = options.browser ? withFixtureBrowser(fixtures) : fixtures;
 
     // The worktree's branch is the branch the work is compared with, which is where a commit goes straight to the base.
     if (base) for (const chat of data.chats) if (chat.workspace) chat.workspace.branch = 'main';

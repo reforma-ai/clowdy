@@ -55,6 +55,7 @@ import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
 import { fail, type Outcome, ok } from './fixtureOutcome';
+import { FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
 import { FixtureTasks } from './fixtureTasks';
 import { FixtureTerminals } from './fixtureTerminals';
 import {
@@ -1843,8 +1844,10 @@ export class FixtureTransport implements Transport {
         return structuredClone(attachment);
     }
 
-    async getToolImage(_runId: RunId, _itemId: string, _imageId: string): Promise<Blob> {
-        throw new Error('Image not found');
+    async getToolImage(_runId: RunId, _itemId: string, imageId: string): Promise<Blob> {
+        if (!imageId.startsWith(FIXTURE_SHOT_PREFIX)) throw new Error('Image not found');
+
+        return fixtureScreenshot(imageId);
     }
 
     async getAttachment(projectId: ProjectId, attachmentId: string): Promise<Blob> {
