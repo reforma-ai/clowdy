@@ -138,7 +138,7 @@ export const BrowserSettings = observer(function BrowserSettings() {
     }
 
     return (
-        <SettingsLayout.Page description="Choose where links open and import browser data">
+        <SettingsLayout.Page description="Choose where links and downloads go, and manage browser data">
             <SettingsLayout.Section title="Agent access">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row

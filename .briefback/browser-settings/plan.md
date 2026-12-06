@@ -10,7 +10,7 @@
 **Decisions** (the person decided the first six, the rest follow from them)
 
 - **Switch.** A card at the top of Settings → Browser: `Built-in browser`, `Show the Browser tab and let agents use it`, a switch. Default on. It is stored in the daemon, in `BrowserSettings` as `enabled` (the agent's tools depend on it). Off means: the Browser tab is gone from the side panel and from every way to it (tab order, commands, shortcuts, a remembered active tab falls back to Info); the daemon no longer offers the `browser` tool; `computer_js` stays for native apps, and its browser part (`cua.getTab`, `cua.createBrowserTab`, `listTabs`) refuses with `The built-in browser is turned off in Settings`; links open in the system browser; the other Browser settings sections are hidden (only the switch stays). `computer_js` gets its own settings later, not now.
-- **Link destinations.** Two dropdowns replace the switch `Open links in Clowdy`: `Web links` and `Local development links`, each `Clowdy` or `System browser`. Defaults keep today's behaviour: web links go to the system browser, local ones to Clowdy. A local link is a loopback address (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`). They apply to links clicked in the app window and to a server opened from outside the browser panel; the servers card inside the panel keeps loading into the panel. The preference stays in the window (as `browserPreference` is) and is pushed to the main process.
+- **Link destinations.** Two dropdowns replace the switch `Open links in Clowdy`: `Web links` and `Local development links`, each `Clowdy browser` or `System browser`. Defaults keep today's behaviour: web links go to the system browser, local ones to Clowdy. A local link is a loopback address (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`). They apply to links clicked in the app window and to a server opened from outside the browser panel; the servers card inside the panel keeps loading into the panel. The preference stays in the window (as `browserPreference` is) and is pushed to the main process.
 - **Downloads.** Two rows: `Location` (the folder, default the system Downloads folder, `Change` opens a folder picker) and a switch `Ask where to save downloads` (default off, as in ChatGPT and Chrome). Off: the file goes into the folder under its own name (a free name when taken) and a toast says `Downloaded <name>` with `Show in folder`. On: the save dialog, as now. The agent's downloads are unchanged.
 - **Clear browsing data.** A row `Clear browsing data` with a button opens a dialog with `Cookies and site data` and `Cached images and files` (both on) and `Cancel` / `Delete data`. There is no time range, Electron cannot clear by period, and the dialog says it clears everything. No history, download list or autofill exist, so none are offered.
 - **Page menu.** A `…` button after Servers in the address bar toolbar opens: `Zoom` (− 100% + and a reset), `Find in page`, `Print`, `Clear browsing data…`, `Browser settings` (opens Settings → Browser). Zoom is remembered per site (Chromium's host zoom). Cmd/Ctrl +, −, 0 over the browser panel zoom the page, not the window.
@@ -29,19 +29,19 @@
 **Owns:** `BrowserLinks.tsx`, `browserPreference.ts`, a new `BrowserLinksSettings.tsx`, the main process link routing (`main/index.ts`: `internalLinks`, `lockNavigation` callback; `browserLinkPreference` IPC), `serverActions.ts` `openServer`, `SummaryServers.tsx` where it opens a server.
 **Contract:** the bridge's `setOpenLinksInternally(enabled)` becomes `setLinkDestinations({ web: 'clowdy' | 'system', local: 'clowdy' | 'system' })`.
 
-- [ ] Complete
+- [x] Complete — `bd5034d90` two dropdowns, routing by address in the main process, the old switch's answer carried over; a server opened from outside the panel follows the local choice (through the window's own `open`, which the main process routes).
 
 ## Stage 3 — Downloads
 
 **Owns:** `main/browser/browserPermissions.ts` (`will-download`), a new `main/browser/browserDownloads.ts`, a new `BrowserDownloadsSettings.tsx`, the bridge, preload and IPC channel for `setDownloads({ askWhere, directory | null })` and a folder picker.
 
-- [ ] Complete
+- [x] Complete — `bad8f973c` the Downloads section, saving without asking, the toast with Show in folder; the folder picker is the existing `chooseDirectories`.
 
 ## Stage 4 — Clear browsing data
 
-**Owns:** a new `main/browser/browserData.ts` (`session.clearData` on the browser session, and the copy of imported cookies that `browserSessionStore` keeps), a new `ClearBrowsingDataDialog.tsx` and a row in settings, the bridge, preload and IPC channel `clearBrowsingData({ cookies, cache })`.
+**Owns:** a new `main/browser/browserData.ts` (`session.clearData` on the browser session; imported cookies live in that session, and `browserSessionStore` keeps only tabs, which stay), a new `ClearBrowsingDataDialog.tsx` and a row in settings, the bridge, preload and IPC channel `clearBrowsingData({ cookies, cache })`.
 
-- [ ] Complete
+- [x] Complete — `c266a977e` the Clear browsing data row and dialog, `session.clearData` on the browser session.
 
 ## Stage 5 — Page menu
 
