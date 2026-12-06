@@ -556,3 +556,124 @@ describe('the new tab page', () => {
         expect(cardMounts).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('the page menu in the toolbar', () => {
+    const page = (extra: Record<string, unknown> = {}): BrowserState => ({
+        selectedId: 'one',
+        tabs: [
+            {
+                id: 'one',
+                title: 'Example',
+                url: 'https://example.com/',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                error: null,
+                ...extra,
+            },
+        ],
+    });
+    let update: (state: BrowserState) => void = () => {};
+    let command: ReturnType<typeof vi.fn>;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    const bar = () => container.querySelector('[role="search"]');
+    const field = () => container.querySelector<HTMLInputElement>('input[aria-label="Find in page"]');
+
+    const show = async (state: BrowserState, extra: Record<string, unknown> = {}) => {
+        command = vi.fn().mockResolvedValue(state);
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command,
+                    onState: (callback: typeof update) => {
+                        update = callback;
+                        return () => {};
+                    },
+                    onFocusAddress: () => () => {},
+                    ...extra,
+                },
+            },
+        });
+        document.body.append(container);
+        await act(async () => root.render(<BrowserTab />));
+    };
+
+    afterEach(async () => {
+        await act(async () => root.render(null));
+        container.remove();
+    });
+
+    it('puts the More button at the end of the toolbar, and opens the menu with the zoom of the page', async () => {
+        await show(page({ zoom: 150 }));
+        const toolbar = button('More')!.parentElement!;
+        const labels = [...toolbar.querySelectorAll('button')].map(item => item.getAttribute('aria-label'));
+
+        expect(labels.at(-1)).toBe('More');
+        expect(labels).not.toContain('Servers');
+
+        await act(async () => button('More')!.click());
+
+        expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('150%');
+    });
+
+    it('leaves Clear browsing data out of the menu where the shell cannot delete it', async () => {
+        await show(page());
+        await act(async () => button('More')!.click());
+
+        expect(document.body.querySelector('[role="menu"]')?.textContent).not.toContain('Clear browsing data');
+    });
+
+    it('offers Clear browsing data where the shell can delete it', async () => {
+        await show(page(), { clearBrowsingData: vi.fn() });
+        await act(async () => button('More')!.click());
+
+        expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Clear browsing data');
+    });
+
+    it('shows 100% for a page that reports no zoom, and sends the zoom of the menu', async () => {
+        await show(page());
+        await act(async () => button('More')!.click());
+
+        expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('100%');
+
+        await act(async () => document.body.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!.click());
+
+        expect(command).toHaveBeenCalledWith({ type: 'zoom', step: 'in' });
+    });
+
+    it('draws the find bar of the selected tab under the toolbar, with the matches the page counted', async () => {
+        await show(page());
+        expect(bar()).toBeNull();
+
+        await act(async () => update(page({ find: { text: 'needle', ordinal: 2, matches: 7, request: 1 } })));
+
+        expect(bar()).not.toBeNull();
+        expect(field()?.value).toBe('needle');
+        expect(bar()?.textContent).toContain('2 of 7');
+        expect(document.activeElement).toBe(field());
+    });
+
+    it('searches, steps and closes through commands', async () => {
+        await show(page({ find: { text: '', ordinal: 0, matches: 0, request: 1 } }));
+
+        await act(async () => {
+            const input = field()!;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'needle');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(command).toHaveBeenLastCalledWith({ type: 'find', text: 'needle', forward: true, findNext: false });
+
+        await act(async () => button('Next match')!.click());
+        expect(command).toHaveBeenLastCalledWith({ type: 'find', text: 'needle', forward: true, findNext: true });
+
+        await act(async () => button('Close find')!.click());
+        expect(command).toHaveBeenLastCalledWith({ type: 'stopFind' });
+
+        // The page ends the search itself when it navigates or another tab is chosen: no find in the state, no bar.
+        await act(async () => update(page()));
+        expect(bar()).toBeNull();
+    });
+});

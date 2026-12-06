@@ -77,6 +77,36 @@ describe('browser command boundary', () => {
             expect(() => parseBrowserCommand({ type: 'space', space }, 1000, 800)).toThrow();
     });
 
+    it('takes the page menu’s commands, with their defaults, and refuses what does not fit them', () => {
+        for (const step of ['in', 'out', 'reset'])
+            expect(parseBrowserCommand({ type: 'zoom', step }, 1000, 800)).toEqual({ type: 'zoom', step });
+        for (const type of ['openFind', 'stopFind', 'print'])
+            expect(parseBrowserCommand({ type, extra: 'ignored' }, 1000, 800)).toEqual({ type });
+        // A search goes forward and begins anew unless it says otherwise.
+        expect(parseBrowserCommand({ type: 'find', text: 'needle' }, 1000, 800)).toEqual({
+            type: 'find',
+            text: 'needle',
+            forward: true,
+            findNext: false,
+        });
+        expect(
+            parseBrowserCommand({ type: 'find', text: 'needle', forward: false, findNext: true }, 1000, 800)
+        ).toEqual({ type: 'find', text: 'needle', forward: false, findNext: true });
+        // An empty text is a search that was cleared, and it is the main process that clears the page.
+        expect(parseBrowserCommand({ type: 'find', text: '' }, 1000, 800)).toMatchObject({ text: '' });
+        for (const step of ['', 'IN', 'up', 100, undefined])
+            expect(() => parseBrowserCommand({ type: 'zoom', step }, 1000, 800)).toThrow();
+        expect(() => parseBrowserCommand({ type: 'zoom', percent: 150 }, 1000, 800)).toThrow();
+        for (const bad of [
+            { text: 7 },
+            { text: undefined },
+            { text: 'x'.repeat(1025) },
+            { text: 'a', forward: 'yes' },
+            { text: 'a', findNext: 1 },
+        ])
+            expect(() => parseBrowserCommand({ type: 'find', ...bad }, 1000, 800)).toThrow();
+    });
+
     it('refuses a view outside its owning window', () => {
         expect(() =>
             parseBrowserCommand({ type: 'bounds', bounds: { x: 900, y: 0, width: 200, height: 100 } }, 1000, 800)

@@ -166,6 +166,241 @@ async function checkEmptyTab(base, requests, BrowserViews) {
     window.destroy();
 }
 
+/**
+ * The page menu: zoom (the levels, their ends, per site, the keys), find in page (counts, steps, what ends a search) and print (the call). The keys are the page's
+ * `before-input-event`, driven with the event Electron gives it. The window stays off the screen, so Chromium's own painting of the matches is checked only when
+ * CLOWDY_BROWSER_CHECK_PAINT is set (the window then shows, inactive, for a capture).
+ */
+async function checkPageMenu(base, BrowserViews) {
+    const window = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+    const browser = new BrowserViews(window, session.fromPartition('persist:browser-page-menu-check'), () => undefined);
+    const bounds = { x: 10, y: 20, width: 400, height: 300 };
+    const tabOf = id => browser.state().tabs.find(tab => tab.id === id);
+    const open = async url => {
+        const known = new Set(window.contentView.children);
+        const { selectedId } = browser.execute({ type: 'new', url });
+        const container = window.contentView.children.find(child => !known.has(child));
+        const contents = container.children[0].children[0].webContents;
+        await waitFor(() => contents.getURL() === url && !contents.isLoading(), `${url} did not load`);
+        return { id: selectedId, contents };
+    };
+    // The key a page's `before-input-event` hears, with the modifier of this platform (and the other one, which the handler ignores).
+    const press = (contents, key, extra = {}) => {
+        let prevented = false;
+        contents.emit(
+            'before-input-event',
+            { preventDefault: () => (prevented = true) },
+            { type: 'keyDown', key, isAutoRepeat: false, alt: false, shift: false, meta: true, control: true, ...extra }
+        );
+        return prevented;
+    };
+    browser.execute({ type: 'space', space: 'page-menu-space' });
+    browser.execute({ type: 'bounds', bounds });
+    if (process.env.CLOWDY_BROWSER_CHECK_PAINT) window.showInactive();
+
+    // 1. Zoom walks Chrome's levels in and out up to their ends (Electron's own limits of 300% and 50% are not Clowdy's), shows its percent in the state and changes the layout.
+    const page = await open(`${base}/find`);
+    assert.equal(tabOf(page.id).zoom, 100);
+    const viewport = async percent => {
+        await pause(100);
+        return {
+            expected: Math.round(400 / (percent / 100)),
+            actual: await page.contents.executeJavaScript('innerWidth'),
+        };
+    };
+    const walk = step => {
+        const seen = [];
+        for (let index = 0; index < 20; index++) {
+            const before = tabOf(page.id).zoom;
+            browser.execute({ type: 'zoom', step });
+            seen.push(tabOf(page.id).zoom);
+            if (tabOf(page.id).zoom === before) break;
+        }
+        return seen;
+    };
+    assert.deepEqual(walk('in').slice(0, 9), [110, 125, 150, 175, 200, 250, 300, 400, 500]);
+    assert.equal(tabOf(page.id).zoom, 500);
+    const high = await viewport(500);
+    assert(Math.abs(high.actual - high.expected) <= 1, `at 500% the viewport is ${high.actual}, not ${high.expected}`);
+    assert.deepEqual(
+        walk('out').slice(0, 16),
+        [400, 300, 250, 200, 175, 150, 125, 110, 100, 90, 80, 75, 67, 50, 33, 25]
+    );
+    assert.equal(tabOf(page.id).zoom, 25);
+    const low = await viewport(25);
+    assert(Math.abs(low.actual - low.expected) <= 1, `at 25% the viewport is ${low.actual}, not ${low.expected}`);
+    browser.execute({ type: 'zoom', step: 'reset' });
+    assert.equal(tabOf(page.id).zoom, 100);
+    assert.equal(page.contents.getZoomLevel(), 0);
+
+    // 2. A site keeps its zoom across tabs, another site has its own, and a tab that goes to another site shows that site's zoom.
+    browser.execute({ type: 'zoom', step: 'in' });
+    browser.execute({ type: 'zoom', step: 'in' });
+    assert.equal(tabOf(page.id).zoom, 125);
+    const sibling = await open(`${base}/find?sibling`);
+    assert.equal(tabOf(sibling.id).zoom, 125, 'a second tab of the same site did not keep its zoom');
+    const port = new URL(base).port;
+    const elsewhere = await open(`http://localhost:${port}/find`);
+    assert.equal(tabOf(elsewhere.id).zoom, 100, 'a tab of another site took this site’s zoom');
+    browser.execute({ type: 'select', id: sibling.id });
+    const gone = new Promise(resolve => sibling.contents.once('did-navigate', resolve));
+    browser.execute({ type: 'navigate', url: `http://localhost:${port}/find?moved` });
+    await gone;
+    assert.equal(tabOf(sibling.id).zoom, 100);
+    browser.execute({ type: 'navigate', url: `${base}/find?back` });
+    await waitFor(() => tabOf(sibling.id).zoom === 125, 'the tab did not show the zoom of the site it came back to');
+    browser.execute({ type: 'zoom', step: 'reset' });
+    assert.equal(tabOf(page.id).zoom, 100, 'a reset did not reach the other tab of the site');
+    assert.equal(tabOf(sibling.id).zoom, 100);
+
+    // 3. The keys over the page: Cmd/Ctrl with +, = and -, 0, taken from the page (prevented, so the window's own zoom items do not also fire); held down they repeat.
+    browser.execute({ type: 'select', id: page.id });
+    assert.equal(press(page.contents, '='), true);
+    assert.equal(tabOf(page.id).zoom, 110);
+    assert.equal(press(page.contents, '+', { shift: true }), true);
+    assert.equal(tabOf(page.id).zoom, 125);
+    assert.equal(press(page.contents, '=', { isAutoRepeat: true }), true);
+    assert.equal(tabOf(page.id).zoom, 150);
+    assert.equal(press(page.contents, '-'), true);
+    assert.equal(tabOf(page.id).zoom, 125);
+    assert.equal(press(page.contents, '0'), true);
+    assert.equal(tabOf(page.id).zoom, 100);
+    // What is not zoom is left to the page, repeat or not; so is zoom with Alt, or minus with Shift.
+    assert.equal(press(page.contents, '-', { shift: true }), false);
+    assert.equal(press(page.contents, '=', { alt: true }), false);
+    assert.equal(press(page.contents, 'x', { isAutoRepeat: true }), false);
+    assert.equal(tabOf(page.id).zoom, 100);
+    // With no page selected the commands do nothing and do not throw.
+    browser.execute({ type: 'space', space: 'page-menu-empty' });
+    assert.equal(browser.state().selectedId, null);
+    for (const command of [
+        { type: 'zoom', step: 'in' },
+        { type: 'openFind' },
+        { type: 'find', text: 'x', forward: true, findNext: false },
+        { type: 'stopFind' },
+        { type: 'print' },
+    ])
+        browser.execute(command);
+    browser.execute({ type: 'space', space: 'page-menu-space' });
+    browser.execute({ type: 'select', id: page.id });
+    assert.equal(tabOf(page.id).zoom, 100);
+
+    // Chromium answers a find on `found-in-page`; a check goes on from an answer, not from a count it saw before (a stop in the same tick as a find that is
+    // still on its way stalls Chromium's search for good, which no key press or click can do).
+    let answers = 0;
+    page.contents.on('found-in-page', () => answers++);
+    const find = async (text, options, done) => {
+        const sent = answers;
+        browser.execute({ type: 'find', text, forward: true, findNext: false, ...options });
+        await waitFor(() => answers > sent && done(tabOf(page.id).find), `no answer to the search for “${text}”`);
+        await pause(50);
+    };
+    const matches = count => state => state.matches === count;
+
+    // 4. Find: the bar is asked for, Chromium counts the matches (case is ignored), and the steps walk them round.
+    assert.equal(tabOf(page.id).find, undefined);
+    browser.execute({ type: 'openFind' });
+    assert.deepEqual(tabOf(page.id).find, { text: '', ordinal: 0, matches: 0, request: 1 });
+    browser.execute({ type: 'openFind' });
+    assert.equal(tabOf(page.id).find.request, 2, 'asking again did not count');
+    await find('needle', {}, matches(3));
+    assert.deepEqual(tabOf(page.id).find, { text: 'needle', ordinal: 1, matches: 3, request: 2 });
+    const ordinals = [];
+    for (const forward of [true, true, true, false, false]) {
+        const before = tabOf(page.id).find.ordinal;
+        await find('needle', { forward, findNext: true }, state => state.ordinal !== before);
+        ordinals.push(tabOf(page.id).find.ordinal);
+    }
+    assert.deepEqual(ordinals, [2, 3, 1, 3, 2]);
+    assert.equal(tabOf(page.id).find.matches, 3);
+    // More typing is a new search with its own count; a text with no match says so; an empty text clears.
+    await find('needle t', {}, state => state.matches === 2 && state.ordinal === 1);
+    await find('zzz', {}, state => state.text === 'zzz' && state.matches === 0);
+    assert.equal(tabOf(page.id).find.ordinal, 0);
+    await find('needle', {}, matches(3));
+    browser.execute({ type: 'find', text: '', forward: true, findNext: false });
+    assert.deepEqual(tabOf(page.id).find, { text: '', ordinal: 0, matches: 0, request: 2 });
+
+    // 5. Highlights: Chromium paints the matches (yellow, and the one it is on orange). A capture needs a window on the screen.
+    if (process.env.CLOWDY_BROWSER_CHECK_PAINT) {
+        await find('needle', {}, matches(3));
+        await pause(500);
+        const pixels = (await page.contents.capturePage()).toBitmap();
+        const seen = new Set();
+        for (let index = 0; index < pixels.length; index += 4) {
+            const [blue, green, red] = [pixels[index], pixels[index + 1], pixels[index + 2]];
+            if (red > 240 && green > 200 && blue < 80) seen.add('yellow');
+            if (red > 240 && green > 120 && green < 190 && blue < 100) seen.add('orange');
+        }
+        assert(seen.has('yellow') && seen.has('orange'), `the matches are not painted on the page (${[...seen]})`);
+        console.log(`Find highlights painted on the page: ${[...seen].join(', ')}`);
+    } else {
+        await find('needle', {}, matches(3));
+    }
+
+    // 6. Cmd/Ctrl+F over the page asks for the bar again (and keeps its text); a pop-up has no bar, so the page keeps the key there. With Shift it is not the page's find.
+    const before = tabOf(page.id).find.request;
+    assert.equal(press(page.contents, 'f'), true);
+    assert.equal(tabOf(page.id).find.request, before + 1);
+    assert.equal(tabOf(page.id).find.text, 'needle', 'asking for the bar again lost the text');
+    assert.equal(press(page.contents, 'f', { shift: true }), false);
+
+    // 7. Closing clears the page and the state; closing a bar that is not open is not an error.
+    browser.execute({ type: 'stopFind' });
+    assert.equal(tabOf(page.id).find, undefined);
+    browser.execute({ type: 'stopFind' });
+    await pause(100);
+    // The search of the page works again once it was closed and asked for again.
+    browser.execute({ type: 'openFind' });
+    await find('needle', {}, matches(3));
+    assert(tabOf(page.id).find.request > before + 1, 'a bar that was asked for again did not count');
+
+    // 8. A search ends with its tab (another tab chosen, another space), with a navigation and with a reload.
+    browser.execute({ type: 'select', id: sibling.id });
+    assert.equal(tabOf(page.id).find, undefined, 'a tab that was left kept its search');
+    assert.equal(tabOf(sibling.id).find, undefined);
+    browser.execute({ type: 'select', id: page.id });
+    assert.equal(tabOf(page.id).find, undefined, 'a search came back with its tab');
+    browser.execute({ type: 'openFind' });
+    await find('needle', {}, matches(3));
+    const navigated = new Promise(resolve => page.contents.once('did-navigate', resolve));
+    browser.execute({ type: 'navigate', url: `${base}/find?next-page` });
+    await navigated;
+    assert.equal(tabOf(page.id).find, undefined, 'a search outlived the navigation');
+    await waitFor(() => !page.contents.isLoading(), 'the page did not load after the navigation');
+    browser.execute({ type: 'openFind' });
+    await find('needle', {}, matches(3));
+    const reloaded = new Promise(resolve => page.contents.once('did-navigate', resolve));
+    browser.execute({ type: 'reload' });
+    await reloaded;
+    assert.equal(tabOf(page.id).find, undefined, 'a search outlived the reload');
+    browser.execute({ type: 'openFind' });
+    browser.execute({ type: 'space', space: 'page-menu-empty' });
+    browser.execute({ type: 'space', space: 'page-menu-space' });
+    assert.equal(tabOf(page.id).find, undefined, 'a search outlived its space');
+
+    // 9. Print is the page's own `print` (a system dialog cannot be answered here): the command and the key each call it once, on the selected page.
+    let printed = 0;
+    const real = page.contents.print;
+    page.contents.print = (options, callback) => {
+        printed++;
+        assert.equal(typeof callback, 'function');
+        assert(options === undefined || options.silent !== true, 'print must show the dialog');
+    };
+    browser.execute({ type: 'select', id: page.id });
+    browser.execute({ type: 'print' });
+    assert.equal(printed, 1);
+    assert.equal(press(page.contents, 'p'), true);
+    assert.equal(printed, 2);
+    assert.equal(press(page.contents, 'p', { shift: true }), false);
+    assert.equal(printed, 2);
+    page.contents.print = real;
+
+    assert.equal(await browser.closeAll(), true);
+    browser.dispose();
+    window.destroy();
+}
+
 app.whenReady()
     .then(async () => {
         const { BrowserViews } = require(path.join(root, 'browser.cjs'));
@@ -179,6 +414,11 @@ app.whenReady()
                         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2QAAAABJRU5ErkJggg==',
                         'base64'
                     )
+                );
+            } else if (request.url?.startsWith('/find')) {
+                // Three matches of `needle`, and a page tall enough that the last one is below the fold.
+                response.end(
+                    '<title>Find</title><p>needle one</p><p>other</p><p>Needle two</p><div style="height:900px"></div><p>needle three</p>'
                 );
             } else {
                 response.end('<title>Fixture</title><link rel="icon" href="/favicon.png"><p>Test page</p>');
@@ -289,6 +529,7 @@ app.whenReady()
         restored.dispose();
         restoredWindow.destroy();
         await checkEmptyTab(`http://127.0.0.1:${address.port}`, requests, BrowserViews);
+        await checkPageMenu(`http://127.0.0.1:${address.port}`, BrowserViews);
         server.close();
         console.log('Browser native check passed');
         app.exit(0);

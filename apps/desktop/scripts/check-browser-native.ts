@@ -23,7 +23,7 @@ try {
         env: { ...env, CLOWDY_BROWSER_CHECK_DIR: directory },
         stdio: ['ignore', 'inherit', 'inherit'],
     });
-    const timeout = setTimeout(() => child.kill('SIGKILL'), 30_000);
+    const timeout = setTimeout(() => child.kill('SIGKILL'), 60_000);
     const code = await child.exited;
     clearTimeout(timeout);
     if (code !== 0) process.exitCode = code;

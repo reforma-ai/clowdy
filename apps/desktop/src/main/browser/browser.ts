@@ -10,6 +10,7 @@ import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser } from './browserDevices';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
+import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
@@ -38,6 +39,10 @@ interface Tab {
     remoteRestricted?: boolean;
     /** The space (project) the tab belongs to. Null for a tab of a saved session that did not keep one, which the first space shown takes. */
     space: string | null;
+    /** The search of the page while its find bar is open; `requestId` is the one of the last `findInPage`, whose results are the only ones that count. */
+    find?: { text: string; ordinal: number; matches: number; requestId: number };
+    /** How many times the find bar of this tab was asked for. The window focuses the field when it grows. */
+    findRequests: number;
 }
 
 /** An address without its fragment, to tell whether two tabs show the same file. */
@@ -190,8 +195,17 @@ export class BrowserViews {
                     canGoBack: contents.navigationHistory.canGoBack(),
                     canGoForward: contents.navigationHistory.canGoForward(),
                     error,
+                    zoom: zoomPercent(contents.getZoomLevel()),
                     control: this.agentState?.(id),
                     ...(tab.favicon && { favicon: tab.favicon }),
+                    ...(tab.find && {
+                        find: {
+                            text: tab.find.text,
+                            ordinal: tab.find.ordinal,
+                            matches: tab.find.matches,
+                            request: tab.findRequests,
+                        },
+                    }),
                 };
             }),
             selectedId: this.#selected,
@@ -289,6 +303,8 @@ export class BrowserViews {
 
     #show(): void {
         for (const tab of this.#tabs) {
+            // The search belongs to the page that is selected: another tab, or another space, ends it.
+            if (tab.find && (tab.id !== this.#selected || tab.space !== this.#space)) this.#endFind(tab);
             const visible =
                 tab.id === this.#selected && tab.space === this.#space && this.#bounds !== null && tab.error === null;
             if (visible && this.#bounds) {
@@ -326,7 +342,7 @@ export class BrowserViews {
         mask.setBorderRadius(BROWSER_RADIUS);
         container.addChildView(mask);
         mask.addChildView(view);
-        const tab: Tab = { id: randomUUID(), view, container, mask, error: null, space };
+        const tab: Tab = { id: randomUUID(), view, container, mask, error: null, space, findRequests: 0 };
         const contents = view.webContents;
         this.#tabs.push(tab);
         container.setVisible(false);
@@ -366,6 +382,7 @@ export class BrowserViews {
         contents.on('did-stop-loading', () => this.#emit());
         contents.on('render-process-gone', () => {
             tab.error = 'Page stopped';
+            tab.find = undefined;
             this.#show();
             this.#emit();
         });
@@ -392,6 +409,16 @@ export class BrowserViews {
         contents.on('did-navigate', () => {
             tab.savedUrl = contents.getURL();
             tab.savedTitle = undefined;
+            // A page that was left, or loaded again, has none of the matches the bar counted.
+            this.#endFind(tab);
+            this.#emit();
+        });
+        contents.on('found-in-page', (_event, result) => {
+            const { find } = tab;
+            // An answer to an earlier search, or one that is still counting and has found nothing yet, would flash `No matches`.
+            if (!find || result.requestId !== find.requestId || (!result.finalUpdate && result.matches === 0)) return;
+            find.ordinal = result.activeMatchOrdinal;
+            find.matches = result.matches;
             this.#emit();
         });
         contents.on('did-navigate-in-page', () => this.#emit());
@@ -463,10 +490,28 @@ export class BrowserViews {
         });
         contents.on('before-input-event', (event, input) => {
             this.onAgentInput?.(contents);
-            if (input.type !== 'keyDown' || input.isAutoRepeat) return;
+            if (input.type !== 'keyDown') return;
             const modifier = process.platform === 'darwin' ? input.meta : input.control;
             const key = input.key.toLowerCase();
-            if (modifier && !input.alt && !input.shift && key === 'l') {
+            // Zoom is the one shortcut that repeats while the keys are held, as in Chrome.
+            const zoomStep = modifier && !input.alt ? zoomKeyStep(key, input.shift) : undefined;
+            if (input.isAutoRepeat && !zoomStep) return;
+            if (zoomStep) {
+                event.preventDefault();
+                this.#zoom(contents, zoomStep);
+                this.#emit();
+            } else if (modifier && !input.alt && !input.shift && key === 'f') {
+                const tab = this.#tabs.find(item => item.view.webContents === contents);
+                // A pop-up window has no find bar: the page keeps the key.
+                if (!tab || tab.error !== null) return;
+                event.preventDefault();
+                this.#openFind(tab);
+                if (!this.#window.isDestroyed()) this.#window.webContents.focus();
+                this.#emit();
+            } else if (modifier && !input.alt && !input.shift && key === 'p') {
+                event.preventDefault();
+                this.#print(contents);
+            } else if (modifier && !input.alt && !input.shift && key === 'l') {
                 event.preventDefault();
                 if (!focusPopupAddress(contents.id) && !this.#window.isDestroyed()) {
                     this.#window.webContents.focus();
@@ -646,6 +691,48 @@ export class BrowserViews {
         );
     }
 
+    /** Zooms the page one step along Chrome's levels, or back to 100%. Chromium keeps the level for the site, so its other tabs and the next visit have it too. */
+    #zoom(contents: WebContents, step: 'in' | 'out' | 'reset'): void {
+        if (contents.isDestroyed()) return;
+        const percent = step === 'reset' ? 100 : stepZoomPercent(zoomPercent(contents.getZoomLevel()), step);
+        contents.setZoomLevel(zoomLevel(percent));
+    }
+
+    /** Opens the find bar of a tab, or asks for its field again when it is open. */
+    #openFind(tab: Tab): void {
+        tab.findRequests += 1;
+        tab.find ??= { text: '', ordinal: 0, matches: 0, requestId: 0 };
+    }
+
+    #find(tab: Tab, text: string, forward: boolean, findNext: boolean): void {
+        const contents = tab.view.webContents;
+        if (contents.isDestroyed()) return;
+        const find = (tab.find ??= { text: '', ordinal: 0, matches: 0, requestId: 0 });
+        find.text = text;
+        if (text === '') {
+            // `findInPage` takes no empty text: nothing is searched, and the page is cleared.
+            contents.stopFindInPage('clearSelection');
+            find.ordinal = 0;
+            find.matches = 0;
+            find.requestId = 0;
+            return;
+        }
+        find.requestId = contents.findInPage(text, { forward, findNext, matchCase: false });
+    }
+
+    /** Closes the search of a tab and clears its matches from the page. */
+    #endFind(tab: Tab): void {
+        if (!tab.find) return;
+        tab.find = undefined;
+        if (!tab.view.webContents.isDestroyed()) tab.view.webContents.stopFindInPage('clearSelection');
+    }
+
+    /** The system print dialog for a page. */
+    #print(contents: WebContents): void {
+        if (contents.isDestroyed()) return;
+        contents.print({}, () => undefined);
+    }
+
     #new(url = 'about:blank'): void {
         if (this.#closingAll) throw new Error('Browser is closing');
         const safe = browserUserUrl(url);
@@ -729,6 +816,27 @@ export class BrowserViews {
                 break;
             case 'stop':
                 tab?.view.webContents.stop();
+                break;
+            case 'zoom':
+                // A zoom changes the page's layout under an agent that is working on it, as a key in the page does.
+                if (tab) this.onAgentInput?.(tab.view.webContents);
+                if (tab) this.#zoom(tab.view.webContents, command.step);
+                break;
+            case 'openFind':
+                if (tab && tab.error === null) this.#openFind(tab);
+                break;
+            case 'find':
+                if (tab && tab.error === null) this.#find(tab, command.text, command.forward, command.findNext);
+                break;
+            case 'stopFind':
+                if (tab?.find) {
+                    this.#endFind(tab);
+                    // The bar's keys were the window's; the page gets them back, as when a find bar is closed in a browser.
+                    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.focus();
+                }
+                break;
+            case 'print':
+                if (tab && tab.error === null) this.#print(tab.view.webContents);
                 break;
             case 'bounds':
                 this.#bounds = command.bounds;
