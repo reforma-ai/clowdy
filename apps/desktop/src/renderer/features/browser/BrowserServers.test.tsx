@@ -129,6 +129,27 @@ describe('the empty tab card', () => {
         expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:6006' });
     });
 
+    it('draws a server, a command and a link with their own icons, and gives each only what it can do', async () => {
+        await setup({ states: ['stopped', 'stopped', 'stopped'], links: true, commands: true });
+        await render(<Card />);
+        await advance(0);
+
+        const typeOf = (name: string) => rowOf(name)?.getAttribute('data-server-type');
+
+        expect(['buzz-api', 'bun-install', 'Jira board'].map(typeOf)).toEqual(['server', 'command', 'link']);
+        // A server and a command are played; a link has Open alone, and a command has no address to open.
+        expect(controls('buzz-api')).toEqual([{ action: 'start', disabled: false }]);
+        expect(controls('bun-install')).toEqual([{ action: 'start', disabled: false }]);
+        expect(controls('Jira board')).toEqual([{ action: 'open', disabled: false }]);
+        expect(rowOf('bun-install')?.querySelector('[data-tone]')).toBeNull();
+        // The three leading icons are three different drawings.
+        const icons = ['buzz-api', 'bun-install', 'Jira board'].map(
+            name => rowOf(name)?.querySelector('svg')?.innerHTML
+        );
+
+        expect(new Set(icons).size).toBe(3);
+    });
+
     it('opens the launch file from the settings button next to the hint', async () => {
         await setup({ states: ['stopped', 'stopped'] });
         await render(<Card />);

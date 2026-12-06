@@ -2,15 +2,24 @@ import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/L
 import { ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
 import { Play, Stop } from '@clowdy/icons/12';
-import { Globe, Link, Server, Terminal } from '@clowdy/icons/14';
+import { ArrowUpRight, Globe, Link, Server, Terminal } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { StatusDot } from '../../shared';
 import { ServerPreview } from './ServerPreview';
 import styles from './ServerRow.module.css';
-import { SERVER_CONTROL_GLYPH, serverAddress, serverCaption, serverDotTone, serverNote } from './serverRows';
+import {
+    SERVER_CONTROL_GLYPH,
+    type ServerType,
+    serverAddress,
+    serverCaption,
+    serverDotTone,
+    serverNote,
+    serverType,
+} from './serverRows';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 import type { ServerRow } from './serversStore';
 import type { ServerActions } from './useServers';
 
@@ -47,6 +56,13 @@ export function serverPress(row: ServerRow): 'open' | 'start' | undefined {
 
     return row.canStart ? 'start' : undefined;
 }
+
+/** The icon that tells the three kinds of entry apart at a glance: a server, a command that runs in a terminal, a link to an address. */
+const TYPE_ICONS: Record<ServerType, ReactNode> = {
+    server: <Server />,
+    command: <Terminal />,
+    link: <Link />,
+};
 
 /** The name of a server, cut with an ellipsis when it is too long. What else there is to know of it is in the card that opens when the row is hovered (`ServerPreview`). */
 export function ServerName({ server }: { server: ServerInfo }) {
@@ -105,7 +121,8 @@ function Control({
                 <RowActionButton
                     size={size}
                     data-action="open"
-                    icon={<Globe />}
+                    // A link leaves for its address, which the arrow says; a server is opened in the browser.
+                    icon={row.server.kind === 'link' ? <ArrowUpRight /> : <Globe />}
                     label={`Open ${name}`}
                     tooltip="Open"
                     isDisabled={!row.canOpen || why !== undefined}
@@ -201,6 +218,7 @@ interface ServerItemOptions {
 export function ServerGridItem({ row, handlers, actions, caption, folder, compact = false }: ServerItemOptions) {
     const { server } = row;
     const press = serverPress(row);
+    const type = serverType(server);
     const text = caption ?? (compact ? serverNote(row) : serverCaption(row));
 
     return (
@@ -208,11 +226,12 @@ export function ServerGridItem({ row, handlers, actions, caption, folder, compac
             id={row.key}
             textValue={server.name}
             className={cn(styles.row, compact && styles.compact, text === undefined && styles.single)}
-            icon={server.kind === 'link' ? <Link /> : <Server />}
+            icon={TYPE_ICONS[type]}
             // Two lines in every state, so the row keeps its height; the icon is level with the middle of both. A compact row has them only when it has something to say.
             stacked={text !== undefined}
             data-align="center"
             data-status={server.status}
+            data-server-type={type}
             data-testid="server-row"
             data-server-row=""
             data-pressable={press !== undefined || undefined}

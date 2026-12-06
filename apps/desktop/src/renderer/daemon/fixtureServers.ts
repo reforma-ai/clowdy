@@ -14,9 +14,9 @@ import type { PlaceRef } from './transport';
 /**
  * The words the page's `&servers=` switch knows besides the states of a server: `none` leaves the project with no servers and no launch file, `problem` adds a launch file that cannot be
  * read, `silent` makes a server that starts `starting` say that nothing answers on its port, `links` adds two links (an entry with a `url` and no command) after the servers: one off this machine
- * and one on it whose port answers nothing.
+ * and one on it whose port answers nothing, `commands` adds a command with no address (`bun install`) after the servers.
  */
-const SWITCH_WORDS = ['none', 'problem', 'silent', 'links'] as const;
+const SWITCH_WORDS = ['none', 'problem', 'silent', 'links', 'commands'] as const;
 
 const STATES = [
     'stopped',
@@ -40,6 +40,8 @@ export interface FixtureServersOptions {
     silent?: true;
     /** Two links follow the servers: the board of a tracker, and a Storybook on this machine that nothing answers for. */
     links?: true;
+    /** A command with no port and no url follows the servers: it runs as soon as it is started, and its state is the third of `states`. */
+    commands?: true;
     /** How long a server that was started takes to answer on its port; 1.2 seconds unless set. */
     startDelayMs?: number;
 }
@@ -47,13 +49,13 @@ export interface FixtureServersOptions {
 /**
  * The words of the page's `&servers=` switch, joined by commas: the state of `buzz-api` and then that of `buzz-web` (`stopped`, `starting`, `running`, `external`, `failed`, `invalid`;
  * `servers=running,failed` is one of each, `servers=running` leaves `buzz-web` stopped), and, anywhere in the list, `none` (no server at all), `problem` (a launch file the daemon could not read)
- * `silent` (a server that starts as `starting` says that nothing answers on its port) and `links` (two links after the servers).
+ * `silent` (a server that starts as `starting` says that nothing answers on its port), `links` (two links after the servers) and `commands` (a command with no address after the servers, its state the third word).
  * A word the switch does not know is left out.
  */
 export function fixtureServersOptions(value: string): FixtureServersOptions {
     const words = value.split(',').map(word => word.trim());
     const states = words.flatMap(word => STATES.find(state => state === word) ?? []);
-    const [none, problem, silent, links] = SWITCH_WORDS.map(word => words.includes(word));
+    const [none, problem, silent, links, commands] = SWITCH_WORDS.map(word => words.includes(word));
 
     return {
         ...(states.length > 0 && { states }),
@@ -61,14 +63,25 @@ export function fixtureServersOptions(value: string): FixtureServersOptions {
         ...(problem && { problem: true as const }),
         ...(silent && { silent: true as const }),
         ...(links && { links: true as const }),
+        ...(commands && { commands: true as const }),
     };
 }
 
 /** What a server is, besides what it is doing. */
-const ENTRIES = [
+interface Entry {
+    name: string;
+    command: string;
+    /** `null` for a command that names no address. */
+    port: number | null;
+}
+
+const ENTRIES: readonly Entry[] = [
     { name: 'buzz-api', command: 'bun run --cwd apps/api dev', port: 3000 },
     { name: 'buzz-web', command: 'bun run --cwd apps/web dev', port: 5280 },
-] as const;
+];
+
+/** The command of the `commands` switch: it names no port and no url, so it is alive as soon as it is started. */
+const COMMAND: Entry = { name: 'bun-install', command: 'bun install', port: null };
 
 const FILE = '.clowdy/launch.json';
 
@@ -112,7 +125,7 @@ const placeKey = (projectId: string, { folderId, workspaceId }: PlaceRef) => `${
  * The one phrase that says why a row is `external`, `failed` or `invalid`. An `external` one is held by the server of this daemon in another place, the way the same example in a folder and in its
  * worktree is (`buzz-api` on 3000 in both).
  */
-function problemOf(status: ServerStatus, name: string, port: number): string | null {
+function problemOf(status: ServerStatus, name: string, port: number | null): string | null {
     if (status === 'external') return `Port ${port} is in use by ${name} in another folder`;
     if (status === 'failed') return 'Exited with code 1';
     if (status === 'invalid') return 'No command: set runtimeExecutable or program';
@@ -148,15 +161,15 @@ export class FixtureServers {
 
     start(projectId: string, place: PlaceRef, name: string): ServerInfo {
         const [index, running] = this.#find(projectId, place, name);
+        const entry = this.#entries()[index];
 
         if (running.status === 'external')
-            throw new TransportError(`Port ${ENTRIES[index].port} is already in use`, 409, undefined, {
+            throw new TransportError(`Port ${entry.port} is already in use`, 409, undefined, {
                 reason: 'external',
-                port: ENTRIES[index].port,
+                port: entry.port,
             });
 
-        if (running.status === 'invalid')
-            throw new TransportError(problemOf('invalid', name, ENTRIES[index].port) ?? '', 400);
+        if (running.status === 'invalid') throw new TransportError(problemOf('invalid', name, entry.port) ?? '', 400);
 
         if (running.status === 'starting' || running.status === 'running') return this.#row(index, running);
 
@@ -165,10 +178,15 @@ export class FixtureServers {
 
         running.status = 'starting';
         running.problem = undefined;
-        running.terminalId = this.host.openTerminal(projectId, place, {
-            name: ENTRIES[index].name,
-            command: ENTRIES[index].command,
-        });
+        running.terminalId = this.host.openTerminal(projectId, place, { name: entry.name, command: entry.command });
+
+        // With no port to wait for, a process that is alive is running.
+        if (entry.port === null) {
+            running.status = 'running';
+
+            return this.#row(index, running);
+        }
+
         running.answering = setTimeout(() => {
             running.answering = undefined;
 
@@ -180,13 +198,14 @@ export class FixtureServers {
 
     stop(projectId: string, place: PlaceRef, name: string): ServerInfo {
         const [index, running] = this.#find(projectId, place, name);
+        const { port } = this.#entries()[index];
 
         if (running.status === 'external')
             throw new TransportError(
-                `The program on port ${ENTRIES[index].port} was not started here, so it is not stopped here`,
+                `The program on port ${port} was not started here, so it is not stopped here`,
                 409,
                 undefined,
-                { reason: 'external', port: ENTRIES[index].port }
+                { reason: 'external', port }
             );
 
         if (running.status === 'invalid') return this.#row(index, running);
@@ -207,8 +226,13 @@ export class FixtureServers {
         return projectId === FIXTURE_PROJECT_ID && !this.options.none;
     }
 
+    /** The entries that run: the two servers, and the command when the page asks for it. */
+    #entries(): readonly Entry[] {
+        return this.options.commands ? [...ENTRIES, COMMAND] : ENTRIES;
+    }
+
     #find(projectId: string, place: PlaceRef, name: string): [number, Running] {
-        const index = ENTRIES.findIndex(entry => entry.name === name);
+        const index = this.#entries().findIndex(entry => entry.name === name);
 
         if (!this.#lists(projectId) || index === -1)
             throw new TransportError(`Server ${name} does not exist`, 404, undefined, { reason: 'unlisted' });
@@ -222,7 +246,7 @@ export class FixtureServers {
         let running = this.#places.get(key);
 
         if (!running) {
-            running = ENTRIES.map(({ name, command }, index) => {
+            running = this.#entries().map(({ name, command, port }, index) => {
                 const status = this.options.states?.[index] ?? 'stopped';
                 const has =
                     status === 'starting' || status === 'running' || status === 'failed' || status === 'finished';
@@ -230,7 +254,8 @@ export class FixtureServers {
                 return {
                     status,
                     ...(status === 'starting' &&
-                        this.options.silent && { problem: `Not answering on port ${ENTRIES[index].port} yet` }),
+                        this.options.silent &&
+                        port !== null && { problem: `Not answering on port ${port} yet` }),
                     terminalId: has
                         ? this.host.openTerminal(projectId, place, {
                               name,
@@ -264,7 +289,7 @@ export class FixtureServers {
     }
 
     #row(index: number, { status, terminalId, problem }: Running): ServerInfo {
-        const { name, command, port } = ENTRIES[index];
+        const { name, command, port } = this.#entries()[index];
 
         return {
             name,
@@ -272,7 +297,7 @@ export class FixtureServers {
             command: status === 'invalid' ? '' : command,
             cwd: '',
             port,
-            url: `http://localhost:${port}`,
+            url: port === null ? null : `http://localhost:${port}`,
             file: FILE,
             status,
             problem: problem ?? problemOf(status, name, port),

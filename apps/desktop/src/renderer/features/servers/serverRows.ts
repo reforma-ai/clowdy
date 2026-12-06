@@ -78,6 +78,19 @@ export function serverNote(row: Pick<ServerRow, 'server' | 'pending'>): string |
     }
 }
 
+/** What an entry is, as a person tells it apart: a link is an address with nothing to run, a command runs and names no address, a server runs and has one to open. */
+export type ServerType = 'server' | 'command' | 'link';
+
+/**
+ * The type of an entry. A link is what the daemon marks `link`. Of what runs, the address decides: a `port` or a `url` makes a server (Play waits for it and opens it), none makes a command
+ * (Play shows its terminal). An entry that cannot run keeps the server's icon: it has no address to judge by, and it is not a command that was written without one.
+ */
+export function serverType({ kind, url, status }: Pick<ServerInfo, 'kind' | 'url' | 'status'>): ServerType {
+    if (kind === 'link') return 'link';
+
+    return url === null && status !== 'invalid' ? 'command' : 'server';
+}
+
 /** What a server's address looks like in a row: the daemon's `url` without its scheme (`localhost:3000`). The window never builds an address from the port. */
 export function serverAddress({ url }: Pick<ServerInfo, 'url'>): string | undefined {
     if (url === null) return undefined;

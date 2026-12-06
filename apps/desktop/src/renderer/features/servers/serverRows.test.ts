@@ -7,6 +7,7 @@ import {
     serverDirectory,
     serverDotTone,
     serverNote,
+    serverType,
 } from './serverRows';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
@@ -176,5 +177,19 @@ describe('the directory a server runs in', () => {
         ['C:\\Users\\me\\app', 'apps\\api', 'C:\\Users\\me\\app\\apps\\api'],
     ])('puts %s and %s together as %s', (folder, cwd, expected) => {
         expect(serverDirectory(folder, cwd)).toBe(expected);
+    });
+});
+
+describe('serverType', () => {
+    it('tells a link, a command and a server apart by what the entry names', () => {
+        expect(serverType(serverOf('running', { kind: 'link', command: '' }))).toBe('link');
+        expect(serverType(serverOf('stopped'))).toBe('server');
+        expect(serverType(serverOf('stopped', { port: null, url: null }))).toBe('command');
+        expect(serverType(serverOf('running', { port: null, url: null }))).toBe('command');
+        expect(serverType(serverOf('finished', { port: null, url: null }))).toBe('command');
+    });
+
+    it('keeps the server for an entry that cannot run, which has no address to judge by', () => {
+        expect(serverType(serverOf('invalid', { port: null, url: null }))).toBe('server');
     });
 });
