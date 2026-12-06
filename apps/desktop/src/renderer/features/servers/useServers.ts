@@ -93,7 +93,7 @@ export function useServers(projectId: ProjectId | undefined, place: Place | unde
             start: server => (context ? startServer(context, server) : without(NO_PROJECT)),
             stop: server => (context ? stopServer(context, server) : without(NO_PROJECT)),
             open: (server, mode) => openServer(root, projectId, server, mode),
-            whyNotOpen: server => whyNotOpen(projectId, server),
+            whyNotOpen: server => whyNotOpen(projectId, server, root.browserSettings.enabled),
             showOutput: server => (context ? showServerOutput(context, server) : without(NO_PROJECT)),
             addServer: failure => (context ? addServer(context, failure) : without(NO_PROJECT)),
         };

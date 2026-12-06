@@ -1,10 +1,12 @@
-import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
+import { makeAutoObservable, observable, observableRef, reaction, runInAction } from 'mobx';
 
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
+import { panelOrder } from '../features/sidePanel/panelOrder';
 import { homeFolder } from '../shared/homeFolder';
 import { ActivityStore } from './ActivityStore';
+import { BrowserSettingsStore } from './BrowserSettingsStore';
 import { GitHubStore } from './GitHubStore';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
@@ -84,6 +86,8 @@ export class RootStore {
     readonly projectIcons: ProjectIconsStore;
     /** `git` and `gh` on the machine the daemon runs on, and the sign-in to GitHub, for Settings > Source control. Read when the page first asks. */
     readonly github: GitHubStore;
+    /** The daemon's browser settings, with the switch that turns the built-in browser off. The one reader of them: a second one would fence the first one's writes. */
+    readonly browserSettings: BrowserSettingsStore;
     /** Back and forward through what the window showed. */
     readonly history: NavHistory;
     readonly #states = observable.map<ProjectId, ProjectState>({}, { deep: false });
@@ -115,7 +119,13 @@ export class RootStore {
         this.#storage = storage;
         this.#notify = notify;
         this.#activityEvent = activityEvent;
-        this.ui = new UiStore(storage, initialUi, projectId => this.projectState(projectId)?.tasks);
+        this.browserSettings = new BrowserSettingsStore(transport, storage);
+        this.ui = new UiStore(
+            storage,
+            initialUi,
+            projectId => this.projectState(projectId)?.tasks,
+            () => this.browserSettings.enabled
+        );
         this.activity = new ActivityStore({
             projects: () => this.projects,
             projectUi: projectId => this.ui.forProject(projectId),
@@ -144,12 +154,21 @@ export class RootStore {
             models: false,
             projectIcons: false,
             github: false,
+            browserSettings: false,
             history: false,
             projects: observableRef,
             agents: observableRef,
         });
         // After `makeAutoObservable`: the history watches `selectedProjectId`, which is not observable before it.
         this.history = new NavHistory(this);
+        // The rail, its keys and the panel's order settings list the tabs of `panelOrder`, which has no Browser tab while the built-in browser is off.
+        this.#disposeCallbacks.add(
+            reaction(
+                () => this.browserSettings.enabled,
+                enabled => panelOrder.setHidden(enabled ? [] : ['browser']),
+                { fireImmediately: true }
+            )
+        );
         this.#unsubscribeCommunication = transport.subscribeCommunication?.(status => {
             if (typeof window !== 'undefined') window.desktop?.reportCommunication?.(status);
             runInAction(() => {
@@ -199,6 +218,8 @@ export class RootStore {
     /** Fetches the project list and follows the event feed. Called at start and by the retry button. */
     async load(): Promise<void> {
         this.phase = 'loading';
+        // In step with the snapshot: the Browser tab shows or not by the time the screen is drawn.
+        void this.browserSettings.load();
 
         try {
             const prefixRevision = branchPrefix.revision;

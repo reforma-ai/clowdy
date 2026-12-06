@@ -19,7 +19,7 @@ import type { ServerRow } from '../servers/serversStore';
 import type { ServerActions } from '../servers/useServers';
 import type { Place } from '../sidePanel/currentPlace';
 
-/** What the controls of a row do in Info: a server that runs opens in a new tab of the Browser, as nothing there is waiting for it. */
+/** What the controls of a row do in Info: a server that runs opens in a new tab of the Browser, as nothing there is waiting for it, or in the system browser while the built-in browser is off (`openServer`). */
 function handlersOf(actions: ServerActions): ServerHandlers {
     return {
         start: row => void actions.start(row.server),

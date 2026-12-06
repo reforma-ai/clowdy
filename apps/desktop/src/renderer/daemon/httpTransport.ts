@@ -225,13 +225,16 @@ export function monitorBody(
 function browserSettings(value: unknown): BrowserSettings {
     if (typeof value !== 'object' || value === null || !('siteAccess' in value) || !('revision' in value))
         throw new Error('Browser settings could not be read');
+    // A daemon from before the switch has no `enabled`: its browser is always on.
+    const enabled = 'enabled' in value ? value.enabled : true;
     if (
         (value.siteAccess !== 'ask' && value.siteAccess !== 'allow') ||
+        typeof enabled !== 'boolean' ||
         typeof value.revision !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.revision)
     )
         throw new Error('Browser settings could not be read');
-    return { siteAccess: value.siteAccess, revision: value.revision };
+    return { siteAccess: value.siteAccess, enabled, revision: value.revision };
 }
 
 export class HttpTransport implements Transport {
@@ -897,6 +900,9 @@ export class HttpTransport implements Transport {
     }
     async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
         return browserSettings(await this.#write(ROUTES.browserSettings, { siteAccess, revision }));
+    }
+    async setBrowserEnabled(enabled: boolean, revision: string): Promise<BrowserSettings> {
+        return browserSettings(await this.#write(ROUTES.browserSettings, { enabled, revision }));
     }
 
     setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {

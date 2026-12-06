@@ -11,7 +11,8 @@ export function BrowserLinks() {
         const browser = window.desktop?.browser;
         if (!browser) return;
         const stop = reaction(
-            () => browserPreference.internal && Boolean(root.selectedProjectId),
+            // With the built-in browser off no link goes to it, whatever the person chose: main then sends every link to the system browser.
+            () => browserPreference.internal && Boolean(root.selectedProjectId) && root.browserSettings.enabled,
             enabled => void browser.setOpenLinksInternally(enabled),
             { fireImmediately: true }
         );
@@ -27,6 +28,11 @@ export function BrowserLinks() {
             { fireImmediately: true }
         );
         const off = browser.onOpenLink(url => {
+            // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
+            if (!root.browserSettings.enabled) {
+                window.open(url, '_blank', 'noopener');
+                return;
+            }
             const projectId = root.selectedProjectId;
             if (!projectId) return;
             root.ui.forProject(projectId).openSidePanelTab('browser');
@@ -34,7 +40,7 @@ export function BrowserLinks() {
         });
         const offControl = browser.onControlRequested?.(chatId => {
             const projectId = root.selectedProjectId;
-            if (projectId && root.ui.forProject(projectId).chatId === chatId)
+            if (root.browserSettings.enabled && projectId && root.ui.forProject(projectId).chatId === chatId)
                 root.ui.forProject(projectId).openSidePanelTab('browser');
         });
         return () => {

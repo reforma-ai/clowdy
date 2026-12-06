@@ -378,6 +378,53 @@ describe('opening a server', () => {
         expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), 'navigate')).toMatchObject({ ok: false });
         expect(toasts().error).toHaveBeenCalledOnce();
     });
+
+    describe('while the built-in browser is turned off', () => {
+        const open = vi.fn();
+
+        beforeEach(async () => {
+            open.mockReset();
+            vi.spyOn(window, 'open').mockImplementation(open);
+            expect(await root.browserSettings.setEnabled(false)).toBe(true);
+        });
+
+        afterEach(() => vi.restoreAllMocks());
+
+        it.each(['navigate', 'new-tab'] as const)(
+            'opens the address in the system browser, as the window opens any link, for %s',
+            async mode => {
+                expect(await openServer(root, FIXTURE_PROJECT_ID, await running(), mode)).toEqual({ ok: true });
+
+                expect(open).toHaveBeenCalledExactlyOnceWith('http://localhost:3000/app', '_blank', 'noopener');
+                expect(command).not.toHaveBeenCalled();
+                expect({ open: ui().sidePanelOpen, tab: ui().sidePanelTab }).toEqual({ open: false, tab: 'files' });
+            }
+        );
+
+        it('does not need a browser in the window, and keeps every other reason', async () => {
+            window.desktop = undefined;
+
+            const server = await running();
+
+            expect(whyNotOpen(FIXTURE_PROJECT_ID, server, false)).toBeUndefined();
+            expect(whyNotOpen(FIXTURE_PROJECT_ID, server, true)).toBe('The browser is available in the desktop app');
+            expect(whyNotOpen(FIXTURE_PROJECT_ID, { ...server, url: null }, false)).toBe('This server has no address');
+            expect(whyNotOpen(undefined, server, false)).toBe('No project is open');
+            expect(await openServer(root, FIXTURE_PROJECT_ID, server, 'new-tab')).toEqual({ ok: true });
+            expect(open).toHaveBeenCalledOnce();
+        });
+
+        it('opens nothing for a server that cannot be opened, and nothing on a remote host', async () => {
+            const server = await running();
+
+            expect(
+                await openServer(root, FIXTURE_PROJECT_ID, { ...server, status: 'starting' }, 'new-tab')
+            ).toMatchObject({ ok: false });
+            remoteEnvironments.state = { ...REMOTE, environments: [] };
+            expect(await openServer(root, FIXTURE_PROJECT_ID, server, 'new-tab')).toMatchObject({ ok: false });
+            expect(open).not.toHaveBeenCalled();
+        });
+    });
 });
 
 describe('showing a server’s output', () => {
