@@ -1,6 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
+import { PanelHeader } from '@clowdy/components/Panel';
 import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
@@ -324,14 +325,16 @@ export default function BrowserTab() {
                         </div>
                     )}
                 </div>
-                <ViewportButton hasPage={!!current} viewport={current?.viewport} area={area} send={send} />
-                <PageMenuButton
-                    hasPage={!!current}
-                    zoom={current?.zoom ?? 100}
-                    send={send}
-                    onClearData={canClearBrowsingData() ? openClearBrowsingData : undefined}
-                    onOpenSettings={() => ui.openSettings('browser')}
-                />
+                <PanelHeader.Actions>
+                    <ViewportButton hasPage={!!current} viewport={current?.viewport} area={area} send={send} />
+                    <PageMenuButton
+                        hasPage={!!current}
+                        zoom={current?.zoom ?? 100}
+                        send={send}
+                        onClearData={canClearBrowsingData() ? openClearBrowsingData : undefined}
+                        onOpenSettings={() => ui.openSettings('browser')}
+                    />
+                </PanelHeader.Actions>
             </div>
             {current?.find && (
                 // One bar for each tab, so a tab that is chosen starts from its own search.
