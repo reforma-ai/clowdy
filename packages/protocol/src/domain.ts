@@ -1038,7 +1038,7 @@ export interface WorkflowCallOptions {
     /** What a restart does to this call when it finds it unfinished: run it again (`rerun`) or fail it (`fail`). */
     onRestart: 'rerun' | 'fail';
     /** The agent the call runs on, as the daemon resolved it when the call started; absent while it has not. `mode` is the permission mode of the worker. */
-    selection?: { engine: string; model?: string; effort?: string; mode: string };
+    selection?: { engine: string; model?: string; effort?: string; mode: string; strictModel?: boolean };
 }
 
 /** One `agent()` invocation of a run. A call that is retried has several workers (`chats`). */

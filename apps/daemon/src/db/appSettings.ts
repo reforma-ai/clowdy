@@ -131,7 +131,15 @@ export function readDelegation(db: Database) {
     const raw = db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'delegation'").get()?.value;
     if (!raw) return {};
     try {
-        return delegationSettingsSchema.parse(JSON.parse(raw));
+        const settings = JSON.parse(raw);
+        for (const role of ['default', 'research', 'code', 'review']) {
+            const choice = settings[role];
+            if (choice && !Array.isArray(choice)) {
+                if (choice.kind === 'model') settings[role] = [choice];
+                else if (choice.kind === 'inherit' || choice.kind === 'default') settings[role] = [];
+            }
+        }
+        return delegationSettingsSchema.parse(settings);
     } catch {
         throw new Error('Delegation settings could not be read');
     }

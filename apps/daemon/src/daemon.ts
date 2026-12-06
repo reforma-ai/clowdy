@@ -198,7 +198,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
         const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
         const completions = new ChatCompletions(store, queue);
-        const threads = new ThreadService({ store, config, runs, driver, queue, attachments, agents, notices });
+        const threads = new ThreadService({
+            store,
+            config,
+            runs,
+            driver,
+            queue,
+            attachments,
+            agents,
+            notices,
+            usageOf: id => providers.usageOf(id),
+            modelsOf: id => models.known(id),
+        });
         // After the threads, whose selection and depth rules the workers follow. The workers take over `RunService.workerResults`, the door of the `workflow_result` tool.
         const workers = new WorkflowWorkers(
             { store, config, runs, driver, queue, attachments, agents, threads, autopilot },

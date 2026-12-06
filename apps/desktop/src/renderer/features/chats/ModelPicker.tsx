@@ -65,6 +65,11 @@ export interface ModelPickerProps {
     };
     label?: string;
     disabled?: boolean;
+    /** Open the full list first, without adding any non-model options. */
+    direct?: boolean;
+    /** A constant label, such as an add action, instead of the currently held model. */
+    triggerText?: string;
+    onOpenChange?: (open: boolean) => void;
 }
 
 /** What the picker knows of the choice it holds, from the lists of the providers. */
@@ -416,6 +421,7 @@ interface ListProps {
     recent: readonly RecentModel[];
     /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the expanded models) is let go. */
     active: boolean;
+    explicitModelsOnly?: boolean;
     alternatives?: ModelPickerProps['alternatives'];
     onPickModel: (provider: PickerProvider, model: AgentModel) => void;
     onPickDefault: (provider: PickerProvider) => void;
@@ -426,7 +432,17 @@ interface ListProps {
  * button that reveals the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
  * tab is the models picked last, across the providers; it opens first when the model in force is one of them.
  */
-function ModelList({ choice, held, providers, recent, active, onPickModel, onPickDefault, alternatives }: ListProps) {
+function ModelList({
+    choice,
+    held,
+    providers,
+    recent,
+    active,
+    onPickModel,
+    onPickDefault,
+    alternatives,
+    explicitModelsOnly,
+}: ListProps) {
     const [viewed, setViewed] = useState<string>();
     const [expandedFor, setExpandedFor] = useState<string>();
     const revealRef = useRef<HTMLButtonElement>(null);
@@ -468,16 +484,17 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
           : undefined;
     // A remembered model that is not currently listed must be clearable even while discovery is pending or other models are available.
     const missingChoice = choice.model !== undefined && held.model === undefined;
-    // A picker with choices of its own (a delegation role keeps only a model, and clears it with "Use default" or "Inherit orchestrator") has no "provider default": its pick would be ignored.
-    const defaultProvider = alternatives
-        ? undefined
-        : shown
-          ? (shown.id === choice.engine && missingChoice) || (main.length === 0 && note && !note.busy)
-              ? shown
-              : undefined
-          : recentView && missingChoice
-            ? held.provider
-            : undefined;
+    // A role pool holds only explicit models, never a provider default.
+    const defaultProvider =
+        explicitModelsOnly || alternatives
+            ? undefined
+            : shown
+              ? (shown.id === choice.engine && missingChoice) || (main.length === 0 && note && !note.busy)
+                  ? shown
+                  : undefined
+              : recentView && missingChoice
+                ? held.provider
+                : undefined;
     const defaultSelected = defaultProvider && defaultProvider.id === choice.engine && !choice.model;
     const selected =
         held.provider && held.model && (recentView || held.provider.id === shown?.id)
@@ -678,12 +695,13 @@ interface PanelProps {
     providers: readonly PickerProvider[];
     onPick: (choice: ModelChoice) => void;
     alternatives?: ModelPickerProps['alternatives'];
+    direct?: boolean;
 }
 
 /** The two panes share a stage; delegation opens the list directly and the composer opens the face. */
-function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
+function ModelPanel({ choice, providers, onPick, alternatives, direct: directList }: PanelProps) {
     const overlay = use(OverlayTriggerStateContext)!;
-    const direct = alternatives !== undefined;
+    const direct = directList || alternatives !== undefined;
     const [picking, setPicking] = useState(direct);
     const [height, setHeight] = useState<number | null>(null);
     const [animate, setAnimate] = useState(false);
@@ -826,7 +844,7 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
     const effort = (
         <EffortFooter
             held={held}
-            disabled={alternatives?.selected !== undefined}
+            disabled={alternatives?.selected !== undefined || (direct && !choice.model)}
             onLevel={level => onPick({ ...choice, effort: level })}
         />
     );
@@ -860,6 +878,7 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
                         providers={providers}
                         recent={recent}
                         active={picking}
+                        explicitModelsOnly={directList}
                         alternatives={alternatives && { ...alternatives, onPick: pickAlternative }}
                         onPickModel={pickModel}
                         onPickDefault={pickDefault}
@@ -876,20 +895,38 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
  * the model as a big button over the reasoning slider, and the list of models in its place when that button is pressed. Picking a
  * row, or moving the slider, calls `onPick`; the pill shows what `choice` says, so the caller decides what a pick does.
  */
-export function ModelPicker({ choice, providers, onPick, alternatives, label, disabled }: ModelPickerProps) {
+export function ModelPicker({
+    choice,
+    providers,
+    onPick,
+    alternatives,
+    label,
+    disabled,
+    direct,
+    triggerText,
+    onOpenChange,
+}: ModelPickerProps) {
     if (!choice) return null;
 
     return (
-        <PopoverTrigger>
+        <PopoverTrigger onOpenChange={onOpenChange}>
             <Trigger
                 choice={choice}
                 providers={providers}
-                alternative={alternatives?.options.find(option => option.id === alternatives.selected)?.label}
+                alternative={
+                    triggerText ?? alternatives?.options.find(option => option.id === alternatives.selected)?.label
+                }
                 label={label}
                 disabled={disabled}
             />
             <FrozenPopover>
-                <ModelPanel choice={choice} providers={providers} onPick={onPick} alternatives={alternatives} />
+                <ModelPanel
+                    choice={choice}
+                    providers={providers}
+                    onPick={onPick}
+                    alternatives={alternatives}
+                    direct={direct}
+                />
             </FrozenPopover>
         </PopoverTrigger>
     );

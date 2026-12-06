@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 
 import { BranchPrefixPreference } from '../../desktop/src/renderer/features/chats/branchPrefix';
+import { readDelegation } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
@@ -11,6 +12,7 @@ import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspac
 import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
 import { boundNote, threadIntro } from '../src/runs/prompts';
+import { delegationWeight } from '../src/runs/threads';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -406,14 +408,69 @@ describe('thread_spawn', () => {
         childGate.release();
     });
 
-    test('uses role and default settings and explicit inheritance', async () => {
+    test('legacy stored choices migrate to pools with empty inheritance', async () => {
+        const { h } = await setup();
+        const choice = { kind: 'model' as const, engine: 'claude', model: 'sonnet' };
+        h.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('delegation', ?)")
+            .run(JSON.stringify({ default: choice, code: { kind: 'inherit' }, research: { kind: 'default' } }));
+        expect(readDelegation(h.store.db)).toEqual({ default: [choice], code: [], research: [] });
+    });
+
+    test('quota weights use the highest active shared or matching scoped window', () => {
+        const windows = [
+            { id: 'session', label: 'Session', usedPercent: 90 },
+            { id: 'weekly', label: 'Week', usedPercent: 100, resetsAt: 10 },
+            { id: 'weekly:opus', label: 'Opus', kind: 'scoped' as const, usedPercent: 100 },
+        ];
+        expect(delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, 10)).toBe(0.5);
+        expect(delegationWeight({ state: 'ok', windows }, 'opus', 80, 100, 10)).toBe(0);
+        expect(delegationWeight(undefined, 'sonnet', 80, 100, 10)).toBe(1);
+        expect(delegationWeight({ state: 'error', windows }, 'opus', 80, 100, 10)).toBe(1);
+    });
+
+    test('uses another selected choice when a provider or scoped quota is exhausted', async () => {
+        const { h, root, project } = await setup();
+        const { run } = await root('Pool parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                default: [
+                    { kind: 'model', engine: 'missing', model: 'x' },
+                    { kind: 'model', engine: 'claude', model: 'opus' },
+                    { kind: 'model', engine: 'claude', model: 'sonnet' },
+                ],
+            },
+        });
+        const { providers, threads } = h.daemon.services;
+        const original = providers.usageOf.bind(providers);
+        providers.usageOf = () => ({
+            state: 'ok',
+            windows: [{ id: 'weekly:opus', label: 'Opus', kind: 'scoped', usedPercent: 100 }],
+        });
+        try {
+            expect(threads.resolveSelection(run, getProject(h.store.db, project.id)!, {})).toMatchObject({
+                model: 'sonnet',
+            });
+            providers.usageOf = () => ({
+                state: 'ok',
+                windows: [{ id: 'weekly', label: 'Week', kind: 'quota', usedPercent: 100 }],
+            });
+            expect(() => threads.resolveSelection(run, getProject(h.store.db, project.id)!, {})).toThrow(
+                'No configured model'
+            );
+        } finally {
+            providers.usageOf = original;
+        }
+    });
+
+    test('uses role and default pools with empty role inheritance', async () => {
         const { h, root, spawn } = await setup();
         const parent = await root('Delegation parent', latch(), { model: 'big', effort: 'high' });
         h.ok('settings.setDelegation', {
             settings: {
-                default: { kind: 'model', engine: 'claude', model: 'sonnet', effort: 'low' },
-                research: { kind: 'model', engine: 'claude', model: 'opus', effort: 'high' },
-                review: { kind: 'inherit' },
+                default: [{ kind: 'model', engine: 'claude', model: 'sonnet', effort: 'low' }],
+                research: [{ kind: 'model', engine: 'claude', model: 'opus', effort: 'high' }],
+                review: [],
             },
         });
         const research = await spawn(parent.run, 'Research task', held(latch()), { role: 'research' });
@@ -421,14 +478,14 @@ describe('thread_spawn', () => {
         const review = await spawn(parent.run, 'Review task', held(latch()), { role: 'review' });
         expect(research.run()).toMatchObject({ engine: 'claude', model: 'opus', effort: 'high' });
         expect(code.run()).toMatchObject({ engine: 'claude', model: 'sonnet', effort: 'low' });
-        expect(review.run()).toMatchObject({ engine: 'fake', model: 'big', effort: 'high' });
+        expect(review.run()).toMatchObject({ engine: 'claude', model: 'sonnet', effort: 'low' });
     });
 
     test('explicit engine and model override an unavailable role choice', async () => {
         const { h, root, spawn } = await setup();
         const parent = await root('Override parent', latch(), { model: 'big', effort: 'high' });
         h.ok('settings.setDelegation', {
-            settings: { research: { kind: 'model', engine: 'fake', model: 'gone', effort: 'low' } },
+            settings: { research: [{ kind: 'model', engine: 'fake', model: 'gone', effort: 'low' }] },
         });
         const thread = await spawn(parent.run, 'Override task', held(latch()), {
             role: 'research',
@@ -442,7 +499,9 @@ describe('thread_spawn', () => {
     test('persists strict configured model selection until the model changes', async () => {
         const { h, engine, root, spawn } = await setup();
         const parent = await root('Persist parent', latch());
-        h.ok('settings.setDelegation', { settings: { default: { kind: 'model', engine: 'claude', model: 'sonnet' } } });
+        h.ok('settings.setDelegation', {
+            settings: { default: [{ kind: 'model', engine: 'claude', model: 'sonnet' }] },
+        });
         const thread = await spawn(parent.run, 'Persist task');
         const runId = thread.run().id;
         expect(getRunWork(h.store.db, runId).strictModel).toBe(true);
@@ -459,7 +518,7 @@ describe('thread_spawn', () => {
     test('does not replace an unavailable configured provider', async () => {
         const { h, root, exec } = await setup();
         const parent = await root('Unavailable parent', latch());
-        h.ok('settings.setDelegation', { settings: { default: { kind: 'model', engine: 'missing', model: 'x' } } });
+        h.ok('settings.setDelegation', { settings: { default: [{ kind: 'model', engine: 'missing', model: 'x' }] } });
         await expect(exec(parent.run, 'thread_spawn', { prompt: 'Work' })).rejects.toThrow();
     });
 
@@ -1170,7 +1229,7 @@ describe('thread limits', () => {
     test('snapshot keeps each configured limit and role independently after restart', async () => {
         const { h, engine } = await setup({ maxActiveThreads: 12, maxThreads: 120 });
         h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 50 });
-        h.ok('settings.setDelegation', { settings: { default: { kind: 'inherit' } } });
+        h.ok('settings.setDelegation', { settings: { default: [] } });
         h.ok('settings.setThreadLimit', { key: 'maxThreadDepth', value: 2 });
         await h.stop();
         const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
@@ -1179,7 +1238,7 @@ describe('thread limits', () => {
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({
             threadLimits: { maxActiveThreads: 12, maxThreads: 50, maxThreadDepth: 2 },
-            delegation: { default: { kind: 'inherit' } },
+            delegation: { default: [] },
         });
     });
 

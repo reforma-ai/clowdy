@@ -5,6 +5,7 @@ export interface ResolvedSelection {
     engine: string;
     model?: string;
     effort?: string;
+    strictModel?: boolean;
     /** The permission mode the worker runs in. Always `autopilot` today; it is in the key so a change of mode never replays an old answer. */
     mode: string;
 }

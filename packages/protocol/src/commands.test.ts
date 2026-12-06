@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_BASE_BRANCH_LENGTH, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES } from './api';
-import { commandSchema } from './commands';
+import { commandSchema, delegationSettingsSchema } from './commands';
 import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './domain';
 
 const base = { requestId: 'req-00000001' };
@@ -535,5 +535,25 @@ describe('workflow concurrency setting', () => {
             commandSchema.safeParse({ requestId: 'request-limit', type: 'settings.setWorkflowConcurrency', value })
                 .success
         ).toBe(true);
+    });
+});
+
+describe('delegation model pools', () => {
+    const choice = { kind: 'model', engine: 'claude', model: 'opus' };
+    test('rejects duplicate choices and allows distinct efforts', () => {
+        expect(delegationSettingsSchema.safeParse({ code: [choice, choice] }).success).toBe(false);
+        expect(delegationSettingsSchema.safeParse({ code: [choice, { ...choice, effort: 'high' }] }).success).toBe(
+            true
+        );
+    });
+    test('validates threshold order and bounds', () => {
+        for (const settings of [
+            { reduceUsageAt: -1 },
+            { stopUsageAt: 101 },
+            { reduceUsageAt: 100 },
+            { stopUsageAt: 79 },
+        ])
+            expect(delegationSettingsSchema.safeParse(settings).success).toBe(false);
+        expect(delegationSettingsSchema.safeParse({ reduceUsageAt: 50, stopUsageAt: 90 }).success).toBe(true);
     });
 });

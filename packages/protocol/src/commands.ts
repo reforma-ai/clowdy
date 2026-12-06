@@ -44,18 +44,30 @@ const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
 const labelName = z.string().max(MAX_TASK_LABEL_NAME * 4);
 /** A label's color as a hex color (`#rrggbb`, in any case; the daemon keeps it in lower case). */
 const labelColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A color is written #rrggbb');
-export const delegationChoiceSchema = z.union([
-    z.object({ kind: z.literal('inherit') }).strict(),
-    z.object({ kind: z.literal('model'), engine, model, effort: effort.optional() }).strict(),
-]);
+export const delegationChoiceSchema = z
+    .object({ kind: z.literal('model'), engine, model, effort: effort.optional() })
+    .strict();
+const delegationPoolSchema = z
+    .array(delegationChoiceSchema)
+    .refine(
+        pool =>
+            new Set(pool.map(choice => JSON.stringify([choice.engine, choice.model, choice.effort]))).size ===
+            pool.length,
+        'A model and effort can only appear once in a role'
+    );
 export const delegationSettingsSchema = z
     .object({
-        default: delegationChoiceSchema.optional(),
-        research: delegationChoiceSchema.optional(),
-        code: delegationChoiceSchema.optional(),
-        review: delegationChoiceSchema.optional(),
+        default: delegationPoolSchema.optional(),
+        research: delegationPoolSchema.optional(),
+        code: delegationPoolSchema.optional(),
+        review: delegationPoolSchema.optional(),
+        reduceUsageAt: z.number().int().min(0).max(100).optional(),
+        stopUsageAt: z.number().int().min(0).max(100).optional(),
     })
-    .strict();
+    .strict()
+    .refine(settings => (settings.reduceUsageAt ?? 80) < (settings.stopUsageAt ?? 100), {
+        message: 'Reduce usage must be below stop usage',
+    });
 export type DelegationSettings = z.infer<typeof delegationSettingsSchema>;
 
 const actor = z.object({ kind: z.literal('user') });

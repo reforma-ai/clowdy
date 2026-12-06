@@ -27,6 +27,7 @@ export interface ModelCatalogOptions {
 interface Cached {
     at: number;
     models: Promise<AgentModels>;
+    result?: AgentModels;
 }
 
 /**
@@ -43,6 +44,12 @@ export class ModelCatalog {
     constructor(private options: ModelCatalogOptions) {
         this.now = options.now ?? Date.now;
         this.providers = new Map((options.providers ?? PROVIDERS).map(provider => [provider.spec.id, provider]));
+    }
+
+    /** Only a fresh successful catalog can rule out a model synchronously. */
+    known(id: string): AgentModels | undefined {
+        const entry = this.cache.get(id);
+        return entry && this.now() - entry.at < (this.options.freshMs ?? FRESH_MS) ? entry.result : undefined;
     }
 
     async get(id: string, probe = false): Promise<AgentModels> {
@@ -85,11 +92,12 @@ export class ModelCatalog {
                     ? { state: 'ok', models, fetchedAt: this.now(), capabilities }
                     : { state: 'unavailable', models: [], detail: 'The agent did not list models', capabilities };
             });
-        const entry = { at: this.now(), models: this.read(id, route) };
+        const entry: Cached = { at: this.now(), models: this.read(id, route) };
 
         this.cache.set(id, entry);
 
         const result = await entry.models;
+        if (result.state === 'ok') entry.result = result;
 
         // A failure is asked again next time.
         if (result.state !== 'ok' && !result.capabilities && this.cache.get(id) === entry) {

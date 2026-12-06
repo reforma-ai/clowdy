@@ -160,10 +160,15 @@ function bind(h: Harness, projectId: string) {
  * A daemon whose one engine runs the routes of the test, with its workflow waits made instant: a transient failure is tried again at once. The origin chat is
  * one the test starts with `startOrigin`; its turn calls the real tools, as its model would.
  */
-async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
+async function setup(overrides: Parameters<typeof startHarness>[0] = {}, pooled = false) {
     const { engine, on } = makeEngine();
     const h = await startHarness(overrides, {
-        engines: scriptEngines(engine),
+        engines: pooled
+            ? new Map([
+                  ['fake', engine],
+                  ['claude', engine],
+              ])
+            : scriptEngines(engine),
         workflowDelay: async () => undefined,
     });
 
@@ -198,7 +203,12 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 
         const next = makeEngine();
         const again = await restartHarness(h, {
-            engines: scriptEngines(next.engine),
+            engines: pooled
+                ? new Map([
+                      ['fake', next.engine],
+                      ['claude', next.engine],
+                  ])
+                : scriptEngines(next.engine),
             workflowDelay: async () => undefined,
         });
 
@@ -559,6 +569,65 @@ describe('workflows through the real tools', () => {
         expect(notices(origin.id)).toHaveLength(1);
         expect(chatOf(origin.id).queue ?? []).toEqual([]);
     });
+    test('a pooled worker rejected after starting work fails without replaying its turn', async () => {
+        const { h, on, startOrigin, workers, stateOf, runOf, engine } = await setup({}, true);
+        h.ok('settings.setDelegation', {
+            settings: { default: [{ kind: 'model', engine: 'claude', model: 'sonnet' }] },
+        });
+        on('Spend once', async function* () {
+            yield { type: 'session', sessionId: 'quota' };
+            yield { type: 'text', delta: 'Work started', done: true };
+            yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 60_000 };
+        });
+        await startOrigin(async function* (turn) {
+            yield { type: 'session', sessionId: 's' };
+            yield* use(turn, 'workflow_run', {
+                script: script('quota', "return await agent('Spend once');"),
+            });
+            yield { type: 'done', result: 'Started' };
+        });
+        await waitFor(() => workers().length === 1, 'pooled worker created');
+        const worker = workers()[0];
+        await waitFor(() => stateOf(worker.workflowRunId!) === 'failed', 'quota failure is terminal');
+        expect(runOf(worker.id).status).toBe('failed');
+        expect(engine.prompts.filter(prompt => prompt.includes('Spend once'))).toHaveLength(1);
+    });
+
+    test('pooled workflow keeps recorded worker selections on restart instead of replaying completed work', async () => {
+        const first = await setup({}, true);
+        const hold = latch();
+        first.h.ok('settings.setDelegation', {
+            settings: {
+                default: [{ kind: 'model', engine: 'claude', model: 'sonnet' }],
+            },
+        });
+        first.on('Pool one', says('first'));
+        first.on('Pool two', held(hold, 'working'));
+        const origin = await first.startOrigin(async function* (turn) {
+            yield { type: 'session', sessionId: 's' };
+            yield* use(turn, 'workflow_run', {
+                script: script('pooled', "await agent('Pool one'); return await agent('Pool two');"),
+            });
+            yield { type: 'done', result: 'Started' };
+        });
+        await waitFor(
+            () => first.workers().length === 2 && first.runOf(first.workers()[1].id).status === 'running',
+            'second pooled worker'
+        );
+        const runId = first.workers()[0].workflowRunId!;
+        first.h.ok('settings.setDelegation', {
+            settings: {
+                default: [{ kind: 'model', engine: 'claude', model: 'opus' }],
+            },
+        });
+        const after = await first.restart();
+        after.on('Pool two', says('second'));
+        await waitFor(() => after.stateOf(runId) === 'succeeded', 'pooled workflow continues', 8000);
+        expect(after.engine.prompts.filter(prompt => prompt.includes('Pool one'))).toEqual([]);
+        expect(after.workers().at(-1)?.model).toBe('sonnet');
+        expect(await resultOf(after.exec, origin.id, runId)).toBe('"second"');
+    });
+
     test('goes on after a restart in the middle: the finished call is replayed, the running one runs again with the note, and the origin hears once', async () => {
         const STEPS = script(
             'three-steps',

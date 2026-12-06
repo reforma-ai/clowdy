@@ -204,9 +204,15 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             model: origin.model,
             effort: origin.effort,
         };
-        const { engine, model, effort } = threads.resolveSelection(current, project, options);
+        const { engine, model, effort, strictModel } = threads.resolveSelection(current, project, options);
 
-        return { engine, ...(model && { model }), ...(effort && { effort }), mode: 'autopilot' };
+        return {
+            engine,
+            ...(model && { model }),
+            ...(effort && { effort }),
+            ...(strictModel && { strictModel }),
+            mode: 'autopilot',
+        };
     }
 
     async execute(
@@ -504,7 +510,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             const explicit =
                 recorded?.role !== undefined || recorded?.engine !== undefined || recorded?.model !== undefined;
 
-            if (model !== undefined && explicit) {
+            if (model !== undefined && (explicit || request.selection.strictModel)) {
                 setRunWork(store.db, runId, { strictModel: true });
             }
 
