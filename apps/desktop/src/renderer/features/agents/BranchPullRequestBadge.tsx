@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Tooltip } from '@clowdy/components/Tooltip';
-import { Merge, WorktreeFolder } from '@clowdy/icons/14';
+import { MergeInto, WorktreeFolder } from '@clowdy/icons/14';
 
 import { type BranchPullRequestKey, useBranchPullRequests } from '../changes/branchPullRequests';
 import { openEffects } from '../openWith';
@@ -83,7 +83,7 @@ export function BranchPullRequestBadge({
             tooltip={tooltip}
             onPress={() => openEffects.openUrl(target.url)}
         >
-            <Merge size={12} aria-hidden="true" />
+            <MergeInto size={12} aria-hidden="true" />
         </Button>
     );
 }
