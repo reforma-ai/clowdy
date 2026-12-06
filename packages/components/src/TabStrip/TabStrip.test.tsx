@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Tab, TabStrip } from './TabStrip';
+import { AddTab, Tab, TabStrip } from './TabStrip';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -228,5 +228,38 @@ describe('TabStrip', () => {
         act(() => root.render(strip(true)));
         expect(tab.hasAttribute('data-active')).toBe(true);
         expect(scroll).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('AddTab', () => {
+    const add = () => host.querySelector<HTMLButtonElement>('button[aria-label="New tab"]')!;
+
+    it('is a button named by its label, pressed while it stands for the tab that is showing', () => {
+        const onPress = vi.fn();
+
+        act(() => root.render(<TabStrip afterTabs={<AddTab label="New tab" onPress={onPress} />}>{[]}</TabStrip>));
+        expect([add().getAttribute('aria-pressed'), add().textContent, add().hasAttribute('data-labelled')]).toEqual([
+            'false',
+            '',
+            false,
+        ]);
+
+        act(() => add().click());
+        expect(onPress).toHaveBeenCalledOnce();
+
+        act(() =>
+            root.render(<TabStrip afterTabs={<AddTab label="New tab" active onPress={onPress} />}>{[]}</TabStrip>)
+        );
+        expect([add().getAttribute('aria-pressed'), add().hasAttribute('data-active')]).toEqual(['true', true]);
+    });
+
+    it('writes its label after the plus when it is asked to', () => {
+        act(() =>
+            root.render(
+                <TabStrip afterTabs={<AddTab label="New tab" showLabel onPress={() => undefined} />}>{[]}</TabStrip>
+            )
+        );
+
+        expect([add().textContent, add().hasAttribute('data-labelled')]).toEqual(['New tab', true]);
     });
 });

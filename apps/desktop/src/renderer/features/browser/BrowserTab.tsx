@@ -1,14 +1,15 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { INPUT_CONTROL_AFFIX, Input } from '@clowdy/components/Input';
-import { Tab, TabStrip } from '@clowdy/components/TabStrip';
+import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Plus, Refresh } from '@clowdy/icons/14';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
 import { useProjectUi, useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserServersCard } from './BrowserServers';
 import { ServersMenuButton } from './BrowserServersMenu';
 import styles from './BrowserTab.module.css';
@@ -156,19 +157,8 @@ export default function BrowserTab() {
                     </div>
                 }
                 afterTabs={
-                    // The place of a tab that is not opened yet: it is the active one while the new tab page shows.
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="xs"
-                        iconOnly
-                        aria-label="New tab"
-                        aria-pressed={drafting}
-                        className={drafting ? styles.draftTab : undefined}
-                        onPress={startDraft}
-                    >
-                        <Plus />
-                    </Button>
+                    // The place of a tab that is not opened yet: it is the active one while the new tab page shows, and with no tab at all it says what it is.
+                    <AddTab label="New tab" active={drafting} showLabel={tabCount === 0} onPress={startDraft} />
                 }
             >
                 {state.tabs.map(tab => (
@@ -176,7 +166,7 @@ export default function BrowserTab() {
                         key={tab.id}
                         label={tab.url === 'about:blank' ? 'New tab' : tab.title || tab.url || 'New tab'}
                         tooltip={tab.url}
-                        icon={tab.favicon && <img className={styles.favicon} src={tab.favicon} alt="" />}
+                        icon={<BrowserFavicon src={tab.favicon} />}
                         active={!drafting && tab.id === state.selectedId}
                         overlayClose
                         closeLabel={`Close ${tab.title || 'tab'}`}

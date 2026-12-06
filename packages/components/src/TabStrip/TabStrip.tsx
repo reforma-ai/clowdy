@@ -1,4 +1,4 @@
-import { Close } from '@clowdy/icons/14';
+import { Close, Plus } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
@@ -167,5 +167,35 @@ export function Tab({
                 <span className={styles.dirtyDot} />
             </Button>
         </div>
+    );
+}
+
+export interface AddTabProps {
+    /** Names the button, and is its text when `showLabel` is set. */
+    label: string;
+    /** Writes the label after the plus: for a strip with no tab, where the button is all there is. */
+    showLabel?: boolean;
+    /** What it adds is showing and nothing else is selected, so it is the active tab for as long as that lasts. */
+    active?: boolean;
+    onPress: () => void;
+}
+
+/** The button that adds a tab, shaped as a tab (as tall as one, as wide as its plus, or as its label after it) so that it can stand in the row as the tab that is not opened yet. */
+export function AddTab({ label, showLabel, active, onPress }: AddTabProps) {
+    return (
+        <Tooltip content={label} isDisabled={showLabel} placement="bottom">
+            <button
+                type="button"
+                className={styles.add}
+                aria-label={label}
+                aria-pressed={Boolean(active)}
+                data-active={active || undefined}
+                data-labelled={showLabel || undefined}
+                onClick={onPress}
+            >
+                <Plus />
+                {showLabel && <Text truncate>{label}</Text>}
+            </button>
+        </Tooltip>
     );
 }

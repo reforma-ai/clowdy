@@ -146,6 +146,35 @@
         opacity: 1;
     }
 
+    /* The button that adds a tab, shaped as a tab: 30px tall, as wide as its plus (8px, 14px, 8px) or, with a label, as the plus and the text after it. */
+    .add {
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: var(--spacing-6);
+        height: var(--spacing-30);
+        padding: 0 var(--spacing-8);
+        border: none;
+        border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        background: none;
+        color: var(--color-text);
+        font: inherit;
+        cursor: pointer;
+        outline: none;
+        user-select: none;
+    }
+
+    .add[data-labelled] {
+        padding-inline: var(--spacing-10) var(--spacing-12);
+    }
+
+    .add:hover,
+    .add:focus-visible,
+    .add[data-active] {
+        background-color: var(--color-secondary-muted-light);
+    }
+
     .dirtyDot {
         display: none;
         width: var(--spacing-8);
