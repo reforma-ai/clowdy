@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { docMentions } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -8,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { busyEnter } from './busyEnter';
 import { Composer, type ComposerProps } from './Composer';
-import { annotationsOf, setAnnotations } from './composerAnnotations';
+import { addAnnotationReference, annotationsOf, setAnnotations } from './composerAnnotations';
 import { setReplyQuote } from './composerQuotes';
 import { modelStore } from './modelTestKit';
 
@@ -468,6 +469,42 @@ describe('Composer', () => {
             { type: 'chat.send', annotationRevision: 0, chatId: chat.id, text: '', annotations: [first] },
         ]);
         expect(annotationsOf(chat.id)).toEqual([]);
+    });
+
+    it('keeps the comment when its inline chip is removed and sends the other reference', async () => {
+        const chatA = chat;
+        const chatB = newChat(chat.id + '-other');
+        const first = comment(chat.id, 'first');
+        const second = comment(chat.id, 'second');
+        setAnnotations(chat.id, [first, second]);
+        await mount(accepted);
+        await act(async () => {
+            addAnnotationReference(chat.id, first);
+            addAnnotationReference(chat.id, second);
+        });
+        expect(docMentions(editor().getJSON()).map(item => item.id)).toEqual(['annotation:first', 'annotation:second']);
+        await act(async () => {
+            editor().commands.setContent({ type: 'doc', content: [{ type: 'paragraph' }] });
+            addAnnotationReference(chat.id, second);
+        });
+        expect(annotationsOf(chat.id)).toEqual([first, second]);
+        chat = chatB;
+        const third = comment(chatB.id, 'third');
+        setAnnotations(chatB.id, [third]);
+        await mount(accepted);
+        await act(async () => addAnnotationReference(chatB.id, third));
+        expect(docMentions(editor().getJSON()).map(item => item.id)).toEqual(['annotation:third']);
+        chat = chatA;
+        await mount(accepted);
+        expect(docMentions(editor().getJSON()).map(item => item.id)).toEqual(['annotation:second']);
+        await press('Enter');
+        chat = chatB;
+        await mount(accepted);
+        await press('Enter');
+        expect(sent).toMatchObject([
+            { type: 'chat.send', chatId: chatA.id, text: '`browser-comment:second`', annotations: [first, second] },
+            { type: 'chat.send', chatId: chatB.id, text: '`browser-comment:third`', annotations: [third] },
+        ]);
     });
 
     it('restores refused comments alongside comments added during the send', async () => {

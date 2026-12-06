@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { docMentions } from '@clowdy/components/RichInput';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -130,13 +131,16 @@ describe('the queue in the composer', () => {
             screenshotId: 'image',
         };
         const attachment = { id: 'file-1', name: 'file.txt', mediaType: 'text/plain', size: 4 };
-        const item = queued('q-1', 'Queued words', { annotations: [annotation], attachments: [attachment] });
+        const item = queued('q-1', 'Queued words `browser-comment:note`', {
+            annotations: [annotation],
+            attachments: [attachment],
+        });
         await mount({ ...chat, queue: [item] }, 'running', {
             ok: false,
             requestId: 'unsent',
             error: { code: 'unavailable', message: 'Offline' },
         });
-        await act(async () => previewOf('Queued words').click());
+        await act(async () => previewOf('Queued words Comment 1').click());
         const first = sent[0];
         expect(annotationsOf(chat.id)).toEqual([]);
         await act(async () => {
@@ -148,7 +152,12 @@ describe('the queue in the composer', () => {
         root = createRoot(container);
         await mount({ ...chat, queue: [] });
         expect(sent[1]).toEqual(first);
-        expect(fieldText()).toBe('Queued words\n\nNew text');
+        expect(fieldText()).toContain('Queued words');
+        expect(fieldText()).toContain('New text');
+        const editor = (
+            container.querySelector<HTMLElement>('[contenteditable="true"]') as HTMLElement & { editor: Editor }
+        ).editor;
+        expect(docMentions(editor.getJSON()).map(item => item.id)).toEqual(['annotation:note']);
         expect(filesOf(chat.id)).toEqual([expect.objectContaining({ attachment })]);
         expect(annotationsOf(chat.id)).toEqual([annotation]);
     });

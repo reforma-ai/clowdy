@@ -1,7 +1,7 @@
 import { Chip } from '@clowdy/components/Chip';
 import { createContext, use } from 'react';
 
-import type { Attachment } from '@clowdy/protocol';
+import type { Attachment, BrowserAnnotation } from '@clowdy/protocol';
 
 export const AttachmentReferences = createContext<readonly Attachment[] | undefined>(undefined);
 
@@ -17,3 +17,5 @@ export function AttachmentReference({ text }: { text: string }) {
         </Chip>
     );
 }
+
+export const AnnotationReferences = createContext<readonly BrowserAnnotation[] | undefined>(undefined);

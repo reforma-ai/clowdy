@@ -29,6 +29,13 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             taskOfKey: (key: string) => project.taskOfKey(key),
             skillOfName,
             onOpenTask: (taskId: string) => ui.openTask(taskId),
+            annotationBlob: (annotation, signal) =>
+                root.transport.getAnnotationImage(
+                    project.id,
+                    annotation.owner.draftId,
+                    annotation.screenshotId,
+                    signal
+                ),
             attachmentBlob: (attachment: Attachment, signal?: AbortSignal) =>
                 root.transport.getAttachment(project.id, attachment.id, signal),
             imagePathBlob: async (path: string, signal?: AbortSignal) => {

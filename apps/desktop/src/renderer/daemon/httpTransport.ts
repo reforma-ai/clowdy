@@ -955,9 +955,14 @@ export class HttpTransport implements Transport {
         return (await this.#body(response).json()) as Attachment;
     }
 
-    async getAnnotationImage(projectId: ProjectId, draftId: string, imageId: string): Promise<Blob> {
+    async getAnnotationImage(
+        projectId: ProjectId,
+        draftId: string,
+        imageId: string,
+        signal?: AbortSignal
+    ): Promise<Blob> {
         const route = `${ROUTES.projectAnnotationImage(projectId, imageId)}?draftId=${encodeURIComponent(draftId)}`;
-        const response = await this.#fetch(this.#base + route, { headers: this.#headers });
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
         if (!response.ok) throw await refusal(this.#body(response), route);
         return this.#body(response).blob();
     }

@@ -50,9 +50,12 @@ import { perform } from './commands';
 import {
     annotationDraftOf,
     annotationsOf,
+    moveAnnotationReferences,
+    reconcileAnnotationReferences,
     redirectAnnotations,
     refreshAnnotationDraft,
     setAnnotationDraft,
+    subscribeAnnotationReferences,
     syncAnnotations,
     useAnnotations,
 } from './composerAnnotations';
@@ -348,6 +351,13 @@ export function Composer({
     // a letter draws the field and the send button, which read them, and not the rest of the card.
     const [docBox] = useState(() => createDocBox({ key, doc: start?.draftDoc ?? draftOf(key) }));
     const setShown = docBox.set;
+    useLayoutEffect(
+        () =>
+            subscribeAnnotationReferences((owner, doc) => {
+                if (owner === key) setShown({ key, doc });
+            }),
+        [key, setShown]
+    );
     const currentDoc = () => shownDoc(docBox.get(), key, start?.draftDoc);
     const dismissSuggestion = useRef<() => void>(undefined);
     const { stop, isStopping } = useStopRun(run);
@@ -642,11 +652,12 @@ export function Composer({
                           ...(pending.annotations ?? []).filter(item => !presentAnnotations.has(item.id)),
                           ...currentAnnotations,
                       ];
+            const restoredDoc = reconcileAnnotationReferences(restored, annotations);
             if (
                 !transitionExisting(chatKey, {
                     ...current,
                     pending: undefined,
-                    doc: restored,
+                    doc: restoredDoc,
                     files,
                     reply,
                     annotations,
@@ -654,7 +665,7 @@ export function Composer({
             )
                 return;
             syncAnnotations();
-            syncDraft(chatKey, restored);
+            syncDraft(chatKey, restoredDoc);
             syncFiles(chatKey, files);
             syncReplyQuote();
             if (result.ok) {
@@ -664,7 +675,7 @@ export function Composer({
                 }
                 releaseFiles(pending.files);
             }
-            setShown(previous => (previous.key === chatKey ? { key: chatKey, doc: restored } : previous));
+            setShown(previous => (previous.key === chatKey ? { key: chatKey, doc: restoredDoc } : previous));
         } catch {
             toast.error({ message: 'Could not recover the pending message' });
         } finally {
@@ -830,16 +841,44 @@ export function Composer({
         const files = journal ? filesOf(sendKey) : takeFiles(sendKey);
         const replied = journal ? replyQuoteOf(sendKey) : takeReplyQuote(sendKey);
         // Keep both the attempted message and any replacement typed while it was in flight.
-        const giveBack = () => {
+        const giveBack = async () => {
+            if (annotationDraftKey) {
+                try {
+                    // The draft may already be bound to the new chat; the daemon resolves its original key.
+                    await refreshComments(sendKey);
+                } catch {
+                    // Keep the last known collection and the current document when the daemon is unreachable.
+                }
+            }
             const current = draftOf(sendKey);
             let restored = current;
-            if (journal && current !== from && message && messageOf(current) !== message) {
-                restored = { ...from, content: [...(from.content ?? []), ...(current.content ?? [])] };
+            if (journal && current !== from && message) {
+                // A journal keeps the attempted document visible until acceptance. Its current chips reflect
+                // edits made while the send was pending; never reinsert them from the attempted snapshot.
+                const withoutComments = (doc: ComposerDoc) =>
+                    removeMentionsByIds(
+                        doc,
+                        docMentions(doc)
+                            .filter(mention => mention.kind === 'annotation')
+                            .map(mention => mention.id)
+                    );
+                const attempted = annotationDraftKey ? withoutComments(from) : from;
+                const ordinaryWords = (doc: ComposerDoc) =>
+                    messageOf(withoutComments(doc), model.choice?.engine).replace(/\s+/g, ' ').trim();
+                // Removing a chip can also remove its adjacent space. Compare words without those
+                // incidental spaces, and do not duplicate a message still present in the current draft.
+                const needsRestore = annotationDraftKey
+                    ? !ordinaryWords(current).includes(ordinaryWords(attempted))
+                    : messageOf(current) !== message;
+                if (needsRestore) {
+                    restored = { ...attempted, content: [...(attempted.content ?? []), ...(current.content ?? [])] };
+                }
             } else if (!journal && message) {
                 restored = messageOf(current)
                     ? { ...from, content: [...(from.content ?? []), ...(current.content ?? [])] }
                     : from;
             }
+            if (annotationDraftKey) restored = reconcileAnnotationReferences(restored, annotationsOf(sendKey));
             if (restored !== current) {
                 saveDraft(sendKey, restored);
                 start?.onDraftChange?.(restored);
@@ -877,7 +916,7 @@ export function Composer({
 
             if (!chatId) {
                 if (!start) {
-                    giveBack();
+                    await giveBack();
 
                     return;
                 }
@@ -926,7 +965,7 @@ export function Composer({
                 if (!fresh.chat) {
                     if (journal && created.requestId !== 'unsent' && journal.clearRefused?.() === false)
                         toast.error({ message: 'Could not save the pending message' });
-                    giveBack();
+                    await giveBack();
 
                     return;
                 }
@@ -990,7 +1029,7 @@ export function Composer({
             if (!result.ok) {
                 if (journal && result.requestId !== 'unsent' && journal.clearRefused?.() === false)
                     toast.error({ message: 'Could not save the pending message' });
-                giveBack();
+                await giveBack();
 
                 return;
             }
@@ -1046,6 +1085,7 @@ export function Composer({
                         !redirectAnnotations(sendKey, chatId)
                     )
                         throw new Error('Could not save comments');
+                    moveAnnotationReferences(sendKey, chatId);
                 }
                 if (start?.onStarted(chatId, journal?.key) === false) {
                     entrance?.clearEntrances();
@@ -1061,7 +1101,7 @@ export function Composer({
             }
         } catch {
             toast.error({ message: 'Could not save the pending message' });
-            giveBack();
+            await giveBack();
         } finally {
             if (journal) setDraftSending(sendKey, false);
         }
@@ -1129,7 +1169,12 @@ export function Composer({
                             ],
                         }
                       : withTextFirst(current, item.text);
-            const doc = distinguishAttachmentLabels(restoreAttachmentReferences(restored, item.attachments ?? []));
+            const doc = reconcileAnnotationReferences(
+                distinguishAttachmentLabels(
+                    restoreAttachmentReferences(restored, item.attachments ?? [], item.annotations ?? [])
+                ),
+                state.annotations ?? []
+            );
             const currentFiles = filesOf(chatKey);
             const fileIds = new Set(currentFiles.map(file => file.attachment?.id ?? file.key));
             const files: DraftFile[] = [

@@ -15,6 +15,7 @@ const ICON_SIZE = 12;
 /** The mark of a chat, document or file mention. Task mentions follow their current status. */
 export function mentionIcon({ kind, data }: Pick<ComposerMentionAttrs, 'kind' | 'data'>, size = ICON_SIZE): ReactNode {
     switch (kind) {
+        case 'annotation':
         case 'chat':
             return <Message width={size} height={size} />;
         case 'doc':

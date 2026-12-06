@@ -1,10 +1,13 @@
+import { docMentions, patchMentionInDoc, removeMentionsByIds, upsertMentionInDoc } from '@clowdy/components/RichInput';
 import { browserAnnotationSchema, MAX_BROWSER_COMMENT_CHARS, MAX_BROWSER_COMMENTS } from '@clowdy/protocol';
 import { useSyncExternalStore } from 'react';
 
 import { browserStorage, readStored } from '../../stores/storage';
+import { draftOf, saveDraft, syncDraft } from './composerDrafts';
 import { saveDraftStorage } from './draftStorage';
 import { existingChatKey, existingState, transitionExisting } from './existingChatJournal';
 
+import type { ComposerDoc } from '@clowdy/components/RichInput';
 import type { BrowserAnnotation, ProjectId } from '@clowdy/protocol';
 import type { AnnotationDraftState, Transport } from '../../daemon/transport';
 
@@ -15,6 +18,8 @@ type AnnotationDraft = {
     annotationCaptures?: readonly string[];
 };
 type Access = {
+    readDoc?: (id: string) => ComposerDoc | undefined;
+    writeDoc?: (id: string, doc: ComposerDoc) => void;
     read: (id: string) => AnnotationDraft | undefined;
     write: (id: string, draft: AnnotationDraft) => boolean;
 };
@@ -120,6 +125,86 @@ export function syncAnnotations(): void {
     changed();
 }
 
+const referenceListeners = new Set<(key: string, doc: ComposerDoc) => void>();
+export function subscribeAnnotationReferences(listener: (key: string, doc: ComposerDoc) => void) {
+    referenceListeners.add(listener);
+    return () => void referenceListeners.delete(listener);
+}
+
+function referenceDoc(key: string): ComposerDoc {
+    const found = target(key);
+    return found?.access.readDoc?.(found.id) ?? draftOf(key);
+}
+
+function updateReferences(key: string, update: (doc: ComposerDoc) => ComposerDoc) {
+    key = redirect(key);
+    const found = target(key);
+    const doc = referenceDoc(key);
+    const next = update(doc);
+    if (next === doc) return;
+    if (found) {
+        found.access.writeDoc?.(found.id, next);
+        syncDraft(key, next);
+    } else saveDraft(key, next);
+    referenceListeners.forEach(listener => listener(key, next));
+}
+
+export function addAnnotationReference(key: string, annotation: BrowserAnnotation) {
+    const index = annotationsOf(key).findIndex(item => item.id === annotation.id);
+    if (index < 0) return;
+    updateReferences(key, doc => {
+        const id = 'annotation:' + annotation.id;
+        if (docMentions(doc).some(item => item.id === id)) return doc;
+        return upsertMentionInDoc(doc, {
+            id,
+            kind: 'annotation',
+            label: 'Comment ' + (index + 1),
+            trigger: '',
+            data: { title: annotation.comment },
+        });
+    });
+}
+
+/** Carry only still-present references for comments captured while the first message was in flight. */
+export function moveAnnotationReferences(from: string, to: string) {
+    const remaining = annotationsOf(to);
+    const refs = docMentions(referenceDoc(from)).filter(
+        mention => mention.kind === 'annotation' && remaining.some(comment => mention.id === 'annotation:' + comment.id)
+    );
+    updateReferences(to, doc => {
+        let next = doc;
+        for (const mention of refs) {
+            if (!docMentions(next).some(existing => existing.id === mention.id))
+                next = upsertMentionInDoc(next, mention);
+        }
+        return reconcileAnnotationReferences(next, remaining);
+    });
+}
+
+/** Reconcile only references already present in the document, never recreate a chip removed by the user. */
+export function reconcileAnnotationReferences(
+    doc: ComposerDoc,
+    annotations: readonly BrowserAnnotation[]
+): ComposerDoc {
+    const mentions = docMentions(doc).filter(item => item.kind === 'annotation');
+    const stale = mentions.filter(mention => !annotations.some(item => mention.id === 'annotation:' + item.id));
+    let next = stale.length
+        ? removeMentionsByIds(
+              doc,
+              stale.map(item => item.id)
+          )
+        : doc;
+    for (const mention of mentions) {
+        const index = annotations.findIndex(item => mention.id === 'annotation:' + item.id);
+        if (index < 0) continue;
+        const label = 'Comment ' + (index + 1);
+        const title = annotations[index]!.comment;
+        if (mention.label !== label || (mention.data as { title?: unknown } | undefined)?.title !== title)
+            next = patchMentionInDoc(next, { ...mention, label, data: { title } });
+    }
+    return next;
+}
+
 /** The local journal mirrors the daemon collection; comment-edit text and pending pins stay local. */
 const lastKnown = new Map<string, AnnotationDraftState>();
 /** Ignore an older asynchronous response from the same draft, including after a chat switch. */
@@ -134,6 +219,7 @@ export function mirrorAnnotationState(key: string, state: AnnotationDraftState):
         !setAnnotationDraft(resolved, { ...local, annotations })
     )
         throw new Error('Could not save browser comments');
+    updateReferences(resolved, doc => reconcileAnnotationReferences(doc, annotations));
     lastKnown.set(resolved, state);
     return state;
 }

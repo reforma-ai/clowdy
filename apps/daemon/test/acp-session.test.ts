@@ -188,20 +188,32 @@ eachProtocol('a turn on an ACP agent', protocol => {
             rmSync(folder, { recursive: true, force: true });
         }
     });
-    test('rejects unsupported browser comment images before prompting the agent', async () => {
+    test.each([true, false])('delivers browser comment images or rejects unsupported capability: %s', async capable => {
         const folder = mkdtempSync(join(tmpdir(), 'clowdy-comment-image-'));
         const path = join(folder, 'image.png');
+        const log = join(folder, 'blocks');
         const bytes = Buffer.from(
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=',
             'base64'
         );
         writeFileSync(path, bytes);
         try {
-            const { session } = use({ agentEnv: { FAKE_ACP_IMAGES: '0' } }).start('say ok', {
+            const { session } = use({
+                agentEnv: { FAKE_ACP_IMAGES: capable ? '1' : '0', FAKE_ACP_IMAGE_LOG: log },
+            }).start('say ok', {
                 files: [{ path, mediaType: 'image/png', size: bytes.length, annotation: true }],
             });
             const events = await collect(session);
             await session.close();
+            if (capable) {
+                expect(textOf(events)).toContain('ok');
+                expect(JSON.parse(readFileSync(log, 'utf8').trim())).toEqual([
+                    'text',
+                    'text',
+                    `image:image/png:${createHash('sha256').update(bytes).digest('hex')}`,
+                ]);
+                return;
+            }
             expect(events).toContainEqual(
                 expect.objectContaining({
                     type: 'error',

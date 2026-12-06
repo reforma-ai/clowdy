@@ -38,7 +38,19 @@ const filesLabel = (count: number) => (count === 1 ? '1 file' : `${count} files`
  */
 export function queuedLabel(item: QueuedMessage): string {
     const count = item.attachments?.length ?? 0;
-    const words = item.text.trim() || (count > 0 ? filesLabel(count) : 'Queued message');
+    const comments = item.annotations ?? [];
+    const words =
+        item.text.trim().replace(/`browser-comment:([a-zA-Z0-9_-]+)`/g, (reference, id) => {
+            const index = comments.findIndex(comment => comment.id === id);
+            return index < 0 ? reference : 'Comment ' + (index + 1);
+        }) ||
+        (comments.length
+            ? comments.length === 1
+                ? '1 browser comment'
+                : `${comments.length} browser comments`
+            : count > 0
+              ? filesLabel(count)
+              : 'Queued message');
 
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
 
