@@ -5,13 +5,14 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Play, Stop } from '@clowdy/icons/12';
-import { Globe, Rows, Terminal } from '@clowdy/icons/14';
+import { Globe, Server, Terminal } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useEffect, useRef, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
-import { SERVERS_EXTERNAL_NOTE, SERVERS_STALE_NOTE } from '../servers/serversStore';
+import { SERVER_CONTROL_GLYPH, serverCaption } from '../servers/serverRows';
+import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { type ServerActions, type ServersView, useServers } from '../servers/useServers';
 import { currentPlace } from '../sidePanel/currentPlace';
 import styles from './BrowserServers.module.css';
@@ -60,31 +61,6 @@ const CONTROLS = {
     invalid: ['start'],
 } as const satisfies Record<ServerStatus, readonly ControlKind[]>;
 
-/**
- * What a row says under its name: its state, when there is something to say. A server that keeps starting says that nothing answers on its port, and one whose port something answers on says
- * what holds it when the daemon knows (a server of its own in another place), else that it runs outside Clowdy.
- */
-export function serverNote({ server, pending }: ServerRow): string | undefined {
-    if (pending === 'stop') return 'Stopping';
-
-    if (pending === 'start') return 'Starting';
-
-    switch (server.status) {
-        case 'starting':
-            return server.problem ?? 'Starting';
-        case 'external':
-            return server.problem ?? SERVERS_EXTERNAL_NOTE;
-        case 'failed':
-            return server.problem ?? 'Exited';
-        case 'invalid':
-            return server.problem ?? 'This entry can’t run';
-        case 'running':
-            return server.changed ? 'Edited since it started' : undefined;
-        default:
-            return undefined;
-    }
-}
-
 /** What a press on the row itself does: the row's own first action, as the controls draw it. Nothing for a row that is on its way or cannot run. */
 export function serverPress(row: ServerRow): 'open' | 'start' | undefined {
     if (row.canOpen) return 'open';
@@ -128,7 +104,7 @@ function Control({
             return (
                 <RowActionButton
                     data-action="start"
-                    icon={<Play />}
+                    icon={<Play size={SERVER_CONTROL_GLYPH} />}
                     label={`Play ${name}`}
                     tooltip="Play"
                     isDisabled={!row.canStart}
@@ -139,7 +115,7 @@ function Control({
             return (
                 <RowActionButton
                     data-action="stop"
-                    icon={<Stop />}
+                    icon={<Stop size={SERVER_CONTROL_GLYPH} />}
                     label={`Stop ${name}`}
                     tooltip="Stop"
                     isDisabled={!row.canStop}
@@ -229,15 +205,17 @@ function ServerCardRow({
 }) {
     const { server } = row;
     const press = serverPress(row);
-    const note = refusal?.name === server.name && server.status === 'stopped' ? refusal.message : serverNote(row);
+    const caption = refusal?.name === server.name && server.status === 'stopped' ? refusal.message : serverCaption(row);
 
     return (
         <GridListItem
             id={row.key}
             textValue={server.name}
-            icon={<Rows />}
-            stacked={note !== undefined}
-            description={wrapped(note)}
+            icon={<Server />}
+            // Two lines in every state, so the row keeps its height; the icon is level with the middle of both.
+            stacked
+            data-align="center"
+            description={<ServerCaption>{caption}</ServerCaption>}
             plateless={press === undefined}
             onAction={press && (() => handlers[press](row))}
             endAffix={<ServerEnd row={row} handlers={handlers} actions={actions} withPort />}
@@ -247,9 +225,14 @@ function ServerCardRow({
     );
 }
 
-/** A row's note as its description: a phrase that explains a problem is read whole, so it wraps in place of being cut short. */
-export function wrapped(note: string | undefined): ReactNode {
-    return note === undefined ? undefined : <span className={styles.wrapped}>{note}</span>;
+/** A launch file's problem as a row's description: a phrase that explains what is wrong is read whole, so it wraps in place of being cut short. */
+export function wrapped(note: string): ReactNode {
+    return <span className={styles.wrapped}>{note}</span>;
+}
+
+/** A server row's caption: one line, cut with an ellipsis when it is too long, and read whole in the tooltip of the pointer. */
+function ServerCaption({ children }: { children: string }) {
+    return <span title={children}>{children}</span>;
 }
 
 function Hint({ children }: { children: ReactNode }) {
@@ -345,17 +328,19 @@ export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
                     </div>
                 ))}
                 {rows.length > 0 && (
-                    <GridList aria-label="Servers" size="sm" keyboardNavigationBehavior="tab" className={styles.card}>
-                        {rows.map(row => (
-                            <ServerCardRow
-                                key={row.key}
-                                row={row}
-                                handlers={handlers}
-                                actions={actions}
-                                refusal={refusal}
-                            />
-                        ))}
-                    </GridList>
+                    <div className={styles.card}>
+                        <GridList aria-label="Servers" size="sm" keyboardNavigationBehavior="tab">
+                            {rows.map(row => (
+                                <ServerCardRow
+                                    key={row.key}
+                                    row={row}
+                                    handlers={handlers}
+                                    actions={actions}
+                                    refusal={refusal}
+                                />
+                            ))}
+                        </GridList>
+                    </div>
                 )}
                 {servers.isEmpty && (
                     <div className={styles.empty}>

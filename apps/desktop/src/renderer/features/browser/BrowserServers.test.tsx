@@ -9,6 +9,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { remoteEnvironments } from '../remote/remoteStore';
+import { SERVER_CAPTIONS, SERVER_CHANGED_NOTE, SERVER_CONTROL_GLYPH } from '../servers/serverRows';
 import {
     SERVERS_EXTERNAL_NOTE,
     SERVERS_POLL_MS,
@@ -298,6 +299,98 @@ describe.each([
             note: container.textContent?.includes(SERVERS_STALE_NOTE),
             rows: controls('buzz-api').length > 0 && controls('buzz-web').length > 0,
         }).toEqual({ note: true, rows: true });
+    });
+});
+
+/** The lines of text a row draws for its server, name first: what is left of the row once its controls and its port are taken away. */
+function copyOf(row: Element | null | undefined): string[] {
+    const start = (row?.querySelector('[role="gridcell"]') ?? row)?.firstElementChild;
+
+    return [...(start?.querySelectorAll('*') ?? [])]
+        .filter(element => [...element.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim()))
+        .map(element => element.textContent ?? '');
+}
+
+describe.each([
+    ['the empty tab card', () => <Card />],
+    ['the Servers popover', () => <Menu isEmptyTab={() => true} close={vi.fn()} />],
+])('the rows of %s', (_surface, surface) => {
+    const listed = async () => (await transport.listServers(FIXTURE_PROJECT_ID, FOLDER)).servers;
+
+    it.each([
+        ['stopped', SERVER_CAPTIONS.stopped],
+        ['starting', SERVER_CAPTIONS.starting],
+        ['running', SERVER_CAPTIONS.running],
+        ['external', SERVERS_EXTERNAL_NOTE],
+        ['failed', SERVER_CAPTIONS.failed],
+        ['invalid', SERVER_CAPTIONS.invalid],
+    ] as const)('draw the name and one caption, and nothing more, for a server that is %s', async (state, plain) => {
+        await setup({ states: [state] });
+        const read = vi.spyOn(transport, 'listServers');
+
+        await render(surface());
+        await advance(0);
+
+        // What the daemon says of a server that cannot run, or ended, or is held, is its own phrase; the plain caption stands where it has none.
+        const [server] = await listed();
+
+        expect(read).toHaveBeenCalled();
+        expect(copyOf(rowOf('buzz-api'))).toEqual(['buzz-api', server.problem ?? plain]);
+    });
+
+    it('keep their one caption while Play is pressed and the server comes up', async () => {
+        await setup();
+        await render(surface());
+        await advance(0);
+
+        const lines = [copyOf(rowOf('buzz-api'))];
+
+        await press(control('buzz-api', 'start'));
+        lines.push(copyOf(rowOf('buzz-api')));
+        await advance(SERVERS_POLL_MS + 600);
+        lines.push(copyOf(rowOf('buzz-api')));
+
+        expect(lines).toEqual([
+            ['buzz-api', SERVER_CAPTIONS.stopped],
+            ['buzz-api', SERVER_CAPTIONS.starting],
+            ['buzz-api', SERVER_CAPTIONS.running],
+        ]);
+    });
+
+    it('say that a running server was edited since it started on the same line', async () => {
+        await setup({ states: ['running'] });
+        const list = transport.listServers.bind(transport);
+
+        vi.spyOn(transport, 'listServers').mockImplementation(async (...args) => {
+            const result = await list(...args);
+
+            return { ...result, servers: result.servers.map(server => ({ ...server, changed: true })) };
+        });
+        await render(surface());
+        await advance(0);
+
+        expect(copyOf(rowOf('buzz-api'))).toEqual(['buzz-api', `${SERVER_CAPTIONS.running}, ${SERVER_CHANGED_NOTE}`]);
+    });
+
+    it('hold the icon level with the middle of both lines, and draw every control at one size', async () => {
+        await setup({ states: ['running', 'failed'] });
+        await render(surface());
+        await advance(0);
+
+        const glyphs = (name: string) =>
+            [...(rowOf(name)?.querySelectorAll('[data-action] svg') ?? [])].map(svg => svg.getAttribute('width'));
+
+        expect({
+            centered: rowOf('buzz-api')?.getAttribute('data-align'),
+            icon: rowOf('buzz-api')?.querySelector('svg:not([data-action] svg)') !== null,
+            running: glyphs('buzz-api'),
+            failed: glyphs('buzz-web'),
+        }).toEqual({
+            centered: 'center',
+            icon: true,
+            running: [`${SERVER_CONTROL_GLYPH}`, `${SERVER_CONTROL_GLYPH}`],
+            failed: [`${SERVER_CONTROL_GLYPH}`, `${SERVER_CONTROL_GLYPH}`],
+        });
     });
 });
 

@@ -1,19 +1,12 @@
 import { Button } from '@clowdy/components/Button';
 import { Menu, MenuHeader, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
-import { Rows } from '@clowdy/icons/14';
+import { Server } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
+import { serverCaption } from '../servers/serverRows';
 import { SERVERS_STALE_NOTE } from '../servers/serversStore';
-import {
-    ServerEnd,
-    type ServerHandlers,
-    ServerName,
-    serverNote,
-    serverPress,
-    useBrowserServers,
-    wrapped,
-} from './BrowserServers';
+import { ServerEnd, type ServerHandlers, ServerName, serverPress, useBrowserServers, wrapped } from './BrowserServers';
 
 import type { ServerRow } from '../servers/serversStore';
 import type { ServerActions } from '../servers/useServers';
@@ -29,14 +22,16 @@ function ServerMenuItem({
 }) {
     const { server } = row;
     const press = serverPress(row);
-    const note = serverNote(row);
 
     return (
         <MenuItem
             id={row.key}
             textValue={server.name}
-            stacked={note !== undefined}
-            description={wrapped(note)}
+            icon={<Server />}
+            // Two lines in every state, so the row keeps its height; the icon is level with the middle of both. The item shows the whole caption in a tooltip when it is cut.
+            stacked
+            data-align="center"
+            description={serverCaption(row)}
             // A row with nothing to do says its state and stays: a press on it would only close the menu.
             shouldCloseOnSelect={press !== undefined}
             onAction={press && (() => handlers[press](row))}
@@ -137,7 +132,7 @@ export function ServersMenuButton({ isEmptyTab }: { isEmptyTab: boolean }) {
                 tooltip="Servers"
                 tooltipDisabled={isOpen}
             >
-                <Rows />
+                <Server />
             </Button>
             <Popover placement="bottom end" spacing="xs" width={300}>
                 <ServersMenuContent isEmptyTab={() => empty.current} close={() => setIsOpen(false)} />

@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+
+import { SERVER_CAPTIONS, serverCaption } from './serverRows';
+
+import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
+import type { ServerPending } from './serversStore';
+
+const STATUSES = [
+    'stopped',
+    'starting',
+    'running',
+    'external',
+    'failed',
+    'invalid',
+] as const satisfies readonly ServerStatus[];
+
+const serverOf = (status: ServerStatus, extra: Partial<ServerInfo> = {}): ServerInfo => ({
+    name: 'dev',
+    command: 'bun run dev',
+    cwd: '',
+    port: 3000,
+    url: 'http://localhost:3000',
+    file: '.clowdy/launch.json',
+    status,
+    problem: null,
+    terminalId: null,
+    changed: false,
+    ...extra,
+});
+
+const caption = (status: ServerStatus, extra: Partial<ServerInfo> = {}, pending?: ServerPending) =>
+    serverCaption({ server: serverOf(status, extra), pending });
+
+describe('the caption of a server row', () => {
+    it.each([
+        ['stopped', 'Not running'],
+        ['starting', 'Starting'],
+        ['running', 'Running'],
+        ['external', 'Running outside Clowdy'],
+        ['failed', 'Exited'],
+        ['invalid', 'This entry can’t run'],
+    ] as const)('says %s as “%s” when the daemon has nothing to add', (status, expected) => {
+        expect(caption(status)).toBe(expected);
+    });
+
+    it.each(['starting', 'external', 'failed', 'invalid'] as const)(
+        'puts the daemon’s own phrase in place of the plain state of a %s server',
+        status => {
+            expect(caption(status, { problem: 'Exited with code 1' })).toBe('Exited with code 1');
+        }
+    );
+
+    it('says that a running server was edited after it started, on the same line', () => {
+        expect(caption('running', { changed: true })).toBe('Running, edited since it started');
+    });
+
+    it('says that a start or a stop that is on its way is what the server is doing, whatever the list still says', () => {
+        expect([caption('stopped', {}, 'start'), caption('running', { changed: true }, 'stop')]).toEqual([
+            SERVER_CAPTIONS.starting,
+            SERVER_CAPTIONS.stopping,
+        ]);
+    });
+
+    it.each(STATUSES)(
+        'keeps a %s server to one short line with no final period, so every row keeps its height',
+        status => {
+            const lines = [
+                caption(status),
+                caption(status, { changed: true }),
+                caption(status, { problem: 'Port 3000 is in use by dev in another folder' }),
+                caption(status, {}, 'start'),
+                caption(status, {}, 'stop'),
+            ];
+
+            expect(lines.filter(line => line === '' || line.includes('\n') || line.endsWith('.'))).toEqual([]);
+        }
+    );
+});

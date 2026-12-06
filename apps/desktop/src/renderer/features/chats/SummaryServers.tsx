@@ -16,11 +16,12 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Play, Stop } from '@clowdy/icons/12';
-import { ArrowUpRight, AttentionCircle, More, Rows, Terminal } from '@clowdy/icons/14';
+import { ArrowUpRight, AttentionCircle, More, Server, Terminal } from '@clowdy/icons/14';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
-import { SERVERS_EXTERNAL_NOTE, SERVERS_STALE_NOTE } from '../servers/serversStore';
+import { SERVER_CONTROL_GLYPH, serverCaption } from '../servers/serverRows';
+import { SERVERS_STALE_NOTE } from '../servers/serversStore';
 import { useServers } from '../servers/useServers';
 import { ComposerBannerList } from './ComposerBanner';
 import { SummaryGroup } from './SummaryRow';
@@ -38,21 +39,6 @@ function addressOf(url: string | null): string | undefined {
     const text = url.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').replace(/\/$/, '');
 
     return text === '' ? undefined : text;
-}
-
-/** The line under a server's name, when its state has something to say that the controls do not. */
-function noteOf({ status, problem, changed }: ServerInfo): string | undefined {
-    if (status === 'failed' || status === 'invalid') return problem ?? undefined;
-
-    // What holds the port when the daemon knows (a server of its own in another place), else that it is not Clowdy's.
-    if (status === 'external') return problem ?? SERVERS_EXTERNAL_NOTE;
-
-    // A server that keeps starting says that nothing answers on its port.
-    if (status === 'starting' && problem !== null) return problem;
-
-    if (changed && (status === 'starting' || status === 'running')) return 'Edited since it started';
-
-    return undefined;
 }
 
 type MenuAction = 'open' | 'output' | 'start' | 'stop';
@@ -152,7 +138,7 @@ function ServerControl({ row, actions }: { row: ServerRow; actions: ServerAction
         return (
             <RowControls className={styles.slot}>
                 <RowActionButton
-                    icon={<Play />}
+                    icon={<Play size={SERVER_CONTROL_GLYPH} />}
                     label={`Play ${name}`}
                     tooltip="Play"
                     isPending={pending === 'start'}
@@ -165,7 +151,7 @@ function ServerControl({ row, actions }: { row: ServerRow; actions: ServerAction
         return (
             <RowControls className={styles.slot}>
                 <RowActionButton
-                    icon={<Stop />}
+                    icon={<Stop size={SERVER_CONTROL_GLYPH} />}
                     label={`Stop ${name}`}
                     tooltip="Stop"
                     isPending={pending === 'stop'}
@@ -182,7 +168,7 @@ function ServerControl({ row, actions }: { row: ServerRow; actions: ServerAction
 function ServerItem({ row, actions }: { row: ServerRow; actions: ServerActions }) {
     const { server } = row;
     const address = addressOf(server.url);
-    const note = noteOf(server);
+    const caption = serverCaption(row);
     const isOpenable = row.canOpen && actions.whyNotOpen(server) === undefined;
     const hasMenu = menuActionsOf(row).length > 0;
     const hasTip = server.command !== '';
@@ -199,7 +185,7 @@ function ServerItem({ row, actions }: { row: ServerRow; actions: ServerActions }
             data-pressable={isOpenable || undefined}
             plateless={server.status === 'invalid' || undefined}
             onAction={isOpenable ? () => void actions.open(server, 'new-tab') : undefined}
-            icon={<Rows />}
+            icon={<Server />}
             endAffix={
                 <>
                     {address && (
@@ -235,11 +221,9 @@ function ServerItem({ row, actions }: { row: ServerRow; actions: ServerActions }
                 ) : (
                     <span className={styles.name}>{name}</span>
                 )}
-                {note && (
-                    <span className={styles.note} title={note}>
-                        {note}
-                    </span>
-                )}
+                <span className={styles.caption} title={caption}>
+                    {caption}
+                </span>
             </Text>
         </GridListItem>
     );
