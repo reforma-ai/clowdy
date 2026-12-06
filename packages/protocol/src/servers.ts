@@ -1,0 +1,110 @@
+import type { FolderId, ProjectId, WorkspaceId } from './domain';
+import type { TerminalId } from './terminals';
+
+/**
+ * Servers: the dev servers a project lists for itself, so the app can show them, start them, open them and stop them. A place (a project folder, or a worktree of it)
+ * lists them in `.clowdy/launch.json` and `.claude/launch.json` (JSON with comments, `configurations[]`); the daemon reads both on every list, merges them (an entry of
+ * `.clowdy/launch.json` replaces the same-named entry of `.claude/launch.json`) and answers one list. A worktree reads its own copy of each file and, where it has none, the
+ * folder's checkout copy; the server always runs in the worktree. Nothing runs until `servers/start`: reading the list, opening a project, making a worktree and editing
+ * the file never start a command.
+ *
+ * A server is told apart by its place (`folderId` with `workspaceId` for a worktree) and its `name`, not by a chat: every chat of a place sees the same server. It runs as
+ * a terminal of the daemon (`TerminalInfo.server` carries its name), so its output is the terminal's, it survives a window that closes and it ends when the daemon stops.
+ * Closing that terminal stops the server. Its state is found by looking, not told by an event: a client that shows servers asks `GET /v1/servers` again every
+ * couple of seconds while it is visible.
+ *
+ * GET  /v1/servers?projectId=&folderId=&workspaceId= -> ServerList. The place's servers, `workspaceId` (optional) naming the worktree in place of the folder's own
+ *                                            checkout. Their `status` comes from the process the daemon started and from a look at the port (a connection attempt on
+ *                                            `127.0.0.1` and `::1`, about 300 ms at the most, kept for about a second so that several clients do not multiply
+ *                                            them); an entry with no `port` is never looked at. A file that cannot be read or parsed is in `problems`, the other
+ *                                            file is still listed. `not_found` for a project, folder or workspace that is not there, `unavailable` for a worktree that is not
+ *                                            made yet or is gone from the disk.
+ * POST /v1/servers/start                  -> ServerInfo. Body `ServerStartRequest`. Starts the entry named `name` at once, with no question asked. A server that is
+ *                                            already `starting` or `running` is answered as it is, nothing is started twice. `not_found` for a name that no file lists,
+ *                                            `invalid` (the entry's `problem`) for an entry that cannot run, `conflict` (`details.reason: 'external'`, `details.port`) when
+ *                                            the port already answers and the program is not this server's: the port is never changed. `conflict` (`details.reason: 'limit'`)
+ *                                            past `MAX_TERMINALS` running terminals, and `unavailable` as `GET` says.
+ * POST /v1/servers/stop                   -> ServerInfo. Body `ServerStopRequest`. Ends the server's process tree (the terminal ends and is forgotten). A server that
+ *                                            is not running is answered as it is, so a second stop is nothing; one that is `external` is not this daemon's to stop
+ *                                            (`conflict`, `details.reason: 'external'`). `not_found` for a name no file lists and no server of the daemon has.
+ */
+
+/** What a server is doing now. */
+export type ServerStatus =
+    /** Not running, and nothing answers on its port. */
+    | 'stopped'
+    /** The daemon's process is alive and the port does not answer yet. */
+    | 'starting'
+    /** The daemon's process is alive and the port answers; with no `port`, alive is enough. */
+    | 'running'
+    /** The port answers but the program is not the daemon's: it can be opened and not stopped, and a start is refused. */
+    | 'external'
+    /** The process ended on its own: `problem` says how, and the terminal still holds its output until the server is started or stopped again. */
+    | 'failed'
+    /** The entry cannot run: `problem` says why. It is never started. */
+    | 'invalid';
+
+/** One server of a place. The same row serves every surface that shows servers; nothing in it assumes how the server was named beyond `file`. */
+export interface ServerInfo {
+    /** The entry's `name`. Unique among the rows that can run; an `invalid` row may repeat the name of an earlier row of its own file. */
+    name: string;
+    /** The command as a person would read it, `bun run --cwd apps/api dev`: what a tooltip shows. Empty for an entry that has none. */
+    command: string;
+    /** The folder it runs in, relative to the place with `/` separators, `''` for the place itself. For an entry whose `cwd` is refused, what the file says. */
+    cwd: string;
+    /** The port it listens on (`PORT` is given to it), `null` when the entry names none. */
+    port: number | null;
+    /**
+     * The address to open: `http://localhost:<port>`, or the entry's own `url`. `null` when the entry has neither. A client opens this and never builds an address of its
+     * own, so a server that is not described by a port alone can reuse the row.
+     */
+    url: string | null;
+    /** The file the entry comes from, relative to the place: `.clowdy/launch.json` or `.claude/launch.json`. */
+    file: string;
+    status: ServerStatus;
+    /**
+     * One phrase, no period, for the states that have something to explain: why the entry is `invalid`, how the process ended (`failed`), what holds the port
+     * (`external`). `null` otherwise.
+     */
+    problem: string | null;
+    /** The terminal that holds the server's output: set while it runs and after it failed. `null` when none exists. */
+    terminalId: TerminalId | null;
+    /**
+     * The entry was edited or removed since this server started. The row then describes what runs (its command, port and address as they were when it started), and
+     * starting it again picks up the file. Always `false` for a server that is not running.
+     */
+    changed: boolean;
+}
+
+/** A launch file the daemon could not use, or an entry of it that has no name to list it under. */
+export interface ServerFileProblem {
+    /** `.clowdy/launch.json` or `.claude/launch.json`. */
+    file: string;
+    /** One phrase, no period: `Not valid JSON, Unexpected }`, `The file is too large`. A client says `Couldn't read <file>` and shows this as the reason. */
+    problem: string;
+}
+
+/** The answer of `GET /v1/servers`: the servers in the order of the files (`.clowdy/launch.json` first), and what could not be read. */
+export interface ServerList {
+    servers: ServerInfo[];
+    problems: ServerFileProblem[];
+}
+
+/** The body of `POST /v1/servers/start`: the place and the entry's name. */
+export interface ServerStartRequest {
+    projectId: ProjectId;
+    folderId: FolderId;
+    /** The worktree to run in, in place of the folder's own checkout. */
+    workspaceId?: WorkspaceId;
+    name: string;
+}
+
+/** The body of `POST /v1/servers/stop`: the same as a start. */
+export type ServerStopRequest = ServerStartRequest;
+
+/** The files a place lists its servers in, the first one the stronger. */
+export const SERVER_FILES = ['.clowdy/launch.json', '.claude/launch.json'] as const;
+
+/** The size of the terminal a server starts in; a window that shows it resizes it. */
+export const SERVER_TERMINAL_COLS = 120;
+export const SERVER_TERMINAL_ROWS = 30;

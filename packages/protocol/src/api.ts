@@ -155,6 +155,8 @@ export interface RunPromptSuggestion {
  *                                            read, write, make a folder, move, copy, delete, watch, search. The routes are described in `fs.ts`
  * /v1/terminals/*                         -> the shells the daemon runs for the app's terminal: list, create, close, and a WebSocket stream of one. The
  *                                            routes are described in `terminals.ts`
+ * /v1/servers/*                          -> the dev servers a place lists in `.clowdy/launch.json` and `.claude/launch.json`: list, start, stop. The routes are described in
+ *                                            `servers.ts`
  * POST /v1/shutdown                       -> { ok: true }; stops the daemon gracefully (live engines are aborted, their runs
  *                                            come back `interrupted` at the next start, nothing is marked cancelled).
  *                                            `?ifGitIdle=1` refuses with 409 while Git operations are running or a follow-up sync may be about to start.
@@ -237,6 +239,10 @@ export const ROUTES = {
     terminals: '/v1/terminals',
     terminal: (terminalId: string) => `/v1/terminals/${encodeURIComponent(terminalId)}`,
     terminalStream: (terminalId: string) => `/v1/terminals/${encodeURIComponent(terminalId)}/stream`,
+    /** `GET` lists a place's servers (`?projectId=&folderId=&workspaceId=`); `POST` to `serversStart` and `serversStop` runs and ends one; see `servers.ts`. */
+    servers: '/v1/servers',
+    serversStart: '/v1/servers/start',
+    serversStop: '/v1/servers/stop',
     skills: '/v1/skills',
     briefback: '/v1/skills/briefback',
     briefbackUpdate: '/v1/skills/briefback/update',
