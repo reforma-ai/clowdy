@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DELEGATION_TOOLS } from '@clowdy/protocol';
 
 import { BranchPrefixPreference } from '../../desktop/src/renderer/features/chats/branchPrefix';
 import { readDelegation } from '../src/db/appSettings';
@@ -187,6 +188,12 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
         spawn,
     };
 }
+
+/** The address and credential of a session's MCP server, which the agent process gets in its environment. */
+const mcpUrl = (access: { server?: { env: { name: string; value: string }[] } }) =>
+    access.server?.env.find(entry => entry.name === 'CLOWDY_BRIDGE_URL')?.value;
+const mcpToken = (access: { server?: { env: { name: string; value: string }[] } }) =>
+    access.server?.env.find(entry => entry.name === 'CLOWDY_BRIDGE_TOKEN')?.value;
 
 const fromChat = (chat: Chat): MessageSource => ({ kind: 'thread', chatId: chat.id, title: chat.title });
 const told = (sender: Chat, text: string) => `[Message from thread "${sender.title}" (${sender.id})]\n\n${text}`;
@@ -517,6 +524,119 @@ describe('thread_spawn', () => {
         gate.release();
         await waitFor(() => !!turnOf('Profile followup'), 'profile followup');
         expect(turnOf('Profile followup')?.systemPrompt).toContain('Private role instruction');
+    });
+
+    test('a role that denies Clowdy tools leaves them out of its threads, nested threads and workers, across settings edits and a restart', async () => {
+        const { h, engine, root, spawn, turnOf, exec, on, runOf } = await setup();
+        const parent = await root('Deny parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'reader',
+                        label: 'Reader',
+                        description: 'Reads only',
+                        deny: { categories: ['tasks'], tools: ['chat_tell'] },
+                    },
+                    { id: 'code', label: 'Code', description: 'Writes code', deny: { tools: ['worktree_name'] } },
+                ],
+            },
+        });
+        const names = (prompt: string) => turnOf(prompt)?.tools.map(tool => tool.name) ?? [];
+        const gate = latch();
+        const thread = await spawn(parent.run, 'Deny task', held(gate), { role: 'reader' });
+        expect(names('Deny task')).not.toContain('task_get');
+        expect(names('Deny task')).not.toContain('task_create');
+        expect(names('Deny task')).not.toContain('chat_tell');
+        expect(names('Deny task')).toContain('thread_spawn');
+        expect(names('Deny task')).toContain('chat_read');
+        expect(turnOf('Deny task')?.systemPrompt).toContain('Your delegated role denies these Clowdy tools');
+        expect(turnOf('Deny task')?.systemPrompt).toContain('task_create');
+        expect(names('Deny parent')).toContain('task_create');
+        expect(names('Deny parent')).toContain('chat_tell');
+        await expect(exec(thread.run(), 'task_list')).rejects.toThrow('has no task_list tool');
+
+        // A nested thread keeps its parent's denial whatever role it has, and adds its own role's.
+        const nested = await spawn(thread.run(), 'Nested code task', held(latch()), { role: 'code' });
+        expect(names('Nested code task')).not.toContain('task_list');
+        expect(names('Nested code task')).not.toContain('chat_tell');
+        expect(names('Nested code task')).not.toContain('worktree_name');
+        const plain = await spawn(thread.run(), 'Nested default task');
+        expect(names('Nested default task')).not.toContain('task_list');
+        expect(names('Nested default task')).toContain('chat_read');
+
+        // Settings edits apply to new threads only: the snapshot keeps the thread restricted on its next turn.
+        h.ok('settings.setDelegation', { settings: {} });
+        on('Deny followup', held(latch()));
+        await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Deny followup', mode: 'queue' });
+        gate.release();
+        await waitFor(() => !!turnOf('Deny followup'), 'deny followup');
+        expect(names('Deny followup')).not.toContain('task_list');
+        expect(names('Deny followup')).not.toContain('chat_tell');
+
+        // The bridge serves and calls only the tools it was given, through the `clowdy` command and the MCP server alike.
+        const { ToolBridge } = await import('../src/engine/acp/bridge');
+        const bridge = new ToolBridge();
+        const ended = new AbortController();
+        const run = runOf(thread.threadId);
+        const cli = bridge.register(toolsFor(toolDeps(h.daemon.services), run, 'autopilot'), ended.signal);
+        const mcp = bridge.register(toolsFor(toolDeps(h.daemon.services), run, 'autopilot', 'mcp'), ended.signal);
+        try {
+            const call = (access: typeof cli, name: string) =>
+                fetch(`${access.cli?.url ?? mcpUrl(access)}/call`, {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${access.cli?.auth ?? mcpToken(access)}` },
+                    body: JSON.stringify({ name, arguments: {} }),
+                }).then(response => response.json());
+            const listed = (access: typeof cli, path: string) =>
+                fetch(`${access.cli?.url ?? mcpUrl(access)}${path}`, {
+                    headers: { authorization: `Bearer ${access.cli?.auth ?? mcpToken(access)}` },
+                })
+                    .then(response => response.json())
+                    .then(body => (body as { tools: { name: string }[] }).tools.map(tool => tool.name));
+            expect(await listed(cli, '/cli/tools')).not.toContain('task_list');
+            expect(await listed(cli, '/cli/tools')).toContain('thread_list');
+            expect(await call(cli, 'task_list')).toEqual({ isError: true, text: 'Unknown tool task_list' });
+            expect(await call(cli, 'chat_tell')).toEqual({ isError: true, text: 'Unknown tool chat_tell' });
+            expect(await listed(mcp, '/tools')).toEqual([]);
+            expect(await call(mcp, 'task_list')).toEqual({ isError: true, text: 'Unknown tool task_list' });
+            expect((await call(cli, 'thread_list')).isError).toBe(false);
+        } finally {
+            ended.abort();
+            cli.dispose();
+            mcp.dispose();
+        }
+
+        // After a restart the snapshots still hold, the nested one with both denials.
+        const nestedRun = runOf(nested.threadId);
+        const plainRun = runOf(plain.threadId);
+        await h.stop();
+        const second = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(second);
+        const after = (run: Run) => toolsFor(toolDeps(second.daemon.services), run, 'autopilot').map(tool => tool.name);
+        expect(after(run)).not.toContain('task_list');
+        expect(after(nestedRun)).not.toContain('worktree_name');
+        expect(after(nestedRun)).not.toContain('chat_tell');
+        expect(after(plainRun)).not.toContain('task_get');
+        expect(after(parent.run)).toContain('task_get');
+    });
+
+    test('every Clowdy tool a chat gets can be denied, except asking the user and returning a worker result', async () => {
+        const { h, root } = await setup();
+        const parent = await root('Catalog parent', latch(), { mode: 'default' });
+        const names = toolsFor(toolDeps(h.daemon.services), parent.run, 'default', 'mcp').map(tool => tool.name);
+        expect(names).toContain('ask_user');
+        expect(names.filter(name => !(DELEGATION_TOOLS as string[]).includes(name))).toEqual(['ask_user']);
+    });
+
+    test('a role denial rejects an unknown category or tool when it is saved', async () => {
+        const { h } = await setup();
+        for (const deny of [{ categories: ['shell'] }, { tools: ['Bash'] }, { tools: ['workflow_result'] }]) {
+            const result = h.send('settings.setDelegation', {
+                settings: { profiles: [{ id: 'x', label: 'X', description: '', deny }] },
+            });
+            expect(result.ok).toBe(false);
+        }
     });
 
     test('an unreadable delegation row leaves the built-in role catalog instead of failing', async () => {

@@ -1,6 +1,7 @@
+import { deniedToolNames } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { readBrowserEnabled, readPullRequestAttribution } from '../db/appSettings';
+import { getDelegationSnapshot, readBrowserEnabled, readPullRequestAttribution } from '../db/appSettings';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
@@ -33,6 +34,13 @@ const asMcp = ({ cli: _shell, ...tool }: ToolDefinition): ToolDefinition => tool
  * (`AgentSpec.taskTools`); chat, thread and workflow tools are shell commands for every agent.
  */
 export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel = 'cli'): ToolDefinition[] {
+    // A delegated chat's role may deny Clowdy tools (`DelegationSnapshot.deny`). They are left out of the session: the bridge lists and calls only the
+    // tools it was given, so neither the `clowdy` command nor the MCP server can reach them. A snapshot that cannot be read fails the turn.
+    const denied = deniedToolNames(run.chatId ? getDelegationSnapshot(deps.store.db, run.chatId)?.deny : undefined);
+    return allTools(deps, run, mode, taskChannel).filter(tool => !denied.has(tool.name));
+}
+
+function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel): ToolDefinition[] {
     const tasks = orchestratorTaskTools(deps, run);
 
     return [

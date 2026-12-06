@@ -322,7 +322,7 @@ describe('the script and its globals', () => {
         expect(result).toEqual([
             'agent() takes the prompt as a string',
             expect.stringContaining('unknown agent option "bogus"'),
-            expect.stringContaining('use role'),
+            expect.stringContaining('use a configured role ID'),
             expect.stringContaining('label and title'),
             expect.stringContaining('agent options.schema.pattern is not supported'),
             expect.stringContaining('the agent options.onRestart is a function'),

@@ -56,6 +56,82 @@ const delegationPoolSchema = z
         'A model and effort can only appear once in a role'
     );
 export const delegationRoleIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,79}$/);
+/**
+ * The Clowdy tools a delegated role can be denied, by category. They are the daemon's own tools (shell commands and MCP tools it serves); the agent's
+ * native tools (its shell, file edits, web access) are not here. A tool not listed stays available to every role: `workflow_result` is how a worker
+ * returns its answer, and `ask_user` is never given to a delegated chat.
+ */
+export const DELEGATION_TOOL_CATEGORIES = [
+    {
+        id: 'tasks',
+        label: 'Tasks',
+        tools: [
+            'task_get',
+            'task_list',
+            'task_comments',
+            'task_location_add',
+            'task_location_update',
+            'task_location_remove',
+            'task_link',
+            'task_create',
+            'task_update',
+            'task_comment',
+            'task_archive',
+            'task_unarchive',
+        ],
+    },
+    {
+        id: 'threads',
+        label: 'Threads',
+        tools: [
+            'thread_spawn',
+            'thread_tell',
+            'thread_stop',
+            'thread_wait',
+            'thread_output',
+            'thread_log',
+            'thread_list',
+        ],
+    },
+    {
+        id: 'workflows',
+        label: 'Workflows',
+        tools: [
+            'workflow_validate',
+            'workflow_run',
+            'workflow_status',
+            'workflow_history',
+            'workflow_list',
+            'workflow_stop',
+        ],
+    },
+    { id: 'chats', label: 'Other chats', tools: ['chat_read', 'chat_find', 'chat_field', 'chat_search', 'chat_tell'] },
+    {
+        id: 'coordination',
+        label: 'Board and locks',
+        tools: ['board_post', 'board_list', 'lock_acquire', 'lock_release'],
+    },
+    { id: 'browser', label: 'Browser and computer', tools: ['browser', 'computer_js', 'computer_cleanup'] },
+    { id: 'git', label: 'Worktree and Git', tools: ['worktree_name', 'git_pr_attribution'] },
+] as const;
+export type DelegationToolCategory = (typeof DELEGATION_TOOL_CATEGORIES)[number]['id'];
+export type DelegationTool = (typeof DELEGATION_TOOL_CATEGORIES)[number]['tools'][number];
+export const DELEGATION_TOOLS = DELEGATION_TOOL_CATEGORIES.flatMap(category => category.tools) as DelegationTool[];
+const categoryIds = DELEGATION_TOOL_CATEGORIES.map(category => category.id) as [
+    DelegationToolCategory,
+    ...DelegationToolCategory[],
+];
+/** What a role may not use: whole categories, and single tools besides. Empty or absent leaves every Clowdy tool available. */
+export const delegationToolDenySchema = z
+    .object({
+        categories: z.array(z.enum(categoryIds)).max(categoryIds.length).optional(),
+        tools: z
+            .array(z.enum(DELEGATION_TOOLS as [DelegationTool, ...DelegationTool[]]))
+            .max(DELEGATION_TOOLS.length)
+            .optional(),
+    })
+    .strict();
+export type DelegationToolDeny = z.infer<typeof delegationToolDenySchema>;
 export const delegationRoleProfileSchema = z
     .object({
         id: delegationRoleIdSchema,
@@ -63,6 +139,7 @@ export const delegationRoleProfileSchema = z
         description: z.string().max(2000),
         instructions: z.string().max(20000).optional(),
         models: delegationPoolSchema.optional(),
+        deny: delegationToolDenySchema.optional(),
     })
     .strict();
 export type DelegationRoleProfile = z.infer<typeof delegationRoleProfileSchema>;
@@ -105,6 +182,29 @@ export function delegationProfiles(settings: DelegationSettings): DelegationRole
         })),
         ...profiles.filter(profile => !BUILTIN_DELEGATION_ROLES.some(builtin => builtin.id === profile.id)),
     ];
+}
+
+/** A denial as a delegated chat's snapshot keeps it: plain names, so a snapshot written by another version still reads. */
+export type ToolDenyRecord = { categories?: string[]; tools?: string[] };
+
+/**
+ * Both denials at once, for a delegated chat below one that has its own: a role can only take tools away from what its parent may use. Unknown
+ * entries (from a stored snapshot of another version) are kept, so a merge never drops a restriction. Absent when nothing is denied.
+ */
+export function mergeToolDeny(...denials: (ToolDenyRecord | undefined)[]): ToolDenyRecord | undefined {
+    const categories = [...new Set(denials.flatMap(deny => deny?.categories ?? []))].sort();
+    const tools = [...new Set(denials.flatMap(deny => deny?.tools ?? []))].sort();
+    if (!categories.length && !tools.length) return undefined;
+    return { ...(categories.length && { categories }), ...(tools.length && { tools }) };
+}
+
+/** The tool names a denial removes: every tool of each denied category, and each denied tool. */
+export function deniedToolNames(deny: ToolDenyRecord | undefined) {
+    const names = new Set<string>(deny?.tools ?? []);
+    for (const category of DELEGATION_TOOL_CATEGORIES) {
+        if (deny?.categories?.includes(category.id)) for (const tool of category.tools) names.add(tool);
+    }
+    return names;
 }
 
 const actor = z.object({ kind: z.literal('user') });

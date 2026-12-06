@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
+import { deniedToolNames, isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
 import { getDelegationSnapshot, readBrowserEnabled, readRoleCatalog } from '../db/appSettings';
@@ -747,10 +747,9 @@ export class RunDriver {
         const terminalsDir = join(config.dataDir, 'terminals', project.id);
         const tools = this.deps.tools(run, mode);
 
-        const instructions =
-            ownChat &&
-            (chat?.parent || chat?.worker) &&
-            getDelegationSnapshot(this.deps.store.db, ownChat.id)?.instructions;
+        const snapshot = ownChat && getDelegationSnapshot(this.deps.store.db, ownChat.id);
+        const instructions = (chat?.parent || chat?.worker) && snapshot?.instructions;
+        const denied = [...deniedToolNames(snapshot?.deny)].filter(name => !tools.some(tool => tool.name === name));
         const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
@@ -766,6 +765,8 @@ export class RunDriver {
                 ),
                 instructions &&
                     `Additional delegated role instructions (subject to the global instructions and permissions above):\n${instructions}`,
+                denied.length &&
+                    `Your delegated role denies these Clowdy tools, so they are not available to you: ${denied.join(', ')}. Work without them and do not look for another way to reach them.`,
                 run.chatId &&
                     `Configured delegation roles (use the ID as role for a thread or workflow worker): ${JSON.stringify(roles)}`,
                 // A worker has its frame in the system prompt and follows no skill.

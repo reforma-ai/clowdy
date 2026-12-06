@@ -1044,7 +1044,7 @@ export interface WorkflowCallOptions {
         effort?: string;
         mode: string;
         strictModel?: boolean;
-        profile?: { id: string; instructions?: string };
+        profile?: { id: string; instructions?: string; deny?: { categories?: string[]; tools?: string[] } };
     };
 }
 

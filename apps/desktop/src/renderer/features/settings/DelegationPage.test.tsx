@@ -94,6 +94,38 @@ describe('delegation settings', () => {
         );
     });
 
+    it('denies Clowdy tools for a built-in role and clears the denial again', async () => {
+        const button = (name: string) =>
+            [...container.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+        const box = (label: string) =>
+            [...container.querySelectorAll('label')]
+                .find(element => element.textContent?.trim() === label)!
+                .querySelector('input')!;
+        const research = async () =>
+            (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
+        await press(button('Edit Research'));
+        expect(box('Tasks').checked).toBe(false);
+        await act(async () => box('Tasks').click());
+        await act(async () => box('chat_tell').click());
+        expect(box('task_get').checked).toBe(true);
+        expect(box('task_get').disabled).toBe(true);
+        await press(button('Save role'));
+        await vi.waitFor(async () =>
+            expect((await research())?.deny).toEqual({ categories: ['tasks'], tools: ['chat_tell'] })
+        );
+        // The role's model pool stays where it was.
+        expect((await transport.getRootSnapshot()).delegation?.research).toEqual([
+            { kind: 'model', engine: 'retired-provider', model: 'old-model' },
+        ]);
+        await press(button('Edit Research'));
+        expect(box('Tasks').checked).toBe(true);
+        await act(async () => box('Tasks').click());
+        await act(async () => box('chat_tell').click());
+        await press(button('Save role'));
+        await vi.waitFor(async () => expect((await research())?.deny).toBeUndefined());
+        expect((await research())?.label).toBe('Research');
+    });
+
     it('saves the worker limit for new workflows', async () => {
         const input = container.querySelector<HTMLInputElement>('input[aria-label="Concurrent workers"]')!;
         expect(input.value).toBe('8');

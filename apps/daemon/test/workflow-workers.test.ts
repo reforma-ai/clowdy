@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { getEventListeners } from 'node:events';
 import { existsSync } from 'node:fs';
 
+import { setDelegationSnapshot } from '../src/db/appSettings';
 import { getChat, upsertChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getWorkflowRun, insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';
@@ -11,6 +12,7 @@ import { canNameBranch, reserveRemoval } from '../src/domain/workspaces';
 import { newId } from '../src/ids';
 import { workerIntro } from '../src/runs/prompts';
 import { toolsFor } from '../src/runs/tools';
+import { storedOptions } from '../src/workflows/context';
 import { validateValue } from '../src/workflows/schema';
 import {
     isTransientFailure,
@@ -759,6 +761,38 @@ describe('a failed worker', () => {
         expect(engine.turns.find(candidate => candidate.prompt.includes('Role worker'))?.systemPrompt).toContain(
             'Write clear examples'
         );
+    });
+
+    test("a worker keeps the origin's tool denial and adds its role's", async () => {
+        const { engine, store, origin, on, call, attempt } = await setup();
+        setDelegationSnapshot(store.db, origin.id, { id: 'reader', deny: { categories: ['tasks'] } });
+        on('Denied worker', says('Done'));
+        await attempt(
+            call(
+                'Denied worker',
+                {
+                    selection: {
+                        engine: 'fake',
+                        mode: 'autopilot',
+                        profile: { id: 'docs', deny: { tools: ['chat_tell'] } },
+                    },
+                },
+                { role: 'docs' }
+            )
+        ).outcome;
+        const turn = engine.turns.find(candidate => candidate.prompt.includes('Denied worker'));
+        const names = turn?.tools.map(tool => tool.name) ?? [];
+        expect(names).not.toContain('task_list');
+        expect(names).not.toContain('chat_tell');
+        expect(names).toContain('chat_read');
+    });
+
+    test('the stored options of a call keep its role profile for a rerun', () => {
+        const profile = { id: 'docs', instructions: 'Be brief', deny: { tools: ['chat_tell'] } };
+        expect(
+            storedOptions({ onRestart: 'rerun', role: 'docs' }, { engine: 'fake', mode: 'autopilot', profile })
+                .selection?.profile
+        ).toEqual(profile);
     });
 
     test('may fall back, as the origin does, when its model is only the one the origin has', async () => {

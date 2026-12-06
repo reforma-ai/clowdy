@@ -1,5 +1,6 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Checkbox } from '@clowdy/components/Checkbox';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { Input } from '@clowdy/components/Input';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
@@ -8,7 +9,7 @@ import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Close, Lock, Split, Undo } from '@clowdy/icons/12';
-import { BUILTIN_DELEGATION_ROLES, delegationProfiles } from '@clowdy/protocol';
+import { BUILTIN_DELEGATION_ROLES, DELEGATION_TOOL_CATEGORIES, delegationProfiles } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -18,7 +19,14 @@ import { useModelChoice } from '../chats/useModelChoice';
 import styles from './DelegationPage.module.css';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
-import type { DelegationRoleProfile, DelegationSettings, RootSnapshot } from '@clowdy/protocol';
+import type {
+    DelegationRoleProfile,
+    DelegationSettings,
+    DelegationTool,
+    DelegationToolCategory,
+    DelegationToolDeny,
+    RootSnapshot,
+} from '@clowdy/protocol';
 import type { ModelChoice } from '../chats/modelSelection';
 
 const LIMITS = [
@@ -145,6 +153,78 @@ function RoleModels({
                 }}
             />
         </div>
+    );
+}
+
+/** The deny list as it is saved: absent when nothing is denied, so an untouched role stays unrestricted. */
+function denyOf(categories: DelegationToolCategory[], tools: DelegationTool[]): DelegationToolDeny | undefined {
+    if (!categories.length && !tools.length) return undefined;
+    return { ...(categories.length && { categories }), ...(tools.length && { tools }) };
+}
+
+function RoleToolDeny({
+    deny,
+    onChange,
+}: {
+    deny: DelegationToolDeny | undefined;
+    onChange: (deny: DelegationToolDeny | undefined) => void;
+}) {
+    const categories = deny?.categories ?? [];
+    const tools = deny?.tools ?? [];
+    return (
+        <Box gap="sm">
+            <Text variant="sm">Clowdy tools this role cannot use</Text>
+            <Text variant="xs" color="secondary">
+                Applies to threads and workflow workers of this role and to everything they start. The agent's own
+                tools, such as its shell and file edits, are not restricted.
+            </Text>
+            {DELEGATION_TOOL_CATEGORIES.map(category => {
+                const whole = categories.includes(category.id);
+                const some = !whole && category.tools.some(tool => tools.includes(tool));
+                return (
+                    <Box key={category.id} gap="xs">
+                        <Checkbox
+                            size="sm"
+                            isSelected={whole}
+                            isIndeterminate={some}
+                            onChange={on =>
+                                onChange(
+                                    denyOf(
+                                        on
+                                            ? [...categories, category.id]
+                                            : categories.filter(item => item !== category.id),
+                                        // A whole category replaces its single tools.
+                                        tools.filter(tool => !(category.tools as readonly string[]).includes(tool))
+                                    )
+                                )
+                            }
+                        >
+                            {category.label}
+                        </Checkbox>
+                        <div className={styles.denyTools}>
+                            {category.tools.map(tool => (
+                                <Checkbox
+                                    key={tool}
+                                    size="sm"
+                                    isSelected={whole || tools.includes(tool)}
+                                    isDisabled={whole}
+                                    onChange={on =>
+                                        onChange(
+                                            denyOf(
+                                                categories,
+                                                on ? [...tools, tool] : tools.filter(item => item !== tool)
+                                            )
+                                        )
+                                    }
+                                >
+                                    <code>{tool}</code>
+                                </Checkbox>
+                            ))}
+                        </div>
+                    </Box>
+                );
+            })}
+        </Box>
     );
 }
 
@@ -413,6 +493,13 @@ export const DelegationPage = observer(function DelegationPage() {
                                     value={editing.instructions ?? ''}
                                     onChange={instructions => setEditing({ ...editing, instructions })}
                                 />
+                                <RoleToolDeny
+                                    deny={editing.deny}
+                                    onChange={deny => {
+                                        const { deny: _previous, ...rest } = editing;
+                                        setEditing({ ...rest, ...(deny && { deny }) });
+                                    }}
+                                />
                                 <Box direction="row" gap="xs">
                                     <Button
                                         size="sm"
@@ -424,11 +511,12 @@ export const DelegationPage = observer(function DelegationPage() {
                                                 return {
                                                     ...previous,
                                                     profiles: existing
-                                                        ? previous.profiles?.map(item =>
-                                                              item.id === fields.id
-                                                                  ? { ...item, ...fields, label: fields.label.trim() }
-                                                                  : item
-                                                          )
+                                                        ? previous.profiles?.map(item => {
+                                                              if (item.id !== fields.id) return item;
+                                                              // A role whose denials were all cleared is unrestricted again.
+                                                              const { deny: _deny, ...kept } = item;
+                                                              return { ...kept, ...fields, label: fields.label.trim() };
+                                                          })
                                                         : [
                                                               ...(previous.profiles ?? []),
                                                               { ...fields, label: fields.label.trim() },

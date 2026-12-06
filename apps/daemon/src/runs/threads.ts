@@ -1,9 +1,17 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { delegationProfiles, isTerminalRunStatus, mainFolder, shownRunReason, shownRunStatus } from '@clowdy/protocol';
+import {
+    delegationProfiles,
+    isTerminalRunStatus,
+    mainFolder,
+    mergeToolDeny,
+    shownRunReason,
+    shownRunStatus,
+} from '@clowdy/protocol';
 
 import {
     type DelegationSnapshot,
+    delegatedSnapshot,
     readBranchPrefix,
     readDelegation,
     readRoleCatalog,
@@ -349,7 +357,8 @@ export class ThreadService {
                 folderId: parent.folderId,
             });
 
-            if (selection.profile) setDelegationSnapshot(store.db, chat.id, selection.profile);
+            const snapshot = delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
+            if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
 
             for (const task of tasks) {
                 linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
@@ -463,7 +472,11 @@ export class ThreadService {
             ...(model && { model }),
             ...(effort && { effort }),
             ...(settings.profiles?.some(item => item.id === profile.id) && {
-                profile: { id: profile.id, ...(profile.instructions && { instructions: profile.instructions }) },
+                profile: {
+                    id: profile.id,
+                    ...(profile.instructions && { instructions: profile.instructions }),
+                    ...(mergeToolDeny(profile.deny) && { deny: mergeToolDeny(profile.deny) }),
+                },
             }),
             strictModel: configured !== undefined && input.engine === undefined && input.model === undefined,
         };

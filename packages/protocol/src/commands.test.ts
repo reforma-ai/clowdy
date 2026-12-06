@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'vitest';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_BASE_BRANCH_LENGTH, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES } from './api';
-import { commandSchema, delegationProfiles, delegationSettingsSchema } from './commands';
+import {
+    commandSchema,
+    delegationProfiles,
+    delegationSettingsSchema,
+    deniedToolNames,
+    mergeToolDeny,
+} from './commands';
 import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './domain';
 
 const base = { requestId: 'req-00000001' };
@@ -560,6 +566,31 @@ describe('delegation model pools', () => {
             expect.objectContaining({ id: 'research', models: [choice] })
         );
         expect(delegationSettingsSchema.safeParse({ profiles: [custom, custom] }).success).toBe(false);
+    });
+    test('role denials accept only known Clowdy tools, merge without loss and expand categories', () => {
+        const profile = {
+            id: 'docs',
+            label: 'Docs',
+            description: '',
+            deny: { categories: ['tasks'], tools: ['chat_tell'] },
+        };
+        expect(delegationSettingsSchema.safeParse({ profiles: [profile] }).success).toBe(true);
+        for (const deny of [{ categories: ['shell'] }, { tools: ['Bash'] }, { tools: ['ask_user'] }, { other: [] }]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, deny }] }).success).toBe(false);
+        }
+        expect(mergeToolDeny(undefined, { categories: [], tools: [] })).toBeUndefined();
+        expect(
+            mergeToolDeny({ categories: ['tasks'] }, { categories: ['tasks'], tools: ['old_tool', 'chat_tell'] })
+        ).toEqual({
+            categories: ['tasks'],
+            tools: ['chat_tell', 'old_tool'],
+        });
+        const names = deniedToolNames({ categories: ['tasks', 'removed'], tools: ['chat_tell'] });
+        expect(names.has('task_get')).toBe(true);
+        expect(names.has('task_unarchive')).toBe(true);
+        expect(names.has('chat_tell')).toBe(true);
+        expect(names.has('chat_read')).toBe(false);
+        expect(deniedToolNames(undefined).size).toBe(0);
     });
     test('validates threshold order and bounds', () => {
         for (const settings of [

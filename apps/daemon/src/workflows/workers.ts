@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
-import { readThreadLimits, setDelegationSnapshot } from '../db/appSettings';
+import { delegatedSnapshot, readThreadLimits, setDelegationSnapshot } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { hasWorkflowMessage } from '../db/items';
 import { getProject } from '../db/projects';
@@ -488,7 +488,9 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                 },
                 'worker'
             );
-            if (request.selection.profile) setDelegationSnapshot(store.db, chat.id, request.selection.profile);
+            // The worker may use no more than the chat that started the workflow, whatever role the call names.
+            const snapshot = delegatedSnapshot(store.db, origin.id, recorded?.role, request.selection.profile);
+            if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
             // The origin's own place is the chat's by default (its worktree is the same row). When the run was started where the origin is not now, the worker's run keeps
             // that folder instead, as a thread started with `cwd` does.
             const here = workingFolder(project, chat, undefined);

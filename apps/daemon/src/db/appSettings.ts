@@ -7,12 +7,14 @@ import {
     DEFAULT_ARCHIVE_RETENTION,
     delegationProfiles,
     delegationSettingsSchema,
+    mergeToolDeny,
     parseArchiveRetention,
 } from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
+import type { ToolDenyRecord } from '@clowdy/protocol';
 
 const ATTRIBUTION_CONFLICT = 'Pull request attribution preferences conflict; resolve this in Source Control settings';
 
@@ -309,8 +311,27 @@ export function writeSweptAt(db: Database, at: number): void {
     ).run(String(at));
 }
 
-/** Private profile snapshot belongs to a chat, not to a mutable settings row. */
-export type DelegationSnapshot = { id: string; instructions?: string };
+/**
+ * Private profile snapshot belongs to a chat, not to a mutable settings row. `deny` is every Clowdy tool the chat may not use: its role's and those of
+ * the chats above it (`delegatedSnapshot`), so it holds across turns, restarts and settings edits.
+ */
+export type DelegationSnapshot = { id: string; instructions?: string; deny?: ToolDenyRecord };
+
+/**
+ * The snapshot a new delegated chat below `parentChatId` gets: its role's profile with the parent's denial added, since a role only narrows what the
+ * chat that started it may use. Absent when there is neither a profile nor anything denied.
+ */
+export function delegatedSnapshot(
+    db: Database,
+    parentChatId: string,
+    role: string | undefined,
+    profile: DelegationSnapshot | undefined
+): DelegationSnapshot | undefined {
+    const deny = mergeToolDeny(getDelegationSnapshot(db, parentChatId)?.deny, profile?.deny);
+    if (!profile && !deny) return undefined;
+    const { deny: _own, ...rest } = profile ?? { id: role ?? 'default' };
+    return { ...rest, ...(deny && { deny }) };
+}
 
 export function setDelegationSnapshot(db: Database, chatId: string, profile: DelegationSnapshot) {
     db.query('INSERT INTO delegation_snapshots (chat_id, profile) VALUES (?, ?)').run(chatId, JSON.stringify(profile));
