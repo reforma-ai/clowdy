@@ -30,11 +30,18 @@ export function isLocalHostname(hostname: string): boolean {
     return !!mapped && (Number.parseInt(mapped[1]!, 16) >> 8 === 127 || Number.parseInt(mapped[1]!, 16) === 0);
 }
 
-/** True for an address that names this computer; a value that is not an address is not. */
+const DOTTED_QUAD = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+/**
+ * True for an address that names this computer; a value that is not an address is not. The agent's loopback block is wider on purpose (it keeps `127.example.com` out of a remote agent's
+ * reach); a link goes to the local choice only when the host really is an address of this computer, which a URL writes as a dotted quad whatever the person typed.
+ */
 export function isLocalAddress(value: string): boolean {
     const url = URL.parse(value);
 
-    return !!url && isLocalHostname(url.hostname);
+    if (!url || !isLocalHostname(url.hostname)) return false;
+
+    return !/^(127|0)\./.test(url.hostname) || DOTTED_QUAD.test(url.hostname);
 }
 
 /** The destination the choices give a link. */

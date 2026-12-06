@@ -15,12 +15,18 @@ describe('local addresses', () => {
         expect(isLocalAddress(url)).toBe(true);
     });
 
-    it.each(['https://example.com/', 'http://192.168.1.20:3000', 'https://localhost.example.com/', 'not a url', ''])(
-        'does not name this computer: %s',
-        url => {
-            expect(isLocalAddress(url)).toBe(false);
-        }
-    );
+    it.each([
+        'https://example.com/',
+        'http://192.168.1.20:3000',
+        'https://localhost.example.com/',
+        'http://127.example.com/',
+        'http://0.example.com/',
+        'http://127.0.0.1.nip.io/',
+        'not a url',
+        '',
+    ])('does not name this computer: %s', url => {
+        expect(isLocalAddress(url)).toBe(false);
+    });
 
     it('sends a link by where its address points', () => {
         const destinations = { web: 'system', local: 'clowdy' } as const;
