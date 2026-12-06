@@ -47,6 +47,7 @@ import { BrowserImportService } from './browser/browser-import/service';
 import { BrowserSessionGate } from './browser/browser-import/session-gate';
 import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from './browser/browserAddressPolicy';
 import { BrowserAgent } from './browser/browserAgent';
+import { parseAnnotationCommand } from './browser/browserAnnotationController';
 import { parseBrowserCommand } from './browser/browserCommands';
 import { BrowserControl } from './browser/browserControl';
 import { clearBrowsingData } from './browser/browserData';
@@ -420,8 +421,24 @@ function start(): void {
                 throw new Error('Untrusted sender');
             const window = BrowserWindow.fromWebContents(event.sender);
             if (!window) throw new Error('Browser window unavailable');
+            if ((browserActiveChats.get(window.id) ?? null) !== chatId)
+                browsers.get(window.id)?.activeAnnotationChatChanged(chatId as string | null);
             if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
             else browserActiveChats.delete(window.id);
+        });
+        ipcMain.handle(IPC_CHANNELS.browserAnnotation, async (event, input: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted sender');
+            const window = BrowserWindow.fromWebContents(event.sender);
+            if (!window || storageGate.busy || closingBrowserWindows.has(window.id))
+                throw new Error('Browser window unavailable');
+            const browser = browsers.get(window.id);
+            if (!browser) throw new Error('Browser window unavailable');
+            return browser.annotation(parseAnnotationCommand(input));
         });
         ipcMain.handle(IPC_CHANNELS.browserFreeze, async event => {
             if (

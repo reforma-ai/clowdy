@@ -76,6 +76,12 @@ const desktop: DesktopBridge = {
     },
     browser: {
         command: command => ipcRenderer.invoke(IPC_CHANNELS.browserCommand, command),
+        annotation: command => ipcRenderer.invoke(IPC_CHANNELS.browserAnnotation, command),
+        onAnnotationResult: listener => {
+            const handler = (_event: unknown, result: Parameters<typeof listener>[0]) => listener(result);
+            ipcRenderer.on(IPC_CHANNELS.browserAnnotationResult, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserAnnotationResult, handler);
+        },
         importSources: () => ipcRenderer.invoke(IPC_CHANNELS.browserImportSources),
         importData: id => ipcRenderer.invoke(IPC_CHANNELS.browserImport, id),
         onState: listener => {

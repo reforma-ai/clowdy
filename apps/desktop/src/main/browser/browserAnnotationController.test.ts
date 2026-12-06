@@ -1,0 +1,138 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { BrowserAnnotationController, parseAnnotationCommand } from './browserAnnotationController';
+
+import type { WebContents } from 'electron';
+
+const { capture } = vi.hoisted(() => ({ capture: vi.fn() }));
+vi.mock('./browserAnnotationImage', () => ({ captureAnnotationImage: capture }));
+vi.mock('./browserAnnotationGuest', () => ({
+    annotationGuestScript: (action: string, input?: unknown) => JSON.stringify({ action, input }),
+}));
+
+const scope = { tabId: 'tab', owner: 'chat-a' };
+function fixture() {
+    const execute = vi.fn(async (_world: number, scripts: { code: string }[]) => {
+        const { action } = JSON.parse(scripts[0]!.code);
+        if (action === 'poll')
+            return {
+                selection: {
+                    sequence: 1,
+                    viewport: { width: 300, height: 200 },
+                    target: { kind: 'element', rect: { x: 20, y: 20, width: 30, height: 30 } },
+                },
+            };
+        if (action === 'verify' || action === 'bind') return true;
+    });
+    const contents = {
+        getURL: () => 'https://example.test/',
+        getTitle: () => 'Page',
+        getZoomFactor: () => 2,
+        isDestroyed: () => false,
+        executeJavaScriptInIsolatedWorld: execute,
+    } as unknown as WebContents;
+    const notify = vi.fn();
+    const controller = new BrowserAnnotationController(notify);
+    const target = { contents, valid: () => true, visible: () => true };
+    return { controller, contents, target, execute, notify };
+}
+
+describe('browser annotation session boundary', () => {
+    it('rejects malformed commands and unbound capture IDs', async () => {
+        expect(() => parseAnnotationCommand({ type: 'start', tabId: 'tab', owner: '' })).toThrow();
+        expect(() => parseAnnotationCommand({ type: 'markers', ...scope, markers: Array(9).fill({}) })).toThrow();
+        expect(() => parseAnnotationCommand({ type: 'bind', ...scope, sequence: NaN, annotationId: 'id' })).toThrow();
+        const { controller, target } = fixture();
+        await controller.command({ type: 'start', ...scope }, target);
+        await expect(
+            controller.command({ type: 'bind', ...scope, annotationId: 'id', sequence: 9 }, target)
+        ).rejects.toThrow('Unknown annotation selection');
+    });
+
+    it('suppresses native activation, forwards scaled pointer coordinates, permits hover and temporary Space interaction', async () => {
+        const { controller, contents, target, execute } = fixture();
+        await controller.command({ type: 'start', ...scope }, target);
+        expect(controller.pointer(contents, { type: 'mouseMove', x: 30, y: 40 }, 0.5)).toBe(false);
+        expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 0.5)).toBe(true);
+        expect(controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 30, y: 40 }, 0.5)).toBe(true);
+        expect(controller.space(contents, true)).toBe(true);
+        expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 0.5)).toBe(false);
+        expect(controller.space(contents, false)).toBe(true);
+        await controller.command({ type: 'dismiss', ...scope }, target);
+        expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
+            action: 'pointer',
+            input: { phase: 'down', x: 30, y: 40, shift: false, button: 0 },
+        });
+    });
+
+    it('keeps a delayed capture bound to its originating draft when only the chat changes', async () => {
+        const { controller, target, contents, notify } = fixture();
+        let release!: () => void;
+        let began!: () => void;
+        const beganCapture = new Promise<void>(resolve => (began = resolve));
+        const wait = new Promise<void>(resolve => (release = resolve));
+        capture.mockImplementationOnce(async (_contents, _viewport, _target, check) => {
+            check();
+            began();
+            await wait;
+            check();
+            return Buffer.from('image');
+        });
+        await controller.command({ type: 'start', ...scope }, target);
+        // No renderer poll is issued: native pointer-up itself starts capture.
+        controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 1);
+        controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 30, y: 40 }, 1);
+        await beganCapture;
+        const next = controller.command({ type: 'start', tabId: scope.tabId, owner: 'chat-b' }, target);
+        release();
+        expect(await next).toEqual({ active: true });
+        expect(notify).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                owner: scope.owner,
+                tabId: scope.tabId,
+                result: expect.objectContaining({
+                    selection: expect.objectContaining({
+                        annotationId: expect.any(String),
+                        page: expect.objectContaining({ url: 'https://example.test/' }),
+                    }),
+                }),
+            })
+        );
+        expect(await controller.command({ type: 'poll', ...scope }, target)).toEqual({ active: false });
+    });
+
+    it('rejects capture when the document changes even if the chat remains selected', async () => {
+        const { controller, target, contents, notify } = fixture();
+        let release!: () => void;
+        let began!: () => void;
+        const beganCapture = new Promise<void>(resolve => (began = resolve));
+        const wait = new Promise<void>(resolve => (release = resolve));
+        capture.mockImplementationOnce(async (_contents, _viewport, _target, check) => {
+            check();
+            began();
+            await wait;
+            check();
+            return Buffer.from('image');
+        });
+        await controller.command({ type: 'start', ...scope }, target);
+        controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 1);
+        controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 30, y: 40 }, 1);
+        await beganCapture;
+        controller.resetDocument(contents);
+        release();
+        await controller.command({ type: 'stop', ...scope }, target);
+        expect(notify).toHaveBeenCalledExactlyOnceWith({
+            ...scope,
+            result: { active: true, reason: 'capture-changed' },
+        });
+    });
+
+    it('does not install an already cancelled session', async () => {
+        const { controller, target, execute } = fixture();
+        const started = controller.command({ type: 'start', ...scope }, target);
+        const stopped = controller.command({ type: 'stop', ...scope }, target);
+        expect(await started).toEqual({ active: false });
+        expect(await stopped).toEqual({ active: false });
+        expect(execute).not.toHaveBeenCalled();
+    });
+});

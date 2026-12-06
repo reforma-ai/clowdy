@@ -1,0 +1,221 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { annotationGuestScript } from './browserAnnotationGuest';
+
+import type { AnnotationGuestPoll } from './browserAnnotationGuest';
+
+const run = (...args: Parameters<typeof annotationGuestScript>) => {
+    // Evaluating the fixed snippet models its private isolated-world global.
+    // biome-ignore lint/security/noGlobalEval: Exercise the exact program Electron receives.
+    return eval(annotationGuestScript(...args));
+};
+
+const point = (phase: 'down' | 'move' | 'up', x: number, y: number, shift = false) =>
+    run('pointer', { phase, x, y, shift, button: 0 });
+
+describe('annotation guest isolated program', () => {
+    let element: HTMLDivElement;
+    beforeEach(() => {
+        element = document.createElement('div');
+        document.body.append(element);
+        vi.spyOn(document, 'elementFromPoint').mockReturnValue(element);
+        vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 80, 60));
+        run('install');
+    });
+    afterEach(() => {
+        run('stop');
+        element.remove();
+        vi.restoreAllMocks();
+    });
+    it('accepts a native selection and verifies its live geometry; ignores synthetic pointer events', () => {
+        element.dispatchEvent(new PointerEvent('pointerdown', { clientX: 35, clientY: 40, bubbles: true }));
+        element.dispatchEvent(new PointerEvent('pointerup', { clientX: 35, clientY: 40, bubbles: true }));
+        expect(run('poll')).toEqual({});
+        point('down', 35, 40);
+        point('up', 35, 40);
+        const result = run('poll') as AnnotationGuestPoll;
+        expect(result.selection?.target).toEqual({ kind: 'element', rect: { x: 20, y: 30, width: 80, height: 60 } });
+        expect(run('verify', result.selection!.sequence)).toBe(true);
+        vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(21, 30, 80, 60));
+        expect(run('verify', result.selection!.sequence)).toBe(false);
+    });
+
+    it('draws and accumulates Shift rectangles, supports Space suspension and dismiss', () => {
+        point('down', 30, 40, true);
+        point('move', 60, 70, true);
+        point('up', 60, 70, true);
+        point('down', 100, 80, true);
+        point('up', 140, 100, true);
+        const result = run('poll') as AnnotationGuestPoll;
+        expect(result.selection?.target).toEqual({
+            kind: 'regions',
+            rects: [
+                { x: 30, y: 40, width: 30, height: 30 },
+                { x: 100, y: 80, width: 40, height: 20 },
+            ],
+        });
+        run('space', true);
+        point('down', 35, 40);
+        point('up', 35, 40);
+        expect(run('poll')).toEqual({});
+        run('space', false);
+        run('dismiss');
+        expect(run('verify', result.selection!.sequence)).toBe(false);
+    });
+
+    it('refuses a visible password field and invalidates regions on viewport changes', () => {
+        const input = document.createElement('input');
+        input.type = 'password';
+        vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 90, 20));
+        document.body.append(input);
+        point('down', 40, 50);
+        point('up', 40, 50);
+        expect(run('poll')).toEqual({ reason: 'sensitive-surface' });
+        input.remove();
+        point('down', 40, 50, true);
+        point('up', 65, 70, true);
+        const selection = (run('poll') as AnnotationGuestPoll).selection!;
+        expect(run('verify', selection.sequence)).toBe(true);
+        const original = window.innerWidth;
+        vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(original - 20);
+        window.dispatchEvent(new Event('resize'));
+        expect(run('verify', selection.sequence)).toBe(false);
+    });
+
+    it('only exposes marker IDs from the current visible set and hides stale anchors', async () => {
+        point('down', 40, 50);
+        point('up', 40, 50);
+        const result = run('poll') as AnnotationGuestPoll;
+        const selection = result.selection!;
+        expect(run('bind', { id: 'comment-a', sequence: selection.sequence })).toBe(true);
+        run('dismiss');
+        run('markers', [{ id: 'comment-a', target: selection.target }]);
+        point('down', 25, 35);
+        point('up', 25, 35);
+        expect(run('poll')).toEqual({ markerId: 'comment-a' });
+        run('markers', []);
+        point('down', 25, 35);
+        point('up', 25, 35);
+        expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
+        element.remove();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        run('markers', [{ id: 'comment-a', target: selection.target }]);
+        point('down', 25, 35);
+        point('up', 25, 35);
+        expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
+    });
+    it('keeps an element marker through unrelated mutations but drops changed or reparented targets', () => {
+        element.textContent = 'original example';
+        point('down', 40, 50);
+        point('up', 40, 50);
+        const selection = (run('poll') as AnnotationGuestPoll).selection!;
+        expect(run('bind', { id: 'keep', sequence: selection.sequence })).toBe(true);
+        run('dismiss');
+        const unrelated = document.createElement('aside');
+        document.body.append(unrelated);
+        unrelated.textContent = 'unrelated update';
+        run('markers', [{ id: 'keep', target: selection.target }]);
+        point('down', 25, 35);
+        point('up', 25, 35);
+        expect(run('poll')).toEqual({ markerId: 'keep' });
+        element.textContent = 'changed example';
+        run('markers', [{ id: 'keep', target: selection.target }]);
+        point('down', 25, 35);
+        point('up', 25, 35);
+        expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
+        point('down', 40, 50);
+        point('up', 40, 50);
+        const changed = (run('poll') as AnnotationGuestPoll).selection!;
+        expect(run('bind', { id: 'moved', sequence: changed.sequence })).toBe(true);
+        run('dismiss');
+        unrelated.append(element);
+        run('markers', [{ id: 'moved', target: changed.target }]);
+        point('down', 25, 35);
+        point('up', 25, 35);
+        expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
+        unrelated.remove();
+    });
+
+    it('does not reuse a region when a different live element occupies a sample point', () => {
+        point('down', 30, 40, true);
+        point('up', 60, 70, true);
+        const selection = (run('poll') as AnnotationGuestPoll).selection!;
+        expect(run('bind', { id: 'region', sequence: selection.sequence })).toBe(true);
+        run('dismiss');
+        const overlay = document.createElement('aside');
+        document.body.append(overlay);
+        vi.spyOn(document, 'elementFromPoint').mockReturnValue(overlay);
+        vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 80, 60));
+        run('markers', [{ id: 'region', target: selection.target }]);
+        point('down', 35, 45);
+        point('up', 35, 45);
+        expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
+        overlay.remove();
+    });
+
+    it('clears an annotation-owned text range on Space and preserves a later native selection', () => {
+        element.textContent = 'Hello world';
+        const node = element.firstChild!;
+        const originalCaret = Object.getOwnPropertyDescriptor(document, 'caretPositionFromPoint');
+        Object.defineProperty(document, 'caretPositionFromPoint', {
+            configurable: true,
+            value: (x: number) => ({ offsetNode: node, offset: x < 40 ? 0 : 5 }),
+        });
+        const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+        Object.defineProperty(Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: () => [new DOMRect(20, 30, 80, 60)],
+        });
+        try {
+            point('down', 30, 40);
+            point('up', 50, 40);
+            const selection = (run('poll') as AnnotationGuestPoll).selection!;
+            expect(selection.target.kind).toBe('text');
+            expect(window.getSelection()?.toString()).toBe('Hello');
+            run('space', true);
+            expect(window.getSelection()?.rangeCount).toBe(0);
+            window.getSelection()?.setBaseAndExtent(node, 6, node, 11);
+            run('space', false);
+            run('dismiss');
+            expect(window.getSelection()?.toString()).toBe('world');
+
+            point('down', 30, 40);
+            point('up', 50, 40);
+            const second = (run('poll') as AnnotationGuestPoll).selection!;
+            expect(run('bind', { id: 'text', sequence: second.sequence })).toBe(true);
+            expect(window.getSelection()?.toString()).toBe('Hello');
+            run('dismiss');
+            expect(window.getSelection()?.rangeCount).toBe(0);
+            const aside = document.createElement('aside');
+            document.body.append(aside);
+            run('markers', [{ id: 'text', target: second.target }]);
+            point('down', 25, 35);
+            point('up', 25, 35);
+            expect(run('poll')).toEqual({ markerId: 'text' });
+            node.textContent = 'Hello NEW';
+            run('markers', [{ id: 'text', target: second.target }]);
+            point('down', 25, 35);
+            point('up', 25, 35);
+            expect((run('poll') as AnnotationGuestPoll).markerId).toBeUndefined();
+            aside.remove();
+
+            point('down', 30, 40);
+            point('up', 50, 40);
+            expect(window.getSelection()?.toString()).toBe('Hello');
+            run('stop');
+            expect(window.getSelection()?.rangeCount).toBe(0);
+            window.getSelection()?.setBaseAndExtent(node, 6, node, 9);
+            run('install');
+            run('stop');
+
+            expect(window.getSelection()?.toString()).toBe('NEW');
+        } finally {
+            window.getSelection()?.removeAllRanges();
+            if (originalCaret) Object.defineProperty(document, 'caretPositionFromPoint', originalCaret);
+            else Reflect.deleteProperty(document, 'caretPositionFromPoint');
+            if (originalRects) Object.defineProperty(Range.prototype, 'getClientRects', originalRects);
+            else Reflect.deleteProperty(Range.prototype, 'getClientRects');
+        }
+    });
+});
