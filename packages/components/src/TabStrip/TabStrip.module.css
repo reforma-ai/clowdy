@@ -39,6 +39,11 @@
         gap: var(--spacing-4);
     }
 
+    /* With no tab the row is left to what follows it, so a lone button sits where a first tab would: an empty box would still take its gap. */
+    .tabs:empty {
+        display: none;
+    }
+
     /* Shaped like a small kit button. */
     .tab {
         display: flex;
