@@ -107,8 +107,8 @@ describe('browser command boundary', () => {
             expect(() => parseBrowserCommand({ type: 'find', ...bad }, 1000, 800)).toThrow();
     });
 
-    it('takes the size a page is drawn at, or none for Responsive, and refuses what is not a size', () => {
-        const phone = { width: 393, height: 852, mobile: true, deviceScaleFactor: 3, device: 'iphone-15-pro' };
+    it('takes the size a page is drawn at, or none for Auto, and refuses what is not a size', () => {
+        const phone = { width: 402, height: 874, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro' };
         expect(parseBrowserCommand({ type: 'viewport', viewport: phone }, 1000, 800)).toEqual({
             type: 'viewport',
             viewport: phone,
@@ -131,8 +131,8 @@ describe('browser command boundary', () => {
             {},
             { ...phone, width: 199 },
             { ...phone, height: 3841 },
-            { ...phone, width: 393.5 },
-            { ...phone, width: '393' },
+            { ...phone, width: 402.5 },
+            { ...phone, width: '402' },
             { ...phone, mobile: 'yes' },
             { ...phone, mobile: undefined },
             { ...phone, deviceScaleFactor: 0 },

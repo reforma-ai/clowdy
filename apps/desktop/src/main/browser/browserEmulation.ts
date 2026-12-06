@@ -33,7 +33,7 @@ function chromeMajor(): string {
 export function agentIdentity(viewport: BrowserViewport, chrome = chromeMajor()): AgentIdentity | null {
     if (!viewport.mobile) return null;
     const device = findDevice(viewport.device);
-    const kind = device?.agent ?? 'android';
+    const kind = device?.agent;
     if (kind === 'iphone')
         return {
             userAgent:
@@ -47,13 +47,6 @@ export function agentIdentity(viewport: BrowserViewport, chrome = chromeMajor())
                 'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
             platform: 'iPad',
             metadata: { platform: 'iOS', platformVersion: '17.5.0', mobile: true },
-        };
-    if (kind === 'windows')
-        return {
-            userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome}.0.0.0 Safari/537.36`,
-            platform: 'Win32',
-            // A Windows tablet reports itself as a desktop to the sites that ask.
-            metadata: { platform: 'Windows', platformVersion: '10.0.0', mobile: false },
         };
     // Chrome's own reduced user agent for Android: the model is `K`, whatever it is.
     const tablet = viewport.width >= 600;

@@ -41,6 +41,7 @@ Actions
 
 Forms
 - `Input` (`type` required; `prefix`/`suffix`, `hug`, `autoSelect`, `onSubmit`), `SearchInput`.
+- `ControlGroup`, `ControlGroupInput` — inputs joined into one control (a width and a height, a color's channels): a row of `columns` or `templateColumns` with a 1px seam between filled fields, only its outer corners round, and the group's `size` and `variant` handed to the inputs. Ported from Reforma without its labelled fields and select.
 - `Textarea` — `autoResize`, `isResizable`, `endAction`.
 - `Select` — `items` + `children(item)`, `showSearch`, `isVirtualized`.
 - `Checkbox`, `Radio`/`RadioGroup`, `Switch`.
@@ -78,4 +79,4 @@ Hooks (`@clowdy/components/hooks`): `useStickToBottom`, `useFileDrag`, `useFileP
 
 ## Left out of the Reforma copy
 
-Reforma's `chat` and `openui` folders and its Storybook stories were never copied. Its design-tool controls (angle, color, gradient, layout grid, unit inputs, CodeTextarea, Terminal, Avatar, HoverCard and others) were copied and later deleted unused; copy one again from Reforma if a feature needs it.
+Reforma's `chat` and `openui` folders and its Storybook stories were never copied. Its design-tool controls (angle, color, gradient, layout grid, unit inputs, CodeTextarea, Terminal, Avatar, HoverCard and others) were copied and later deleted unused; copy one again from Reforma if a feature needs it. `ControlGroup` came back that way, as its inputs only.

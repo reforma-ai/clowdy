@@ -11,13 +11,13 @@ export const MAX_VIEWPORT_SIZE = 3840;
 export const MIN_VIEWPORT_RATIO = 1;
 export const MAX_VIEWPORT_RATIO = 4;
 
-/** Which user agent a mobile device presents; a mobile size that came from no device is a phone or a tablet of Android. */
-export type BrowserDeviceAgent = 'iphone' | 'ipad' | 'android' | 'windows';
+/** Which user agent an Apple device presents; a mobile size that came from no device (or from one with no agent) is a phone or a tablet of Android. */
+export type BrowserDeviceAgent = 'iphone' | 'ipad';
 
 export interface BrowserDevice {
     id: string;
     name: string;
-    /** The size held upright, in CSS pixels. */
+    /** The size the device is listed at, in CSS pixels: a phone upright, a tablet and a computer as they are used. The rotate button turns it. */
     width: number;
     height: number;
     /** The device pixel ratio the page sees. */
@@ -28,7 +28,7 @@ export interface BrowserDevice {
 }
 
 export interface BrowserDeviceGroup {
-    id: 'phones' | 'tablets' | 'desktops';
+    id: 'breakpoints' | 'mobile' | 'tablet' | 'desktop';
     title: string;
     devices: readonly BrowserDevice[];
 }
@@ -38,35 +38,49 @@ const phone = (id: string, name: string, width: number, height: number, ratio: n
 const screen = (id: string, name: string, width: number, height: number, ratio: number) =>
     ({ id, name, width, height, ratio, mobile: false }) satisfies BrowserDevice;
 
+/**
+ * The list of Reforma's width picker (its breakpoints and devices, by name and width), so the two apps offer the same sizes. Reforma gives a width only and lets the height
+ * follow the page; a size here has both, so the heights are the devices' own where they are known and a usual proportion where they are not.
+ */
 export const BROWSER_DEVICE_GROUPS: readonly BrowserDeviceGroup[] = [
     {
-        id: 'phones',
-        title: 'Phones',
+        id: 'breakpoints',
+        title: 'Breakpoints',
         devices: [
-            phone('iphone-se', 'iPhone SE', 375, 667, 2, 'iphone'),
-            phone('iphone-15-pro', 'iPhone 15 Pro', 393, 852, 3, 'iphone'),
-            phone('iphone-15-pro-max', 'iPhone 15 Pro Max', 430, 932, 3, 'iphone'),
-            phone('pixel-8', 'Pixel 8', 412, 915, 2.625, 'android'),
-            phone('galaxy-s24-ultra', 'Samsung Galaxy S24 Ultra', 412, 915, 3.5, 'android'),
+            screen('base', 'BASE', 400, 800, 1),
+            screen('sm', 'SM', 640, 900, 1),
+            screen('md', 'MD', 768, 1024, 1),
+            screen('lg', 'LG', 1024, 768, 1),
+            screen('xl', 'XL', 1280, 800, 1),
+            screen('2xl', '2XL', 1536, 864, 1),
         ],
     },
     {
-        id: 'tablets',
-        title: 'Tablets',
+        id: 'mobile',
+        title: 'Mobile',
         devices: [
-            phone('ipad-mini', 'iPad Mini', 768, 1024, 2, 'ipad'),
-            phone('ipad-air', 'iPad Air', 820, 1180, 2, 'ipad'),
-            phone('surface-pro-7', 'Surface Pro 7', 912, 1368, 2, 'windows'),
+            phone('iphone-18-pro', 'iPhone 18 Pro', 402, 874, 3, 'iphone'),
+            phone('iphone-18-pro-max', 'iPhone 18 Pro Max', 440, 956, 3, 'iphone'),
         ],
     },
     {
-        id: 'desktops',
-        title: 'Laptops and desktops',
+        id: 'tablet',
+        title: 'Tablet',
         devices: [
-            screen('laptop', 'Laptop', 1280, 800, 2),
-            screen('laptop-l', 'Laptop L', 1440, 900, 2),
-            screen('desktop', 'Desktop', 1920, 1080, 1),
-            screen('desktop-4k', '4K', 3840, 2160, 1),
+            phone('ipad-mini', 'iPad mini', 1158, 760, 2, 'ipad'),
+            phone('ipad-pro-11', 'iPad Pro 11″', 1210, 845, 2, 'ipad'),
+        ],
+    },
+    {
+        id: 'desktop',
+        title: 'Desktop',
+        devices: [
+            screen('netbook', 'Netbook 10–11″', 1280, 720, 1),
+            screen('laptop', 'Laptop 11–15″', 1366, 768, 1),
+            screen('macbook-pro-14', 'MacBook Pro 14″', 1512, 982, 2),
+            screen('macbook-pro-16', 'MacBook Pro 16″', 1736, 1117, 2),
+            screen('desktop', 'Desktop 21–24″', 1920, 1080, 1),
+            screen('studio-display', 'Studio Display 27″', 2560, 1440, 2),
         ],
     },
 ];
@@ -75,7 +89,7 @@ export const BROWSER_DEVICES: readonly BrowserDevice[] = BROWSER_DEVICE_GROUPS.f
 
 /**
  * How the page is drawn when the person or the agent chose a size. The page keeps this size (its `innerWidth` and `innerHeight` are `width` and `height`), whatever the
- * panel's; a panel that is smaller scales the page down to fit. A tab with no viewport is Responsive: the page fills the panel.
+ * panel's; a panel that is smaller scales the page down to fit. A tab with no viewport is Auto: the page fills the panel.
  */
 export interface BrowserViewport {
     width: number;

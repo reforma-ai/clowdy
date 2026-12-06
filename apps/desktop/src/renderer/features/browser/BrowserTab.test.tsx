@@ -623,12 +623,12 @@ describe('the page menu in the toolbar', () => {
     });
 
     it('puts the device size button just before More, with the width of the size the tab is drawn at', async () => {
-        const viewport = { width: 393, height: 852, mobile: true, deviceScaleFactor: 3, device: 'iphone-15-pro' };
+        const viewport = { width: 402, height: 874, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro' };
         await show(page({ viewport }));
         const size = container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
 
         expect(size.nextElementSibling).toBe(button('More'));
-        expect(size.textContent).toBe('393');
+        expect(size.textContent).toBe('402');
         expect(size.disabled).toBe(false);
 
         await act(async () => update(page({ viewport: { ...viewport, width: 1000, mobile: false } })));
@@ -640,14 +640,14 @@ describe('the page menu in the toolbar', () => {
         const size = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
 
         await act(async () => size().click());
-        const pixel = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
-            item.textContent?.startsWith('Pixel 8')
+        const max = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
+            item.textContent?.startsWith('iPhone 18 Pro Max')
         )!;
-        await act(async () => pixel.click());
+        await act(async () => max.click());
 
         expect(command).toHaveBeenCalledWith({
             type: 'viewport',
-            viewport: { width: 412, height: 915, mobile: true, deviceScaleFactor: 2.625, device: 'pixel-8' },
+            viewport: { width: 440, height: 956, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro-max' },
         });
 
         await act(async () => update({ tabs: [], selectedId: null }));
