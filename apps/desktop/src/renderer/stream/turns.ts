@@ -82,7 +82,12 @@ function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
     const end = answerAt < 0 ? turn.length : answerAt;
     const between = turn.slice(head, end);
     const after = turn.slice(end);
-    const work = [...between.filter(item => !needsAttention(item)), ...after.filter(isThought)];
+    // The last site the agent opened stays out of the fold with its card: it is the page the person may want to open.
+    const lastSite = between.findLast(
+        item => item.body.kind === 'tool' && isBrowserCall(item.body.name) && Boolean(browserNavigationUrl(item.body))
+    );
+    const kept = (item: StreamItem) => needsAttention(item) || item === lastSite;
+    const work = [...between.filter(item => !kept(item)), ...after.filter(isThought)];
 
     if (work.length === 0) return plain(turn, answer);
 
@@ -91,7 +96,7 @@ function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
     return [
         ...plain(turn.slice(0, head)),
         { kind: 'worked', key: `worked-${work[0].id}`, label, items: work },
-        ...plain(between.filter(needsAttention)),
+        ...plain(between.filter(kept)),
         ...plain(
             after.filter(item => !isThought(item)),
             answer

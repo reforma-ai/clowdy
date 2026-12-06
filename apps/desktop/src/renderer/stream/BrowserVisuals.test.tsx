@@ -244,6 +244,90 @@ describe('browser activity in chat', () => {
         }
     });
 
+    it("draws the page the daemon's own browser call opened as a card with the title of the page", async () => {
+        const item: StreamItem = {
+            ...navigate,
+            body: {
+                kind: 'tool',
+                toolCallId: 'own',
+                name: 'browser',
+                state: 'done',
+                input: {
+                    title: 'Open the docs',
+                    code: 'await tab.goto("https://example.com/docs")',
+                    url: 'https://example.com/docs',
+                    pageTitle: 'Example docs',
+                    operations: ['navigate', 'read'],
+                },
+            },
+        };
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <StreamRow item={item} context={{ active: false }} />
+                    </RootStoreProvider>
+                )
+            );
+            expect(container.querySelector('strong')?.textContent).toBe('Example docs');
+            expect(container.textContent).toContain('example.com/docs');
+            expect(container.textContent).toContain('Open');
+            expect(container.textContent).not.toContain('await tab.goto');
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+            store.dispose();
+        }
+    });
+
+    it('draws a browser call that opened no page as a line, with the code and the screenshot when it is opened', async () => {
+        const item: StreamItem = {
+            ...navigate,
+            body: {
+                kind: 'tool',
+                toolCallId: 'click',
+                name: 'browser',
+                state: 'done',
+                input: { title: 'Close the menu', code: 'await tab.click("#menu")', operations: ['click', 'read'] },
+                images: [{ id: 'shot', mimeType: 'image/png' }],
+            },
+        };
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['image'], { type: 'image/png' }));
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:menu-screenshot');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+        const store = new RootStore(transport);
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <StreamRow item={item} context={{ active: false }} />
+                    </RootStoreProvider>
+                )
+            );
+            expect(container.textContent).toContain('Close the menu');
+            expect(container.textContent).not.toContain('Open');
+            expect(container.textContent).not.toContain('await tab.click');
+            const disclosure = container.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
+            await act(async () => disclosure.click());
+            expect(container.querySelector('pre')?.textContent).toBe('await tab.click("#menu")');
+            expect(container.textContent).not.toContain('Input');
+            expect(container.textContent).not.toContain('operations');
+            expect(container.querySelectorAll('img').length).toBeGreaterThan(0);
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+            store.dispose();
+        }
+    });
+
     it('keeps a site card in finished history and opens the same address in the browser panel', async () => {
         const user: StreamItem = {
             id: 'u',

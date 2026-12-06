@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
+import { Globe } from '@clowdy/icons/14';
 
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { useRootStore } from '../stores';
@@ -7,8 +8,11 @@ import styles from './BrowserSitePreview.module.css';
 
 import type { ReactNode } from 'react';
 
-/** A browser action's own screenshot, never an unrelated or newly fetched page. */
-export function BrowserSitePreview({ image, url }: { image?: ReactNode; url: string }) {
+/**
+ * The card of a site the agent opened: the screenshot of that very action (never an unrelated or newly fetched page), the page's title, its address and a
+ * button that opens it in the browser of the side panel.
+ */
+export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; url: string; title?: string }) {
     const root = useRootStore();
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
@@ -23,10 +27,12 @@ export function BrowserSitePreview({ image, url }: { image?: ReactNode; url: str
             /^\[::ffff:7f[0-9a-f]{2}:/i.test(host));
     return (
         <div className={styles.card}>
-            {image && <div className={styles.preview}>{image}</div>}
+            <div className={styles.preview} data-empty={image ? undefined : true}>
+                {image ?? <Globe aria-hidden />}
+            </div>
             <div className={styles.details}>
                 <div className={styles.text}>
-                    <strong>{parsed.hostname}</strong>
+                    <strong title={title}>{title || parsed.hostname}</strong>
                     <span>
                         {parsed.host}
                         {parsed.pathname === '/' ? '' : parsed.pathname}

@@ -32,6 +32,14 @@ describe('tool group icon', () => {
         expect(toolGroupIcon([run(), call('Read', { path: 'a' }, { state: 'running' })])).toBe('tool');
     });
 
+    it('keeps the globe for browser calls whatever each of them did', () => {
+        const click = call('browser', { title: 'Click', operations: ['click'] });
+        const look = call('browser', { title: 'Look', operations: ['read'] });
+
+        expect(toolGroupIcon([click, look])).toBe('web');
+        expect(toolGroupIcon([click])).toBe('web');
+    });
+
     it('distinguishes different tools that share a generic MCP icon', () => {
         expect(toolGroupIcon([call('mcp__one__read'), call('mcp__one__write')])).toBe('tool');
         expect(toolGroupIcon([call('mcp__one__read'), call('mcp__one__read')])).toBe('mcp');

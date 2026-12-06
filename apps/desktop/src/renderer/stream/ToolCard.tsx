@@ -16,17 +16,23 @@ import {
     Block,
     Book,
     Cloud,
+    CursorClick,
+    Desktop,
     Edit,
+    Eye,
     Folder,
     Globe,
     List,
     Mcp,
     Message,
+    Move,
     Oclock,
     Page,
     RobotMessage,
     Search,
+    Sort,
     Terminal,
+    TextCursor,
     Tool,
     Version,
 } from '@clowdy/icons/14';
@@ -47,6 +53,8 @@ import {
     commandOf,
     describeTool,
     firstString,
+    inputText,
+    isBrowserCall,
     isImageGenerationTool,
     isRecord,
     relativeToolPath,
@@ -71,6 +79,12 @@ export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>
     clock: Oclock,
     skill: Book,
     stop: Block,
+    click: CursorClick,
+    drag: Move,
+    type: TextCursor,
+    scroll: Sort,
+    look: Eye,
+    app: Desktop,
 };
 
 function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElement>> {
@@ -128,12 +142,15 @@ function payloadText(value: unknown): string {
         : text;
 }
 
-function Section({ label, text, danger }: { label: string; text: string; danger?: boolean }) {
+/** A block of the opened call. A call with one block needs no label: what it is, is plain. */
+function Section({ label, text, danger }: { label?: string; text: string; danger?: boolean }) {
     return (
         <div className={styles.section}>
-            <Text variant="xs" color="secondary" transform="uppercase">
-                {label}
-            </Text>
+            {label && (
+                <Text variant="xs" color="secondary" transform="uppercase">
+                    {label}
+                </Text>
+            )}
             <pre className={styles.pre} data-danger={danger || undefined}>
                 {text}
             </pre>
@@ -177,7 +194,7 @@ function Title({
     return <Text className={styles.label}>{verb}</Text>;
 }
 
-function Header({ call }: { call: ToolBody }) {
+function Header({ call, hasBody }: { call: ToolBody; hasBody: boolean }) {
     const { state } = useCollapsible();
     const { cwd } = use(StreamLinksContext);
     const view = describeTool(call.name, call.input, call.output, call);
@@ -185,7 +202,7 @@ function Header({ call }: { call: ToolBody }) {
     const Icon = clowdy ? activityIcon(clowdy.group) : TOOL_ICONS[view.icon];
     const rawTarget = clowdy || (view.icon === 'terminal' && view.verb) ? undefined : view.target;
     const target = rawTarget && view.fileOperation ? relativeToolPath(rawTarget, cwd) : rawTarget;
-    const expandable = !view.fileOperation;
+    const expandable = !view.fileOperation && hasBody;
     const verb = clowdy ? commandTitle(clowdy, call) : view.verb || (view.icon === 'terminal' ? 'Running command' : '');
 
     const content = (
@@ -227,8 +244,6 @@ export interface ToolCardProps {
     call: ToolBody;
     item?: StreamItem;
     hideImages?: boolean;
-    skipFirstImage?: boolean;
-    trailingScreenshot?: ReactNode;
 }
 
 type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
@@ -243,6 +258,7 @@ export function ToolImage({
     gallery,
     onSourceChange,
     action = false,
+    preview = false,
 }: {
     image: ImageResult;
     item: StreamItem;
@@ -252,6 +268,8 @@ export function ToolImage({
     gallery?: readonly LightboxImage[];
     onSourceChange?: (key: string, src?: string) => void;
     action?: boolean;
+    /** The screenshot as the opened call shows it: a small picture that a press opens in full. */
+    preview?: boolean;
 }) {
     const { transport } = useRootStore();
     const [src, setSrc] = useState<string>();
@@ -329,6 +347,24 @@ export function ToolImage({
             </span>
         );
     if (!src) return <span role="status">Loading image {index + 1}</span>;
+
+    if (preview) {
+        const label = `Action screenshot ${index + 1}`;
+        return (
+            <Lightbox src={src} alt={label} gallery={gallery}>
+                {open => (
+                    <button
+                        type="button"
+                        className={styles.preview}
+                        onClick={open}
+                        aria-label={`View ${label.toLowerCase()}`}
+                    >
+                        <img src={src} alt="" onError={() => setFailed(true)} />
+                    </button>
+                )}
+            </Lightbox>
+        );
+    }
 
     if (thumbnail)
         return (
@@ -501,21 +537,18 @@ export function ToolImages({
     item,
     hideImages = false,
     skipFirstImage = false,
-    trailingScreenshot,
 }: {
     call: ToolBody;
     item: StreamItem;
     hideImages?: boolean;
     skipFirstImage?: boolean;
-    trailingScreenshot?: ReactNode;
 }) {
     const action = isVisualAction(call) || (skipFirstImage && Boolean(browserNavigationUrl(call)));
     const images = hideImages ? [] : (call.images ?? []).slice(skipFirstImage ? 1 : 0);
     return (
         <>
-            {(images.length > 0 || trailingScreenshot) && (
+            {images.length > 0 && (
                 <div className={styles.images} data-action={action || undefined}>
-                    {trailingScreenshot}
                     {images.map((image, index) => (
                         <ToolImage
                             key={`${image.id}-${index}`}
@@ -584,13 +617,7 @@ function ActivityDisclosure({ activity }: { activity: ClowdyActivity }) {
 }
 
 /** One tool call as a line of the turn, with details available on opening. */
-export function ToolCard({
-    call,
-    item,
-    hideImages = false,
-    skipFirstImage = false,
-    trailingScreenshot,
-}: ToolCardProps) {
+export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
     const { taskOfKey } = use(StreamLinksContext);
     if (item && isImageGenerationTool(call.name)) return <ImageGenerationCard call={call} item={item} />;
     const activity = clowdyActivity(call.name, call.input, call.output, call.state, call.error);
@@ -649,7 +676,13 @@ export function ToolCard({
     }
     const hasOutput = call.output !== undefined && call.output !== '';
     // The step that makes a chat's worktree has a log to show and nothing to ask of its input.
-    const { log, icon, fileOperation, compactInput } = describeTool(call.name, call.input, call.output, call);
+    const { log, icon, fileOperation, compactInput, shownKeys } = describeTool(
+        call.name,
+        call.input,
+        call.output,
+        call
+    );
+    const browser = isBrowserCall(call.name);
     const input = isRecord(call.input) ? call.input : undefined;
     const command = icon === 'terminal' ? commandOf(call.input) : undefined;
     const commandOutput = command !== undefined && hasOutput ? payloadText(call.output) : '';
@@ -657,25 +690,37 @@ export function ToolCard({
     const oldText = icon === 'edit' && input && input.old_string;
     const newText = icon === 'edit' && input && (input.new_string ?? input.content);
     const args = icon === 'skill' ? firstString(input, ['args', 'arguments']) : undefined;
-    const visual =
-        Boolean(trailingScreenshot) ||
-        (!hideImages &&
-            (isVisualAction(call) || (skipFirstImage && Boolean(browserNavigationUrl(call)))) &&
-            (call.images?.length ?? 0) > (skipFirstImage ? 1 : 0));
+    const visual = !hideImages && isVisualAction(call) && (call.images?.length ?? 0) > 0;
+    // The pictures of a browser call are shown small beside its title and in full when it is opened.
+    const shots = browser && item && !hideImages ? (call.images ?? []) : [];
+    const blocks: { label: string; text: string; danger?: boolean }[] = [];
+
+    if (command === undefined) {
+        const edited = typeof oldText === 'string' || typeof newText === 'string';
+
+        if (typeof oldText === 'string') blocks.push({ label: 'Original text', text: payloadText(oldText) });
+        if (typeof newText === 'string') blocks.push({ label: 'Requested text', text: payloadText(newText) });
+        if (args) blocks.push({ label: 'Arguments', text: payloadText(args) });
+
+        // A browser call shows its code alone: its title is the header, and the rest of its input is the daemon's own bookkeeping.
+        const body = browser
+            ? firstString(call.input, ['code'])
+            : !log && !compactInput && !edited
+              ? inputText(call.input, shownKeys)
+              : undefined;
+
+        if (body) blocks.push({ label: browser ? 'Code' : 'Input', text: payloadText(body) });
+        if (hasOutput) blocks.push({ label: log ? 'Log' : 'Output', text: payloadText(call.output) });
+        if (call.error) blocks.push({ label: 'Error', text: call.error, danger: true });
+    }
+
+    const hasBody = command !== undefined || blocks.length > 0 || shots.length > 0;
 
     return (
         <Collapsible className={styles.root} data-state={call.state} data-visual={visual || undefined}>
-            <Header call={call} />
-            {item && (
-                <ToolImages
-                    call={call}
-                    item={item}
-                    hideImages={hideImages}
-                    skipFirstImage={skipFirstImage}
-                    trailingScreenshot={trailingScreenshot}
-                />
-            )}
-            {!fileOperation && (
+            <Header call={call} hasBody={hasBody} />
+            {item && <ToolImages call={call} item={item} hideImages={hideImages} />}
+            {!fileOperation && hasBody && (
                 <CollapsibleMotionContent className={styles.collapse}>
                     <div className={styles.content}>
                         {command !== undefined ? (
@@ -686,18 +731,31 @@ export function ToolCard({
                             </pre>
                         ) : (
                             <>
-                                {typeof oldText === 'string' && (
-                                    <Section label="Original text" text={payloadText(oldText)} />
+                                {item && shots.length > 0 && (
+                                    <div className={styles.previews}>
+                                        {shots.map((image, index) => (
+                                            <ToolImage
+                                                key={`${image.id}-${index}`}
+                                                image={image}
+                                                item={item}
+                                                index={index}
+                                                preview
+                                            />
+                                        ))}
+                                    </div>
                                 )}
-                                {typeof newText === 'string' && (
-                                    <Section label="Requested text" text={payloadText(newText)} />
-                                )}
-                                {args && <Section label="Arguments" text={payloadText(args)} />}
-                                {!log && !compactInput && <Section label="Input" text={payloadText(call.input)} />}
-                                {hasOutput && (
-                                    <Section label={log ? 'Log' : 'Output'} text={payloadText(call.output)} />
-                                )}
-                                {call.error && <Section label="Error" text={call.error} danger />}
+                                {blocks.map(block => (
+                                    <Section
+                                        key={block.label}
+                                        label={
+                                            blocks.length === 1 && ['Input', 'Code'].includes(block.label)
+                                                ? undefined
+                                                : block.label
+                                        }
+                                        text={block.text}
+                                        danger={block.danger}
+                                    />
+                                ))}
                             </>
                         )}
                     </div>

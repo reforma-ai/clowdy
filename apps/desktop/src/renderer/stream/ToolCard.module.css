@@ -193,8 +193,39 @@
     margin-left: var(--spacing-20);
 }
 
+/* The picture of an action is a small tile as tall as the line of the call, so the row keeps the height of any other call. */
 .images[data-action] {
-    --thumb: 48px;
+    --thumb-w: 34px;
+    --thumb-h: var(--spacing-20);
+    --thumb-radius: var(--radius-xs);
+
+    align-self: center;
+}
+
+/* The screenshot an opened call shows: small, set in under the rule like the pictures of "Viewed image", a press opens it in full. */
+.previews {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+}
+
+.preview {
+    display: block;
+    max-width: min(100%, 320px);
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-secondary-border);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-surface);
+    cursor: zoom-in;
+}
+
+.preview img {
+    display: block;
+    width: 100%;
+    max-height: 220px;
+    object-fit: contain;
 }
 
 .hoverImage {
@@ -260,12 +291,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: var(--thumb);
-    height: var(--thumb);
+    width: var(--thumb-w, var(--thumb));
+    height: var(--thumb-h, var(--thumb));
     overflow: hidden;
     padding: 0;
     border: 1px solid var(--color-secondary-border);
-    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    border-radius: calc(var(--thumb-radius, var(--radius-md)) * var(--squircle-radius-factor));
     background: color-mix(in srgb, var(--color-secondary-border) 40%, var(--color-surface));
     color: var(--color-secondary-muted-text);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--color-black) 12%, transparent);
@@ -283,6 +314,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+    object-position: top left;
 }
 
 .imageCardText {

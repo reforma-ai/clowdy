@@ -33,6 +33,8 @@ const unique = (call: ToolBody, target?: string) => target ?? call.toolCallId;
 /** Use a shared activity icon only when all calls describe the same kind of work. */
 export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
     if (!calls.length) return 'tool';
+    // Each browser call has the icon of what it did, so a run of them keeps the globe.
+    if (calls.every(call => isBrowserCall(call.name))) return 'web';
     const first = calls[0];
     const activity = classifyTool(first.name, first.input).activity;
     const icon = describeTool(first.name, first.input, first.output, first).icon;

@@ -86,6 +86,27 @@ describe('foldFinishedWork', () => {
         ]);
     });
 
+    it('keeps the card of the last site the agent opened out of the fold, and folds the earlier ones', () => {
+        const site = (at: number, url: string) =>
+            item(
+                {
+                    kind: 'tool',
+                    toolCallId: `site-${at}`,
+                    name: 'browser',
+                    input: { title: 'Open', url },
+                    state: 'done',
+                },
+                at
+            );
+        const first = site(1000, 'https://example.com/one');
+        const second = site(2000, 'https://example.com/two');
+        const blocks = foldFinishedWork([user(0), first, tool(1500), second, tool(2500), said(5000)], false);
+
+        expect(shape(blocks)).toEqual(['user', 'worked(3): Worked for 5s', 'tool', 'assistant']);
+        expect(blocks[2]).toEqual({ kind: 'item', item: second });
+        expect(blocks[1]).toMatchObject({ kind: 'worked', items: [first, expect.anything(), expect.anything()] });
+    });
+
     it('keeps the answer and the message out of the fold', () => {
         const items = [user(0), tool(1000), said(5000, 'All done.')];
         const blocks = foldFinishedWork(items, false);
