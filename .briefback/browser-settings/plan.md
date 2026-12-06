@@ -48,7 +48,7 @@
 
 **Owns:** `BrowserTab.tsx` (toolbar), a new `BrowserMenu.tsx` and a find bar component, `src/shared/browser.ts` (`BrowserCommand`, `BrowserTabState`), `main/browser/browserCommands.ts`, `main/browser/browser.ts` (zoom, find, print). It does not touch the bridge or preload (commands and state carry everything). The `Clear browsing data…` item is wired by the integrator once Stage 4's dialog exists.
 
-- [ ] Complete
+- [x] Complete — `9d8205151`, `5f9e9ca89`, `16f9bbd34`, `daa45396f` (merged with the dialog wired); the native check (`scripts/check-browser-native.ts`) passes on the merged tree.
 
 ## Stage 6 — Device size
 
