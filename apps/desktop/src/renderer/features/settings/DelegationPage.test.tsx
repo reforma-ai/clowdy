@@ -126,6 +126,36 @@ describe('delegation settings', () => {
         expect((await research())?.label).toBe('Research');
     });
 
+    it('denies Claude Code tools apart from Clowdy tools and says other agents are not restricted', async () => {
+        const button = (name: string) =>
+            [...container.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+        const box = (label: string) =>
+            [...container.querySelectorAll('label')]
+                .find(element => element.textContent?.trim() === label)!
+                .querySelector('input')!;
+        const research = async () =>
+            (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
+        await press(button('Edit Research'));
+        expect(container.textContent).toContain('Codex and other agents have no such setting');
+        expect(container.textContent).toContain('This is not a sandbox');
+        await act(async () => box('Shell').click());
+        await act(async () => box('Tasks').click());
+        await press(button('Save role'));
+        await vi.waitFor(async () =>
+            expect((await research())?.deny).toEqual({ categories: ['tasks'], claude: ['shell'] })
+        );
+        // Clearing the Clowdy tools keeps the Claude Code denial, and clearing that too leaves the role unrestricted.
+        await press(button('Edit Research'));
+        expect(box('Shell').checked).toBe(true);
+        await act(async () => box('Tasks').click());
+        await press(button('Save role'));
+        await vi.waitFor(async () => expect((await research())?.deny).toEqual({ claude: ['shell'] }));
+        await press(button('Edit Research'));
+        await act(async () => box('Shell').click());
+        await press(button('Save role'));
+        await vi.waitFor(async () => expect((await research())?.deny).toBeUndefined());
+    });
+
     it('saves the worker limit for new workflows', async () => {
         const input = container.querySelector<HTMLInputElement>('input[aria-label="Concurrent workers"]')!;
         expect(input.value).toBe('8');

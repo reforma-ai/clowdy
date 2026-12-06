@@ -78,6 +78,12 @@ export interface AgentSpec {
     /** Sent as the `_meta` of `session/new`: options the agent's adapter reads (Claude's adapter takes SDK options under `claudeCode.options`). */
     sessionMeta?: Record<string, unknown>;
     /**
+     * The session's `_meta` (as settings and the permission preset folded it) with `tools`, the agent's own tools a run may not have, added to what its
+     * adapter removes from the session. It only adds: what the settings deny stays denied. Only an agent whose adapter is known to remove the tools has
+     * it (Claude Code: `disallowedTools`); a run that denies tools of an agent without it is refused (`NativeToolDeny`).
+     */
+    denyNativeTools?: (meta: Record<string, unknown> | undefined, tools: readonly string[]) => Record<string, unknown>;
+    /**
      * For an agent that takes the system prompt in the `_meta` of its session requests and not in the `systemPrompt` field (Antigravity's `_meta.antigravity.systemPrompt.append`): the
      * `_meta` that carries `text`, merged into `sessionMeta` on `session/new`, `session/resume` and `session/load` (the agent forgets it between processes, so every request needs it).
      * Its session then has the prompt, and the first message is not put behind it. ACP v1 only.

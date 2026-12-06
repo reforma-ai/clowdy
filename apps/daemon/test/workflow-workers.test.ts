@@ -765,7 +765,7 @@ describe('a failed worker', () => {
 
     test("a worker keeps the origin's tool denial and adds its role's", async () => {
         const { engine, store, origin, on, call, attempt } = await setup();
-        setDelegationSnapshot(store.db, origin.id, { id: 'reader', deny: { categories: ['tasks'] } });
+        setDelegationSnapshot(store.db, origin.id, { id: 'reader', deny: { categories: ['tasks'], claude: ['web'] } });
         on('Denied worker', says('Done'));
         await attempt(
             call(
@@ -774,7 +774,7 @@ describe('a failed worker', () => {
                     selection: {
                         engine: 'fake',
                         mode: 'autopilot',
-                        profile: { id: 'docs', deny: { tools: ['chat_tell'] } },
+                        profile: { id: 'docs', deny: { tools: ['chat_tell'], claude: ['shell'] } },
                     },
                 },
                 { role: 'docs' }
@@ -785,6 +785,15 @@ describe('a failed worker', () => {
         expect(names).not.toContain('task_list');
         expect(names).not.toContain('chat_tell');
         expect(names).toContain('chat_read');
+        // The worker's snapshot holds both Claude Code denials for any turn it runs on Claude Code; this one runs on another agent, which is told none.
+        const worker = store.db
+            .query<{ profile: string }, [string]>('SELECT profile FROM delegation_snapshots WHERE chat_id != ?')
+            .all(origin.id)
+            .map(row => JSON.parse(row.profile));
+        expect(worker).toEqual([
+            expect.objectContaining({ deny: expect.objectContaining({ claude: ['shell', 'web'] }) }),
+        ]);
+        expect(turn?.nativeToolDeny).toBeUndefined();
     });
 
     test('the stored options of a call keep its role profile for a rerun', () => {

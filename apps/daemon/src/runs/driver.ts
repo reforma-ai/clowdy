@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { deniedToolNames, isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
+import { deniedClaudeTools, deniedToolNames, isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
 import { getDelegationSnapshot, readBrowserEnabled, readRoleCatalog } from '../db/appSettings';
@@ -750,9 +750,13 @@ export class RunDriver {
         const snapshot = ownChat && getDelegationSnapshot(this.deps.store.db, ownChat.id);
         const instructions = (chat?.parent || chat?.worker) && snapshot?.instructions;
         const denied = [...deniedToolNames(snapshot?.deny)].filter(name => !tools.some(tool => tool.name === name));
+        // Claude Code's own tools the role denies (`CLAUDE_NATIVE_TOOL_CATEGORIES`), for a run on Claude Code only: another agent's tools stay as they
+        // are, as the role's settings say. The engine refuses a session it cannot remove them from.
+        const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
         const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
+            ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
             additionalDirectories: additionalFolders(project, cwd, ownChat?.workspace, gitDir, terminalsDir),
             systemPrompt: [
                 systemPrompt(
@@ -767,6 +771,8 @@ export class RunDriver {
                     `Additional delegated role instructions (subject to the global instructions and permissions above):\n${instructions}`,
                 denied.length &&
                     `Your delegated role denies these Clowdy tools, so they are not available to you: ${denied.join(', ')}. Work without them and do not look for another way to reach them.`,
+                nativeDenied.length &&
+                    `Your delegated role removes these Claude Code tools from your session: ${nativeDenied.join(', ')}. Work without them and do not look for another way to do what they do.${nativeDenied.includes('Bash') ? ' Without the shell the `clowdy` command is not available either.' : ''}`,
                 run.chatId &&
                     `Configured delegation roles (use the ID as role for a thread or workflow worker): ${JSON.stringify(roles)}`,
                 // A worker has its frame in the system prompt and follows no skill.

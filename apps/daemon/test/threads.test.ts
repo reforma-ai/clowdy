@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DELEGATION_TOOLS } from '@clowdy/protocol';
 
 import { BranchPrefixPreference } from '../../desktop/src/renderer/features/chats/branchPrefix';
-import { readDelegation } from '../src/db/appSettings';
+import { readDelegation, setDelegationSnapshot } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
@@ -619,6 +619,65 @@ describe('thread_spawn', () => {
         expect(after(nestedRun)).not.toContain('chat_tell');
         expect(after(plainRun)).not.toContain('task_get');
         expect(after(parent.run)).toContain('task_get');
+    });
+
+    test("a role's Claude Code tool denial reaches only Claude Code sessions, adds up down the tree and holds across settings edits", async () => {
+        const { h, root, spawn, turnOf, exec, on } = await setup();
+        const parent = await root('Native parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    { id: 'reader', label: 'Reader', description: 'Reads only', deny: { claude: ['shell'] } },
+                    { id: 'offline', label: 'Offline', description: 'No web', deny: { claude: ['web'] } },
+                ],
+            },
+        });
+        const gate = latch();
+        const thread = await spawn(parent.run, 'Native claude task', held(gate), { role: 'reader', engine: 'claude' });
+        expect(turnOf('Native claude task')?.nativeToolDeny).toEqual({
+            agent: 'claude',
+            tools: ['Bash', 'Monitor', 'PowerShell'],
+        });
+        expect(turnOf('Native claude task')?.systemPrompt).toContain(
+            'Your delegated role removes these Claude Code tools from your session: Bash, Monitor, PowerShell'
+        );
+        expect(turnOf('Native claude task')?.systemPrompt).toContain('the `clowdy` command is not available either');
+        // No Clowdy tool is denied by a Claude Code denial.
+        expect(turnOf('Native claude task')?.tools.map(tool => tool.name)).toContain('task_list');
+        expect(turnOf('Native parent')?.nativeToolDeny).toBeUndefined();
+
+        // Another agent has no way to remove its own tools, so its session is not told of any and its prompt claims nothing.
+        await spawn(parent.run, 'Native fake task', held(latch()), { role: 'reader' });
+        expect(turnOf('Native fake task')?.nativeToolDeny).toBeUndefined();
+        expect(turnOf('Native fake task')?.systemPrompt).not.toContain('Claude Code tools');
+
+        // A nested thread keeps the shell denial and adds its role's.
+        await spawn(thread.run(), 'Native nested task', held(latch()), { role: 'offline', engine: 'claude' });
+        expect(turnOf('Native nested task')?.nativeToolDeny).toEqual({
+            agent: 'claude',
+            tools: ['Bash', 'Monitor', 'PowerShell', 'WebFetch', 'WebSearch'],
+        });
+
+        // Settings edits apply to new threads only.
+        h.ok('settings.setDelegation', { settings: {} });
+        on('Native followup', held(latch()));
+        await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Native followup', mode: 'queue' });
+        gate.release();
+        await waitFor(() => !!turnOf('Native followup'), 'native followup');
+        expect(turnOf('Native followup')?.nativeToolDeny).toEqual({
+            agent: 'claude',
+            tools: ['Bash', 'Monitor', 'PowerShell'],
+        });
+    });
+
+    test('a Claude Code tool group a snapshot names but this version does not know fails the turn instead of denying nothing', async () => {
+        const { root, exec, store, runOf, turnOf } = await setup();
+        const parent = await root('Unknown group parent', latch());
+        setDelegationSnapshot(store.db, parent.chat.id, { id: 'reader', deny: { claude: ['teleport'] } });
+        const { threadId } = await exec(parent.run, 'thread_spawn', { prompt: 'Unknown group task', engine: 'claude' });
+        await waitFor(() => runOf(threadId).status === 'failed', 'the thread to fail');
+        expect(runOf(threadId).error).toContain('Unknown Claude Code tool group "teleport"');
+        expect(turnOf('Unknown group task')).toBeUndefined();
     });
 
     test('every Clowdy tool a chat gets can be denied, except asking the user and returning a worker result', async () => {

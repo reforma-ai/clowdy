@@ -122,6 +122,24 @@ const categoryIds = DELEGATION_TOOL_CATEGORIES.map(category => category.id) as [
     ...DelegationToolCategory[],
 ];
 /** What a role may not use: whole categories, and single tools besides. Empty or absent leaves every Clowdy tool available. */
+/**
+ * Claude Code's own tools a delegated role can be denied, by group. Only Claude Code: its adapter hands `disallowedTools` to the Agent SDK, which
+ * removes the named tools from the session (`AgentSpec.denyNativeTools`); no other agent has a channel Clowdy can check, so their tools stay as they
+ * are. The names are those of the SDK pinned with the adapter (`sdk-tools.d.ts`), with `PowerShell` and `MultiEdit` from the Claude Code program it
+ * bundles; a name a version does not have denies nothing. Denying a tool takes nothing else away: the shell, if left, can still edit files and reach
+ * the network, so this is no sandbox. Denying the shell also takes away the `clowdy` command, which is how Claude Code reaches tasks and threads.
+ */
+export const CLAUDE_NATIVE_TOOL_CATEGORIES = [
+    { id: 'shell', label: 'Shell', tools: ['Bash', 'PowerShell', 'Monitor'] },
+    { id: 'edits', label: 'File edits', tools: ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'] },
+    { id: 'web', label: 'Web fetch and search', tools: ['WebFetch', 'WebSearch'] },
+    { id: 'subagents', label: 'Sub-agents', tools: ['Agent', 'Task', 'ListAgents'] },
+] as const;
+export type ClaudeNativeToolCategory = (typeof CLAUDE_NATIVE_TOOL_CATEGORIES)[number]['id'];
+const claudeCategoryIds = CLAUDE_NATIVE_TOOL_CATEGORIES.map(category => category.id) as [
+    ClaudeNativeToolCategory,
+    ...ClaudeNativeToolCategory[],
+];
 export const delegationToolDenySchema = z
     .object({
         categories: z.array(z.enum(categoryIds)).max(categoryIds.length).optional(),
@@ -129,6 +147,8 @@ export const delegationToolDenySchema = z
             .array(z.enum(DELEGATION_TOOLS as [DelegationTool, ...DelegationTool[]]))
             .max(DELEGATION_TOOLS.length)
             .optional(),
+        /** Claude Code's own tool groups (`CLAUDE_NATIVE_TOOL_CATEGORIES`), denied only when the chat runs on Claude Code. */
+        claude: z.array(z.enum(claudeCategoryIds)).max(claudeCategoryIds.length).optional(),
     })
     .strict();
 export type DelegationToolDeny = z.infer<typeof delegationToolDenySchema>;
@@ -185,17 +205,37 @@ export function delegationProfiles(settings: DelegationSettings): DelegationRole
 }
 
 /** A denial as a delegated chat's snapshot keeps it: plain names, so a snapshot written by another version still reads. */
-export type ToolDenyRecord = { categories?: string[]; tools?: string[] };
+export type ToolDenyRecord = { categories?: string[]; tools?: string[]; claude?: string[] };
 
 /**
  * Both denials at once, for a delegated chat below one that has its own: a role can only take tools away from what its parent may use. Unknown
  * entries (from a stored snapshot of another version) are kept, so a merge never drops a restriction. Absent when nothing is denied.
  */
 export function mergeToolDeny(...denials: (ToolDenyRecord | undefined)[]): ToolDenyRecord | undefined {
-    const categories = [...new Set(denials.flatMap(deny => deny?.categories ?? []))].sort();
-    const tools = [...new Set(denials.flatMap(deny => deny?.tools ?? []))].sort();
-    if (!categories.length && !tools.length) return undefined;
-    return { ...(categories.length && { categories }), ...(tools.length && { tools }) };
+    const union = (key: keyof ToolDenyRecord) => [...new Set(denials.flatMap(deny => deny?.[key] ?? []))].sort();
+    const categories = union('categories');
+    const tools = union('tools');
+    const claude = union('claude');
+    if (!categories.length && !tools.length && !claude.length) return undefined;
+    return {
+        ...(categories.length && { categories }),
+        ...(tools.length && { tools }),
+        ...(claude.length && { claude }),
+    };
+}
+
+/**
+ * The Claude Code tool names a denial removes, sorted: every tool of each denied group. An unknown group (from a snapshot of a newer version) cannot
+ * be told apart from a typo, so it fails the run instead of denying nothing.
+ */
+export function deniedClaudeTools(deny: ToolDenyRecord | undefined): string[] {
+    const names = new Set<string>();
+    for (const id of deny?.claude ?? []) {
+        const category = CLAUDE_NATIVE_TOOL_CATEGORIES.find(item => item.id === id);
+        if (!category) throw new Error(`Unknown Claude Code tool group "${id}" in the role's restrictions`);
+        for (const tool of category.tools) names.add(tool);
+    }
+    return [...names].sort();
 }
 
 /** The tool names a denial removes: every tool of each denied category, and each denied tool. */

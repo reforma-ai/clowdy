@@ -1,6 +1,7 @@
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
 import { toAttachment } from '../attachments/service';
+import { getDelegationSnapshot, setDelegationSnapshot } from '../db/appSettings';
 import { upsertChat } from '../db/chats';
 import { itemRef, listItemsWithRefs } from '../db/items';
 import { countRunsWithRole, getRunWork, setRunWork, upsertRun } from '../db/runs';
@@ -158,6 +159,8 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
 
         // The chat's row comes first, since the run and the files point at it; it is announced last, when everything it names is there.
         upsertChat(store.db, chat);
+        const snapshot = getDelegationSnapshot(store.db, source.id);
+        if (snapshot) setDelegationSnapshot(store.db, chatId, snapshot);
         upsertRun(store.db, run);
         setRunWork(store.db, runId, { cwd: getRunWork(store.db, plan.run.id).cwd });
         store.emit(run.projectId, { type: 'run.upserted', run });

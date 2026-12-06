@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { executeCommandAsync } from '../src/commands';
+import { setDelegationSnapshot } from '../src/db/appSettings';
 import { listChildChats } from '../src/db/chats';
 import { itemRef } from '../src/db/items';
 import { getRunWork, setRunWork } from '../src/db/runs';
@@ -130,6 +131,18 @@ describe('the title of a fork', () => {
 });
 
 describe('chat.fork', () => {
+    test('keeps role tool restrictions when the fork resumes', async () => {
+        const { h, engine, chat, turn, read } = await setup(answering, 'claude');
+        setDelegationSnapshot(h.store.db, chat.id, { id: 'restricted', deny: { claude: ['shell'] } });
+        await turn('hello');
+        const made = await forked(h, chat.id, (await read())[1].id);
+        const { runId } = h.ok('chat.send', { chatId: made.id, text: 'continue' }) as { runId: string };
+        await waitFor(() => h.run(runId).status === 'succeeded', 'forked turn to end');
+        expect(engine.turns.at(-1)?.nativeToolDeny).toEqual({
+            agent: 'claude',
+            tools: ['Bash', 'Monitor', 'PowerShell'],
+        });
+    });
     test('makes a chat of the same project, agent and mode with the history through the answer, and says where it came from', async () => {
         const { h, engine, project, chat, turn, read } = await setup();
         const runId = await turn('foo');

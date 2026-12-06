@@ -9,6 +9,7 @@ import { AcpEngine } from '../src/engine/acp/engine';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { EngineFailure } from '../src/errors';
 import { PROVIDERS } from '../src/providers/builtin';
+import { claude } from '../src/providers/claude';
 import { alive, collect, rig, tool } from './acp-helpers';
 
 import type { Rig } from './acp-helpers';
@@ -175,6 +176,41 @@ describe('a fork of an ACP session over v2', () => {
         });
         expect(lines()).toContain(`fork ${first.sessionId} ${first.messageIds[0]} ${forked.sessionId}`);
         expect(lines()).toContain(`close ${forked.sessionId}`);
+    });
+
+    test("adds a run's denial of the agent's own tools to the options of the fork", async () => {
+        const r = forking({}, { sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion'] } } } });
+        const resolve = r.registry.resolve.bind(r.registry);
+        r.registry.resolve = async id => {
+            const found = await resolve(id);
+            return found.ok
+                ? { ok: true, agent: { ...found.agent, denyNativeTools: claude.spec.denyNativeTools } }
+                : found;
+        };
+        const { id } = ((await resolve(r.engine.id)) as { ok: true; agent: { id: string } }).agent;
+        const first = await turn(r, 'say alpha');
+
+        await r.engine.fork({
+            sessionId: first.sessionId,
+            ref: first.messageIds[0],
+            cwd: process.cwd(),
+            nativeToolDeny: { agent: id, tools: ['Bash'] },
+        });
+        const request = JSON.parse(
+            lines()
+                .find(line => line.startsWith('fork-request '))
+                ?.slice('fork-request '.length) ?? 'null'
+        );
+
+        expect(request.meta.claudeCode).toEqual({ options: { disallowedTools: ['AskUserQuestion', 'Bash'] } });
+        await expect(
+            r.engine.fork({
+                sessionId: first.sessionId,
+                ref: first.messageIds[0],
+                cwd: process.cwd(),
+                nativeToolDeny: { agent: 'codex', tools: ['Bash'] },
+            })
+        ).rejects.toThrow('cannot apply the restriction of its own tools');
     });
 
     test("gives the agent the runtime's tools only for the call: their credential works while it forks and is dead once the call is over, a failed fork included", async () => {

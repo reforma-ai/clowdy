@@ -874,6 +874,38 @@ describe('AgentRegistry', () => {
             });
         });
 
+        test("a role's denial of Claude Code tools only adds to what its settings and the catalog deny, and only Claude Code can apply one", async () => {
+            program('claude', '2.1.325 (Claude Code)');
+
+            const reg = registry();
+
+            reg.update('claude', { settings: { chrome: false, subagents: false } });
+
+            const agent = await start(reg);
+            const before = structuredClone(agent.sessionMeta);
+
+            expect(agent.denyNativeTools?.(agent.sessionMeta, ['Agent', 'Bash', 'Edit'])).toEqual({
+                claudeCode: {
+                    options: {
+                        extraArgs: { 'no-chrome': null },
+                        disallowedTools: [
+                            'AskUserQuestion',
+                            'ExitPlanMode',
+                            'Workflow',
+                            'Agent',
+                            'Task',
+                            'ListAgents',
+                            'Bash',
+                            'Edit',
+                        ],
+                    },
+                },
+            });
+            // The resolved agent, which other runs share, is not changed.
+            expect(agent.sessionMeta).toEqual(before);
+            expect(SPECS.filter(spec => spec.denyNativeTools).map(spec => spec.id)).toEqual(['claude']);
+        });
+
         test("Claude Artifacts is stated off, so a variable the person's own shell sets does not turn it on", async () => {
             program('claude', '2.1.325 (Claude Code)');
 

@@ -11,7 +11,7 @@ import { V2Layer } from './v2';
 import type { AgentFile } from '../../attachments/message';
 import type { Shim } from '../../cli/shim';
 import type { AgentProcess } from '../process';
-import type { EngineEvent, EngineFork, EngineSession, EngineStartOptions } from '../types';
+import type { EngineEvent, EngineFork, EngineSession, EngineStartOptions, NativeToolDeny } from '../types';
 import type { BridgeAccess, ToolBridge } from './bridge';
 import type { AgentProtocol } from './catalog';
 import type { LayerHost, PromptState, ProtocolLayer } from './layer';
@@ -79,6 +79,23 @@ const LAYERS: Record<AgentProtocol, new (host: LayerHost) => ProtocolLayer> = {
  * arguments, which carry an adapter's pinned version, so a new pin is tried on v2 again.
  */
 const launchKey = (agent: ResolvedAgent): string => [agent.program, agent.command, ...agent.args].join('\0');
+
+/**
+ * The agent as this session opens it: with the run's denial of the agent's own tools (`EngineStartOptions.nativeToolDeny`) in its session options, or
+ * the reason the session cannot start when the agent is not the one whose tools are named or has no way to remove them. Never started with them.
+ */
+export function withNativeToolDeny(
+    agent: ResolvedAgent,
+    deny: NativeToolDeny | undefined
+): { agent: ResolvedAgent } | { refused: string } {
+    if (!deny?.tools.length) return { agent };
+    if (deny.agent !== agent.id || !agent.denyNativeTools) {
+        return {
+            refused: `${agent.name} cannot apply the restriction of its own tools that this chat's role sets, so the turn was not started`,
+        };
+    }
+    return { agent: { ...agent, sessionMeta: agent.denyNativeTools(agent.sessionMeta, deny.tools) } };
+}
 
 /**
  * One agent process driven over ACP for one turn of a run: one `session/prompt`, and `done` when the agent's turn ends. A message the person writes
@@ -192,7 +209,13 @@ export class AcpSession implements EngineSession {
             throw new EngineFailure(resolution.message, false, 'engine_missing');
         }
 
-        const { agent } = resolution;
+        const denied = withNativeToolDeny(resolution.agent, this.options.nativeToolDeny);
+
+        if ('refused' in denied) {
+            throw new EngineFailure(denied.refused, false, 'invalid_request');
+        }
+
+        const { agent } = denied;
         const protocol: AgentProtocol =
             agent.protocol === 'v2' && !this.deps.downgraded.has(launchKey(agent)) ? 'v2' : 'v1';
 
@@ -415,7 +438,15 @@ export class AcpSession implements EngineSession {
             return;
         }
 
-        const { agent } = resolution;
+        const denied = withNativeToolDeny(resolution.agent, this.options.nativeToolDeny);
+
+        if ('refused' in denied) {
+            yield { type: 'error', message: denied.refused, code: 'invalid_request' };
+
+            return;
+        }
+
+        const { agent } = denied;
 
         this.agent = agent;
 

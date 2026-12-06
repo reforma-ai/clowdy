@@ -9,7 +9,12 @@ import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Close, Lock, Split, Undo } from '@clowdy/icons/12';
-import { BUILTIN_DELEGATION_ROLES, DELEGATION_TOOL_CATEGORIES, delegationProfiles } from '@clowdy/protocol';
+import {
+    BUILTIN_DELEGATION_ROLES,
+    CLAUDE_NATIVE_TOOL_CATEGORIES,
+    DELEGATION_TOOL_CATEGORIES,
+    delegationProfiles,
+} from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -20,6 +25,7 @@ import styles from './DelegationPage.module.css';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
 import type {
+    ClaudeNativeToolCategory,
     DelegationRoleProfile,
     DelegationSettings,
     DelegationTool,
@@ -157,9 +163,21 @@ function RoleModels({
 }
 
 /** The deny list as it is saved: absent when nothing is denied, so an untouched role stays unrestricted. */
-function denyOf(categories: DelegationToolCategory[], tools: DelegationTool[]): DelegationToolDeny | undefined {
-    if (!categories.length && !tools.length) return undefined;
-    return { ...(categories.length && { categories }), ...(tools.length && { tools }) };
+function denyOf({
+    categories = [],
+    tools = [],
+    claude = [],
+}: {
+    categories?: DelegationToolCategory[];
+    tools?: DelegationTool[];
+    claude?: ClaudeNativeToolCategory[];
+}): DelegationToolDeny | undefined {
+    if (!categories.length && !tools.length && !claude.length) return undefined;
+    return {
+        ...(categories.length && { categories }),
+        ...(tools.length && { tools }),
+        ...(claude.length && { claude }),
+    };
 }
 
 function RoleToolDeny({
@@ -171,12 +189,12 @@ function RoleToolDeny({
 }) {
     const categories = deny?.categories ?? [];
     const tools = deny?.tools ?? [];
+    const claude = deny?.claude ?? [];
     return (
         <Box gap="sm">
             <Text variant="sm">Clowdy tools this role cannot use</Text>
             <Text variant="xs" color="secondary">
-                Applies to threads and workflow workers of this role and to everything they start. The agent's own
-                tools, such as its shell and file edits, are not restricted.
+                Applies to threads and workflow workers of this role and to everything they start, on every agent
             </Text>
             {DELEGATION_TOOL_CATEGORIES.map(category => {
                 const whole = categories.includes(category.id);
@@ -189,13 +207,16 @@ function RoleToolDeny({
                             isIndeterminate={some}
                             onChange={on =>
                                 onChange(
-                                    denyOf(
-                                        on
+                                    denyOf({
+                                        ...deny,
+                                        categories: on
                                             ? [...categories, category.id]
                                             : categories.filter(item => item !== category.id),
                                         // A whole category replaces its single tools.
-                                        tools.filter(tool => !(category.tools as readonly string[]).includes(tool))
-                                    )
+                                        tools: tools.filter(
+                                            tool => !(category.tools as readonly string[]).includes(tool)
+                                        ),
+                                    })
                                 )
                             }
                         >
@@ -210,10 +231,10 @@ function RoleToolDeny({
                                     isDisabled={whole}
                                     onChange={on =>
                                         onChange(
-                                            denyOf(
-                                                categories,
-                                                on ? [...tools, tool] : tools.filter(item => item !== tool)
-                                            )
+                                            denyOf({
+                                                ...deny,
+                                                tools: on ? [...tools, tool] : tools.filter(item => item !== tool),
+                                            })
                                         )
                                     }
                                 >
@@ -224,6 +245,34 @@ function RoleToolDeny({
                     </Box>
                 );
             })}
+            <Text variant="sm">Claude Code tools this role cannot use</Text>
+            <Text variant="xs" color="secondary">
+                Removed from threads and workflow workers of this role that run on Claude Code, and from everything they
+                start there. Codex and other agents have no such setting, so their own tools stay available. This is not
+                a sandbox: a shell that is left on can still change files and reach the network. Turning off the shell
+                also turns off the clowdy command, which Claude Code uses for tasks and threads.
+            </Text>
+            {CLAUDE_NATIVE_TOOL_CATEGORIES.map(category => (
+                <Box key={category.id} gap="xs">
+                    <Checkbox
+                        size="sm"
+                        isSelected={claude.includes(category.id)}
+                        onChange={on =>
+                            onChange(
+                                denyOf({
+                                    ...deny,
+                                    claude: on ? [...claude, category.id] : claude.filter(item => item !== category.id),
+                                })
+                            )
+                        }
+                    >
+                        {category.label}
+                    </Checkbox>
+                    <Text variant="xs" color="secondary" className={styles.denyTools}>
+                        {category.tools.join(', ')}
+                    </Text>
+                </Box>
+            ))}
         </Box>
     );
 }

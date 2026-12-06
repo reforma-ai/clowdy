@@ -164,6 +164,11 @@ export const claude: Provider = {
         login: 'claude auth login',
         // Hide tools that need a terminal and Claude's native Workflow tool; Clowdy provides its own workflows.
         sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } } },
+        // A delegated role's denial of Claude Code's own tools (`CLAUDE_NATIVE_TOOL_CATEGORIES`), joined to `disallowedTools` as the settings are: the pinned
+        // adapter passes `_meta.claudeCode.options.disallowedTools` to the SDK's `query` on new, resumed and forked sessions (`dist/v2/agent.js`), and the
+        // SDK removes those tools from the session "even if they would otherwise be allowed" (`sdk.d.ts`). Read, not run live, on 2026-12-06.
+        denyNativeTools: (meta, tools) =>
+            foldToolRules([{ providerData: { disallowedTools: [...tools] } }], meta).sessionMeta ?? {},
     },
     ...claudeAccount,
     models: claudeModels,

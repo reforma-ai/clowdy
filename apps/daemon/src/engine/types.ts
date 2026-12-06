@@ -45,8 +45,18 @@ export interface EngineForkOptions {
     additionalDirectories?: string[];
     systemPrompt?: string;
     tools?: ToolDefinition[];
+    nativeToolDeny?: NativeToolDeny;
     /** Aborted when the fork is no longer wanted; the job ends promptly. */
     signal?: AbortSignal;
+}
+
+/**
+ * Tools of an agent's own that a session may not have, in that agent's spelling. `agent` is the agent whose names they are: a session of any other
+ * agent, or of one that cannot apply them (`AgentSpec.denyNativeTools`), is refused rather than started with the tools it was to lose.
+ */
+export interface NativeToolDeny {
+    agent: string;
+    tools: string[];
 }
 
 export interface EngineFork {
@@ -122,6 +132,8 @@ export interface EngineStartOptions {
     promptSuggestions?: boolean;
     /** Tools the runtime executes itself. The engine exposes them to the model and calls `execute`. */
     tools: ToolDefinition[];
+    /** Tools of the agent's own that this session may not have (a delegated role's denial); absent or empty denies none. */
+    nativeToolDeny?: NativeToolDeny;
     /** Where an agent's permission request goes when the agent's preset asks (`ResolvedAgent.permission.answer`); without it a request that must be asked is refused. */
     approve?: Approver;
     /** Aborted when the run is cancelled or the daemon stops. The session must end promptly. */

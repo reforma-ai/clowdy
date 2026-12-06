@@ -5,6 +5,7 @@ import {
     commandSchema,
     delegationProfiles,
     delegationSettingsSchema,
+    deniedClaudeTools,
     deniedToolNames,
     mergeToolDeny,
 } from './commands';
@@ -591,6 +592,33 @@ describe('delegation model pools', () => {
         expect(names.has('chat_tell')).toBe(true);
         expect(names.has('chat_read')).toBe(false);
         expect(deniedToolNames(undefined).size).toBe(0);
+    });
+    test('role denials of Claude Code tools accept only known groups, merge without loss and expand to tool names', () => {
+        const profile = { id: 'docs', label: 'Docs', description: '', deny: { claude: ['shell', 'web'] } };
+        expect(delegationSettingsSchema.safeParse({ profiles: [profile] }).success).toBe(true);
+        for (const claude of [['Bash'], ['tasks'], ['shell', 'shell', 'web', 'edits', 'subagents']]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, deny: { claude } }] }).success).toBe(
+                false
+            );
+        }
+        expect(mergeToolDeny({ claude: ['web'] }, { categories: ['tasks'], claude: ['shell', 'web'] })).toEqual({
+            categories: ['tasks'],
+            claude: ['shell', 'web'],
+        });
+        expect(mergeToolDeny({ claude: [] })).toBeUndefined();
+        expect(deniedClaudeTools({ claude: ['edits', 'subagents'] })).toEqual([
+            'Agent',
+            'Edit',
+            'ListAgents',
+            'MultiEdit',
+            'NotebookEdit',
+            'Task',
+            'Write',
+        ]);
+        expect(deniedClaudeTools({ categories: ['tasks'] })).toEqual([]);
+        expect(() => deniedClaudeTools({ claude: ['teleport'] })).toThrow('Unknown Claude Code tool group');
+        // A Clowdy tool denial never names a Claude Code tool.
+        expect([...deniedToolNames({ claude: ['shell'] })]).toEqual([]);
     });
     test('validates threshold order and bounds', () => {
         for (const settings of [

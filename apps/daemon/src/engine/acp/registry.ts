@@ -66,6 +66,8 @@ export interface ResolvedAgent {
     wakesOnBackgroundEnd?: boolean;
     /** The `_meta` of `session/new`, for the options its adapter reads. */
     sessionMeta?: Record<string, unknown>;
+    /** `AgentSpec.denyNativeTools`: how a run's denial of the agent's own tools goes into `sessionMeta`. */
+    denyNativeTools?: AgentSpec['denyNativeTools'];
     /** `AgentSpec.systemPromptMeta`: the `_meta` of the session requests that carries the system prompt, for an agent that takes it there. */
     systemPromptMeta?: AgentSpec['systemPromptMeta'];
     /** `AgentSpec.systemPromptEnv`: how the system prompt reaches an agent through the environment it starts with. */
@@ -684,6 +686,7 @@ export class AgentRegistry {
             ...(spec.elicitation && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
+            ...(spec.denyNativeTools && { denyNativeTools: spec.denyNativeTools }),
             ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
             ...(spec.systemPromptEnv && { systemPromptEnv: spec.systemPromptEnv }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
