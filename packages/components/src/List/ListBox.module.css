@@ -103,6 +103,12 @@
         isolation: isolate;
     }
 
+    .action {
+        border: 0;
+        background: transparent;
+        text-align: start;
+    }
+
     /* Hotkey capsule in endAffix — match end inset to vertical padding */
     .item:has([data-hotkey]) {
         padding-inline-end: var(--spacing-sm);

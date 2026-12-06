@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
-import { ListBox, ListBoxItem } from '@clowdy/components/List';
+import { ListAction, ListBox, ListBoxItem, ListGroup } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
@@ -425,6 +425,7 @@ interface ListProps {
 function ModelList({ choice, held, providers, recent, active, onPickModel, onPickDefault, alternatives }: ListProps) {
     const [viewed, setViewed] = useState<string>();
     const [expandedFor, setExpandedFor] = useState<string>();
+    const revealRef = useRef<HTMLButtonElement>(null);
     const [wasActive, setWasActive] = useState(active);
 
     // Out of view the list forgets its tab and expanded models, so the next opening starts on the provider in force.
@@ -499,6 +500,11 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
               : [];
     const expanded = shown !== undefined && expandedFor === shown.id;
 
+    useLayoutEffect(() => {
+        const button = revealRef.current;
+        if (button?.hasAttribute('data-focus-visible')) button.scrollIntoView({ block: 'nearest' });
+    }, [expanded]);
+
     const pickKey = (key: unknown) => {
         // Keep the currently viewed tab when a saved choice changes under this open list.
         setViewed(recentView ? RECENT_TAB : shown?.id);
@@ -568,70 +574,74 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
                 )}
                 <Show when={main.length > 0 || defaultProvider !== undefined || Boolean(alternatives?.options.length)}>
                     {/* One list per provider: the rows of another provider would otherwise be matched to the key the old list had focused, and Tab would land on its last row. */}
-                    <ListBox
-                        key={shown?.id ?? RECENT_TAB}
-                        className={styles.modelList}
-                        aria-label="Model"
-                        size="sm"
-                        selectionMode="single"
-                        disallowEmptySelection
-                        shouldSelectOnPressUp
-                        selectedKeys={selectedKeys}
-                        onSelectionChange={keys => {
-                            if (keys !== 'all') pickKey([...keys][0]);
-                        }}
-                    >
-                        {alternatives?.options.map(option => (
-                            <ListBoxItem
-                                key={alternativeKey(option.id)}
-                                id={alternativeKey(option.id)}
-                                data-alternative={option.id}
-                                text={option.label}
-                                icon={option.icon ?? <span className={styles.markSlot} aria-hidden="true" />}
-                                endAffix={
-                                    option.id === alternatives.selected ? <Check aria-hidden="true" /> : undefined
+                    <ListGroup className={styles.modelList}>
+                        <ListBox
+                            key={shown?.id ?? RECENT_TAB}
+                            interactive={false}
+                            aria-label="Model"
+                            size="sm"
+                            selectionMode="single"
+                            disallowEmptySelection
+                            shouldSelectOnPressUp
+                            selectedKeys={selectedKeys}
+                            onSelectionChange={keys => {
+                                if (keys !== 'all') pickKey([...keys][0]);
+                            }}
+                        >
+                            {alternatives?.options.map(option => (
+                                <ListBoxItem
+                                    key={alternativeKey(option.id)}
+                                    id={alternativeKey(option.id)}
+                                    data-alternative={option.id}
+                                    text={option.label}
+                                    icon={option.icon ?? <span className={styles.markSlot} aria-hidden="true" />}
+                                    endAffix={
+                                        option.id === alternatives.selected ? <Check aria-hidden="true" /> : undefined
+                                    }
+                                    onPointerUp={primary(() => pickKey(alternativeKey(option.id)))}
+                                />
+                            ))}
+                            <For each={main}>{entry => renderRow(entry)}</For>
+                            {expanded && <For each={moreRows}>{entry => renderRow(entry)}</For>}
+                            {defaultProvider && (
+                                <ListBoxItem
+                                    id="default-provider"
+                                    data-engine={defaultProvider.id}
+                                    text="Use provider default"
+                                    aria-label={
+                                        recentView ? `Use provider default, ${defaultProvider.name}` : undefined
+                                    }
+                                    icon={<ProviderIcon agentId={defaultProvider.id} size={16} aria-hidden="true" />}
+                                    endAffix={
+                                        choice.engine === defaultProvider.id && !choice.model ? (
+                                            <Check aria-hidden="true" />
+                                        ) : undefined
+                                    }
+                                    onPointerUp={primary(() => pickKey('default-provider'))}
+                                />
+                            )}
+                        </ListBox>
+                        {shown && moreRows.length > 0 && (
+                            <ListAction
+                                ref={revealRef}
+                                aria-expanded={expanded}
+                                onPress={() => setExpandedFor(expanded ? undefined : shown.id)}
+                                data-model-reveal
+                                className={styles.reveal}
+                                text={expanded ? 'Show fewer models' : 'Show all models'}
+                                icon={
+                                    <span className={styles.markSlot}>
+                                        <ChevronDown
+                                            className={styles.revealChevron}
+                                            data-expanded={expanded || undefined}
+                                            aria-hidden="true"
+                                        />
+                                    </span>
                                 }
-                                onPointerUp={primary(() => pickKey(alternativeKey(option.id)))}
-                            />
-                        ))}
-                        <For each={main}>{entry => renderRow(entry)}</For>
-                        {expanded && <For each={moreRows}>{entry => renderRow(entry)}</For>}
-                        {defaultProvider && (
-                            <ListBoxItem
-                                id="default-provider"
-                                data-engine={defaultProvider.id}
-                                text="Use provider default"
-                                aria-label={recentView ? `Use provider default, ${defaultProvider.name}` : undefined}
-                                icon={<ProviderIcon agentId={defaultProvider.id} size={16} aria-hidden="true" />}
-                                endAffix={
-                                    choice.engine === defaultProvider.id && !choice.model ? (
-                                        <Check aria-hidden="true" />
-                                    ) : undefined
-                                }
-                                onPointerUp={primary(() => pickKey('default-provider'))}
                             />
                         )}
-                    </ListBox>
+                    </ListGroup>
                 </Show>
-
-                {shown && moreRows.length > 0 && (
-                    <Button
-                        variant="inline"
-                        color="secondary"
-                        fullWidth
-                        className={styles.reveal}
-                        contentClassName={styles.revealContent}
-                        aria-expanded={expanded}
-                        onPress={() => setExpandedFor(expanded ? undefined : shown.id)}
-                    >
-                        <ChevronDown
-                            className={styles.revealChevron}
-                            data-expanded={expanded || undefined}
-                            aria-hidden="true"
-                        />
-                        {expanded ? 'Show fewer models' : 'Show all models'}
-                    </Button>
-                )}
 
                 <Show when={note}>
                     {current => (
@@ -852,7 +862,7 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
                     />
                 </div>
             </div>
-            {direct ? <div className={styles.reasoningSlot}>{effort}</div> : effort}
+            {effort}
         </>
     );
 }
