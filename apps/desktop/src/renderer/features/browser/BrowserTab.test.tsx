@@ -23,10 +23,10 @@ vi.mock('./BrowserServers', async () => {
     const { useEffect } = await import('react');
 
     return {
-        BrowserServersCard: () => {
+        BrowserServersCard: ({ mode }: { mode?: string }) => {
             useEffect(() => cardMounts(), []);
 
-            return <div data-testid="servers-card" />;
+            return <div data-testid="servers-card" data-mode={mode} />;
         },
     };
 });
@@ -422,6 +422,142 @@ describe('the empty tab', () => {
             update({ selectedId: 'two', tabs: [tab('one', 'about:blank'), tab('two', 'about:blank')] })
         );
 
+        expect(cardMounts).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('the new tab page', () => {
+    const tab = (id: string, url = `https://${id}.test/`) => ({
+        id,
+        title: id,
+        url,
+        loading: false,
+        canGoBack: true,
+        canGoForward: false,
+        error: null,
+    });
+    const two: BrowserState = { selectedId: 'one', tabs: [tab('one'), tab('two')] };
+    let container: HTMLDivElement;
+    let root: ReturnType<typeof createRoot>;
+    let update: (state: BrowserState) => void = () => {};
+    let newTabRequested = () => {};
+    let command = vi.fn();
+
+    /** The browser panel on `state`; every command answers with it. */
+    async function show(state: BrowserState) {
+        command = vi.fn().mockResolvedValue(state);
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command,
+                    onState: (callback: typeof update) => {
+                        update = callback;
+                        return () => {};
+                    },
+                    onFocusAddress: () => () => {},
+                    onNewTab: (callback: () => void) => {
+                        newTabRequested = callback;
+                        return () => {};
+                    },
+                },
+            },
+        });
+        container = document.createElement('div');
+        document.body.append(container);
+        root = createRoot(container);
+        await act(async () => root.render(<BrowserTab />));
+    }
+    const card = () => container.querySelector<HTMLElement>('[data-testid="servers-card"]');
+    const plus = () => container.querySelector<HTMLButtonElement>('button[aria-label="New tab"]')!;
+    const address = () => container.querySelector<HTMLInputElement>('input[aria-label="Address or search"]')!;
+    const selectedTabs = () =>
+        [...container.querySelectorAll('[role="tab"]')].map(item => item.getAttribute('aria-selected') === 'true');
+    const commandsOf = (type: string) => command.mock.calls.filter(([sent]) => sent.type === type);
+
+    afterEach(async () => {
+        await act(async () => root.unmount());
+        container.remove();
+    });
+
+    it('opens no tab of its own when the panel has none, and when [+] is pressed', async () => {
+        await show({ selectedId: null, tabs: [] });
+        expect([card()?.dataset.mode, plus().getAttribute('aria-pressed')]).toEqual(['new-tab', 'true']);
+
+        await show(two);
+        await act(async () => plus().click());
+
+        expect(commandsOf('new')).toEqual([]);
+    });
+
+    it('makes [+] the active tab, with the new tab page and an empty address, until an address is entered', async () => {
+        await show(two);
+        expect([selectedTabs(), plus().getAttribute('aria-pressed'), card()]).toEqual([[true, false], 'false', null]);
+
+        await act(async () => plus().click());
+
+        expect([selectedTabs(), plus().getAttribute('aria-pressed'), card()?.dataset.mode]).toEqual([
+            [false, false],
+            'true',
+            'new-tab',
+        ]);
+        expect([address().value, document.activeElement === address()]).toEqual(['', true]);
+        // The tab that is hidden behind the page is not the one these belong to.
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.disabled).toBe(true);
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Reload"]')!.disabled).toBe(true);
+
+        await act(async () => update({ selectedId: 'one', tabs: [tab('one'), tab('two')] }));
+        expect(plus().getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('opens a new tab for the address, instead of loading it in the tab that was selected', async () => {
+        await show(two);
+        await act(async () => plus().click());
+        await act(async () => {
+            const input = address();
+            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+
+            set.call(input, 'example.com');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () =>
+            address().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        );
+
+        expect(commandsOf('new')).toEqual([[{ type: 'new', url: 'https://example.com/' }]]);
+        expect(commandsOf('navigate')).toEqual([]);
+        // Even when the tab that comes up is the one that was selected before: the draft is over.
+        expect([plus().getAttribute('aria-pressed'), selectedTabs()]).toEqual(['false', [true, false]]);
+    });
+
+    it('ends when a tab is chosen, and does not come back when the same tab is selected later', async () => {
+        await show(two);
+        await act(async () => plus().click());
+        await act(async () => container.querySelectorAll<HTMLElement>('[role="tab"]')[1].click());
+
+        expect(commandsOf('select')).toEqual([[{ type: 'select', id: 'two' }]]);
+        expect([plus().getAttribute('aria-pressed'), card()]).toEqual(['false', null]);
+
+        await act(async () => update({ selectedId: 'two', tabs: [tab('one'), tab('two')] }));
+        await act(async () => update({ selectedId: 'one', tabs: [tab('one'), tab('two')] }));
+        expect([plus().getAttribute('aria-pressed'), selectedTabs()]).toEqual(['false', [true, false]]);
+    });
+
+    it('ends when another tab comes up, as one the agent opened does', async () => {
+        await show(two);
+        await act(async () => plus().click());
+        await act(async () => update({ selectedId: 'three', tabs: [tab('one'), tab('two'), tab('three')] }));
+
+        expect([plus().getAttribute('aria-pressed'), selectedTabs()]).toEqual(['false', [false, false, true]]);
+    });
+
+    it('starts from the shortcut of a page, and starts over for each draft', async () => {
+        await show(two);
+        await act(async () => newTabRequested());
+        expect([plus().getAttribute('aria-pressed'), document.activeElement === address()]).toEqual(['true', true]);
+
+        await act(async () => update({ selectedId: 'two', tabs: [tab('one'), tab('two')] }));
+        await act(async () => newTabRequested());
         expect(cardMounts).toHaveBeenCalledTimes(2);
     });
 });

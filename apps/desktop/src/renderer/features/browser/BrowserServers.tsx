@@ -18,6 +18,7 @@ import styles from './BrowserServers.module.css';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
+import type { OpenMode } from '../servers/serverActions';
 import type { ServerRow } from '../servers/serversStore';
 
 /** The servers of the place the window works in (the open chat's folder or worktree), for a surface of the browser, and a way to open one of its launch files. Read it from inside an observer. */
@@ -262,9 +263,9 @@ function Hint({ children }: { children: ReactNode }) {
 /**
  * What an empty browser tab shows in place of the blank page: the servers of the place the window works in, each with the control for its state, and a hint under them. A card drawn
  * over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
- * and then loads it in this tab.
+ * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`new-tab`).
  */
-export function BrowserServersCard() {
+export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
     const { explanation, servers, actions, openFile } = useBrowserServers();
     const [refusal, setRefusal] = useState<Refusal>();
     const mounted = useRef(true);
@@ -299,11 +300,11 @@ export function BrowserServersCard() {
                 // The row that started is a stale copy by now: the one that is running says where to go.
                 const started = servers?.rows.find(candidate => candidate.server.name === row.server.name);
 
-                if (started) await actions.open(started.server, 'navigate');
+                if (started) await actions.open(started.server, mode);
             });
         },
         stop: row => void actions.stop(row.server),
-        open: row => void actions.open(row.server, 'navigate'),
+        open: row => void actions.open(row.server, mode),
         output: row => void actions.showOutput(row.server),
     };
 

@@ -474,7 +474,11 @@ export class BrowserViews {
                 }
             } else if (modifier && !input.alt && !input.shift && key === 't') {
                 event.preventDefault();
-                this.#new();
+                // The panel shows its new tab page; a tab opens when an address is entered there.
+                if (!this.#window.isDestroyed()) {
+                    this.#window.webContents.focus();
+                    this.#window.webContents.send(IPC_CHANNELS.browserNewTab);
+                }
             } else if (modifier && !input.alt && !input.shift && key === 'w') {
                 event.preventDefault();
                 const tab = this.#tabs.find(item => item.view.webContents === contents);

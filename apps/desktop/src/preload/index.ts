@@ -92,6 +92,11 @@ const desktop: DesktopBridge = {
             ipcRenderer.on(IPC_CHANNELS.browserFocusAddress, handler);
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserFocusAddress, handler);
         },
+        onNewTab: listener => {
+            const handler = () => listener();
+            ipcRenderer.on(IPC_CHANNELS.browserNewTab, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserNewTab, handler);
+        },
         onOpenLink: listener => {
             const handler = (_event: unknown, url: string) => listener(url);
             ipcRenderer.on(IPC_CHANNELS.browserOpenLink, handler);

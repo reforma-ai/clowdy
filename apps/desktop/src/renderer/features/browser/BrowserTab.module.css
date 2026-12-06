@@ -33,6 +33,11 @@
     margin-inline-end: var(--spacing-6);
 }
 
+/* The [+] button while the new tab page shows: it is the active tab, as an opened tab is while its page shows. */
+.draftTab {
+    --clowdy-button-bg: var(--color-secondary-muted-light);
+}
+
 .favicon {
     flex: none;
     width: 14px;
