@@ -9,6 +9,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { browserAddress, canOpenExternally } from '../../../shared/browser';
 import { useProjectUi, useRootStore } from '../../stores';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { BrowserServersCard } from './BrowserServers';
+import { ServersMenuButton } from './BrowserServersMenu';
 import styles from './BrowserTab.module.css';
 import { BrowserWelcome } from './BrowserWelcome';
 import { watchBrowserBounds } from './browserBounds';
@@ -35,6 +37,7 @@ export default function BrowserTab() {
     const seenTabCount = useRef(0);
     const tabCount = state.tabs.length;
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
+    const isEmptyTab = !selected || selected.url === 'about:blank';
     const displayAddress = value.replace(/^https?:\/\//i, '');
     const addressParts = /^https?:\/\/([^/?#]+)([/?#].*)$/i.exec(value);
     const send = (command: BrowserCommand) =>
@@ -247,6 +250,7 @@ export default function BrowserTab() {
                         </div>
                     )}
                 </div>
+                <ServersMenuButton isEmptyTab={isEmptyTab} />
             </div>
             {selected?.control && selected.control.phase !== 'active' && (
                 <div className={styles.toolbar}>
@@ -308,6 +312,10 @@ export default function BrowserTab() {
                         setWelcomeOpen(false);
                     }}
                 />
+                {initialized && !welcomeOpen && isEmptyTab && !selected?.control && (
+                    // A tab of its own for each empty tab, so a start that was pressed in one never loads in another.
+                    <BrowserServersCard key={selected?.id} />
+                )}
                 {selected?.error && <div className={styles.message}>Couldn't load this page</div>}
             </div>
         </div>

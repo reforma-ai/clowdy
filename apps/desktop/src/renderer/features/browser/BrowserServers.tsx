@@ -1,0 +1,393 @@
+import { Button } from '@clowdy/components/Button';
+import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
+import { ProgressBar } from '@clowdy/components/ProgressBar';
+import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
+import { Tooltip } from '@clowdy/components/Tooltip';
+import { Play, Stop } from '@clowdy/icons/12';
+import { Globe, Rows, Terminal } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
+import { useEffect, useRef, useState } from 'react';
+
+import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { openInFiles } from '../files/openInFiles';
+import { type ServerActions, type ServersView, useServers } from '../servers/useServers';
+import { currentPlace } from '../sidePanel/currentPlace';
+import styles from './BrowserServers.module.css';
+
+import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
+import type { ServerRow } from '../servers/serversStore';
+
+/** The servers of the place the window works in (the open chat's folder or worktree), for a surface of the browser, and a way to open one of its launch files. Read it from inside an observer. */
+export interface BrowserServersView extends ServersView {
+    /** Opens a launch file of the place in the Files tab, to read what is wrong with it. */
+    openFile: (file: string) => Promise<void>;
+}
+
+export function useBrowserServers(): BrowserServersView {
+    const root = useRootStore();
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const place = currentPlace(project, ui);
+    const view = useServers(project.id, place);
+    const openFile = async (file: string) => {
+        if (!(await openInFiles(root, project.id, place, file))) toast.error({ message: `Couldn’t open ${file}` });
+    };
+
+    return { ...view, openFile };
+}
+
+/** What a row's controls do, for the surface that draws them: the card and the menu each start, open and stop in their own way. */
+export interface ServerHandlers {
+    start: (row: ServerRow) => void;
+    stop: (row: ServerRow) => void;
+    open: (row: ServerRow) => void;
+    output: (row: ServerRow) => void;
+}
+
+type ControlKind = 'start' | 'stop' | 'open' | 'output';
+
+/** The controls of each state, in the order they are drawn: Play stays last, at the row's edge, where the eye looks for it. An entry that cannot run has Play too, off. */
+const CONTROLS = {
+    stopped: ['start'],
+    starting: ['stop'],
+    running: ['open', 'stop'],
+    external: ['open'],
+    failed: ['output', 'start'],
+    invalid: ['start'],
+} as const satisfies Record<ServerStatus, readonly ControlKind[]>;
+
+/** What a row says under its name: its state, when there is something to say. */
+export function serverNote({ server, pending }: ServerRow): string | undefined {
+    if (pending === 'stop') return 'Stopping';
+
+    if (pending === 'start') return 'Starting';
+
+    switch (server.status) {
+        case 'starting':
+            return 'Starting';
+        case 'external':
+            return 'Running outside Clowdy';
+        case 'failed':
+            return server.problem ?? 'Exited';
+        case 'invalid':
+            return server.problem ?? 'This entry can’t run';
+        case 'running':
+            return server.changed ? 'Edited since it started' : undefined;
+        default:
+            return undefined;
+    }
+}
+
+/** What a press on the row itself does: the row's own first action, as the controls draw it. Nothing for a row that is on its way or cannot run. */
+export function serverPress(row: ServerRow): 'open' | 'start' | undefined {
+    if (row.canOpen) return 'open';
+
+    return row.canStart ? 'start' : undefined;
+}
+
+/** The name of a server, with its command and the folder it runs in on hover: what a press on Play would run. */
+export function ServerName({ server }: { server: ServerInfo }) {
+    return (
+        <Tooltip
+            nonInteractiveTrigger
+            placement="top start"
+            content={
+                <>
+                    {server.command !== '' && <div>{server.command}</div>}
+                    <div>{server.cwd === '' ? 'In the project folder' : `In ${server.cwd}`}</div>
+                </>
+            }
+        >
+            <span>{server.name}</span>
+        </Tooltip>
+    );
+}
+
+function Control({
+    kind,
+    row,
+    handlers,
+    actions,
+}: {
+    kind: ControlKind;
+    row: ServerRow;
+    handlers: ServerHandlers;
+    actions: ServerActions;
+}) {
+    const { name } = row.server;
+
+    switch (kind) {
+        case 'start':
+            return (
+                <RowActionButton
+                    data-action="start"
+                    icon={<Play />}
+                    label={`Play ${name}`}
+                    tooltip="Play"
+                    isDisabled={!row.canStart}
+                    onPress={() => handlers.start(row)}
+                />
+            );
+        case 'stop':
+            return (
+                <RowActionButton
+                    data-action="stop"
+                    icon={<Stop />}
+                    label={`Stop ${name}`}
+                    tooltip="Stop"
+                    isDisabled={!row.canStop}
+                    onPress={() => handlers.stop(row)}
+                />
+            );
+        case 'open': {
+            const why = actions.whyNotOpen(row.server);
+
+            return (
+                <RowActionButton
+                    data-action="open"
+                    icon={<Globe />}
+                    label={`Open ${name}`}
+                    tooltip="Open"
+                    isDisabled={!row.canOpen || why !== undefined}
+                    disabledReason={why}
+                    onPress={() => handlers.open(row)}
+                />
+            );
+        }
+        case 'output':
+            return (
+                <RowActionButton
+                    data-action="output"
+                    icon={<Terminal />}
+                    label={`Show output of ${name}`}
+                    tooltip="Show output"
+                    isDisabled={!row.canShowOutput}
+                    onPress={() => handlers.output(row)}
+                />
+            );
+    }
+}
+
+/** The end of a row: what its server is doing and the buttons for what can be done. Put it in the row's `endAffix`. */
+export function ServerEnd({
+    row,
+    handlers,
+    actions,
+    withPort = false,
+}: {
+    row: ServerRow;
+    handlers: ServerHandlers;
+    actions: ServerActions;
+    withPort?: boolean;
+}) {
+    const { server } = row;
+    const starting = server.status === 'starting' || row.pending === 'start';
+    const kinds: readonly ControlKind[] = CONTROLS[server.status];
+
+    return (
+        <>
+            {withPort && server.port !== null && (
+                <Text variant="sm" color="secondary" className={styles.port}>
+                    :{server.port}
+                </Text>
+            )}
+            {starting && (
+                <ProgressBar isIndeterminate aria-label={`Starting ${server.name}`} className={styles.progress} />
+            )}
+            {(kinds.length > 0 || withPort) && (
+                <RowControls className={cn(styles.controls, withPort && styles.reserved)}>
+                    {kinds.map(kind => (
+                        <Control key={kind} kind={kind} row={row} handlers={handlers} actions={actions} />
+                    ))}
+                </RowControls>
+            )}
+        </>
+    );
+}
+
+/** A refusal of a start that the row would not show by itself: the server is where it was, and a toast alone is gone in a moment. */
+interface Refusal {
+    name: string;
+    message: string;
+}
+
+function ServerCardRow({
+    row,
+    handlers,
+    actions,
+    refusal,
+}: {
+    row: ServerRow;
+    handlers: ServerHandlers;
+    actions: ServerActions;
+    refusal: Refusal | undefined;
+}) {
+    const { server } = row;
+    const press = serverPress(row);
+    const note = refusal?.name === server.name && server.status === 'stopped' ? refusal.message : serverNote(row);
+
+    return (
+        <GridListItem
+            id={row.key}
+            textValue={server.name}
+            icon={<Rows />}
+            stacked={note !== undefined}
+            description={wrapped(note)}
+            plateless={press === undefined}
+            onAction={press && (() => handlers[press](row))}
+            endAffix={<ServerEnd row={row} handlers={handlers} actions={actions} withPort />}
+        >
+            <ServerName server={server} />
+        </GridListItem>
+    );
+}
+
+/** A row's note as its description: a phrase that explains a problem is read whole, so it wraps in place of being cut short. */
+export function wrapped(note: string | undefined): ReactNode {
+    return note === undefined ? undefined : <span className={styles.wrapped}>{note}</span>;
+}
+
+function Hint({ children }: { children: ReactNode }) {
+    return (
+        <Text variant="sm" color="secondary" className={styles.hint}>
+            {children}
+        </Text>
+    );
+}
+
+/**
+ * What an empty browser tab shows in place of the blank page: the servers of the place the window works in, each with the control for its state, and a hint under them. A card drawn
+ * over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
+ * and then loads it in this tab.
+ */
+export function BrowserServersCard() {
+    const { explanation, servers, actions, openFile } = useBrowserServers();
+    const [refusal, setRefusal] = useState<Refusal>();
+    const mounted = useRef(true);
+
+    useEffect(() => {
+        mounted.current = true;
+
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
+
+    const handlers: ServerHandlers = {
+        start: row => {
+            setRefusal(undefined);
+
+            void actions.start(row.server).then(async result => {
+                // A tab that is not empty any more was loaded by the person, and is not ours to replace.
+                if (!mounted.current) return;
+
+                if (!result.ok) {
+                    setRefusal({ name: row.server.name, message: result.message });
+
+                    return;
+                }
+
+                // The row that started is a stale copy by now: the one that is running says where to go.
+                const started = servers?.rows.find(candidate => candidate.server.name === row.server.name);
+
+                if (started) await actions.open(started.server, 'navigate');
+            });
+        },
+        stop: row => void actions.stop(row.server),
+        open: row => void actions.open(row.server, 'navigate'),
+        output: row => void actions.showOutput(row.server),
+    };
+
+    let body: ReactNode = null;
+    let hint: ReactNode = null;
+
+    if (explanation !== undefined) {
+        body = (
+            <Text variant="sm" color="secondary" className={styles.note}>
+                {explanation}
+            </Text>
+        );
+    } else if (servers === undefined) {
+        body = (
+            <Text variant="sm" color="secondary" className={styles.note}>
+                Servers are available once the worktree is made
+            </Text>
+        );
+    } else if (servers.settled) {
+        const { rows, problems } = servers;
+
+        body = (
+            <>
+                {problems.map(problem => (
+                    <div key={problem.file} className={styles.problem}>
+                        <Text variant="sm">Couldn’t read {problem.file}</Text>
+                        <Text variant="sm" color="secondary">
+                            {problem.problem}
+                        </Text>
+                        <Button
+                            variant="filled"
+                            color="secondary"
+                            size="xs"
+                            onPress={() => void openFile(problem.file)}
+                        >
+                            Open file
+                        </Button>
+                    </div>
+                ))}
+                {rows.length > 0 && (
+                    <GridList aria-label="Servers" size="sm" keyboardNavigationBehavior="tab" className={styles.card}>
+                        {rows.map(row => (
+                            <ServerCardRow
+                                key={row.key}
+                                row={row}
+                                handlers={handlers}
+                                actions={actions}
+                                refusal={refusal}
+                            />
+                        ))}
+                    </GridList>
+                )}
+                {servers.isEmpty && (
+                    <div className={styles.empty}>
+                        <Button variant="filled" color="secondary" size="sm" onPress={() => void actions.addServer()}>
+                            Add server
+                        </Button>
+                    </div>
+                )}
+                {servers.stale && (
+                    <Text variant="xs" color="secondary" className={styles.note}>
+                        Couldn’t refresh the list
+                    </Text>
+                )}
+                {rows.length === 0 && problems.length === 0 && !servers.isEmpty && (
+                    <Text variant="xs" color="secondary" className={styles.note}>
+                        Couldn’t load the servers
+                    </Text>
+                )}
+            </>
+        );
+
+        hint =
+            rows.length > 0 ? (
+                <Hint>
+                    <span>Run a server to preview your app, or enter a URL.</span>
+                    <span>Edit this list in {servers.launchFile}.</span>
+                </Hint>
+            ) : servers.isEmpty ? (
+                <Hint>Add a server to preview your app, or enter a URL</Hint>
+            ) : problems.length > 0 ? (
+                <Hint>Fix the file to run a server here, or enter a URL</Hint>
+            ) : (
+                <Hint>Enter a URL to preview your app</Hint>
+            );
+    }
+
+    return (
+        <section className={styles.overlay} data-browser-page-overlay aria-label="New tab">
+            <div className={styles.body}>{body}</div>
+            {hint}
+        </section>
+    );
+}

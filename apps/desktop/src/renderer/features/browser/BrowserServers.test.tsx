@@ -1,0 +1,259 @@
+// @vitest-environment happy-dom
+import { observer } from 'mobx-react-lite';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { openInFiles } from '../files/openInFiles';
+import { remoteEnvironments } from '../remote/remoteStore';
+import { SERVERS_POLL_MS, SERVERS_REMOTE_NOTE, serversOf } from '../servers/serversStore';
+import { BrowserServersCard } from './BrowserServers';
+import { ServersMenuContent } from './BrowserServersMenu';
+
+import type { FixtureServersOptions } from '../../daemon/fixtureServers';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// Opening a file in the Files tab loads the file manager and its editor, which is not what these tests are about.
+vi.mock('../files/openInFiles', () => ({ openInFiles: vi.fn().mockResolvedValue(true) }));
+
+// The babel plugin that makes the app's components observers does not run under Vitest.
+const Card = observer(BrowserServersCard);
+const Menu = observer(ServersMenuContent);
+
+let container: HTMLDivElement;
+let reactRoot: Root;
+let root: RootStore;
+let transport: FixtureTransport;
+let command: ReturnType<typeof vi.fn>;
+
+async function setup(servers: FixtureServersOptions = { startDelayMs: 500 }) {
+    transport = new FixtureTransport({ data: createFixtureData(), servers });
+    root = new RootStore(transport);
+    await root.load();
+    root.selectProject(FIXTURE_PROJECT_ID);
+}
+
+const render = (content: React.ReactNode) =>
+    act(async () => {
+        reactRoot.render(<RootStoreProvider value={root}>{content}</RootStoreProvider>);
+    });
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const press = (element: Element | null | undefined) => act(async () => (element as HTMLElement).click());
+
+/** The row of a server, in the card (`row`) or the menu (`menuitem`). */
+const rowOf = (name: string) =>
+    [...container.querySelectorAll('[role="row"], [role="menuitem"]')].find(row => row.textContent?.includes(name));
+/** The buttons a row offers, by what they do, in the order they are drawn. */
+const controls = (name: string) =>
+    [...(rowOf(name)?.querySelectorAll<HTMLButtonElement>('[data-action]') ?? [])].map(button => ({
+        action: button.dataset.action,
+        disabled: button.disabled,
+    }));
+const control = (name: string, action: string) =>
+    rowOf(name)?.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(openInFiles).mockClear();
+    container = document.createElement('div');
+    document.body.append(container);
+    reactRoot = createRoot(container);
+    command = vi.fn().mockResolvedValue({ tabs: [], selectedId: null });
+    Object.defineProperty(window, 'desktop', { configurable: true, value: { browser: { command } } });
+});
+
+afterEach(() => {
+    act(() => reactRoot.unmount());
+    container.remove();
+    serversOf(transport).dispose();
+    remoteEnvironments.state = undefined;
+    root.dispose();
+    delete (window as { desktop?: unknown }).desktop;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+});
+
+describe('the empty tab card', () => {
+    it('gives each server the controls of its state, and the hint names the launch file', async () => {
+        await setup({ states: ['running', 'failed'] });
+        await render(<Card />);
+        await advance(0);
+
+        expect(controls('buzz-api')).toEqual([
+            { action: 'open', disabled: false },
+            { action: 'stop', disabled: false },
+        ]);
+        expect(controls('buzz-web')).toEqual([
+            { action: 'output', disabled: false },
+            { action: 'start', disabled: false },
+        ]);
+        expect(container.textContent).toContain('.clowdy/launch.json');
+    });
+
+    it('starts a server when Play is pressed and loads it in the tab once it answers', async () => {
+        await setup();
+        await render(<Card />);
+        await advance(0);
+
+        await press(control('buzz-api', 'start'));
+        expect(command).not.toHaveBeenCalled();
+
+        await advance(SERVERS_POLL_MS + 600);
+
+        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'navigate', url: 'http://localhost:3000' });
+    });
+
+    it('opens a running server in the tab when its row is pressed', async () => {
+        await setup({ states: ['stopped', 'running'] });
+        await render(<Card />);
+        await advance(0);
+
+        await press(rowOf('buzz-web'));
+
+        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'navigate', url: 'http://localhost:5280' });
+    });
+
+    it('leaves a tab alone that the person loaded while the server was starting', async () => {
+        await setup();
+        await render(<Card />);
+        await advance(0);
+
+        await press(control('buzz-api', 'start'));
+        await render(null);
+        await advance(SERVERS_POLL_MS + 600);
+
+        expect(command).not.toHaveBeenCalled();
+    });
+
+    it('says why a start did not happen, where the row would otherwise look the same', async () => {
+        await setup();
+        vi.spyOn(transport, 'startServer').mockRejectedValue(new Error('No terminal could be made'));
+        await render(<Card />);
+        await advance(0);
+
+        await press(control('buzz-api', 'start'));
+        await advance(0);
+
+        expect(rowOf('buzz-api')?.textContent).toContain('No terminal could be made');
+        expect(control('buzz-api', 'start')?.disabled).toBe(false);
+        expect(command).not.toHaveBeenCalled();
+    });
+
+    it('draws nothing but the page colour until the list has been read', async () => {
+        await setup();
+        vi.spyOn(transport, 'listServers').mockReturnValue(new Promise(() => undefined));
+        await render(<Card />);
+        await advance(SERVERS_POLL_MS);
+
+        const overlay = container.querySelector('[data-browser-page-overlay]');
+
+        expect([overlay?.textContent, container.querySelector('[data-action]')]).toEqual(['', null]);
+    });
+
+    it('offers to add a server to a project that lists none, and opens the launch file it makes', async () => {
+        await setup({ none: true });
+        await render(<Card />);
+        await advance(0);
+
+        expect(container.querySelector('[role="row"]')).toBeNull();
+
+        await press([...container.querySelectorAll('button')].find(button => button.textContent === 'Add server'));
+
+        expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.clowdy/launch.json']);
+    });
+
+    it('names an unreadable launch file with its reason and opens it, next to the servers that could be read', async () => {
+        await setup({ problem: true });
+        await render(<Card />);
+        await advance(0);
+
+        expect(container.querySelectorAll('[role="row"]')).toHaveLength(2);
+        expect(container.textContent).toContain('.claude/launch.json');
+
+        await press([...container.querySelectorAll('button')].find(button => button.textContent === 'Open file'));
+
+        expect(vi.mocked(openInFiles).mock.calls.map(call => call[3])).toEqual(['.claude/launch.json']);
+    });
+
+    it('says what a remote host cannot do, with no server and no button, and reads nothing', async () => {
+        await setup();
+        const read = vi.spyOn(transport, 'listServers');
+
+        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
+        await render(<Card />);
+        await advance(SERVERS_POLL_MS * 2);
+
+        expect([container.textContent, container.querySelector('button')]).toEqual([SERVERS_REMOTE_NOTE, null]);
+        expect(read).not.toHaveBeenCalled();
+    });
+});
+
+describe('the Servers popover', () => {
+    const rendered = (isEmptyTab: boolean, close = vi.fn()) =>
+        render(<Menu isEmptyTab={() => isEmptyTab} close={close} />);
+
+    it('lists the same servers with the controls of their states, and Add server', async () => {
+        await setup({ states: ['running', 'failed'] });
+        await rendered(true);
+        await advance(0);
+
+        expect(controls('buzz-api').map(({ action }) => action)).toEqual(['open', 'stop']);
+        expect(controls('buzz-web').map(({ action }) => action)).toEqual(['output', 'start']);
+        expect(container.querySelector('[role="menu"]')?.lastElementChild?.textContent).toBe('Add server');
+    });
+
+    it('closes, starts the server and loads it in the empty tab', async () => {
+        await setup();
+        const close = vi.fn();
+
+        await rendered(true, close);
+        await advance(0);
+        await press(control('buzz-api', 'start'));
+        await advance(SERVERS_POLL_MS + 600);
+
+        expect(close).toHaveBeenCalledOnce();
+        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'navigate', url: 'http://localhost:3000' });
+    });
+
+    it('loads a started server in a new tab when the tab shows a page, so the page stays', async () => {
+        await setup();
+        await rendered(false);
+        await advance(0);
+        await press(control('buzz-api', 'start'));
+        await advance(SERVERS_POLL_MS + 600);
+
+        expect(command).toHaveBeenCalledExactlyOnceWith({ type: 'new', url: 'http://localhost:3000' });
+    });
+
+    it('stops a server without closing, and gives an entry that cannot run a Play that is off', async () => {
+        await setup({ states: ['running', 'invalid'] });
+        const close = vi.fn();
+
+        await rendered(true, close);
+        await advance(0);
+
+        expect(control('buzz-web', 'start')?.disabled).toBe(true);
+
+        await press(control('buzz-api', 'stop'));
+        await advance(0);
+
+        expect([close.mock.calls.length, controls('buzz-api').map(({ action }) => action)]).toEqual([0, ['start']]);
+    });
+
+    it('says what a remote host cannot do in place of the rows, and offers no Add server', async () => {
+        await setup();
+        remoteEnvironments.state = { activeId: 'server', environments: [], status: { state: 'idle' } };
+        await rendered(true);
+        await advance(0);
+
+        // Nothing else is in the menu: no server, no button, no Add server.
+        expect([container.textContent, container.querySelector('button, [data-action]')]).toEqual([
+            SERVERS_REMOTE_NOTE,
+            null,
+        ]);
+    });
+});

@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserTab from './BrowserTab';
 
 import type { BrowserState } from '../../../shared/browser';
 
 const closeSidePanel = vi.hoisted(() => vi.fn());
+const importOffer = vi.hoisted(() => ({ value: false }));
+const cardMounts = vi.hoisted(() => vi.fn());
 
 vi.mock('../../stores', () => {
     const projectUi = { closeSidePanel };
@@ -15,8 +17,24 @@ vi.mock('../../stores', () => {
     return { useRootStore: () => ({ ui: { settingsOpen: false } }), useProjectUi: () => projectUi };
 });
 vi.mock('./browserBounds', () => ({ watchBrowserBounds: () => () => undefined }));
-vi.mock('./browserImportOffer', () => ({ shouldOfferBrowserImport: () => false }));
+vi.mock('./browserImportOffer', () => ({ shouldOfferBrowserImport: () => importOffer.value }));
 vi.mock('./BrowserWelcome', () => ({ BrowserWelcome: () => null }));
+vi.mock('./BrowserServers', async () => {
+    const { useEffect } = await import('react');
+
+    return {
+        BrowserServersCard: () => {
+            useEffect(() => cardMounts(), []);
+
+            return <div data-testid="servers-card" />;
+        },
+    };
+});
+vi.mock('./BrowserServersMenu', () => ({
+    ServersMenuButton: ({ isEmptyTab }: { isEmptyTab: boolean }) => (
+        <button type="button" aria-label="Servers" data-empty-tab={String(isEmptyTab)} />
+    ),
+}));
 vi.mock('../sidePanel/ClosePanelButton', () => ({ ClosePanelButton: () => null }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +42,8 @@ vi.mock('../sidePanel/ClosePanelButton', () => ({ ClosePanelButton: () => null }
 afterEach(() => {
     delete (window as { desktop?: unknown }).desktop;
     closeSidePanel.mockClear();
+    cardMounts.mockClear();
+    importOffer.value = false;
 });
 
 it('shows agent control in the address bar and restores pause controls when paused', async () => {
@@ -62,7 +82,7 @@ it('shows agent control in the address bar and restores pause controls when paus
     const root = createRoot(container);
     try {
         await act(async () => root.render(<BrowserTab />));
-        const status = container.querySelector('[role="status"]')!;
+        const status = container.querySelector<HTMLElement>('[role="status"]')!;
         const address = container.querySelector('input[aria-label="Address or search"]')!;
         expect(status.textContent).toBe('Agent controls this tab');
         expect(status.closest('[slot="suffix"]')?.parentElement?.contains(address)).toBe(true);
@@ -326,4 +346,81 @@ it('shuts the side panel when the last tab is closed, and not when the browser s
         await act(async () => emptyRoot.unmount());
         emptyContainer.remove();
     }
+});
+
+describe('the empty tab', () => {
+    const tab = (id: string, url: string, extra: object = {}) => ({
+        id,
+        title: url,
+        url,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+        ...extra,
+    });
+    let container: HTMLDivElement;
+    let root: ReturnType<typeof createRoot>;
+    let update: (state: BrowserState) => void = () => {};
+
+    /** The browser panel with the bridge's first state; `update` sends it a later one. */
+    async function show(state: BrowserState) {
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command: vi.fn().mockResolvedValue(state),
+                    onState: (callback: typeof update) => {
+                        update = callback;
+                        return () => {};
+                    },
+                    onFocusAddress: () => () => {},
+                },
+            },
+        });
+        container = document.createElement('div');
+        document.body.append(container);
+        root = createRoot(container);
+        await act(async () => root.render(<BrowserTab />));
+    }
+    const card = () => container.querySelector('[data-testid="servers-card"]');
+    const serversButton = () => container.querySelector<HTMLElement>('button[aria-label="Servers"]');
+
+    afterEach(async () => {
+        await act(async () => root.unmount());
+        container.remove();
+    });
+
+    it('shows the servers in place of a blank page, and takes them away once a page is loaded', async () => {
+        await show({ selectedId: 'one', tabs: [tab('one', 'about:blank')] });
+        expect([!!card(), serversButton()?.dataset.emptyTab]).toEqual([true, 'true']);
+
+        await act(async () => update({ selectedId: 'one', tabs: [tab('one', 'http://localhost:3000')] }));
+        expect([!!card(), serversButton()?.dataset.emptyTab]).toEqual([false, 'false']);
+    });
+
+    it('keeps the servers off a blank tab that the agent controls', async () => {
+        await show({
+            selectedId: 'one',
+            tabs: [tab('one', 'about:blank', { control: { phase: 'active', callTitle: 'Open the app' } })],
+        });
+
+        expect(card()).toBeNull();
+    });
+
+    it('waits for the import offer to be answered before it draws the servers', async () => {
+        importOffer.value = true;
+        await show({ selectedId: 'one', tabs: [tab('one', 'about:blank')] });
+
+        expect(card()).toBeNull();
+    });
+
+    it('starts the servers over for each empty tab, so a Play pressed in one is not carried into another', async () => {
+        await show({ selectedId: 'one', tabs: [tab('one', 'about:blank'), tab('two', 'about:blank')] });
+        await act(async () =>
+            update({ selectedId: 'two', tabs: [tab('one', 'about:blank'), tab('two', 'about:blank')] })
+        );
+
+        expect(cardMounts).toHaveBeenCalledTimes(2);
+    });
 });
