@@ -163,6 +163,11 @@ const named = (text: string) =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(
         candidate => candidate.textContent?.trim() === text
     )!;
+/** A button of a window opened over the page: the Add to space dialog, or the clone form over it. */
+const inDialog = (text: string) =>
+    [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+        candidate => candidate.textContent?.trim() === text && !container.contains(candidate)
+    )!;
 const click = (element: HTMLElement) => act(async () => element.click());
 const lastConfirm = () => confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 /** Closes the last confirmation as the window does, after a confirm or a cancel. */
@@ -627,12 +632,9 @@ describe('ProjectsPage project', () => {
         // One folder: nothing to remove, it is the project's only one.
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
 
-        await click(named('Add…'));
-        await click(
-            [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                item => item.textContent?.trim() === 'Choose folder on computer'
-            )!
-        );
+        await click(named('Add to space…'));
+        await click(inDialog('Add folders…'));
+        await click(inDialog('Add to space'));
         await flush();
 
         expect(confirm).not.toHaveBeenCalled();
@@ -647,7 +649,7 @@ describe('ProjectsPage project', () => {
         expect(rows()[1]!.querySelector('a[href="https://github.com/acme/car-rental-api"]')).not.toBeNull();
     });
 
-    it('clones a repository into the project at once: the folder it made is added like a picked one', async () => {
+    it('clones a repository from the dialog and adds the folder it made with the others', async () => {
         // The one answer of the folder dialog is for Choose folder… in the clone dialog, which has the folder `code` with files in it.
         (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/Users/dev/code'] };
         // A window opened over another is anchored to it and closes when its anchor is not on the page: happy-dom lays nothing out, so every element would be gone.
@@ -657,14 +659,10 @@ describe('ProjectsPage project', () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
 
         const cloneGit = vi.fn(async (request: { path: string }) => request.path);
-        const inDialog = (text: string) =>
-            [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                candidate => candidate.textContent?.trim() === text && !container.contains(candidate)
-            )!;
 
         await open(FIXTURE_EMPTY_PROJECT_ID, { cloneGit: cloneGit as Transport['cloneGit'] });
-        await click(named('Add…'));
-        await click(inDialog('Clone Git repository'));
+        await click(named('Add to space…'));
+        await click(inDialog('Clone repository…'));
         await flush();
         type(
             document.body.querySelector<HTMLInputElement>('input[aria-label="Repository address"]')!,
@@ -680,7 +678,12 @@ describe('ProjectsPage project', () => {
             url: 'https://github.com/acme/booking-api.git',
             path: '/Users/dev/code/booking-api',
         });
-        // At once: the project has the folder, after its main one, with no further question.
+        // The folder waits in the dialog's list, which the button sends: the project has it after its main one, with no further question.
+        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy']);
+
+        await click(inDialog('Add to space'));
+        await flush();
+
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/code/booking-api']);
         expect(rowPaths()).toEqual(['/Users/dev/clowdy', '/Users/dev/code/booking-api']);
         expect(confirm).not.toHaveBeenCalled();
@@ -692,14 +695,11 @@ describe('ProjectsPage project', () => {
 
         (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => [] };
         await open(FIXTURE_EMPTY_PROJECT_ID, { command });
-        await click(named('Add…'));
-        await click(
-            [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                item => item.textContent?.trim() === 'Choose folder on computer'
-            )!
-        );
+        await click(named('Add to space…'));
+        await click(inDialog('Add folders…'));
         await flush();
 
+        expect(inDialog('Add to space').disabled).toBe(true);
         expect(command).not.toHaveBeenCalled();
     });
 
@@ -883,7 +883,7 @@ describe('ProjectsPage project', () => {
         await flush();
 
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy']);
-        expect(document.activeElement?.textContent?.trim()).toBe('Add…');
+        expect(document.activeElement?.textContent?.trim()).toBe('Add to space…');
     });
 
     it("shows the daemon's refusal of a new main folder in the dialog, and of another change as a toast", async () => {
@@ -949,12 +949,9 @@ describe('ProjectsPage project', () => {
             '/Users/dev/car-rental-api',
         ]);
 
-        await click(named('Add…'));
-        await click(
-            [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                item => item.textContent?.trim() === 'Choose folder on computer'
-            )!
-        );
+        await click(named('Add to space…'));
+        await click(inDialog('Add folders…'));
+        await click(inDialog('Add to space'));
         await flush();
 
         expect(folderPaths(FIXTURE_PROJECT_ID)).toEqual([

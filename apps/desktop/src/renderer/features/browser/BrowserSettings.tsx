@@ -3,7 +3,6 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Switch } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
 import { Globe } from '@clowdy/icons/14';
 import {
@@ -18,21 +17,19 @@ import {
     BrowserVivaldi,
 } from '@clowdy/icons/assets';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import diaIcon from './assets/dia.png';
+import { BrowserDataSettings } from './BrowserDataSettings';
+import { BrowserDownloadsSettings } from './BrowserDownloadsSettings';
+import { BrowserEnabledCard } from './BrowserEnabledCard';
+import { BrowserLinksSettings } from './BrowserLinksSettings';
 import styles from './BrowserSettings.module.css';
+import { BrowserSiteAccess } from './BrowserSiteAccess';
 import { dismissBrowserImportOffer } from './browserImportOffer';
-import { browserPreference } from './browserPreference';
 
-import type { BrowserSettings as BrowserSettingsValue, BrowserSiteAccess } from '@clowdy/protocol';
 import type { BrowserImportProfile, BrowserImportResult } from '../../../shared/browser';
-
-const SITE_ACCESS: { id: BrowserSiteAccess; label: string }[] = [
-    { id: 'ask', label: 'Ask once per site' },
-    { id: 'allow', label: 'Allow all sites' },
-];
 
 function resultMessage(result: BrowserImportResult): string {
     if (result.ok) {
@@ -78,31 +75,9 @@ const browserIcons = {
     Safari: BrowserSafari,
 } as Record<string, typeof BrowserChrome>;
 
-export const BrowserSettings = observer(function BrowserSettings() {
-    const { transport } = useRootStore();
-    const [siteSettings, setSiteSettings] = useState<BrowserSettingsValue>();
-    const [siteSaving, setSiteSaving] = useState(false);
-    const [siteError, setSiteError] = useState<'load' | 'unknown'>();
-    const siteGeneration = useRef(0);
-    useEffect(() => {
-        const generation = ++siteGeneration.current;
-        let active = true;
-        setSiteSettings(undefined);
-        setSiteError(undefined);
-        setSiteSaving(false);
-        void transport.getBrowserSettings().then(
-            settings => {
-                if (active) setSiteSettings(settings);
-            },
-            () => {
-                if (active) setSiteError('load');
-            }
-        );
-        return () => {
-            active = false;
-            if (siteGeneration.current === generation) siteGeneration.current++;
-        };
-    }, [transport]);
+/** What Settings > Browser shows while the built-in browser is on, under its switch. */
+const BrowserOptions = observer(function BrowserOptions() {
+    const { ui } = useRootStore();
     const bridge = window.desktop?.browser;
     const [profiles, setProfiles] = useState<BrowserImportProfile[] | null>(null);
     const [selected, setSelected] = useState<Record<string, string>>({});
@@ -137,110 +112,21 @@ export const BrowserSettings = observer(function BrowserSettings() {
     }
 
     return (
-        <SettingsLayout.Page description="Choose where links open and import browser data">
-            <SettingsLayout.Section title="Agent access">
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Site access"
-                        description={
-                            siteError
-                                ? siteError === 'load'
-                                    ? 'Could not load browser settings'
-                                    : 'Could not confirm site access'
-                                : 'Choose when agents need approval to use a site'
-                        }
-                    >
-                        <Select
-                            size="sm"
-                            aria-label="Site access"
-                            items={SITE_ACCESS}
-                            selectedKey={siteSettings?.siteAccess ?? null}
-                            isDisabled={!siteSettings || siteSaving}
-                            onSelectionChange={(key: unknown) => {
-                                const choice = SITE_ACCESS.find(option => option.id === key);
-                                if (!choice || !siteSettings) return;
-                                const generation = siteGeneration.current;
-                                setSiteSaving(true);
-                                void transport
-                                    .setBrowserSiteAccess(choice.id, siteSettings.revision)
-                                    .then(
-                                        settings => {
-                                            if (siteGeneration.current === generation) setSiteSettings(settings);
-                                        },
-                                        async () => {
-                                            if (siteGeneration.current !== generation) return;
-                                            toast.error({ message: 'Could not confirm site access' });
-                                            try {
-                                                const settings = await transport.getBrowserSettings();
-                                                if (siteGeneration.current === generation) {
-                                                    setSiteSettings(settings);
-                                                    setSiteError(undefined);
-                                                }
-                                            } catch {
-                                                if (siteGeneration.current === generation) {
-                                                    setSiteSettings(undefined);
-                                                    setSiteError('unknown');
-                                                }
-                                            }
-                                        }
-                                    )
-                                    .finally(() => {
-                                        if (siteGeneration.current === generation) setSiteSaving(false);
-                                    });
-                            }}
-                        >
-                            {option => <ListBoxItem id={option.id} text={option.label} />}
-                        </Select>
-                        {siteError && (
-                            <Button
-                                size="sm"
-                                variant="ghost"
-                                isDisabled={siteSaving}
-                                onPress={() => {
-                                    const generation = siteGeneration.current;
-                                    setSiteSaving(true);
-                                    void transport
-                                        .getBrowserSettings()
-                                        .then(
-                                            settings => {
-                                                if (siteGeneration.current === generation) {
-                                                    setSiteSettings(settings);
-                                                    setSiteError(undefined);
-                                                }
-                                            },
-                                            () => {
-                                                if (siteGeneration.current === generation) setSiteError('load');
-                                            }
-                                        )
-                                        .finally(() => {
-                                            if (siteGeneration.current === generation) setSiteSaving(false);
-                                        });
-                                }}
-                            >
-                                Retry
-                            </Button>
-                        )}
-                    </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="Links">
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Open links in Clowdy"
-                        description="Open links in the browser panel instead of your system browser"
-                    >
-                        <Switch
-                            size="sm"
-                            isSelected={browserPreference.internal}
-                            onChange={value => browserPreference.setInternal(value)}
-                        />
-                    </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+        <SettingsLayout.Page description="Choose where links and downloads go, and manage browser data">
+            <BrowserEnabledCard />
+            <BrowserSiteAccess />
+            <BrowserLinksSettings />
+            <BrowserDownloadsSettings />
+            <BrowserDataSettings />
             <SettingsLayout.Section
                 title="Import browser data"
                 description="Import cookies and supported site storage on this computer. Close the source browser and all Clowdy browser tabs and popups first. Chromium site storage is limited to visited sites; some data cannot be imported. Existing cookies may be replaced, and some sites may still ask you to sign in."
             >
+                {window.desktop?.platform === 'darwin' && (
+                    <Button size="sm" variant="ghost" onPress={() => ui.showSettingsPage('system-access')}>
+                        Safari import access
+                    </Button>
+                )}
                 {error ? (
                     <p role="status">{error}</p>
                 ) : profiles === null ? (
@@ -331,6 +217,19 @@ export const BrowserSettings = observer(function BrowserSettings() {
                     </SettingsLayout.Card>
                 )}
             </SettingsLayout.Section>
+        </SettingsLayout.Page>
+    );
+});
+
+/** Settings > Browser. The switch is its first card; with the built-in browser off it is all there is, because none of the other settings has anything to act on. */
+export const BrowserSettings = observer(function BrowserSettings() {
+    const { browserSettings } = useRootStore();
+
+    if (browserSettings.enabled) return <BrowserOptions />;
+
+    return (
+        <SettingsLayout.Page description="The built-in browser is off, so links open in your system browser">
+            <BrowserEnabledCard />
         </SettingsLayout.Page>
     );
 });

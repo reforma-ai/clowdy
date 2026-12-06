@@ -28,6 +28,7 @@ import { changesSummary } from '../changes/changesStage';
 import { gitFactsOf } from '../changes/gitFacts';
 import { placeChangesOf } from '../changes/PlaceChanges';
 import { openEffects } from '../openWith';
+import { serversOf } from '../servers/serversStore';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
@@ -798,6 +799,23 @@ describe('the pull requests block', () => {
         });
         await open();
         expect(rows()).toHaveLength(0);
+    });
+
+    it.each([
+        ['no_gh', 'Opens Settings to install GitHub CLI'],
+        ['not_signed_in', 'Opens Settings to sign in to GitHub'],
+    ] as const)('opens Settings > Source control from the hint when gh is %s', async (access, title) => {
+        await start({ tweak: noPullRequest(access) });
+        await open();
+
+        const row = block('Pull requests').querySelector<HTMLElement>('[role="row"]')!;
+
+        expect(row.getAttribute('aria-label')).toBe(title);
+
+        await press(row);
+
+        expect(store.ui.settingsOpen).toBe(true);
+        expect(store.ui.settingsPage).toBe('source-control');
     });
 
     it('says when nothing could be read, and has no group where the place has no repository or no worktree yet', async () => {
@@ -1796,6 +1814,45 @@ describe('the git of a shut Info panel', () => {
 
         expect(infoPanel()).toBeNull();
         expect(counts).toEqual({ facts: 0, histories: 0 });
+    });
+});
+
+describe('the servers of a shut Info panel', () => {
+    it('observes and reads the place’s servers only while Info is open', async () => {
+        await start({ undrawn: true });
+
+        const servers = serversOf(store.transport);
+        const observe = servers.observe.bind(servers);
+        let observers = 0;
+
+        vi.spyOn(servers, 'observe').mockImplementation(key => {
+            observers++;
+
+            const release = observe(key);
+
+            return () => {
+                observers--;
+                release();
+            };
+        });
+
+        const read = vi.spyOn(store.transport, 'listServers');
+
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await settle();
+
+        expect({ observers, reads: read.mock.calls.length }).toEqual({ observers: 0, reads: 0 });
+
+        await open();
+
+        expect(observers).toBe(1);
+        expect(read).toHaveBeenCalled();
+
+        await press(button());
+        await settle();
+
+        expect(infoPanel()).toBeNull();
+        expect(observers).toBe(0);
     });
 });
 

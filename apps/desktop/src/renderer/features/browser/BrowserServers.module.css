@@ -1,0 +1,74 @@
+.overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: var(--spacing-16);
+    overflow: auto;
+    background: var(--color-surface);
+}
+
+/* The hint and what goes with it (the servers and links, the settings button) are one group, in the middle of the page. */
+.body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-12);
+    justify-content: center;
+    width: min(100%, 420px);
+    min-height: min-content;
+}
+
+/*
+ * The frame of the rows is a box of its own around the list, not a border on the list: the list's sliding hover plate is placed from the list's padding box (inside its border) while
+ * the rows are measured from its border box, so a border on the list itself would push the plate one border width right and down, leaving 6px on two sides and 4px on the others.
+ */
+.card {
+    padding: var(--spacing-4);
+    border: 1px solid var(--color-secondary-border);
+    border-radius: var(--radius-lg);
+}
+
+.problem {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-4);
+    padding: var(--spacing-12);
+    border: 1px solid var(--color-secondary-border);
+    border-radius: var(--radius-lg);
+}
+
+.note {
+    text-align: center;
+}
+
+/* The hint's text at the left edge of the column and the settings button at the right edge, both level with the card under them. */
+.hint {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-8);
+}
+
+/* A hint that wraps in a narrow panel breaks in the middle, not with one word left alone on the second line. */
+.hintText {
+    text-wrap: balance;
+}
+
+/* The card of a project with no server: as tall as a card with one row (two lines of 30px together and the row's 8px above and below, in the card's padding and border), with what to do in its middle. */
+.emptyCard {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: calc(var(--spacing-30) + var(--spacing-16) + var(--spacing-8) + 2px);
+    text-align: center;
+}
+
+.wrapped {
+    display: block;
+    white-space: normal;
+}

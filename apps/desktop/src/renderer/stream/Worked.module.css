@@ -57,24 +57,44 @@
 }
 
 /*
- * The panel of a run of calls is set in under the same thin rule as the opened input and output of a call (`ToolCard.module.css` `.content`): the rule
- * stands under the icon column of the rows above it, and the rows start one step after it.
+ * The panel of a run of calls is a plate: a rounded tile a shade under the page, a little wider than the rows on it. What is on it belongs to the work above, and the plate says so
+ * without a rule down its side, which would stand beside the rule an opened call draws for its own input and output (`ToolCard.module.css` `.content`) and make two lines of one edge.
+ * The plate is drawn behind the rows (`isolation` keeps it inside the panel), so no row needs to know it is there, except for the tone of the code on it: a chip or an input
+ * and output set in `--color-secondary-muted-light` would be the colour of the plate, so they take the stronger tone through `--code-background` (`ToolCard.module.css`).
  */
 .ruled {
+    --code-background: var(--color-secondary-muted);
+
     position: relative;
+    isolation: isolate;
     align-self: stretch;
     width: auto;
-    margin-inline: var(--spacing-sm) 0;
-    padding-inline-start: var(--spacing-14);
+    margin: var(--spacing-md) 0 0;
+    padding: var(--spacing-md) 0;
 }
 
 .ruled::before {
     content: '';
     position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 1px;
-    background: var(--color-secondary-border);
+    z-index: -1;
+    inset: 0 calc(-1 * var(--spacing-xs));
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary-muted-light);
     pointer-events: none;
+}
+
+/* A phase inside a plate (the looks at images of a run) has no plate of its own, a plate on a plate would be one tile: it is set in under the thin rule an opened call has. */
+.ruled .ruled {
+    margin: 0 0 0 var(--spacing-sm);
+    padding: 0 0 0 var(--spacing-14);
+    isolation: auto;
+}
+
+.ruled .ruled::before {
+    z-index: auto;
+    inset: 0 auto 0 0;
+    width: 1px;
+    border-radius: 0;
+    background: var(--color-secondary-border);
 }

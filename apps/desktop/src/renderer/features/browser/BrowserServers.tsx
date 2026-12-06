@@ -1,0 +1,229 @@
+import { Button } from '@clowdy/components/Button';
+import { GridList } from '@clowdy/components/List';
+import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
+import { Settings } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
+import { useEffect, useRef, useState } from 'react';
+
+import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { openInFiles } from '../files/openInFiles';
+import { ServerGridItem, type ServerHandlers } from '../servers/ServerRow';
+import { serverType } from '../servers/serverRows';
+import { SERVERS_STALE_NOTE } from '../servers/serversStore';
+import { type ServersView, useServers } from '../servers/useServers';
+import { currentPlace, placePath } from '../sidePanel/currentPlace';
+import styles from './BrowserServers.module.css';
+
+import type { ReactNode } from 'react';
+import type { OpenMode } from '../servers/serverActions';
+
+/** The servers of the place the window works in (the open chat's folder or worktree), for a surface of the browser, and a way to open one of its launch files. Read it from inside an observer. */
+export interface BrowserServersView extends ServersView {
+    /** Opens a launch file of the place in the Files tab, to read what is wrong with it. */
+    openFile: (file: string) => Promise<void>;
+    /** Where the place is on the disk, for the card of a row that says where its server runs. */
+    folder: string;
+}
+
+export function useBrowserServers(): BrowserServersView {
+    const root = useRootStore();
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const place = currentPlace(project, ui);
+    const view = useServers(project.id, place);
+    const openFile = async (file: string) => {
+        if (!(await openInFiles(root, project.id, place, file))) toast.error({ message: `Couldn’t open ${file}` });
+    };
+
+    return { ...view, openFile, folder: placePath(place) };
+}
+
+/** The title of the toast when the settings button cannot open the launch file. */
+const EDIT_FAILURE = 'Couldn’t open the launch file';
+
+/** A refusal of a start that the row would not show by itself: the server is where it was, and a toast alone is gone in a moment. */
+interface Refusal {
+    name: string;
+    message: string;
+}
+
+/** A launch file's problem as a row's description: a phrase that explains what is wrong is read whole, so it wraps in place of being cut short. */
+export function wrapped(note: string): ReactNode {
+    return <span className={styles.wrapped}>{note}</span>;
+}
+
+/** The line that says what the tab is for, at the left edge of the column, with its own control at the right edge when it has one. */
+function Hint({ children, action }: { children: ReactNode; action?: ReactNode }) {
+    return (
+        <div className={styles.hint}>
+            <Text variant="sm" color="secondary" className={styles.hintText}>
+                {children}
+            </Text>
+            {action}
+        </div>
+    );
+}
+
+/**
+ * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers and links of the place the window works in, each with the control for its
+ * state, in the middle of the page as one group. A command with no address is left out: Play on it shows a terminal, not a page, and Info and the Terminal tab are where it is run. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
+ * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`new-tab`).
+ */
+export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
+    const { explanation, servers, actions, openFile, folder } = useBrowserServers();
+    const [refusal, setRefusal] = useState<Refusal>();
+    const mounted = useRef(true);
+    const refused =
+        refusal && servers?.rows.find(row => row.server.name === refusal.name && row.server.status !== 'invalid');
+
+    // The refusal belongs to the server as it was when it was refused: once it has been anything but stopped, started elsewhere or not, the note is old news.
+    if (refusal && refused && refused.server.status !== 'stopped') setRefusal(undefined);
+
+    useEffect(() => {
+        mounted.current = true;
+
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
+
+    const handlers: ServerHandlers = {
+        start: row => {
+            setRefusal(undefined);
+
+            void actions.start(row.server).then(async result => {
+                // A tab that is not empty any more was loaded by the person, and is not ours to replace.
+                if (!mounted.current) return;
+
+                if (!result.ok) {
+                    setRefusal({ name: row.server.name, message: result.message });
+
+                    return;
+                }
+
+                // The row that started is a stale copy by now: the one that is running says where to go.
+                const started = servers?.rows.find(candidate => candidate.server.name === row.server.name);
+
+                if (started) await actions.open(started.server, mode);
+            });
+        },
+        stop: row => void actions.stop(row.server),
+        open: row => void actions.open(row.server, mode),
+        output: row => void actions.showOutput(row.server),
+    };
+
+    let body: ReactNode = null;
+    let hint: ReactNode = null;
+
+    if (explanation !== undefined) {
+        body = (
+            <Text variant="sm" color="secondary" className={styles.note}>
+                {explanation}
+            </Text>
+        );
+    } else if (servers === undefined) {
+        body = (
+            <Text variant="sm" color="secondary" className={styles.note}>
+                Servers are available once the worktree is made
+            </Text>
+        );
+    } else if (servers.settled) {
+        const { rows, problems } = servers;
+        // What the tab can show is what opens in it: a command that names no address would answer a click with a terminal.
+        const shown = rows.filter(row => serverType(row.server) !== 'command');
+        // Nothing here to run or open: the project lists no entry, or only commands.
+        const bare = servers.isEmpty || (rows.length > 0 && shown.length === 0);
+
+        body = (
+            <>
+                {problems.map(problem => (
+                    <div key={problem.file} className={styles.problem}>
+                        <Text variant="sm">Couldn’t read {problem.file}</Text>
+                        <Text variant="sm" color="secondary">
+                            {problem.problem}
+                        </Text>
+                        <Button
+                            variant="filled"
+                            color="secondary"
+                            size="xs"
+                            onPress={() => void openFile(problem.file)}
+                        >
+                            Open file
+                        </Button>
+                    </div>
+                ))}
+                {shown.length > 0 && (
+                    <div className={styles.card}>
+                        <GridList aria-label="Commands and links" size="sm" keyboardNavigationBehavior="tab">
+                            {shown.map(row => (
+                                <ServerGridItem
+                                    key={row.key}
+                                    row={row}
+                                    handlers={handlers}
+                                    actions={actions}
+                                    folder={folder}
+                                    caption={
+                                        refusal?.name === row.server.name && row.server.status === 'stopped'
+                                            ? refusal.message
+                                            : undefined
+                                    }
+                                />
+                            ))}
+                        </GridList>
+                    </div>
+                )}
+                {bare && (
+                    <div className={cn(styles.card, styles.emptyCard)}>
+                        <Text variant="sm" color="secondary">
+                            Add a server to run or a link to open
+                        </Text>
+                    </div>
+                )}
+                {servers.stale && (
+                    <Text variant="xs" color="secondary" className={styles.note}>
+                        {SERVERS_STALE_NOTE}
+                    </Text>
+                )}
+                {rows.length === 0 && problems.length === 0 && !servers.isEmpty && (
+                    <Text variant="xs" color="secondary" className={styles.note}>
+                        Couldn’t load the servers
+                    </Text>
+                )}
+            </>
+        );
+
+        // The button is there whenever there is a launch file to open or to make: it adds the first server to a project that has none.
+        const settings = (
+            <Button
+                variant="filling"
+                color="secondary"
+                size="sm"
+                iconOnly
+                aria-label={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
+                tooltip={servers.isEmpty ? 'Add a command or link' : 'Edit commands and links'}
+                onPress={() => void (servers.isEmpty ? actions.addServer() : actions.addServer(EDIT_FAILURE))}
+            >
+                <Settings />
+            </Button>
+        );
+
+        hint =
+            rows.length > 0 || servers.isEmpty ? (
+                <Hint action={settings}>Run a server to preview your app, or enter a URL</Hint>
+            ) : problems.length > 0 ? (
+                <Hint>Fix the file to run a server here, or enter a URL</Hint>
+            ) : (
+                <Hint>Enter a URL to preview your app</Hint>
+            );
+    }
+
+    return (
+        <section className={styles.overlay} data-browser-page-overlay aria-label="New tab">
+            <div className={styles.body}>
+                {hint}
+                {body}
+            </div>
+        </section>
+    );
+}

@@ -17,7 +17,12 @@ export function WorkingLine({
     const label = view ? view.verb || 'Running command' : text;
 
     return (
-        <div className={styles.root} role="status" aria-label={view?.target ? `${label} ${view.target}` : label}>
+        <div
+            className={styles.root}
+            role="status"
+            aria-label={view?.target ? `${label} ${view.target}` : label}
+            data-unconnected
+        >
             <div className={styles.header} style={{ cursor: 'default' }}>
                 <span className={styles.icon}>
                     <ProgressLoader size={14} aria-hidden />

@@ -1,12 +1,13 @@
 import { Button } from '@clowdy/components/Button';
 import { inlineLink } from '@clowdy/components/Text';
 
+import { PREFERRED_BROWSER_TARGET } from '../../../../shared/browser';
 import { linkMark } from '../linkMark';
 
 import type { ComponentPropsWithoutRef } from 'react';
 import type { ExtraProps } from 'streamdown';
 
-/** The app opens `https:` links in the system browser and nothing else (`navigationDecision` in the main process). */
+/** The app opens `https:` links using the browser preference and nothing else. */
 function opensInBrowser(href: string | undefined): href is string {
     return href !== undefined && URL.parse(href)?.protocol === 'https:';
 }
@@ -24,7 +25,8 @@ export function StreamdownLink({ href, children }: ComponentPropsWithoutRef<'a'>
             <Button
                 data-streamdown="link"
                 href={href}
-                target="_blank"
+                target={PREFERRED_BROWSER_TARGET}
+                rel="noopener noreferrer"
                 className={inlineLink}
                 variant="inline"
                 size="sm"

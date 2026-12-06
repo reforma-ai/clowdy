@@ -35,6 +35,7 @@ import {
     sentAttachmentMessage,
 } from './attachmentReferences';
 import { branchPrefix } from './branchPrefix';
+import { visibleBrowserContext } from './browserContext';
 import { busyEnter, sendMode } from './busyEnter';
 import { ChatControls } from './ChatControls';
 import styles from './Composer.module.css';
@@ -639,6 +640,7 @@ export function Composer({
         if (validating.current) return;
         const ui = root.ui?.forProject(project.project.id);
         const editorContext = ui && visibleEditorContext(root, project, ui);
+        const browserContext = ui && visibleBrowserContext(ui);
         if (!pending && held.length) {
             validating.current = true;
             let valid: boolean;
@@ -665,6 +667,7 @@ export function Composer({
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
+                ...(browserContext && { browserContext }),
                 ...(handoffs.length && {
                     handoffs,
                     handoffDoc: withReplyDoc(sentAttachmentDoc(from, held), reply?.text),
@@ -742,6 +745,7 @@ export function Composer({
                 }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
+                ...(browserContext && { browserContext }),
                 ...(handoffs.length && {
                     handoffs,
                     handoffDoc: withReplyDoc(sentAttachmentDoc(from, files), replied?.text),

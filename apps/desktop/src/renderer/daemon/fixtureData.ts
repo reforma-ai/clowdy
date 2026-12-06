@@ -4,6 +4,7 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
+    DEFAULT_GLOBAL_PERMISSION,
     DOC_SOURCES,
     folderNames,
     MAX_GIT_REVISION_LENGTH,
@@ -14,6 +15,8 @@ import {
     turnScope,
     turnScopeTrees,
 } from '@clowdy/protocol';
+
+import { FIXTURE_SHOT_PREFIX } from './fixtureScreenshot';
 
 import type {
     AgentInfo,
@@ -420,7 +423,7 @@ function fixtureAgentModels(now: number): Record<string, AgentModels> {
     };
 }
 
-/** The presets of an agent whose provider has modes of its own, in the words of the real Claude Code and Codex providers; none chosen, `auto` is the default. */
+/** The presets of an agent whose provider has modes of its own, in the words of the real Claude Code and Codex providers; none chosen, it follows the global choice, Full access to begin with. */
 function modePresets(descriptions: Record<PermissionPresetId, string>): AgentPermissions {
     return {
         presets: PERMISSION_PRESETS.map(id => ({
@@ -428,11 +431,12 @@ function modePresets(descriptions: Record<PermissionPresetId, string>): AgentPer
             name: PERMISSION_PRESET_NAMES[id],
             description: descriptions[id],
         })),
-        default: 'auto',
+        global: DEFAULT_GLOBAL_PERMISSION,
+        effective: DEFAULT_GLOBAL_PERMISSION,
     };
 }
 
-/** The pair of an agent whose provider declares none: Clowdy asks, or allows everything; `full` is the default, as such an agent has always run. */
+/** The pair of an agent whose provider declares none: Clowdy asks, or allows everything. */
 function clientPresets(): AgentPermissions {
     return {
         presets: [
@@ -447,7 +451,8 @@ function clientPresets(): AgentPermissions {
                 description: 'Clowdy allows everything the agent asks permission for',
             },
         ],
-        default: 'full',
+        global: DEFAULT_GLOBAL_PERMISSION,
+        effective: 'full',
     };
 }
 
@@ -1631,7 +1636,7 @@ export const FIXTURE_APPROVALS_CHAT_ID = 'c-8';
 export const FIXTURE_APPROVALS_RUN_ID = 'r-orch-8';
 
 /**
- * Adds to `data` a chat whose agent waits for the person's permission, and gives it back: one request already answered ("for the session"), then three that
+ * Adds to `data` a chat whose agent waits for the person's permission, and gives it back: one request already answered ("for the session"), which the stream leaves out, then three that
  * are open, a command long enough to be cut, a change to files and a tool, so every body of the approval card has a place on the screen. Not in
  * `createFixtureData`, for the reason `withFixtureFork` gives: a chat more in the car project moves the counts and the order other screens' tests read.
  */
@@ -1958,6 +1963,209 @@ export function withFixtureLastRun(data: FixtureData, now = Date.now()): Fixture
             updatedAt: ago(10),
         });
     }
+
+    return data;
+}
+
+export const FIXTURE_BROWSER_CHAT_ID = 'c-13';
+export const FIXTURE_BROWSER_RUN_ID = 'r-orch-13';
+
+/**
+ * Adds to `data` a chat whose finished turn drove the browser, and gives it back: it opened a page, clicked, dragged, scrolled and opened a second page, so the stream shows the cards of the
+ * sites it opened (the last one outside the `Worked for` fold, the first inside it) and the browser rows with their icons and screenshots (`fixtureScreenshot` draws them). Not in
+ * `createFixtureData`, for the reason `withFixtureFork` gives: a chat more in the car project moves the counts and the order other screens' tests read.
+ */
+export function withFixtureBrowser(data: FixtureData, now = Date.now()): FixtureData {
+    const ago = (minutes: number) => now - minutes * MINUTE;
+    const orchestrator = data.runs.find(run => run.id === 'r-orch-1') as Run;
+    const runId = FIXTURE_BROWSER_RUN_ID;
+    const title = 'Check the booking page in the browser';
+    const said =
+        'The booking page opens and its menu closes. The price slider moves, the footer is at the bottom, and the preview build is up at `localhost:5280`.';
+    const shot = (index: number) => [{ id: `${FIXTURE_SHOT_PREFIX}-${index}`, mimeType: 'image/png' as const }];
+    const call = (name: string, input: Record<string, unknown>, images?: number): StreamItemBody => ({
+        kind: 'tool',
+        toolCallId: `tc-browser-${name}`,
+        name: 'browser',
+        state: 'done',
+        input,
+        ...(images && { images: shot(images) }),
+    });
+    const entries: Array<[number, StreamItemBody]> = [
+        [
+            12,
+            {
+                kind: 'user',
+                text: 'Open the booking page, close its menu and move the price slider, then open the preview build.',
+            },
+        ],
+        // The first calls are the ones of any turn that starts with a look at the code: commands and a file, with the thoughts between them, so the folded run shows every kind of row.
+        [
+            11.9,
+            {
+                kind: 'reasoning',
+                done: true,
+                durationMs: 4000,
+                text: 'The page lives in the booking package. I will read its entry first, then open it in the browser.',
+            },
+        ],
+        [
+            11.8,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-ls',
+                name: 'Bash',
+                state: 'done',
+                input: { command: 'ls src/booking', description: 'List the booking package' },
+                output: 'Booking.tsx\nSlider.tsx',
+            },
+        ],
+        [
+            11.75,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-grep',
+                name: 'Bash',
+                state: 'done',
+                input: { command: 'rg "price" src/booking', description: 'Find where the price is drawn' },
+                output: 'src/booking/Slider.tsx: price',
+            },
+        ],
+        [11.7, { kind: 'reasoning', done: true, durationMs: 2000, text: 'The slider is in its own file.' }],
+        [
+            11.6,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-read',
+                name: 'Read',
+                state: 'done',
+                input: { file_path: '/Users/dev/car-rental/src/booking/Slider.tsx' },
+                output: 'export function Slider() {}',
+            },
+        ],
+        // A look at an image and the thought after it are in the group of the calls before them.
+        [
+            11.55,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-view',
+                name: 'view_image',
+                state: 'done',
+                input: { path: '/Users/dev/car-rental/design/slider.png' },
+            },
+        ],
+        [11.52, { kind: 'reasoning', done: true, durationMs: 2000, text: 'The design has the slider below the price.' }],
+        [
+            11.5,
+            call(
+                'open',
+                {
+                    title: 'Open the booking page',
+                    code: "await tab.goto('https://example.com/booking')",
+                    url: 'https://example.com/booking',
+                    pageTitle: 'Book a car | Example Rentals',
+                    operations: ['navigate', 'read'],
+                },
+                1
+            ),
+        ],
+        [
+            11,
+            call(
+                'menu',
+                {
+                    title: 'Close the menu in the open tab',
+                    code: "await tab.click('#menu')",
+                    operations: ['click', 'read'],
+                },
+                2
+            ),
+        ],
+        [
+            10.5,
+            call(
+                'slider',
+                {
+                    title: 'Drag the price slider',
+                    code: "await tab.drag('#slider', 40, 0)",
+                    operations: ['drag', 'read'],
+                },
+                3
+            ),
+        ],
+        [
+            10,
+            call('footer', {
+                title: 'Scroll to the footer',
+                code: 'await tab.scroll({ pixels: 2000 })',
+                operations: ['scroll'],
+            }),
+        ],
+        // A command among the browser's calls: the run is one group, not a group for the browser and another for the rest.
+        [
+            9.75,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-browser-build',
+                name: 'Bash',
+                state: 'done',
+                input: { command: 'bun run preview', description: 'Start the preview build' },
+                output: 'Local: http://localhost:5280/',
+            },
+        ],
+        [
+            9.5,
+            call(
+                'preview',
+                {
+                    title: 'Open the preview build',
+                    code: "await tab.goto('http://localhost:5280/')",
+                    url: 'http://localhost:5280/',
+                    pageTitle: 'Buzz',
+                    operations: ['navigate', 'read'],
+                },
+                4
+            ),
+        ],
+        [9, { kind: 'assistant', done: true, text: said }],
+    ];
+
+    data.items[runId] = entries.map(
+        ([minutes, body], index): StreamItem => ({
+            id: `${runId}-${index + 1}`,
+            runId,
+            seq: index + 1,
+            at: ago(minutes),
+            body,
+        })
+    );
+    data.runs.push({
+        id: runId,
+        projectId: orchestrator.projectId,
+        rootRunId: runId,
+        chatId: FIXTURE_BROWSER_CHAT_ID,
+        role: 'orchestrator',
+        name: 'Orchestrator 13',
+        summary: title,
+        status: 'succeeded',
+        engine: orchestrator.engine,
+        ...(orchestrator.model && { model: orchestrator.model }),
+        result: said,
+        createdAt: ago(12),
+        startedAt: ago(12),
+        finishedAt: ago(9),
+    });
+    data.chats.push({
+        id: FIXTURE_BROWSER_CHAT_ID,
+        projectId: orchestrator.projectId,
+        title,
+        mode: 'autopilot',
+        engine: orchestrator.engine,
+        ...(orchestrator.model && { model: orchestrator.model }),
+        orchestratorRunId: runId,
+        createdAt: ago(12),
+        updatedAt: ago(9),
+    });
 
     return data;
 }

@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
+import { readBrowserEnabled } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
 import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
@@ -33,6 +34,7 @@ import {
     backgroundNote,
     backgroundStoppedMessage,
     CONTINUE_MESSAGE,
+    computerUsePrompt,
     lostBackgroundMessage,
     PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
@@ -743,6 +745,7 @@ export class RunDriver {
         }
 
         const terminalsDir = join(config.dataDir, 'terminals', project.id);
+        const tools = this.deps.tools(run, mode);
 
         return {
             cwd,
@@ -758,10 +761,15 @@ export class RunDriver {
                 ),
                 // A worker has its frame in the system prompt and follows no skill.
                 chat?.worker ? '' : skillPrompt(config.systemSkillsDir, chat?.parent !== undefined),
+                computerUsePrompt(
+                    config.systemSkillsDir,
+                    tools.some(tool => tool.name === 'computer_js' && !!tool.cli),
+                    readBrowserEnabled(this.deps.store.db)
+                ),
             ]
                 .filter(Boolean)
                 .join('\n\n'),
-            tools: this.deps.tools(run, mode),
+            tools,
         };
     }
 

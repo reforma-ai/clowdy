@@ -107,6 +107,16 @@ export interface RunPromptSuggestion {
  * POST /v1/projects/:id/git/commit        -> GitCommitResult (commits the files the person ticked, `paths`, with `message`: the first route that changes a repository)
  * POST /v1/projects/:id/git/message       -> GitMessage (a commit message for the ticked files, written by the provider the person turned `Commit messages` on for). Both are described in `git.ts`
  * POST /v1/projects/:id/git/discard      -> GitDiscardResult (discards the changes of the files named in `paths`, without keeping recovery copies)
+ * POST /v1/projects/:id/git/init         -> GitInitResult (makes a folder that is no repository one: `git init -b main` and an empty first commit, as a new space's folder is made; body `GitInitRequest`, described in `git.ts`)
+ * GET  /v1/git/github/account      -> GitHubAccountResult (the account `gh` is signed in as on github.com and its organizations, for the Publish repository dialog)
+ * GET  /v1/github                -> GitHubSetup (Settings > Source control > GitHub: whether `git` and `gh` are on the machine the daemon runs on and how to install them, who `gh` is signed in as on
+ *                                            github.com, and the install and the sign-in the daemon runs. Reads again on each ask; every change is announced with `github.changed`)
+ * POST /v1/github/install          -> { ok: true } (body `GitHubInstallRequest`: runs the machine's installer for `git` or `gh` in a terminal; answers at once, the progress is `GitHubTool.maintenance`.
+ *                                            409 while one runs, 400 where this machine has no installer or the tool is there already)
+ * POST /v1/github/sign-in          -> { ok: true } (runs `gh auth login --web --hostname github.com`; answers at once, the link and one-time code are `GitHubSetup.signInSession`.
+ *                                            409 while one runs, 400 without `gh`)
+ * POST /v1/github/sign-in/cancel   -> { ok: true } (stops the sign-in in progress). The four are described in `github.ts`
+ * POST /v1/projects/:id/git/publish      -> GitPublishResult (creates the repository on GitHub, adds it as `origin` and publishes the branch; body `GitPublishRequest`, both described in `git.ts`)
  * POST /v1/projects/:id/git/fetch|pull|push|update|abort -> GitRemoteResult (the routes that reach `origin`, and abort, which does not: a fetch, a pull that merges when the branch diverged, a push or
  *                                            the first publish, an update that merges the base, and abort of a merge that stopped). A merge that stops on conflicts answers `state: 'conflicts'`.
  *                                            Body `GitRemoteRequest`, described in `git.ts`
@@ -145,6 +155,8 @@ export interface RunPromptSuggestion {
  *                                            read, write, make a folder, move, copy, delete, watch, search. The routes are described in `fs.ts`
  * /v1/terminals/*                         -> the shells the daemon runs for the app's terminal: list, create, close, and a WebSocket stream of one. The
  *                                            routes are described in `terminals.ts`
+ * /v1/servers/*                          -> the dev servers a place lists in `.clowdy/launch.json` and `.claude/launch.json`: list, start, stop. The routes are described in
+ *                                            `servers.ts`
  * POST /v1/shutdown                       -> { ok: true }; stops the daemon gracefully (live engines are aborted, their runs
  *                                            come back `interrupted` at the next start, nothing is marked cancelled).
  *                                            `?ifGitIdle=1` refuses with 409 while Git operations are running or a follow-up sync may be about to start.
@@ -152,7 +164,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/skills/briefback               -> BriefbackStatus
  * POST /v1/skills/briefback               -> BriefbackStatus (body: { fingerprint })
  * GET  /v1/skills/briefback/update?fingerprint= -> BriefbackUpdateStatus
- * GET  /v1/agents/:id/models              -> AgentModels (the models the agent offers, read from its own program on first ask and kept for ten minutes; never starts a chat)
+ * GET  /v1/agents/:id/models              -> AgentModels (cached for ten minutes; custom agents are probed only with `?probe=1`, which opens an ACP session without a prompt)
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
  *                                            refreshes stale accounts and usage in the background, announcing them with `agents.changed`)
@@ -199,6 +211,13 @@ export const ROUTES = {
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,
     projectGitCommit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/commit`,
+    projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
+    projectGitPublish: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/publish`,
+    gitHubAccount: '/v1/git/github/account',
+    github: '/v1/github',
+    githubInstall: '/v1/github/install',
+    githubSignIn: '/v1/github/sign-in',
+    githubSignInCancel: '/v1/github/sign-in/cancel',
     projectGitMessage: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/message`,
     projectGitBranches: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branches`,
     projectGitSwitch: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/switch`,
@@ -220,6 +239,10 @@ export const ROUTES = {
     terminals: '/v1/terminals',
     terminal: (terminalId: string) => `/v1/terminals/${encodeURIComponent(terminalId)}`,
     terminalStream: (terminalId: string) => `/v1/terminals/${encodeURIComponent(terminalId)}/stream`,
+    /** `GET` lists a place's servers (`?projectId=&folderId=&workspaceId=`); `POST` to `serversStart` and `serversStop` runs and ends one; see `servers.ts`. */
+    servers: '/v1/servers',
+    serversStart: '/v1/servers/start',
+    serversStop: '/v1/servers/stop',
     skills: '/v1/skills',
     briefback: '/v1/skills/briefback',
     briefbackUpdate: '/v1/skills/briefback/update',

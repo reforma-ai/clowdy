@@ -5,7 +5,7 @@ import { openQuickSearch, QUICK_SEARCH_COMMAND } from '../features/quickSearch';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
 
-/** Opens the quick search palette from the title band. */
+/** Opens the quick search palette from the title band. It stays in its place, but unavailable, while Settings is over the project's screen, so the band does not shift. */
 export function SearchButton() {
     const root = useRootStore();
 
@@ -17,6 +17,7 @@ export function SearchButton() {
             aria-label="Search"
             tooltip={commandTooltip('Search', QUICK_SEARCH_COMMAND) ?? 'Search'}
             tooltipPlacement="bottom"
+            isDisabled={!root.showsProjectScreen}
             onPress={() => openQuickSearch(root)}
         >
             <Search aria-hidden />

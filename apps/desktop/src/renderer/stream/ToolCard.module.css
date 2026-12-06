@@ -96,7 +96,7 @@
     min-width: 0;
     padding: var(--spacing-2) var(--spacing-sm);
     border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
-    background-color: var(--color-secondary-muted-light);
+    background-color: var(--code-background, var(--color-secondary-muted-light));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -166,13 +166,13 @@
 }
 
 /*
- * The rule under the icon runs alongside what the call shows and ends with it. It belongs to the content, which exists only while the call
- * is open, so a closed call has no rule at all (and none that reaches into the call below).
+ * The rule under the icon runs alongside what the call shows and ends with it, 3px under the icon like the rule a closed row draws to the next one (`Activity.module.css`). It belongs
+ * to the content, which exists only while the call is open; the call below carries it on across the gap.
  */
 .content::before {
     content: '';
     position: absolute;
-    top: calc(26px - var(--spacing-20));
+    top: 0;
     bottom: 0;
     left: 0;
     width: 1px;
@@ -193,17 +193,39 @@
     margin-left: var(--spacing-20);
 }
 
+/* The picture of an action is a small tile as tall as the line of the call, so the row keeps the height of any other call. */
 .images[data-action] {
-    --thumb: 48px;
+    --thumb-w: 34px;
+    --thumb-h: var(--spacing-20);
+    --thumb-radius: var(--radius-xs);
+
+    align-self: center;
 }
 
-.groupImages {
-    --thumb: 48px;
+/* The screenshot an opened call shows: small, set in under the rule like the pictures of "Viewed image", a press opens it in full. */
+.previews {
     display: flex;
-    flex: none;
+    flex-wrap: wrap;
     gap: var(--spacing-sm);
-    max-width: min(50%, 16rem);
-    overflow-x: auto;
+}
+
+.preview {
+    display: block;
+    max-width: min(100%, 320px);
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-secondary-border);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-surface);
+    cursor: zoom-in;
+}
+
+.preview img {
+    display: block;
+    width: 100%;
+    max-height: 220px;
+    object-fit: contain;
 }
 
 .hoverImage {
@@ -269,12 +291,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: var(--thumb);
-    height: var(--thumb);
+    width: var(--thumb-w, var(--thumb));
+    height: var(--thumb-h, var(--thumb));
     overflow: hidden;
     padding: 0;
     border: 1px solid var(--color-secondary-border);
-    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    border-radius: calc(var(--thumb-radius, var(--radius-md)) * var(--squircle-radius-factor));
     background: color-mix(in srgb, var(--color-secondary-border) 40%, var(--color-surface));
     color: var(--color-secondary-muted-text);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--color-black) 12%, transparent);
@@ -292,6 +314,19 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+    object-position: top left;
+}
+
+/* A picture with nothing to press: it fills the tile its card gives it. */
+.plain {
+    display: block;
+    box-sizing: border-box;
+    width: var(--thumb-w, var(--thumb));
+    height: var(--thumb-h, var(--thumb));
+    border: 1px solid var(--color-secondary-border);
+    border-radius: calc(var(--thumb-radius, var(--radius-md)) * var(--squircle-radius-factor));
+    object-fit: cover;
+    object-position: top left;
 }
 
 .imageCardText {
@@ -370,7 +405,7 @@
     margin: 0;
     padding: var(--spacing-md);
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
-    background-color: var(--color-secondary-muted-light);
+    background-color: var(--code-background, var(--color-secondary-muted-light));
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

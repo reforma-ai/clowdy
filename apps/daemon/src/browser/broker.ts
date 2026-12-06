@@ -64,6 +64,17 @@ export class BrowserBroker {
     #hellos = new WeakMap<BrowserConnection, BrowserHello>();
     #leases = new Map<string, Lease>();
     #watchers = new Set<{ owner: BrowserOwner; notify: (reason: string) => void }>();
+    #stopListeners = new Set<() => void>();
+    #native = new Map<
+        string,
+        {
+            connection: BrowserConnection;
+            owner: BrowserOwner;
+            cancel: () => void;
+            resolve: (result: string) => void;
+            reject: (error: Error) => void;
+        }
+    >();
 
     constructor(
         private readonly timeoutMs = 30_000,
@@ -90,9 +101,108 @@ export class BrowserBroker {
         return this.#connection !== undefined;
     }
 
+    async tabs(owner: BrowserOwner, signal: AbortSignal): Promise<string> {
+        const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (!spaceId) throw new Error('Browser run is no longer active');
+        if (!this.#connection || this.#hellos.get(this.#connection)?.version !== BROWSER_CONTRACT_VERSION)
+            throw new Error(BROWSER_ERROR.updateRequired);
+        return this.native(owner, 'browser_tabs', JSON.stringify({ spaceId }), signal);
+    }
+
+    async markBlankTab(
+        owner: BrowserOwner,
+        tabId: string,
+        marker: 'deliverable' | 'handoff',
+        signal: AbortSignal
+    ): Promise<void> {
+        const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (!spaceId) throw new Error('Browser run is no longer active');
+        if (!this.#connection || this.#hellos.get(this.#connection)?.version !== BROWSER_CONTRACT_VERSION)
+            throw new Error(BROWSER_ERROR.updateRequired);
+        await this.native(owner, 'browser_tabs', JSON.stringify({ spaceId, tabId, marker }), signal);
+    }
+
+    async closeTab(owner: BrowserOwner, tabId: string, signal: AbortSignal): Promise<void> {
+        const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
+        if (!spaceId) throw new Error('Browser run is no longer active');
+        if (!this.#connection || this.#hellos.get(this.#connection)?.version !== BROWSER_CONTRACT_VERSION)
+            throw new Error(BROWSER_ERROR.updateRequired);
+        await this.native(owner, 'browser_close_tab', JSON.stringify({ spaceId, tabId }), signal);
+    }
+
+    onStop(listener: () => void): void {
+        this.#stopListeners.add(listener);
+    }
+
+    async native(
+        owner: BrowserOwner,
+        name: import('@clowdy/protocol').NativeComputerRequest['name'],
+        args: string,
+        signal: AbortSignal
+    ): Promise<string> {
+        const connection = this.#connection;
+        if (!connection || !this.#active(owner)) throw new Error('Computer desktop is unavailable');
+        if (signal.aborted) throw new Error('Computer call was cancelled');
+        const actionId = randomUUID();
+        return new Promise((resolve, reject) => {
+            const cleanup = () => {
+                signal.removeEventListener('abort', cancel);
+                this.#native.delete(actionId);
+            };
+            const cancel = () => {
+                cleanup();
+                try {
+                    connection.send({ type: 'native-computer-cancel', actionId });
+                } catch {
+                    /* disconnected */
+                }
+                reject(new Error('Computer call was cancelled'));
+            };
+            this.#native.set(actionId, {
+                connection,
+                owner: { ...owner },
+                cancel,
+                resolve: result => {
+                    cleanup();
+                    resolve(result);
+                },
+                reject: error => {
+                    cleanup();
+                    reject(error);
+                },
+            });
+            signal.addEventListener('abort', cancel, { once: true });
+            try {
+                connection.send({ type: 'native-computer', actionId, ...owner, name, arguments: args });
+            } catch {
+                cleanup();
+                reject(new Error('Computer desktop disconnected'));
+            }
+            if (signal.aborted) cancel();
+        });
+    }
+
+    nativeReply(connection: BrowserConnection, actionId: string, result?: string, error?: string): void {
+        const pending = this.#native.get(actionId);
+        if (!pending || pending.connection !== connection) return;
+        if (!this.#active(pending.owner)) return pending.cancel();
+        if (error) pending.reject(new Error(error));
+        else if (result === undefined) pending.reject(new Error('Computer action returned no result'));
+        else pending.resolve(result);
+    }
+
     valid(owner: BrowserOwner, leaseId: string): boolean {
         const lease = this.#leases.get(leaseId);
         return !!lease && lease.runId === owner.runId && lease.chatId === owner.chatId && this.#active(owner);
+    }
+
+    /** Release one owned control lease while leaving the page open. */
+    release(owner: BrowserOwner, leaseId: string): void {
+        const lease = this.#leases.get(leaseId);
+        if (!lease || !this.valid(owner, leaseId)) throw new Error('Browser lease is unavailable');
+        if (lease.state !== 'active') throw new Error(BROWSER_ERROR.paused);
+        if (lease.operation || lease.pending || lease.staged) throw new Error('Browser tab is busy');
+        this.#end(leaseId, 'Browser tab changed', false);
     }
 
     /** Clear the title when the serial browser call ends, without reading the page. */
@@ -150,8 +260,12 @@ export class BrowserBroker {
     }
 
     stop(): void {
+        for (const listener of this.#stopListeners) listener();
+        this.#stopListeners.clear();
         if (this.#connection) {
             const connection = this.#connection;
+            for (const pending of this.#native.values())
+                if (pending.connection === connection) pending.reject(new Error('Computer daemon stopped'));
             for (const id of this.#leases.keys()) this.#end(id, 'Browser daemon stopped');
             this.#connection = undefined;
             connection.close();
@@ -161,6 +275,8 @@ export class BrowserBroker {
     connect(connection: BrowserConnection): void {
         if (this.#connection) {
             const previous = this.#connection;
+            for (const pending of this.#native.values())
+                if (pending.connection === previous) pending.reject(new Error('Computer desktop was replaced'));
             for (const [id, lease] of this.#leases) {
                 if (lease.connection === previous) this.#end(id, 'Browser desktop was replaced');
             }
@@ -177,6 +293,8 @@ export class BrowserBroker {
 
     disconnect(connection: BrowserConnection): void {
         if (this.#connection !== connection) return;
+        for (const pending of this.#native.values())
+            if (pending.connection === connection) pending.reject(new Error('Computer desktop disconnected'));
         this.#connection = undefined;
         for (const [id, lease] of this.#leases) {
             if (lease.connection === connection) this.#end(id, 'Browser desktop disconnected');
@@ -187,7 +305,15 @@ export class BrowserBroker {
         owner: BrowserOwner,
         url: string,
         signal: AbortSignal,
-        options?: { attachSelected?: boolean; callTitle?: string }
+        options?: {
+            attachSelected?: boolean;
+            resume?: boolean;
+            newTab?: boolean;
+            blank?: boolean;
+            navigateSelected?: boolean;
+            tabId?: string;
+            callTitle?: string;
+        }
     ): Promise<{ leaseId: string; actionId: string; result: BrowserResult }> {
         owner = { ...owner };
         const connection = this.#connection;
@@ -198,6 +324,7 @@ export class BrowserBroker {
             ([, lease]) =>
                 lease.connection === connection && lease.runId === owner.runId && lease.chatId === owner.chatId
         );
+        if (existing && options?.newTab) throw new Error('Multiple controlled tabs are not supported yet');
         if (existing && existing[1].state !== 'active') throw new Error(BROWSER_ERROR.paused);
         const leaseId = existing?.[0] ?? randomUUID();
         const spaceId = this.store ? getRun(this.store.db, owner.runId)?.projectId : owner.chatId;
@@ -211,6 +338,11 @@ export class BrowserBroker {
                     type: 'open',
                     url,
                     ...(options?.attachSelected !== undefined && { attachSelected: options.attachSelected }),
+                    ...(options?.resume && { resume: true }),
+                    ...(options?.newTab && { newTab: true }),
+                    ...(options?.blank && { blank: true }),
+                    ...(options?.navigateSelected && { navigateSelected: true }),
+                    ...(options?.tabId && { tabId: options.tabId }),
                 },
                 signal,
                 undefined,
@@ -504,6 +636,7 @@ export class BrowserBroker {
     }
 
     closeRun(runId: string): void {
+        for (const pending of this.#native.values()) if (pending.owner.runId === runId) pending.cancel();
         for (const [id, lease] of this.#leases) {
             if (lease.runId === runId) this.#end(id, 'Browser run ended');
         }

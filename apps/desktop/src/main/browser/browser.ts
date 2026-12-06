@@ -1,17 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { clipboard, dialog, Menu, shell, View, WebContentsView, webContents } from 'electron';
+import { clipboard, dialog, Menu, screen, shell, View, WebContentsView, webContents } from 'electron';
 
 import { IPC_CHANNELS } from '../../shared/bridge';
 import { localFileUrl } from '../../shared/browser';
+import { fitViewport } from '../../shared/browserDevices';
 import { browserUrl, browserUserUrl } from './browserAddressPolicy';
+import { closeBrowserContents, refuseAgentBeforeUnload } from './browserClose';
 import { controlledPages, registerControlledPage } from './browserControlledPages';
 import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser } from './browserDevices';
+import { TabEmulation } from './browserEmulation';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
+import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
 
 import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
+import type { BrowserViewport } from '../../shared/browserDevices';
 import type { ControlledPageCallbacks } from './browserControlledPages';
 import type { SavedBrowserSession } from './browserSessionStore';
 
@@ -37,6 +42,12 @@ interface Tab {
     remoteRestricted?: boolean;
     /** The space (project) the tab belongs to. Null for a tab of a saved session that did not keep one, which the first space shown takes. */
     space: string | null;
+    /** The search of the page while its find bar is open; `requestId` is the one of the last `findInPage`, whose results are the only ones that count. */
+    find?: { text: string; ordinal: number; matches: number; requestId: number };
+    /** How many times the find bar of this tab was asked for. The window focuses the field when it grows. */
+    findRequests: number;
+    /** The size the page is drawn at, which belongs to the tab and is not saved. Its debugger session is kept here for as long as a size is set. */
+    emulation: TabEmulation;
 }
 
 /** An address without its fragment, to tell whether two tabs show the same file. */
@@ -55,6 +66,7 @@ export class BrowserViews {
     readonly #tabs: Tab[] = [];
     readonly #popups = new Map<number, BaseWindow>();
     readonly #closeWaiters = new Map<number, () => void>();
+    readonly #agentClosing = new Set<number>();
     #closingAll = false;
     #closeAllTask: Promise<boolean> | undefined;
     /** The space the window shows: its tabs are on show, the tabs of the other spaces are kept, hidden. */
@@ -76,7 +88,8 @@ export class BrowserViews {
         space: string,
         existing?: string,
         attachSelected = false,
-        activate = true
+        activate = true,
+        mustExist = false
     ): { id: string; contents: WebContents } {
         if (this.#closingAll) throw new Error('Browser is closing');
         let tab = attachSelected
@@ -90,6 +103,7 @@ export class BrowserViews {
               ? this.#tabs.find(item => item.id === existing && item.space === space)
               : undefined;
         if (attachSelected && !tab) throw new Error('No local page is selected');
+        if (mustExist && !tab) throw new Error('The previous browser page is unavailable');
         if (!tab) tab = this.#create(undefined, this.#space !== space || activate, space);
         else if (activate && this.#space === space) this.#selected = tab.id;
         if (this.#space === space && this.#selected === tab.id) this.#activateSelected();
@@ -107,6 +121,61 @@ export class BrowserViews {
         );
     }
 
+    /** Metadata for the requesting space only; local files never disclose their paths or titles here. */
+    agentTabs(space: string): Array<{ id: string; url?: string; title?: string }> {
+        return this.#tabsOf(space)
+            .filter(tab => !tab.view.webContents.isDestroyed())
+            .map(tab => {
+                const address = tab.view.webContents.getURL() || tab.savedUrl || '';
+                const url = URL.parse(address);
+                if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return { id: tab.id };
+                const title = tab.view.webContents.getTitle() || tab.savedTitle || '';
+                return { id: tab.id, url: address, ...(title && { title }) };
+            });
+    }
+
+    agentTabIsBlank(space: string, id: string): boolean {
+        const tab = this.#tabs.find(item => item.space === space && item.id === id);
+        return !!tab && !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL() === 'about:blank';
+    }
+
+    /** Resolve only after destruction or a completed beforeunload refusal. */
+    closeAgentTab(space: string, id: string): Promise<boolean> {
+        const tab = this.#tabs.find(item => item.space === space && item.id === id);
+        if (!tab || this.#closingAll) throw new Error('Browser tab is unavailable');
+        const contents = tab.view.webContents;
+        if (this.#agentClosing.has(contents.id)) throw new Error('Browser tab is already closing');
+        // A close is refused while a debugger is attached; the tab's own session is not the agent's to wait for.
+        const sized = tab.emulation.viewport;
+        tab.emulation.release();
+        // A page that refuses to close stays open, and keeps the size it had.
+        const keepSize = () => {
+            if (!sized || contents.isDestroyed() || !this.#tabs.includes(tab)) return;
+            this.#setViewport(tab, sized);
+            this.#show();
+            this.#emit();
+        };
+        this.#agentClosing.add(contents.id);
+        try {
+            return closeBrowserContents(contents, this.#closeWaiters).then(
+                closed => {
+                    this.#agentClosing.delete(contents.id);
+                    if (!closed) keepSize();
+                    return closed;
+                },
+                error => {
+                    this.#agentClosing.delete(contents.id);
+                    keepSize();
+                    throw error;
+                }
+            );
+        } catch (error) {
+            this.#agentClosing.delete(contents.id);
+            keepSize();
+            throw error;
+        }
+    }
+
     selectAgentTab(id: string, space: string): void {
         if (this.#space !== space || !this.#tabs.some(tab => tab.id === id && tab.space === space)) return;
         this.#selected = id;
@@ -117,6 +186,53 @@ export class BrowserViews {
 
     agentChanged(): void {
         this.#emit();
+    }
+
+    /** The agent is about to attach its debugger to this tab: the tab's own session, which carries the size the page is drawn at, makes room. */
+    lendDebugger(id: string): void {
+        this.#tabs.find(tab => tab.id === id)?.emulation.lend();
+    }
+
+    /** The agent's session on this tab began or ended: the size the page is drawn at is carried by whichever session there is now. */
+    restoreEmulation(id: string): void {
+        this.#tabs.find(tab => tab.id === id)?.emulation.restore();
+    }
+
+    /** What the page is drawn at for the agent: the size it chose or the person did, or the size of the area the page fills. */
+    agentViewport(id: string): {
+        viewport?: BrowserViewport;
+        width: number;
+        height: number;
+        deviceScaleFactor: number;
+    } {
+        const tab = this.#tabs.find(item => item.id === id);
+        const viewport = tab?.emulation.viewport;
+        const area = tab?.view.getBounds();
+        return {
+            ...(viewport && { viewport }),
+            width: viewport?.width ?? area?.width ?? 0,
+            height: viewport?.height ?? area?.height ?? 0,
+            deviceScaleFactor:
+                viewport?.deviceScaleFactor ?? screen.getDisplayMatching(this.#window.getBounds()).scaleFactor,
+        };
+    }
+
+    /** The agent sets the size of a page it controls, or gives it back to the panel. It does not pause itself, as a person's change does. */
+    agentSetViewport(id: string, viewport: BrowserViewport | undefined): void {
+        const tab = this.#tabs.find(item => item.id === id);
+        if (!tab) throw new Error('Browser tab is unavailable');
+        this.#setViewport(tab, viewport);
+        this.#show();
+        this.#emit();
+    }
+
+    /**
+     * How much smaller than the page the view is drawn: a click at (x, y) in the page's own pixels is at (x, y) times this in the view, which is where input from the
+     * debugger and from the system arrives. 1 for a page that fills the area, or fits it.
+     */
+    agentInputScale(id: string): number {
+        const viewport = this.#tabs.find(tab => tab.id === id)?.emulation.viewport;
+        return viewport && this.#bounds ? fitViewport(viewport, this.#bounds).scale : 1;
     }
 
     constructor(window: BrowserWindow, session: Session, notify: (state: BrowserState) => void) {
@@ -144,8 +260,18 @@ export class BrowserViews {
                     canGoBack: contents.navigationHistory.canGoBack(),
                     canGoForward: contents.navigationHistory.canGoForward(),
                     error,
+                    zoom: zoomPercent(contents.getZoomLevel()),
                     control: this.agentState?.(id),
+                    ...(tab.emulation.viewport && { viewport: tab.emulation.viewport }),
                     ...(tab.favicon && { favicon: tab.favicon }),
+                    ...(tab.find && {
+                        find: {
+                            text: tab.find.text,
+                            ordinal: tab.find.ordinal,
+                            matches: tab.find.matches,
+                            request: tab.findRequests,
+                        },
+                    }),
                 };
             }),
             selectedId: this.#selected,
@@ -243,13 +369,22 @@ export class BrowserViews {
 
     #show(): void {
         for (const tab of this.#tabs) {
+            // The search belongs to the page that is selected: another tab, or another space, ends it.
+            if (tab.find && (tab.id !== this.#selected || tab.space !== this.#space)) this.#endFind(tab);
             const visible =
                 tab.id === this.#selected && tab.space === this.#space && this.#bounds !== null && tab.error === null;
             if (visible && this.#bounds) {
-                const { width, height } = this.#bounds;
-                tab.container.setBounds(this.#bounds);
-                tab.mask.setBounds({ x: 0, y: -BROWSER_RADIUS, width, height: height + BROWSER_RADIUS });
-                tab.view.setBounds({ x: 0, y: BROWSER_RADIUS, width, height });
+                const { x, y, width, height } = this.#bounds;
+                // A page at a chosen size is drawn at that size in the middle of the area, scaled down when it is larger; one with none fills the area.
+                const viewport = tab.emulation.viewport;
+                const fit = viewport ? fitViewport(viewport, { width, height }) : undefined;
+                const rect = fit ?? { x: 0, y: 0, width, height, scale: 1 };
+                // The page's top corners are square where it meets the toolbar, so the mask reaches above it; a page that floats in the area has all four rounded.
+                const above = rect.y === 0 ? BROWSER_RADIUS : 0;
+                tab.container.setBounds({ x: x + rect.x, y: y + rect.y, width: rect.width, height: rect.height });
+                tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
+                tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.height });
+                tab.emulation.set(viewport, rect.scale);
             }
             tab.container.setVisible(visible);
         }
@@ -280,8 +415,17 @@ export class BrowserViews {
         mask.setBorderRadius(BROWSER_RADIUS);
         container.addChildView(mask);
         mask.addChildView(view);
-        const tab: Tab = { id: randomUUID(), view, container, mask, error: null, space };
         const contents = view.webContents;
+        const tab: Tab = {
+            id: randomUUID(),
+            view,
+            container,
+            mask,
+            error: null,
+            space,
+            findRequests: 0,
+            emulation: new TabEmulation(contents),
+        };
         this.#tabs.push(tab);
         container.setVisible(false);
         this.#window.contentView.addChildView(container);
@@ -320,10 +464,13 @@ export class BrowserViews {
         contents.on('did-stop-loading', () => this.#emit());
         contents.on('render-process-gone', () => {
             tab.error = 'Page stopped';
+            tab.find = undefined;
             this.#show();
             this.#emit();
         });
         contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
+            // A page that crashed or a session that ended by itself leaves the size unset; a new page draws it again.
+            if (mainFrame && !inPlace) tab.emulation.ensure();
             if (mainFrame && !inPlace && url !== contents.getURL()) {
                 tab.faviconRequest?.abort();
                 tab.faviconRequest = undefined;
@@ -346,6 +493,16 @@ export class BrowserViews {
         contents.on('did-navigate', () => {
             tab.savedUrl = contents.getURL();
             tab.savedTitle = undefined;
+            // A page that was left, or loaded again, has none of the matches the bar counted.
+            this.#endFind(tab);
+            this.#emit();
+        });
+        contents.on('found-in-page', (_event, result) => {
+            const { find } = tab;
+            // An answer to an earlier search, or one that is still counting and has found nothing yet, would flash `No matches`.
+            if (!find || result.requestId !== find.requestId || (!result.finalUpdate && result.matches === 0)) return;
+            find.ordinal = result.activeMatchOrdinal;
+            find.matches = result.matches;
             this.#emit();
         });
         contents.on('did-navigate-in-page', () => this.#emit());
@@ -417,10 +574,28 @@ export class BrowserViews {
         });
         contents.on('before-input-event', (event, input) => {
             this.onAgentInput?.(contents);
-            if (input.type !== 'keyDown' || input.isAutoRepeat) return;
+            if (input.type !== 'keyDown') return;
             const modifier = process.platform === 'darwin' ? input.meta : input.control;
             const key = input.key.toLowerCase();
-            if (modifier && !input.alt && !input.shift && key === 'l') {
+            // Zoom is the one shortcut that repeats while the keys are held, as in Chrome.
+            const zoomStep = modifier && !input.alt ? zoomKeyStep(key, input.shift) : undefined;
+            if (input.isAutoRepeat && !zoomStep) return;
+            if (zoomStep) {
+                event.preventDefault();
+                this.#zoom(contents, zoomStep);
+                this.#emit();
+            } else if (modifier && !input.alt && !input.shift && key === 'f') {
+                const tab = this.#tabs.find(item => item.view.webContents === contents);
+                // A pop-up window has no find bar: the page keeps the key.
+                if (!tab || tab.error !== null) return;
+                event.preventDefault();
+                this.#openFind(tab);
+                if (!this.#window.isDestroyed()) this.#window.webContents.focus();
+                this.#emit();
+            } else if (modifier && !input.alt && !input.shift && key === 'p') {
+                event.preventDefault();
+                this.#print(contents);
+            } else if (modifier && !input.alt && !input.shift && key === 'l') {
                 event.preventDefault();
                 if (!focusPopupAddress(contents.id) && !this.#window.isDestroyed()) {
                     this.#window.webContents.focus();
@@ -428,7 +603,11 @@ export class BrowserViews {
                 }
             } else if (modifier && !input.alt && !input.shift && key === 't') {
                 event.preventDefault();
-                this.#new();
+                // The panel shows its new tab page; a tab opens when an address is entered there.
+                if (!this.#window.isDestroyed()) {
+                    this.#window.webContents.focus();
+                    this.#window.webContents.send(IPC_CHANNELS.browserNewTab);
+                }
             } else if (modifier && !input.alt && !input.shift && key === 'w') {
                 event.preventDefault();
                 const tab = this.#tabs.find(item => item.view.webContents === contents);
@@ -458,6 +637,7 @@ export class BrowserViews {
             }
         });
         contents.on('will-prevent-unload', event => {
+            if (refuseAgentBeforeUnload(contents, this.#agentClosing, this.#closeWaiters)) return;
             const controlled = controlledPages.get(contents);
             if (controlled) {
                 try {
@@ -595,6 +775,53 @@ export class BrowserViews {
         );
     }
 
+    /** Zooms the page one step along Chrome's levels, or back to 100%. Chromium keeps the level for the site, so its other tabs and the next visit have it too. */
+    #zoom(contents: WebContents, step: 'in' | 'out' | 'reset'): void {
+        if (contents.isDestroyed()) return;
+        const percent = step === 'reset' ? 100 : stepZoomPercent(zoomPercent(contents.getZoomLevel()), step);
+        contents.setZoomLevel(zoomLevel(percent));
+    }
+
+    /** Opens the find bar of a tab, or asks for its field again when it is open. */
+    #openFind(tab: Tab): void {
+        tab.findRequests += 1;
+        tab.find ??= { text: '', ordinal: 0, matches: 0, requestId: 0 };
+    }
+
+    #find(tab: Tab, text: string, forward: boolean, findNext: boolean): void {
+        const contents = tab.view.webContents;
+        if (contents.isDestroyed()) return;
+        const find = (tab.find ??= { text: '', ordinal: 0, matches: 0, requestId: 0 });
+        find.text = text;
+        if (text === '') {
+            // `findInPage` takes no empty text: nothing is searched, and the page is cleared.
+            contents.stopFindInPage('clearSelection');
+            find.ordinal = 0;
+            find.matches = 0;
+            find.requestId = 0;
+            return;
+        }
+        find.requestId = contents.findInPage(text, { forward, findNext, matchCase: false });
+    }
+
+    /** Closes the search of a tab and clears its matches from the page. */
+    #endFind(tab: Tab): void {
+        if (!tab.find) return;
+        tab.find = undefined;
+        if (!tab.view.webContents.isDestroyed()) tab.view.webContents.stopFindInPage('clearSelection');
+    }
+
+    /** The system print dialog for a page. */
+    #print(contents: WebContents): void {
+        if (contents.isDestroyed()) return;
+        contents.print({}, () => undefined);
+    }
+
+    /** Sets what a tab's page is drawn at, or (with none) gives it back to the area. The layout of the view follows in `#show`. */
+    #setViewport(tab: Tab, viewport: BrowserViewport | undefined): void {
+        tab.emulation.set(viewport, viewport && this.#bounds ? fitViewport(viewport, this.#bounds).scale : 1);
+    }
+
     #new(url = 'about:blank'): void {
         if (this.#closingAll) throw new Error('Browser is closing');
         const safe = browserUserUrl(url);
@@ -679,6 +906,32 @@ export class BrowserViews {
             case 'stop':
                 tab?.view.webContents.stop();
                 break;
+            case 'zoom':
+                // A zoom changes the page's layout under an agent that is working on it, as a key in the page does.
+                if (tab) this.onAgentInput?.(tab.view.webContents);
+                if (tab) this.#zoom(tab.view.webContents, command.step);
+                break;
+            case 'viewport':
+                // A new size changes the page's layout under an agent that is working on it, as a zoom does.
+                if (tab) this.onAgentInput?.(tab.view.webContents);
+                if (tab) this.#setViewport(tab, command.viewport ?? undefined);
+                break;
+            case 'openFind':
+                if (tab && tab.error === null) this.#openFind(tab);
+                break;
+            case 'find':
+                if (tab && tab.error === null) this.#find(tab, command.text, command.forward, command.findNext);
+                break;
+            case 'stopFind':
+                if (tab?.find) {
+                    this.#endFind(tab);
+                    // The bar's keys were the window's; the page gets them back, as when a find bar is closed in a browser.
+                    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.focus();
+                }
+                break;
+            case 'print':
+                if (tab && tab.error === null) this.#print(tab.view.webContents);
+                break;
             case 'bounds':
                 this.#bounds = command.bounds;
                 break;
@@ -693,6 +946,25 @@ export class BrowserViews {
 
     hasPages(): boolean {
         return this.#tabs.length > 0 || this.#popups.size > 0;
+    }
+
+    /**
+     * A picture of the page that is on screen, as a `data:` address, for the window to draw in its place while something it draws above the page (a menu, a tooltip, a dialog) covers
+     * it: a native view sits above everything the window draws, so it cannot be put under them, and without a picture it can only be hidden. Nothing when no page is shown.
+     */
+    async freeze(): Promise<string | null> {
+        const tab = this.#tabs.find(item => item.id === this.#selected);
+        if (!tab || tab.space !== this.#space || this.#bounds === null || tab.error !== null) return null;
+        const contents = tab.view.webContents;
+        if (contents.isDestroyed()) return null;
+        try {
+            const image = await contents.capturePage();
+            // The page that was asked for is not the one on screen any more: its picture would be a wrong one.
+            if (image.isEmpty() || this.#selected !== tab.id || this.#bounds === null) return null;
+            return image.toDataURL();
+        } catch {
+            return null;
+        }
     }
 
     get closingAll(): boolean {
@@ -712,6 +984,8 @@ export class BrowserViews {
             ];
             for (const contents of pages) {
                 if (contents.isDestroyed()) continue;
+                // Do not replace the waiter for an already pending agent close.
+                if (this.#closeWaiters.has(contents.id)) return false;
                 const closed = await new Promise<boolean>(resolve => {
                     const id = contents.id;
                     let settled = false;

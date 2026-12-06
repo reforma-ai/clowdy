@@ -11,8 +11,6 @@ import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspac
 import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
 import { boundNote, threadIntro } from '../src/runs/prompts';
-import { clipOutput } from '../src/runs/threads';
-import { clip } from '../src/runs/tool-kit';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -912,7 +910,7 @@ describe('thread_stop', () => {
 });
 
 describe('thread_output and thread_log', () => {
-    test("output is the latest turn's final answer, cut at 4,000 characters; a failed thread says why; background work it keeps open is listed", async () => {
+    test("output is the latest turn's complete final answer; a failed thread says why; background work it keeps open is listed", async () => {
         const { h, engine, exec, root, spawn, on } = await setup();
         const parent = await root('Plan the release', latch());
         const answered = await spawn(
@@ -944,18 +942,11 @@ describe('thread_output and thread_log', () => {
             'The database is fine too.'
         );
 
-        const long = await spawn(parent.run, 'Write a lot', says('x'.repeat(5000)));
+        const report = `${'x'.repeat(4000)}😀${'y'.repeat(1000)}`;
+        const long = await spawn(parent.run, 'Write a lot', says(report));
 
         await waitFor(() => long.run().status === 'succeeded', 'the long answer');
-        expect((await exec(parent.run, 'thread_output', { thread: long.threadId })).text).toBe(
-            `${'x'.repeat(4000)}\n\n[... 1000 more characters cut ...]`
-        );
-
-        // A cut never splits an emoji (two UTF-16 units) in two: a lone half is not valid text, and a strict JSON reader refuses the result over it.
-        const emoji = `a${'😀'.repeat(2500)}`;
-
-        expect(clipOutput(emoji)).toBe(`a${'😀'.repeat(1999)}\n\n[... 1002 more characters cut ...]`);
-        expect(clip(`ab${'😀'.repeat(5)}`, 4)).toBe('ab…');
+        expect((await exec(parent.run, 'thread_output', { thread: long.threadId })).text).toBe(report);
 
         const failed = await spawn(parent.run, 'Fall over', async function* ({ number }) {
             yield { type: 'session', sessionId: `s-${number}` };
@@ -1763,7 +1754,8 @@ describe('notices to the parent', () => {
         const parent = await root('Plan the release', gate);
         const gateA = latch();
         const gateB = latch();
-        const a = await spawn(parent.run, 'Job A', answers(gateA, 'A is done'));
+        const report = `${'x'.repeat(4000)}😀 end`;
+        const a = await spawn(parent.run, 'Job A', answers(gateA, report));
         const b = await spawn(parent.run, 'Job B', answers(gateB, 'B is done'));
 
         gate.release();
@@ -1781,7 +1773,7 @@ describe('notices to the parent', () => {
 
         expect(noticesTo(parent.chat.id)).toHaveLength(1);
         expect([...notice].sort((x, y) => x.title.localeCompare(y.title))).toEqual([
-            finished(a.threadId, 'Job A', 'A is done'),
+            finished(a.threadId, 'Job A', report),
             finished(b.threadId, 'Job B', 'B is done'),
         ]);
         expect(engine.prompts).toContain(

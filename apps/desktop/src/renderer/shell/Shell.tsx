@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { Screen as AgentsScreen } from '../features/agents';
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { BrowserDownloads } from '../features/browser/BrowserDownloads';
 import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { RemoteBanner } from '../features/remote';
@@ -70,6 +71,7 @@ export function Shell() {
             </div>
             <SidePanelRail />
             <BrowserLinks />
+            <BrowserDownloads />
             <FloatingSideChats />
             <SyncBanner />
             <ChordHud />

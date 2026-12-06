@@ -1,9 +1,10 @@
 import { cpus } from 'node:os';
 import {
     archiveRetentionSchema,
-    BROWSER_SITE_ACCESS,
+    browserSettingsUpdateSchema,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
+    GITHUB_TOOL_IDS,
     MAX_ATTACHMENT_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
@@ -19,7 +20,7 @@ import {
     readBrowserSettings,
     readPullRequestAttribution,
     readThreadLimits,
-    writeBrowserSiteAccess,
+    writeBrowserSettings,
     writePullRequestAttribution,
 } from '../db/appSettings';
 import { getRun } from '../db/runs';
@@ -50,6 +51,7 @@ import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
 import { commandResponse, failure, json } from './responses';
+import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
 
 import type {
@@ -159,6 +161,18 @@ const gitCloneBody = z.object({ url: z.string().max(4096), path: z.string().max(
 
 /** The place of a remote action, with an optional expected head for push. */
 const gitRemoteBody = z.object({ folderId: z.string(), workspaceId: z.string().optional() });
+/** The body of `POST .../git/init` (`GitInitRequest`): the place, which the service judges (a worktree is always a repository, so one is refused). */
+const gitInitBody = gitRemoteBody;
+/**
+ * The body of `POST .../git/publish` (`GitPublishRequest`): the place, and what GitHub is told of the new repository. The limits here only keep a request from being absurd: the service judges
+ * the name, the description and the organization (`invalid` with the reason the dialog shows).
+ */
+const gitPublishBody = gitRemoteBody.extend({
+    name: z.string().max(1000),
+    description: z.string().max(10_000).optional(),
+    private: z.boolean(),
+    organization: z.string().max(1000).optional(),
+});
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
@@ -301,6 +315,7 @@ export function createRoutes(context: RouteContext): Route[] {
     };
 
     return [
+        ...serverRoutes(context),
         {
             method: 'GET',
             pattern: /^\/v1\/health$/,
@@ -341,11 +356,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/browser-settings$/,
             handle: async request => {
-                const { siteAccess, revision } = await readJson(
-                    request,
-                    z.object({ siteAccess: z.enum(BROWSER_SITE_ACCESS), revision: z.uuid() })
-                );
-                return json(writeBrowserSiteAccess(store.db, siteAccess, revision));
+                const { siteAccess, enabled, revision } = await readJson(request, browserSettingsUpdateSchema);
+                return json(writeBrowserSettings(store.db, { siteAccess, enabled }, revision));
             },
         },
         {
@@ -865,6 +877,75 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/init$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitInitBody);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+
+                return gitOperation(async () => json(await services.gitInit.init(place)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/publish$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitPublishBody);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+
+                // Making the repository on GitHub and sending the branch over SSH may wait for GitHub or for a fingerprint, longer than the connection's idle timeout.
+                context.keepOpen(request);
+
+                return gitOperation(async () => {
+                    try {
+                        return json(await services.gitPublish.publish(place, body));
+                    } finally {
+                        // What GitHub says of the branch moves with what was sent: the next read of it asks again, now that the place has an origin.
+                        await services.pullRequests.forget(place).catch(() => undefined);
+                    }
+                });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git\/github\/account$/,
+            handle: async () => json(await services.gitPublish.account()),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/github$/,
+            handle: async () => json(await services.github.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/install$/,
+            handle: async request => {
+                const { tool } = await readJson(request, z.object({ tool: z.enum(GITHUB_TOOL_IDS) }));
+
+                await services.github.install(tool);
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/sign-in$/,
+            handle: async () => {
+                await services.github.signIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/sign-in\/cancel$/,
+            handle: () => {
+                services.github.cancelSignIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
             method: 'GET',
             pattern: /^\/v1\/git\/clone-target$/,
             handle: (_request, url) =>
@@ -1215,12 +1296,12 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/agents\/([^/]+)\/models$/,
-            handle: async (_request, _url, [id]) => {
+            handle: async (_request, url, [id]) => {
                 if (!services.agents.has(id!)) {
                     throw notFound('Agent', id!);
                 }
 
-                return json(await services.models.get(id!));
+                return json(await services.models.get(id!, url.searchParams.get('probe') === '1'));
             },
         },
         {

@@ -696,6 +696,27 @@ describe('ToolCard', () => {
         expect(header().innerHTML).toMatch(/shimmer/i);
     });
 
+    it('shows the one string of a record input as it is, without the key the title already shows', async () => {
+        await draw({
+            name: 'create_task',
+            input: { title: 'Update the form', note: 'say "hi"\nthen leave' },
+            output: '',
+        });
+
+        await act(async () => header().click());
+
+        expect(container.querySelector('pre')?.textContent).toBe('say "hi"\nthen leave');
+        expect(container.textContent).not.toContain('Input');
+        expect(container.textContent).not.toContain('{');
+    });
+
+    it('is no button when there is nothing to open', async () => {
+        await draw({ name: 'create_task', input: { title: 'Update the form' }, output: '' });
+
+        expect(container.textContent).toContain('Update the form');
+        expect(container.querySelector('button')).toBeNull();
+    });
+
     describe("the step that makes the chat's worktree", () => {
         const step = (fields: Partial<Call> = {}): Partial<Call> => ({
             name: 'workspace',
@@ -707,9 +728,10 @@ describe('ToolCard', () => {
         it('is Preparing workspace while it runs, with the branch as its chip, and Prepared workspace when it is over', async () => {
             await draw(step({ state: 'running', output: undefined }));
 
-            expect(header().textContent).toContain('Preparing workspace');
-            expect(header().querySelector('code')?.textContent).toBe('clowdy/ab12cd34');
-            expect(header().innerHTML).toMatch(/shimmer/i);
+            expect(container.textContent).toContain('Preparing workspace');
+            expect(container.querySelector('code')?.textContent).toBe('clowdy/ab12cd34');
+            expect(container.innerHTML).toMatch(/shimmer/i);
+            expect(container.querySelector('button')).toBeNull();
 
             await draw(step());
 

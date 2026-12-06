@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
-import { readPullRequestAttribution } from '../db/appSettings';
-import { browserTools } from './browser-tools';
+import { readBrowserEnabled, readPullRequestAttribution } from '../db/appSettings';
+import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
+import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
 import { orchestratorTaskTools } from './task-tools';
 import { threadTools } from './thread-tools';
@@ -37,13 +38,23 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
     return [
         defineTool(
             'git_pr_attribution',
-            'Reads the current Clowdy pull request attribution preference',
+            'Reads the current Clowdy attribution preference for commits and pull requests',
             z.object({}),
             () => ({ enabled: readPullRequestAttribution(deps.store.db) }),
             { cli: {} }
         ),
         ...coordinationTools(deps.store, run),
-        ...(deps.browser?.connected && run.chatId ? browserTools(deps.browser, run, deps.runs, deps.store) : []),
+        ...(run.chatId ? [computerCleanupTool()] : []),
+        ...(deps.browser && run.chatId
+            ? browserTools(
+                  deps.browser,
+                  run,
+                  deps.runs,
+                  deps.store,
+                  computerSkillAvailable(deps.config.systemSkillsDir),
+                  () => readBrowserEnabled(deps.store.db)
+              ).filter(tool => tool.name !== 'browser' || deps.browser?.connected)
+            : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(run.chatId
             ? [

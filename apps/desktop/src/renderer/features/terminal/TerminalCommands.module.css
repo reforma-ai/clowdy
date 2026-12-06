@@ -1,0 +1,4 @@
+/* What the popover says in place of its list on a remote host: a muted line that wraps, with the inset of a row. */
+.note {
+    padding: var(--spacing-8) var(--spacing-12);
+}

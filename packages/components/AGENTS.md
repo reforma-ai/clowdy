@@ -27,7 +27,7 @@ Layout and text
 - `Resizable` — `ResizablePanelGroup`, `ResizablePanel`, `ResizableHandle`, `usePanelRef`.
 - `Scrollable` — custom scroll chrome; headless `useScrollChrome`, `ScrollChromeRoot`, `ScrollChromeBars`, `elementScrollAxisSource` (see `src/Scrollable/README.md`).
 - `Panel` — side panel: `Panel`, `PanelHeader` (`.Actions`, `.Button`), `PanelContent`, `PanelTab`, `PanelEmptyState` (`icon`, `title` or one-line `label`, `description`, `action`, `fill`), `PanelEmptyRow`, `PanelLoadingState` (`label`), `TreeChevron`, `FoldButton` (chevron toggle with `aria-expanded`).
-- `TabStrip`, `Tab` — 40px scrolling tab row.
+- `TabStrip`, `Tab` — 40px scrolling tab row; `Tab` has `dirty` (a dot in the place of the close button) and `overlayClose` (the close button takes no room from a long label: it shows over the end of the label on hover or keyboard focus, and the label fades out under it, but only when it reaches the button; a short label keeps a place for the button after it and is not faded; the browser's tabs use it). `AddTab` is the button that adds a tab, shaped as a tab (30px tall, as wide as its plus, or as its label after it with `showLabel`) with `active` for the tab that is not opened yet; the browser's [+] is one.
 - `SettingsLayout` — the settings window and the only settings kit: `.Sidebar`, `.Content`, `.Pane`, `.Intro`, `.Empty`, `.Page`, `.Section`, `.Card`, `.Block`, `.Row` (labels and describes its control).
 - `Slot`, `AsChild`, `Pressable` — slot plumbing and React Aria's press wrapper.
 
@@ -41,6 +41,7 @@ Actions
 
 Forms
 - `Input` (`type` required; `prefix`/`suffix`, `hug`, `autoSelect`, `onSubmit`), `SearchInput`.
+- `ControlGroup`, `ControlGroupInput` — inputs joined into one control (a width and a height, a color's channels): a row of `columns` or `templateColumns` with a 1px seam between filled fields, only its outer corners round, and the group's `size` and `variant` handed to the inputs. Ported from Reforma without its labelled fields and select.
 - `Textarea` — `autoResize`, `isResizable`, `endAction`.
 - `Select` — `items` + `children(item)`, `showSearch`, `isVirtualized`.
 - `Checkbox`, `Radio`/`RadioGroup`, `Switch`.
@@ -78,4 +79,4 @@ Hooks (`@clowdy/components/hooks`): `useStickToBottom`, `useFileDrag`, `useFileP
 
 ## Left out of the Reforma copy
 
-Reforma's `chat` and `openui` folders and its Storybook stories were never copied. Its design-tool controls (angle, color, gradient, layout grid, unit inputs, CodeTextarea, Terminal, Avatar, HoverCard and others) were copied and later deleted unused; copy one again from Reforma if a feature needs it.
+Reforma's `chat` and `openui` folders and its Storybook stories were never copied. Its design-tool controls (angle, color, gradient, layout grid, unit inputs, CodeTextarea, Terminal, Avatar, HoverCard and others) were copied and later deleted unused; copy one again from Reforma if a feature needs it. `ControlGroup` came back that way, as its inputs only.

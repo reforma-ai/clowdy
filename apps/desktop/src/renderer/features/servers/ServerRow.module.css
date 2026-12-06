@@ -1,0 +1,86 @@
+/*
+ * The two lines of text are 30px together, a 16px line for the name and a 14px line for the caption with no gap between, as tall as the 30px buttons at the row's end.
+ * The row's own 8px padding then wraps both evenly: the same inset above, below and to the right of a button.
+ */
+.row {
+    --clowdy-listbox-item-end-inset: var(--spacing-8);
+    --clowdy-listbox-item-copy-gap: 0px;
+    /* What is at the end (the address and the buttons) takes the room it needs and the name gives way, instead of the end spilling over the name once it passes 60% of the row. */
+    --clowdy-listbox-item-end-max-width: none;
+    --server-control: var(--spacing-30);
+}
+
+/* A compact row (Info) has the small buttons of the rest of that panel, 24px: the 8px at its end is what the 30px ones need, and a row of one line (`.single`) is the library's own 30px row, 3px around its button. */
+.compact {
+    --server-control: var(--spacing-24);
+}
+
+.single {
+    --clowdy-listbox-item-end-inset: initial;
+    /* What a 24px button leaves in a row of the list's height: the same 3px above and below as at its end. Info's own padding would make the row 32px. */
+    padding-block: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
+}
+
+/* A row has the pointer of a press only when its press does something. */
+.row:not([data-pressable]) {
+    cursor: default;
+}
+
+/* An entry that cannot run: its mark and name are dimmed as a disabled row's, its reason is not, so it can be read. */
+.row[data-status='invalid'] {
+    cursor: default;
+}
+
+.row[data-status='invalid'] .name,
+.row[data-status='invalid'] svg {
+    opacity: var(--opacity-disabled);
+}
+
+.name,
+.caption {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.name {
+    line-height: var(--leading-sm);
+}
+
+/* A shimmering text is as wide as its letters, so the highlight crosses them and not the empty room after them; too long, it is still cut with an ellipsis. */
+.busy {
+    width: fit-content;
+    max-width: 100%;
+}
+
+/* Smaller than the name, so a 14px line suits it. */
+.caption {
+    font-size: var(--text-xs);
+    line-height: var(--leading-xs);
+}
+
+/* A dot of the port's state, then the address (`localhost:3000`). It keeps its width: the name and the caption are what give way. */
+.address {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--spacing-6);
+    font-variant-numeric: tabular-nums;
+}
+
+.controls {
+    gap: var(--spacing-4);
+    justify-content: flex-end;
+    /* Room for the most buttons a row has (two buttons and the gap between them), so the addresses of all the rows end at one line. */
+    min-width: calc(var(--server-control) * 2 + var(--spacing-4));
+}
+
+/*
+ * A compact row (Info, the Terminal tab's list) is always as it is when there is little room: the name has more use for the room than the address has, so the address text is not drawn (its card
+ * has it), the dot stays, and with no address to line up the buttons keep no room for a second one.
+ */
+.compact .controls {
+    min-width: 0;
+}

@@ -10,7 +10,14 @@ export async function navigateBrowser(
     completedHandoff: boolean
 ): Promise<void> {
     const contents = lease.contents;
-    if (action.type === 'open' && (action.attachSelected || (completedHandoff && action.url === contents.getURL())))
+    if (
+        action.type === 'open' &&
+        (action.resume ||
+            action.attachSelected ||
+            action.blank ||
+            (action.tabId && !action.navigateSelected) ||
+            (completedHandoff && action.url === contents.getURL()))
+    )
         return;
     if (action.type === 'open' || action.url) {
         const address = browserUrl(action.url ?? '');

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { readPullRequestAttribution, writePullRequestAttribution } from '../src/db/appSettings';
-import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
+import { COMMIT_ATTRIBUTION, PULL_REQUEST_ATTRIBUTION, PULL_REQUEST_ATTRIBUTION_TURN } from '../src/runs/prompts';
+import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
 const dir = mkdtempSync(join(tmpdir(), 'clowdy-attribution-'));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -114,6 +115,60 @@ test('a resumed chat is instructed to read the current preference and can read i
         expect(engine.turns[1].prompt).toContain('clowdy git pr-attribution');
         expect(answers).toEqual([{ enabled: true }, { enabled: false }]);
     } finally {
+        await h.stop();
+        cleanTempDirs();
+    }
+});
+
+test('the turn instruction covers commits and pull requests with one setting, in few words', () => {
+    expect(COMMIT_ATTRIBUTION).toBe('Co-Authored-By: Clowdy <noreply@clowdy.app>');
+    // Where the setting is read, and that its current value counts.
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain('Before creating any commit or pull request');
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain('`clowdy git pr-attribution`');
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain('`"$CLOWDY_CLI" git pr-attribution`');
+    // The two marks, once each, from the constants the daemon's own commits and pull requests use.
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain(
+        `end each commit message with the trailer \`${COMMIT_ATTRIBUTION}\` once`
+    );
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain(`the PR body with \`${PULL_REQUEST_ATTRIBUTION}\` once`);
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain('when disabled, omit both');
+    // What the user says wins, an unreadable setting is not assumed, and a delegated agent is told.
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain('explicit instructions for that commit or PR take precedence');
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain('If the setting cannot be read, do not assume it is enabled');
+    expect(PULL_REQUEST_ATTRIBUTION_TURN).toContain(
+        'Pass this instruction to delegated agents creating commits or PRs'
+    );
+    // Every turn pays for it: a budget, so a longer one is a choice.
+    expect(PULL_REQUEST_ATTRIBUTION_TURN.length).toBeLessThan(620);
+});
+
+test('a turn that is started again from its stored prompt carries the instruction once', async () => {
+    const release = latch();
+    const engine = new ScriptEngine(async function* (turn) {
+        if (turn.number > 1) {
+            yield { type: 'done', result: 'ok' };
+
+            return;
+        }
+
+        // The limit comes before a session exists, so the retry starts from the prompt that was sent.
+        yield { type: 'limit', status: 'rejected', resetsAt: Date.now() + 300 };
+        await turn.hold(release);
+    });
+    const h = await startHarness({}, { engines: scriptEngines(engine) });
+    try {
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Commit the work' });
+
+        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'the retried turn', 8000);
+        // The first turn's message, with the instruction at its end; the second is that same message, not a second copy of the instruction after it.
+        expect(engine.turns[0].prompt).toContain('Commit the work');
+        expect(engine.turns[0].prompt.endsWith(`\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`)).toBe(true);
+        expect(engine.turns[1].prompt).toBe(engine.turns[0].prompt);
+        expect(engine.turns[1].prompt.split(COMMIT_ATTRIBUTION)).toHaveLength(2);
+    } finally {
+        release.release();
         await h.stop();
         cleanTempDirs();
     }

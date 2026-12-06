@@ -1,7 +1,7 @@
 import { STOPPED_TOOL } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { summarizeTools, toolGroupIcon } from './toolGroups';
+import { clowdyGroupOf, summarizeTools, toolGroupIcon } from './toolGroups';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -18,6 +18,7 @@ const call = (name: string, input: unknown = {}, rest: Partial<ToolBody> = {}): 
 });
 const run = (command = 'ls') => call('Bash', { command });
 const read = (path: string) => call('Read', { file_path: path });
+const clowdy = (command: string) => call('Bash', { command: `clowdy ${command}` });
 
 describe('tool group icon', () => {
     it('uses the terminal icon for commands from different agents', () => {
@@ -30,6 +31,28 @@ describe('tool group icon', () => {
 
     it('uses the general icon for mixed work, including a running call', () => {
         expect(toolGroupIcon([run(), call('Read', { path: 'a' }, { state: 'running' })])).toBe('tool');
+    });
+
+    it('keeps the globe for browser calls whatever each of them did', () => {
+        const click = call('browser', { title: 'Click', operations: ['click'] });
+        const look = call('browser', { title: 'Look', operations: ['read'] });
+
+        expect(toolGroupIcon([click, look])).toBe('web');
+        expect(toolGroupIcon([click])).toBe('web');
+    });
+
+    it("gives Clowdy's own commands the icon of their group, and the general one when they mix with real commands or groups", () => {
+        const tell = clowdy('thread tell abc "Go on"');
+        const spawn = clowdy('thread spawn --title "Check"');
+        const update = clowdy('task update CLO-1 --status Done');
+
+        expect(clowdyGroupOf([tell, spawn])).toBe('thread');
+        expect(clowdyGroupOf([tell, update])).toBeUndefined();
+        expect(clowdyGroupOf([tell, run()])).toBeUndefined();
+        expect(clowdyGroupOf([run(), run()])).toBeUndefined();
+        expect(toolGroupIcon([tell, run()])).toBe('tool');
+        expect(toolGroupIcon([tell, update])).toBe('tool');
+        expect(toolGroupIcon([run(), run('pwd')])).toBe('terminal');
     });
 
     it('distinguishes different tools that share a generic MCP icon', () => {
@@ -90,6 +113,75 @@ describe('summarizeTools', () => {
         expect(summarizeTools([read('a.ts'), run(), call('Grep', { pattern: 'x' })])).toBe(
             'Explored 1 file, 1 search, ran 1 command'
         );
+    });
+
+    it("tells Clowdy's own commands by what they did to threads, tasks and chats, and not as commands that were run", () => {
+        expect(summarizeTools([clowdy('thread tell abc "Go on"')])).toBe('Messaged 1 thread');
+        expect(
+            summarizeTools([
+                clowdy('thread spawn --title "Check"'),
+                clowdy('thread spawn --title "Review"'),
+                clowdy('thread tell abc "Go on"'),
+                run(),
+            ])
+        ).toBe('Started 2 threads, messaged 1 thread, ran 1 command');
+        expect(
+            summarizeTools([
+                clowdy('task update CLO-1 --status Done'),
+                clowdy('task comment CLO-1 "Checked"'),
+                clowdy('task location-add CLO-1 --path /tmp'),
+                clowdy('task get CLO-2'),
+                clowdy('chat read c-1'),
+                clowdy('workflow run script.js'),
+            ])
+        ).toBe('Updated 2 tasks, commented on 1 task, read 1 task, read 1 chat, ran 1 workflow');
+        expect(summarizeTools([clowdy('board post "Working"'), run(), clowdy('git pr-attribution')])).toBe(
+            'Used Clowdy, ran 1 command'
+        );
+    });
+
+    it('tells what the browser calls did, in the order they first did it, and counts what they did more than once', () => {
+        const browser = (...operations: string[]) => call('browser', { title: 'Step', operations });
+
+        expect(summarizeTools([browser('click', 'read')])).toBe('Clicked');
+        expect(
+            summarizeTools([
+                browser('click', 'read'),
+                browser('scroll'),
+                browser('click', 'type', 'read'),
+                browser('drag', 'read'),
+                browser('click'),
+            ])
+        ).toBe('Clicked 3 times, scrolled, typed, dragged');
+        expect(summarizeTools([browser('navigate', 'read'), browser('read'), browser('wait')])).toBe(
+            'Opened a page, looked at the page, waited'
+        );
+        expect(summarizeTools([run(), browser('click'), read('a.ts')])).toBe('Ran 1 command, clicked, explored 1 file');
+        expect(toolGroupIcon([run(), browser('click')])).toBe('tool');
+    });
+
+    it('says the browser calls that do not say what they did, or what is not known of, as used the browser', () => {
+        const unnamed = call('browser', { title: 'Step' });
+
+        expect(summarizeTools([unnamed, unnamed])).toBe('Used the browser');
+        expect(summarizeTools([unnamed, call('browser', { operations: ['teleport'] }), run()])).toBe(
+            'Used the browser, ran 1 command'
+        );
+        expect(summarizeTools([call('browser', { operations: ['click'] }, { state: 'running' })])).toBe(
+            'Used the browser'
+        );
+    });
+
+    it('counts the looks at images as images viewed', () => {
+        const look = call('view_image', { path: '/tmp/a.png' });
+
+        expect(summarizeTools([call('Edit', { file_path: 'a.ts' }), run(), look])).toBe(
+            'Edited 1 file, ran 1 command, viewed 1 image'
+        );
+        expect(summarizeTools([run(), look, call('view_image', { path: '/tmp/b.png' })])).toBe(
+            'Ran 1 command, viewed 2 images'
+        );
+        expect(toolGroupIcon([run(), look])).toBe('tool');
     });
 
     it('says the other tools it cannot tell apart as used', () => {

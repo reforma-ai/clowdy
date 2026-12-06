@@ -7,8 +7,10 @@ import {
     COMMIT_MESSAGE_SETTING_ID,
     commitMessageAgent,
     DEFAULT_ARCHIVE_RETENTION,
+    DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_SLEEP_MODE,
     folderNames,
+    followedPreset,
     isBusyRunStatus,
     isTerminalRunStatus,
     MAX_ATTACHMENT_BYTES,
@@ -48,9 +50,13 @@ import { fixtureFileContents } from './fixtureFiles';
 import { applyFolderSettings } from './fixtureFolderSettings';
 import { type FixtureBranchPlace, type FixtureBranchScript, FixtureGitBranches } from './fixtureGitBranches';
 import { type FixtureCloneScript, FixtureGitClone } from './fixtureGitClone';
+import { FixtureGitHubSetup, fixtureMachine } from './fixtureGitHubSetup';
+import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
 import { fail, type Outcome, ok } from './fixtureOutcome';
+import { FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
+import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
 import { FixtureTasks } from './fixtureTasks';
 import { FixtureTerminals } from './fixtureTerminals';
 import {
@@ -104,7 +110,13 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitHubAccountResult,
+    GitHubSetup,
+    GitHubToolId,
+    GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPullRequestSummary,
@@ -119,6 +131,7 @@ import type {
     GitSyncResult,
     GitSyncTarget,
     GitViewedMark,
+    GlobalPermissionPresetId,
     Health,
     PowerSettings,
     Project,
@@ -133,6 +146,8 @@ import type {
     RootSnapshot,
     Run,
     RunId,
+    ServerInfo,
+    ServerList,
     SkillCatalog,
     SleepMode,
     StreamItem,
@@ -148,6 +163,7 @@ import type {
     ThreadNotice,
     WorkspaceId,
 } from '@clowdy/protocol';
+import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 export interface FixtureTransportOptions {
@@ -161,6 +177,10 @@ export interface FixtureTransportOptions {
     branches?: readonly FixtureBranchScript[];
     /** How a clone of a repository ends (`fixtureGitClone.ts`): it goes through unless a script says otherwise. */
     clone?: FixtureCloneScript;
+    /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
+    gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
+    /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
+    servers?: FixtureServersOptions;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -319,10 +339,15 @@ export class FixtureTransport implements Transport {
     readonly #tasks: FixtureTasks;
     /** The shells, which run nothing: see `fixtureTerminals.ts`. */
     readonly #terminals = new FixtureTerminals();
+    /** The preview servers of the fixture project, whose terminals are among the shells: see `fixtureServers.ts`. */
+    readonly #servers: FixtureServers;
     /** What the commits made here took out of each place's uncommitted files. */
     readonly #gitWrites: FixtureGitWrites;
     /** Where each place's branch stands against its upstream, which a fetch, a pull, a push and a commit move. */
     readonly #gitRemote: FixtureGitRemote;
+    /** The account `gh` is signed in to, and what publishing a repository to GitHub does (`fixtureGitPublish.ts`). */
+    readonly #gitPublish: FixtureGitPublish;
+    readonly #gitHub: FixtureGitHubSetup;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
@@ -336,11 +361,39 @@ export class FixtureTransport implements Transport {
         gitWrites,
         branches,
         clone,
+        gitHub,
+        servers,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#timeline = timeline;
+        this.#servers = new FixtureServers(
+            {
+                openTerminal: (projectId, place, terminal) => {
+                    const project = this.#project(projectId);
+                    const workspace =
+                        place.workspaceId === undefined
+                            ? undefined
+                            : this.#workspaceOf(project, place.workspaceId, place.folderId);
+
+                    return this.#terminals.create(
+                        project,
+                        { projectId, ...place, cols: 120, rows: 30 },
+                        workspace,
+                        terminal
+                    ).id;
+                },
+                closeTerminal: id => this.#terminals.close(id),
+            },
+            servers
+        );
         this.#gitWrites = new FixtureGitWrites(gitWrites);
         this.#gitRemote = new FixtureGitRemote(gitWrites?.remote);
+        const machine = fixtureMachine(gitWrites?.github);
+
+        this.#gitPublish = new FixtureGitPublish(gitWrites, machine);
+        this.#gitHub = new FixtureGitHubSetup(machine, { github: gitWrites?.github, ...gitHub }, () =>
+            this.#data.projects.forEach(project => this.#emit(project.id, { type: 'github.changed' }))
+        );
         this.#branches = new FixtureGitBranches(branches);
         this.#gitClone = new FixtureGitClone(clone);
 
@@ -1086,6 +1139,80 @@ export class FixtureTransport implements Transport {
         );
     }
 
+    async initGit(projectId: ProjectId, place: PlaceRef): Promise<GitInitResult> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+
+        if (workspace) throw new TransportError('A worktree is already a git repository', 409);
+
+        if (head?.branch) throw new TransportError(`${folder.path} is already a git repository`, 409);
+
+        const result = await this.#gitWrites.init();
+
+        // The fixtures keep no files: the folder now has a branch, as a repository has, and what the fixtures say of a checkout is what it shows.
+        this.#data.git[folder.path] = { branch: result.branch };
+
+        return structuredClone(result);
+    }
+
+    async getGitHubAccount(): Promise<GitHubAccountResult> {
+        return structuredClone(await this.#gitPublish.account());
+    }
+
+    getGitHubSetup(): Promise<GitHubSetup> {
+        return this.#gitHub.read();
+    }
+
+    async installGitHubTool(tool: GitHubToolId): Promise<void> {
+        this.#gitHub.install(tool);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        this.#gitHub.signIn();
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        this.#gitHub.cancelSignIn();
+    }
+
+    async publishGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ): Promise<GitPublishResult> {
+        const status = await this.getGitStatus(projectId, place);
+
+        if (!status.isRepository) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        if (status.origin) throw new TransportError('The repository already has an origin', 409);
+
+        const { head: position, merging, rebasing } = status;
+
+        if (position.kind === 'detached') throw new TransportError('HEAD is detached, switch to a branch first', 409);
+
+        if (position.kind === 'unborn') throw new TransportError('The branch has no commits yet', 409);
+
+        if (rebasing) throw new TransportError('A rebase is in progress', 409);
+
+        if (merging) throw new TransportError('A merge is in progress', 409);
+
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const remotePlace = this.#remotePlace(head, workspace, place);
+
+        const result = await this.#gitPublish.publish(request, {
+            folderPath: folder.path,
+            branch: position.name,
+            // The repository is on GitHub: the folder has `origin` from here on, whether the push goes through or not.
+            onCreated: remote => {
+                this.#data.git[folder.path] = { ...this.#data.git[folder.path], remoteUrl: remote };
+                this.#gitRemote.originAdded();
+            },
+        });
+
+        this.#gitRemote.published(remotePlace);
+
+        return structuredClone(result);
+    }
+
     async generateGitMessage(
         projectId: ProjectId,
         place: PlaceRef,
@@ -1345,9 +1472,54 @@ export class FixtureTransport implements Transport {
         if (!group?.isRepository)
             return fail('invalid', 'A worktree needs the root of a git repository, and this folder is not one');
 
-        const worktree = group.worktrees.find(candidate => candidate.path === command.path);
-
-        if (!worktree) return fail('conflict', 'Git does not list it as a worktree of the folder');
+        const listed = group.worktrees.find(candidate => candidate.path === command.path);
+        const linkedHere = data.chats.filter(
+            chat =>
+                chat.projectId === project.id &&
+                chat.workspace?.folderId === folder.id &&
+                chat.workspace.path === command.path
+        );
+        if (
+            command.forgetMissing &&
+            (!command.chatDisposition ||
+                command.expectedChatIds === undefined ||
+                command.deleteBranch ||
+                command.discard ||
+                command.tidy)
+        )
+            return fail(
+                'invalid',
+                'Finishing a missing worktree requires confirmed chats and leaves files and branch untouched'
+            );
+        if (command.forgetMissing && listed) return fail('conflict', 'Git lists this worktree again');
+        if (!listed && (!command.forgetMissing || !linkedHere.length))
+            return fail('conflict', 'Git does not list it as a worktree of the folder');
+        if (
+            command.forgetMissing &&
+            data.chats.some(chat => {
+                const place = chat.workspace;
+                return (
+                    place &&
+                    place.id !== linkedHere[0]?.workspace?.id &&
+                    (place.path === command.path || place.path.startsWith(`${command.path}/`))
+                );
+            })
+        )
+            return fail('conflict', 'Another space or folder has chats in this worktree');
+        const worktree = listed ?? {
+            path: command.path,
+            head: '',
+            main: false,
+            missing: true,
+            changes: 0,
+            submodules: false,
+            managed: false,
+            chats: linkedHere.map(chat => ({
+                id: chat.id,
+                title: chat.title,
+                archived: chat.archivedAt !== undefined,
+            })),
+        };
 
         if (
             command.expectedBranch &&
@@ -1453,7 +1625,7 @@ export class FixtureTransport implements Transport {
         const edits = this.#worktreeEdits(folder.path);
         const deleted = command.deleteBranch === true && worktree.branch !== undefined;
 
-        edits.removed.push(worktree.path);
+        if (listed) edits.removed.push(worktree.path);
 
         if (worktree.branch !== undefined) (deleted ? edits.deleted : edits.kept).push(worktree.branch);
 
@@ -1718,9 +1890,13 @@ export class FixtureTransport implements Transport {
                 ...below('.briefback', this.#data.briefback[root] ?? this.#data.briefback[folder.path]),
             ]);
 
+            // The folder lists the servers of `fixtureServers.ts` in the launch file a project has; one that lists none has no such file.
+            const launchFile = this.#servers.launchFile(projectId);
+
             fileSystem = new MemoryFileSystem({
                 ...fixtureFileContents(this.#data.files[root] ?? this.#data.files[folder.path] ?? []),
                 ...documents,
+                ...(launchFile !== undefined && { '.clowdy/launch.json': launchFile }),
             });
             this.#fileSystems.set(key, fileSystem);
         }
@@ -1745,8 +1921,10 @@ export class FixtureTransport implements Transport {
         return structuredClone(attachment);
     }
 
-    async getToolImage(_runId: RunId, _itemId: string, _imageId: string): Promise<Blob> {
-        throw new Error('Image not found');
+    async getToolImage(_runId: RunId, _itemId: string, imageId: string): Promise<Blob> {
+        if (!imageId.startsWith(FIXTURE_SHOT_PREFIX)) throw new Error('Image not found');
+
+        return fixtureScreenshot(imageId);
     }
 
     async getAttachment(projectId: ProjectId, attachmentId: string): Promise<Blob> {
@@ -1812,19 +1990,27 @@ export class FixtureTransport implements Transport {
         return this.getBriefbackStatus();
     }
 
+    #globalPermission: GlobalPermissionPresetId = DEFAULT_GLOBAL_PERMISSION;
     #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
     #browserSiteAccess: BrowserSiteAccess = 'ask';
+    #browserEnabled = true;
     #browserRevision = crypto.randomUUID();
 
     async getBrowserSettings(): Promise<BrowserSettings> {
         this.#browserRevision = crypto.randomUUID();
-        return { siteAccess: this.#browserSiteAccess, revision: this.#browserRevision };
+        return { siteAccess: this.#browserSiteAccess, enabled: this.#browserEnabled, revision: this.#browserRevision };
     }
     async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
         if (revision !== this.#browserRevision) throw new Error('Browser settings changed, reload and try again');
         this.#browserSiteAccess = siteAccess;
         this.#browserRevision = crypto.randomUUID();
-        return { siteAccess, revision: this.#browserRevision };
+        return { siteAccess, enabled: this.#browserEnabled, revision: this.#browserRevision };
+    }
+    async setBrowserEnabled(enabled: boolean, revision: string): Promise<BrowserSettings> {
+        if (revision !== this.#browserRevision) throw new Error('Browser settings changed, reload and try again');
+        this.#browserEnabled = enabled;
+        this.#browserRevision = crypto.randomUUID();
+        return { siteAccess: this.#browserSiteAccess, enabled, revision: this.#browserRevision };
     }
     #pullRequestAttribution: boolean | undefined;
     #pullRequestAttributionConflict = false;
@@ -1998,6 +2184,34 @@ export class FixtureTransport implements Transport {
         return this.#terminals.open(terminalId, handlers);
     }
 
+    async listServers(projectId: ProjectId, place: PlaceRef): Promise<ServerList> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.list(projectId, place));
+    }
+
+    async startServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.start(projectId, place, name));
+    }
+
+    async stopServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.stop(projectId, place, name));
+    }
+
+    /** The place of a request about servers is the project's: `404` for a folder or a worktree that is not, `503` for a worktree not made yet. */
+    #serverPlace(projectId: ProjectId, { folderId, workspaceId }: PlaceRef): void {
+        const project = this.#project(projectId);
+
+        if (!project.folders.some(candidate => candidate.id === folderId))
+            throw new TransportError(`Folder ${folderId} does not exist`, 404);
+
+        if (workspaceId !== undefined) this.#workspaceOf(project, workspaceId, folderId);
+    }
+
     /* --------------------------------- Events --------------------------------- */
 
     #emit(projectId: ProjectId, data: EventData): void {
@@ -2005,6 +2219,21 @@ export class FixtureTransport implements Transport {
 
         this.#log.push(event);
         this.#subscribers.forEach(deliver => deliver(event));
+    }
+
+    /** What an agent runs on: its own choice, else the global one, else Full access where it has no such preset, as the daemon works it out. */
+    #settlePermissions(agent: AgentInfo): void {
+        const { permissions } = agent;
+
+        if (!permissions) return;
+
+        permissions.global = this.#globalPermission;
+        permissions.effective =
+            permissions.value ??
+            followedPreset(
+                permissions.presets.map(preset => preset.id),
+                this.#globalPermission
+            );
     }
 
     /** Tells every project's clients to refetch the agents, as the daemon does. */
@@ -2162,10 +2391,12 @@ export class FixtureTransport implements Transport {
             setting.value = value;
         }
 
-        // `value` is the person's choice only: `null` takes it back, and the agent runs on its provider's default.
+        // `value` is the person's choice only: `null` takes it back, and the agent follows the global choice.
         if (agent.permissions && permission !== undefined) {
             if (permission === null) delete agent.permissions.value;
             else agent.permissions.value = permission;
+
+            this.#settlePermissions(agent);
         }
 
         // What the person changed about how the agent starts, kept as the daemon keeps it: a path they chose (`null` goes
@@ -3035,6 +3266,13 @@ export class FixtureTransport implements Transport {
                 return ok({ settings: command.settings });
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
+            case 'agents.setPermission': {
+                this.#globalPermission = command.preset;
+                data.agents.forEach(agent => this.#settlePermissions(agent));
+                this.#agentsChanged();
+
+                return ok({ preset: command.preset });
+            }
             case 'agents.setSharedSetting': {
                 for (const agent of data.agents) {
                     const setting = agent.settings?.find(candidate => candidate.id === command.id);

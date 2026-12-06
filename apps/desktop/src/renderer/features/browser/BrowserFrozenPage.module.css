@@ -1,0 +1,21 @@
+/* Where the native page is, so the window's own overlays stand over it. */
+.area {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+/* The native page is masked with the same radius, and its top corners are square where it meets the toolbar. */
+.image {
+    position: absolute;
+    display: block;
+    border-radius: var(--radius-xl);
+    user-select: none;
+}
+
+.image[data-square-top] {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+}

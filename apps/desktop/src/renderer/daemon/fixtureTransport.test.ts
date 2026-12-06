@@ -1387,7 +1387,7 @@ describe('FixtureTransport agents', () => {
         expect((await transport.command({ type: 'agent.update', id: 'nobody', enabled: true })).ok).toBe(false);
     });
 
-    it('lists the permission presets of each agent, none chosen, with the default the provider has', async () => {
+    it('lists the permission presets of each agent, none chosen, every agent on the global choice, Full access to begin with', async () => {
         const agents = await agentsOf(new FixtureTransport());
 
         expect(agents.claude?.permissions?.presets.map(preset => preset.id)).toEqual([
@@ -1403,14 +1403,38 @@ describe('FixtureTransport agents', () => {
             'Full access',
         ]);
         expect(agents.cursor?.permissions?.presets.map(preset => preset.id)).toEqual(['ask', 'full']);
-        expect([agents.claude, agents.codex, agents.cursor].map(agent => agent?.permissions?.default)).toEqual([
-            'auto',
-            'auto',
+        expect([agents.claude, agents.codex, agents.cursor].map(agent => agent?.permissions?.global)).toEqual([
+            'full',
+            'full',
+            'full',
+        ]);
+        expect([agents.claude, agents.codex, agents.cursor].map(agent => agent?.permissions?.effective)).toEqual([
+            'full',
+            'full',
             'full',
         ]);
         expect(
             [agents.claude, agents.codex, agents.cursor].every(agent => agent?.permissions?.value === undefined)
         ).toBe(true);
+    });
+
+    it('takes one global choice for every agent, which each agent follows unless it has a preset of its own, and runs on Full access where it has none', async () => {
+        const { transport } = await connected();
+
+        await transport.command({ type: 'agent.update', id: 'codex', permission: 'accept-edits' });
+
+        expect((await transport.command({ type: 'agents.setPermission', preset: 'auto' })).ok).toBe(true);
+
+        const agents = await agentsOf(transport);
+
+        expect(agents.claude?.permissions).toMatchObject({ global: 'auto', effective: 'auto' });
+        expect(agents.codex?.permissions).toMatchObject({ global: 'auto', effective: 'accept-edits' });
+        // Cursor has the pair only: no Approve for me, so Full access.
+        expect(agents.cursor?.permissions).toMatchObject({ global: 'auto', effective: 'full' });
+
+        await transport.command({ type: 'agents.setPermission', preset: 'ask' });
+
+        expect((await agentsOf(transport)).cursor?.permissions).toMatchObject({ global: 'ask', effective: 'ask' });
     });
 
     it('takes the permission preset an agent offers, takes it back with null, and refuses one it does not offer', async () => {
@@ -1424,11 +1448,13 @@ describe('FixtureTransport agents', () => {
         expect(events.some(event => event.data.type === 'agents.changed')).toBe(true);
         expect((await agentsOf(transport)).claude?.permissions).toMatchObject({
             value: 'accept-edits',
-            default: 'auto',
+            effective: 'accept-edits',
+            global: 'full',
         });
 
         expect((await transport.command({ type: 'agent.update', id: 'claude', permission: null })).ok).toBe(true);
         expect((await agentsOf(transport)).claude?.permissions).not.toHaveProperty('value');
+        expect((await agentsOf(transport)).claude?.permissions).toMatchObject({ effective: 'full' });
 
         // Cursor has the pair only; nothing else about the agent changes when a preset is refused.
         const refused = await transport.command({
@@ -2273,5 +2299,38 @@ describe('the fixture sub-agents', () => {
         expect(await lines('r-na-01')).toBe(1);
         expect(await lines('r-na-03')).toBeGreaterThan(4);
         expect(await lines('r-na-04')).toBeGreaterThan(16);
+    });
+
+    it('announces a change of the GitHub setup to every project when an install or a sign-in starts and ends', async () => {
+        const { transport, events } = await connected({ gitWrites: { github: 'no_gh' } });
+        const changed = () => events.filter(event => event.data.type === 'github.changed');
+        const projects = (await transport.getRootSnapshot()).projects.length;
+
+        await transport.installGitHubTool('gh');
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(changed()).toHaveLength(projects);
+        expect(new Set(changed().map(event => event.projectId)).size).toBe(projects);
+
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(changed()).toHaveLength(projects * 2);
+        expect((await transport.getGitHubSetup()).gh.installed).toBe(true);
+    });
+
+    it('shares the machine with the Publish dialog: an install and a sign-in show in the account it reads', async () => {
+        const { transport } = await connected({ gitWrites: { github: 'no_gh' } });
+
+        expect(await transport.getGitHubAccount()).toEqual({ state: 'no_gh' });
+
+        await transport.installGitHubTool('gh');
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(await transport.getGitHubAccount()).toMatchObject({ state: 'not_signed_in' });
+
+        await transport.startGitHubSignIn();
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(await transport.getGitHubAccount()).toMatchObject({ state: 'ready', login: 'dev' });
     });
 });

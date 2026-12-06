@@ -77,6 +77,73 @@ describe('browser command boundary', () => {
             expect(() => parseBrowserCommand({ type: 'space', space }, 1000, 800)).toThrow();
     });
 
+    it('takes the page menu’s commands, with their defaults, and refuses what does not fit them', () => {
+        for (const step of ['in', 'out', 'reset'])
+            expect(parseBrowserCommand({ type: 'zoom', step }, 1000, 800)).toEqual({ type: 'zoom', step });
+        for (const type of ['openFind', 'stopFind', 'print'])
+            expect(parseBrowserCommand({ type, extra: 'ignored' }, 1000, 800)).toEqual({ type });
+        // A search goes forward and begins anew unless it says otherwise.
+        expect(parseBrowserCommand({ type: 'find', text: 'needle' }, 1000, 800)).toEqual({
+            type: 'find',
+            text: 'needle',
+            forward: true,
+            findNext: false,
+        });
+        expect(
+            parseBrowserCommand({ type: 'find', text: 'needle', forward: false, findNext: true }, 1000, 800)
+        ).toEqual({ type: 'find', text: 'needle', forward: false, findNext: true });
+        // An empty text is a search that was cleared, and it is the main process that clears the page.
+        expect(parseBrowserCommand({ type: 'find', text: '' }, 1000, 800)).toMatchObject({ text: '' });
+        for (const step of ['', 'IN', 'up', 100, undefined])
+            expect(() => parseBrowserCommand({ type: 'zoom', step }, 1000, 800)).toThrow();
+        expect(() => parseBrowserCommand({ type: 'zoom', percent: 150 }, 1000, 800)).toThrow();
+        for (const bad of [
+            { text: 7 },
+            { text: undefined },
+            { text: 'x'.repeat(1025) },
+            { text: 'a', forward: 'yes' },
+            { text: 'a', findNext: 1 },
+        ])
+            expect(() => parseBrowserCommand({ type: 'find', ...bad }, 1000, 800)).toThrow();
+    });
+
+    it('takes the size a page is drawn at, or none for Auto, and refuses what is not a size', () => {
+        const phone = { width: 402, height: 874, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro' };
+        expect(parseBrowserCommand({ type: 'viewport', viewport: phone }, 1000, 800)).toEqual({
+            type: 'viewport',
+            viewport: phone,
+        });
+        expect(parseBrowserCommand({ type: 'viewport', viewport: null }, 1000, 800)).toEqual({
+            type: 'viewport',
+            viewport: null,
+        });
+        // A custom size names no device, and anything extra is left out of what reaches the page.
+        expect(
+            parseBrowserCommand(
+                { type: 'viewport', viewport: { width: 200, height: 3840, mobile: false, deviceScaleFactor: 1, x: 1 } },
+                1000,
+                800
+            )
+        ).toEqual({ type: 'viewport', viewport: { width: 200, height: 3840, mobile: false, deviceScaleFactor: 1 } });
+        for (const bad of [
+            undefined,
+            'phone',
+            {},
+            { ...phone, width: 199 },
+            { ...phone, height: 3841 },
+            { ...phone, width: 402.5 },
+            { ...phone, width: '402' },
+            { ...phone, mobile: 'yes' },
+            { ...phone, mobile: undefined },
+            { ...phone, deviceScaleFactor: 0 },
+            { ...phone, deviceScaleFactor: 5 },
+            { ...phone, deviceScaleFactor: Number.NaN },
+            { ...phone, device: 'nokia-3310' },
+            { ...phone, device: 7 },
+        ])
+            expect(() => parseBrowserCommand({ type: 'viewport', viewport: bad }, 1000, 800)).toThrow();
+    });
+
     it('refuses a view outside its owning window', () => {
         expect(() =>
             parseBrowserCommand({ type: 'bounds', bounds: { x: 900, y: 0, width: 200, height: 100 } }, 1000, 800)

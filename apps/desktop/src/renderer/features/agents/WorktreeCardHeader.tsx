@@ -355,7 +355,7 @@ function WorktreeCardMenu({
                           },
                       ]
                     : []),
-                ...(!card.main && !card.pending
+                ...(!card.main
                     ? worktreeMenuExtras({
                           root,
                           projectId: project.id,

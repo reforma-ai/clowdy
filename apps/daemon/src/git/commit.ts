@@ -1,9 +1,11 @@
 import { MAX_GIT_MESSAGE_CHARS } from '@clowdy/protocol';
 
+import { readPullRequestAttribution } from '../db/appSettings';
 import { gitLine, gitRead } from '../domain/git';
 import { exclusive, pathKey, placeOf } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
+import { COMMIT_ATTRIBUTION } from '../runs/prompts';
 import { selectChanged } from './selection';
 import { rebaseUnderWay } from './state';
 import { namesSigningKey, SIGNING_HINT, WriteEnvironment } from './writeEnv';
@@ -142,6 +144,7 @@ export class GitWrites {
 
             const env = await this.environment.of(place.path);
             const run = (args: string[]) => this.#git(place.path, env, args);
+            const text = await this.#attributed(place.path, env, message);
             const [toAdd, stagedBefore] = await Promise.all([
                 this.#untracked(place.path, gitPaths),
                 this.#staged(place.path, gitPaths),
@@ -152,7 +155,7 @@ export class GitWrites {
             try {
                 if (newlyStaged.length > 0) this.#check(await run(['add', '--', ...newlyStaged]));
 
-                this.#check(await run(['commit', '-m', message, '--', ...gitPaths]));
+                this.#check(await run(['commit', '-m', text, '--', ...gitPaths]));
             } catch (error) {
                 // Best effort to unstage new files. On shutdown git may not run, leaving them staged; external staging may also race this reset.
                 if (newlyStaged.length > 0) await run(['reset', '-q', '--', ...newlyStaged]);
@@ -218,7 +221,7 @@ export class GitWrites {
 
             const env = await this.environment.of(cwd);
 
-            this.#check(await this.#git(cwd, env, ['commit', '-m', message]));
+            this.#check(await this.#git(cwd, env, ['commit', '-m', await this.#attributed(cwd, env, message)]));
 
             const sha = await gitLine(cwd, ['rev-parse', 'HEAD']);
 
@@ -226,6 +229,29 @@ export class GitWrites {
 
             return { sha, shortSha: sha.slice(0, 7), subject: message.trim().split('\n')[0]!.trim() };
         });
+    }
+
+    /**
+     * The message with the Clowdy trailer when attribution is on (`COMMIT_ATTRIBUTION`), added the way `git interpret-trailers` does it: an existing trailer block is extended, a message
+     * with no body gets a block of its own, and a message that has the trailer already is left as it is, whatever its case and place in the block. The message the person typed is not
+     * changed, and a commit never fails for this: with the preference off or unreadable (a conflict, a stored value that is no choice), or with a `git` that cannot add the trailer, the message goes as it was.
+     */
+    async #attributed(cwd: string, env: Record<string, string>, message: string): Promise<string> {
+        try {
+            if (!readPullRequestAttribution(this.#store.db)) return message;
+        } catch {
+            return message;
+        }
+
+        // `--no-divider`: a `---` line in a message is its own, not the start of a patch.
+        const run = await this.#git(
+            cwd,
+            env,
+            ['interpret-trailers', '--no-divider', '--if-exists', 'addIfDifferent', '--trailer', COMMIT_ATTRIBUTION],
+            message
+        );
+
+        return run.code === 0 && run.stdout.trim() !== '' ? run.stdout : message;
     }
 
     /** A commit of some paths cannot be made in the middle of a merge (git says `cannot do a partial commit during a merge`), and a file with conflicts is not the person's to commit as it is. */
@@ -252,12 +278,13 @@ export class GitWrites {
         if (conflicted.length > 0) throw conflict(`${conflicted[0]} has merge conflicts`);
     }
 
-    /** `git` in the place with the write environment, asked to stop with `SIGTERM` so it removes its lock files when the time is up. */
-    #git(cwd: string, env: Record<string, string>, args: string[]): Promise<RunResult> {
+    /** `git` in the place with the write environment, asked to stop with `SIGTERM` so it removes its lock files when the time is up; `input` is what it reads on its standard input. */
+    #git(cwd: string, env: Record<string, string>, args: string[], input?: string): Promise<RunResult> {
         // The paths are plain names, never patterns: `*`, `[` and a leading `:` in a file's name are the file's own.
         return runProgram('git', ['--literal-pathspecs', ...args], {
             env,
             cwd,
+            input,
             timeoutMs: this.#timeoutMs,
             maxChars: MAX_PRINTED_CHARS,
             signal: this.#stopper.signal,

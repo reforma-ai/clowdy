@@ -1,4 +1,5 @@
 import { WINDOW_MATERIAL_ARGUMENT } from '../shared/bridge';
+import { PREFERRED_BROWSER_TARGET } from '../shared/browser';
 
 import type {
     BrowserWindowConstructorOptions,
@@ -17,6 +18,18 @@ const WINDOWS_MICA_BUILD = 22621;
 export const APP_SCHEME = 'app';
 export const APP_HOST = 'clowdy';
 export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
+
+/** App actions always open outside; links in user content may use the browser panel. */
+export function routeAppLink(
+    url: string,
+    frameName: string | undefined,
+    internalLinks: boolean,
+    openInternal: (url: string) => void,
+    openExternal: (url: string) => void
+): void {
+    if (internalLinks && frameName === PREFERRED_BROWSER_TARGET) openInternal(url);
+    else openExternal(url);
+}
 
 /** `app:` is a standard, secure origin with `fetch`; it gets no CSP bypass, CORS, or service workers. */
 export const appScheme: CustomScheme = {
@@ -149,16 +162,17 @@ function navigationDecision(url: string, trustedOrigin: string): 'allow' | 'exte
 export function lockNavigation(
     contents: Pick<WebContents, 'on' | 'setWindowOpenHandler'>,
     trustedOrigin: string,
-    openExternal: (url: string) => void,
+    openExternal: (url: string, frameName?: string) => void,
     allowOverlay?: (url: string, frameName: string) => WindowOpenHandlerResponse | undefined
 ): void {
     let lastExternalOpen = Number.NEGATIVE_INFINITY;
-    const openOutside = (url: string) => {
+    const openOutside = (url: string, frameName?: string) => {
         // A monotonic clock: a wall clock set back would block every link until it caught up.
         if (performance.now() - lastExternalOpen < EXTERNAL_OPEN_INTERVAL_MS) return;
 
         lastExternalOpen = performance.now();
-        openExternal(url);
+        if (frameName) openExternal(url, frameName);
+        else openExternal(url);
     };
 
     contents.on('will-navigate', event => {
@@ -174,7 +188,7 @@ export function lockNavigation(
     contents.setWindowOpenHandler(({ url, frameName }) => {
         const overlay = allowOverlay?.(url, frameName);
         if (overlay) return overlay;
-        if (navigationDecision(url, trustedOrigin) === 'external') openOutside(url);
+        if (navigationDecision(url, trustedOrigin) === 'external') openOutside(url, frameName);
 
         return { action: 'deny' };
     });

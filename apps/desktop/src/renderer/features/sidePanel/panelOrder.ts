@@ -1,4 +1,4 @@
-import { makeAutoObservable } from 'mobx';
+import { makeAutoObservable, observableRef } from 'mobx';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { SIDE_PANEL_TABS } from '../../stores/UiStore';
@@ -23,22 +23,50 @@ function normalized(value: unknown): SidePanelTab[] {
 
 /** One panel order for all projects on this computer. */
 export class PanelOrder {
-    order: SidePanelTab[];
+    /** The order the person chose, with every tab in it, the hidden ones at their places. */
+    private chosen: SidePanelTab[];
+    /** Tabs that are not there now: the Browser tab while the built-in browser is turned off. They keep their place in the order, for when they come back. */
+    private hidden: readonly SidePanelTab[] = [];
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
-        this.order = normalized(readStored(storage, KEY));
-        makeAutoObservable(this);
+        this.chosen = normalized(readStored(storage, KEY));
+        makeAutoObservable<PanelOrder, 'chosen' | 'hidden'>(this, { chosen: observableRef, hidden: observableRef });
     }
 
+    /** The tabs the rail shows, in its order: the hidden ones are left out, and so is their digit. */
+    get order(): SidePanelTab[] {
+        return this.chosen.filter(tab => !this.hidden.includes(tab));
+    }
+
+    setHidden(tabs: readonly SidePanelTab[]): void {
+        if (tabs.length === this.hidden.length && tabs.every(tab => this.hidden.includes(tab))) return;
+
+        this.hidden = tabs;
+    }
+
+    /** Saves the order of the tabs that are shown; a hidden tab stays after the tab it followed. */
     setOrder(order: readonly SidePanelTab[]): void {
-        this.order = normalized(order);
-        writeStored(this.#storage, KEY, this.order);
+        const shown = normalized(order).filter(tab => !this.hidden.includes(tab));
+        const next = [...shown];
+
+        for (const tab of this.hidden) {
+            const before = this.chosen
+                .slice(0, this.chosen.indexOf(tab))
+                .reverse()
+                .find(candidate => next.includes(candidate));
+
+            next.splice(before === undefined ? 0 : next.indexOf(before) + 1, 0, tab);
+        }
+
+        this.chosen = next;
+        writeStored(this.#storage, KEY, this.chosen);
     }
 
     reset(): void {
-        this.setOrder(SIDE_PANEL_TABS);
+        this.chosen = normalized(SIDE_PANEL_TABS);
+        writeStored(this.#storage, KEY, this.chosen);
     }
 }
 export const panelOrder = new PanelOrder(browserStorage());

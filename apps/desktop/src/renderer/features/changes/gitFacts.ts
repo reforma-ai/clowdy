@@ -27,6 +27,9 @@ export const GIT_POLL_MS = 60_000;
  */
 export const GIT_COALESCE_MS = 1_000;
 
+/** How often the status of a place is read while an agent works in it (`GitFacts.watch`). */
+export const GIT_WATCH_MS = 4_000;
+
 /** How many places keep their last answer after nothing observes them any more: coming back to a chat of a place shows what it knew while the new read is on its way. */
 const MAX_IDLE_PLACES = 8;
 
@@ -86,11 +89,11 @@ export class Fact<T> {
         makeAutoObservable<Fact<T>, 'read'>(this, { read: false, value: observableRef });
     }
 
-    /** Reads again. Never rejects: a failure is `stale` and `error`. */
-    async refresh(): Promise<void> {
+    /** Reads again. Never rejects: a failure is `stale` and `error`. A `quiet` read does not say it is loading, so what disables itself while a read is on its way does not blink at a read made on a timer. */
+    async refresh(quiet = false): Promise<void> {
         const request = ++this.#request;
 
-        this.loading = true;
+        if (!quiet) this.loading = true;
 
         try {
             const value = await this.read();
@@ -243,6 +246,7 @@ const isHidden = () => typeof document !== 'undefined' && document.hidden;
  * - once when the first observer comes (not when another place's observer is added, and not again within a second of a read that just started);
  * - when the window gets focus or becomes visible again (the branch changes in a terminal or by an agent while the app is in the background), one read for both events;
  * - when the caller says so (`refresh`): the end of a run of the open chat, a commit, a fetch, a pull or a push;
+ * - every `GIT_WATCH_MS` while an agent works in the place (`watch`, which the chat view asks for): the status alone, and the round only when the status says something new;
  * - every `GIT_POLL_MS` while a check of the place's pull request is not finished, and for the pull request alone.
  *
  * Nothing is read while the window is hidden: the read that was due waits for the window to be visible again, which asks for all of them. A place that turned out to be no repository
@@ -299,6 +303,27 @@ export class GitFacts {
         const slot = this.#slots.get(keyText(key));
 
         if (slot && slot.observers > 0) this.#readAll(slot);
+    }
+
+    /**
+     * Reads the status of an observed place while an agent works in it, so what the agent does with its own tools (a `git add`, a commit, a merge that ends) shows as it happens and not when the run ends.
+     * It is one `git status`, asked quietly and not while another is on its way; only when the answer differs from the last one does the whole round of reads follow, so the lists of the Changes
+     * tab come with it. The pull request is not read: it goes to the network, and the end of the run asks for it.
+     */
+    watch(key: GitPlaceKey): void {
+        const slot = this.#slots.get(keyText(key));
+
+        if (!slot || slot.observers === 0 || isHidden()) return;
+
+        const { facts } = slot;
+
+        if (facts.status.loading) return;
+
+        const before = facts.status.value;
+
+        void facts.status.refresh(true).then(() => {
+            if (facts.status.value !== before && slot.observers > 0) this.#readAll(slot, true);
+        });
     }
 
     /** Refreshes the observed checkouts and invalidates the idle ones after an operation that can move either. */
@@ -389,7 +414,8 @@ export class GitFacts {
         document.removeEventListener('visibilitychange', this.#onWindow);
     }
 
-    #readAll(slot: Slot): void {
+    /** `watched` is a round that goes on from a status `watch` has just read: it does not read the status again, and leaves the pull request, which goes to the network, to the end of the run. */
+    #readAll(slot: Slot, watched = false): void {
         if (isHidden()) return;
 
         slot.invalidated = undefined;
@@ -398,21 +424,22 @@ export class GitFacts {
 
         facts.startRound();
 
-        const status = facts.status.refresh();
+        const status = watched ? Promise.resolve() : facts.status.refresh();
 
         slot.startedAt = Date.now();
 
-        if (!wasNoRepository) return this.#readRest(slot);
+        if (!wasNoRepository) return this.#readRest(slot, watched);
 
         // A folder that is no repository is asked about its status alone, until it becomes one.
         void status.then(() => {
-            if (facts.isRepository === true) this.#readRest(slot);
+            if (facts.isRepository === true) this.#readRest(slot, watched);
         });
     }
 
-    #readRest(slot: Slot): void {
+    #readRest(slot: Slot, watched: boolean): void {
         void slot.facts.changes.refresh();
-        this.#readPullRequest(slot);
+
+        if (!watched) this.#readPullRequest(slot);
     }
 
     #readPullRequest(slot: Slot): void {

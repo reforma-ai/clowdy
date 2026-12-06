@@ -30,6 +30,15 @@
 - **Only the person answers an approval.** The thread tools give an agent no way to decide for a child; a child waiting on one reads `asking` to its parent, as for a question. A thread nobody is looking at waits until someone does.
 - **The card is in the stream, after the tool call it is about, built like `QuestionCard`** (the owner prefers it to bb's panel above the composer; to be judged live). The body follows bb: `$ command` clipped at four lines with "Show N more lines", a list of paths, a tool's name and detail; Deny on the left, Allow for session, Allow once as the main button; a decision in flight spins on its button. Reforma's `Approval` is not ported (two buttons on AI SDK states, no look for a decided request).
 
+## Scope change (owner, 2026-12-05)
+
+One choice for every agent replaces the default of each provider. The owner wants agents either to decide what is risky or to be left alone, and sees no reason to set that per agent.
+
+- **Settings > Chat > Permissions** holds one choice for every agent: `ask`, `auto` or `full` (`accept-edits` stays an agent's own step). It is kept in `agents.json` as `permission` and set by `agents.setPermission`; the default is **Full access**, so nothing waits on the person until they ask for it.
+- An agent runs on its own choice if the person made one (Advanced on its card, with `Follow the global choice` to take it back), else on the global choice, else on **Full access where it has no such preset** (the client's pair has no `auto`). `PermissionSupport.default` and the "Approve for me wherever the provider has it" decision are gone, and so is `AgentPermissions.default`: the info carries `global` and `effective`.
+- The card of an agent no longer has the permissions block; they moved into Advanced.
+- The approval card changed with it: Allow once is a contrast button, Deny a ghost danger one, the outcome of a refused request stands in the heading, and an allowed request is not drawn in the history at all.
+
 ## Out of scope
 
 - A per-project or per-chat override, a picker in the composer.

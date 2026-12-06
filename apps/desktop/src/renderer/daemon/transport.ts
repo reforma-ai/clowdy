@@ -32,7 +32,13 @@ import type {
     GitCommitResult,
     GitDiscardResult,
     GitFileSides,
+    GitHubAccountResult,
+    GitHubSetup,
+    GitHubToolId,
+    GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPushRequest,
@@ -54,6 +60,8 @@ import type {
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
+    ServerInfo,
+    ServerList,
     SkillCatalog,
     SleepMode,
     StreamItem,
@@ -236,6 +244,43 @@ export interface Transport {
      * Rejects with the daemon's reason when Git cannot discard the file. Not retried: a discard is not asked for twice.
      */
     discardGit: (projectId: ProjectId, place: PlaceRef, paths: string[]) => Promise<GitDiscardResult>;
+    /**
+     * Makes the folder of a place a repository (`POST git/init`): `git init -b main` and an empty first commit, as a new space's folder is made, with the files that are in it left untracked. Only a plain folder
+     * can be one, so `place` has no worktree. Answers the branch and the commit. Rejects with a `TransportError` carrying the daemon's reason: 409 for a folder that already is a repository, is inside one or for a
+     * worktree, 400 for a path that is not a folder, 503 for a folder gone from the disk or for a git that failed (the repository may be there, with no commit, when it was the commit). Not retried.
+     */
+    initGit: (projectId: ProjectId, place: PlaceRef) => Promise<GitInitResult>;
+    /**
+     * Who is signed in to github.com through the person's own `gh` (`GET git/github/account`), and the organizations that account belongs to, for the dialog that publishes a repository. `no_gh` and
+     * `not_signed_in` are answers, not failures: the dialog says what to do. Rejects with a `TransportError` when `gh` cannot be asked in time (503). Asked each time the dialog opens.
+     */
+    getGitHubAccount: () => Promise<GitHubAccountResult>;
+    /**
+     * What Settings > Source control > GitHub shows (`GET /v1/github`): whether `git` and `gh` are on the machine the daemon runs on, how to install them, who `gh` is signed in as, and the install and the
+     * sign-in the daemon runs. Read again on each ask (the page asks when it opens, when the window gets the focus and when `github.changed` arrives). Rejects with a `TransportError` when the daemon cannot say.
+     */
+    getGitHubSetup: () => Promise<GitHubSetup>;
+    /**
+     * Runs the installer of the machine for `git` or `gh` in a terminal (`POST /v1/github/install`) and answers at once; the progress is `GitHubTool.maintenance`. Rejects with a `TransportError` carrying the daemon's
+     * reason: 409 while one runs, 400 when the tool is there already or this machine has no installer for it. Not retried.
+     */
+    installGitHubTool: (tool: GitHubToolId) => Promise<void>;
+    /** Starts `gh auth login --web --hostname github.com` (`POST /v1/github/sign-in`) and answers at once; its link and one-time code are `GitHubSetup.signInSession`. 409 while one runs, 400 without `gh`. Not retried. */
+    startGitHubSignIn: () => Promise<void>;
+    /** Stops the sign-in in progress (`POST /v1/github/sign-in/cancel`). */
+    cancelGitHubSignIn: () => Promise<void>;
+    /**
+     * Publishes the repository of a place that has no `origin` to github.com (`POST git/publish`): creates the repository for the signed-in account, or in `organization`, adds it as `origin` and
+     * publishes the checked-out branch. Answers the repository's page, the address `origin` was given and the branch. Rejects with a `TransportError` carrying the daemon's reason: 409 for a place that
+     * has an `origin`, a HEAD that is no branch or has no commit, a merge or rebase in progress and a name the owner already has; 400 for a name or description GitHub would not take; 503 for `gh` missing, not
+     * signed in or GitHub not answering. A push that fails after the repository was made leaves `origin` set and says so (`Created <owner>/<name> on GitHub, but publishing the branch failed: <reason>`).
+     * Not retried: the repository may be half made.
+     */
+    publishGit: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ) => Promise<GitPublishResult>;
     /**
      * `git fetch origin` in a place (`POST git/fetch`, without the submodules' remotes): brings in what origin has, moves no branch and prunes nothing. Answers the branch's upstream as it stands, with how far apart the two are.
      * Rejects with a `TransportError` carrying git's own line (`conflict`, 409: no network, no permission, a hook) and `hint` when the line names the signing agent, 400 for a place that is no repository or
@@ -421,6 +466,8 @@ export interface Transport {
     getPowerSettings: () => Promise<PowerSettings>;
     getBrowserSettings: () => Promise<BrowserSettings>;
     setBrowserSiteAccess: (siteAccess: BrowserSiteAccess, revision: string) => Promise<BrowserSettings>;
+    /** Turns the built-in browser on or off for the whole daemon. `revision` is the one the last read gave; a stale one is refused. */
+    setBrowserEnabled: (enabled: boolean, revision: string) => Promise<BrowserSettings>;
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
@@ -437,7 +484,7 @@ export interface Transport {
     /** Every agent the daemon knows, with who is signed in to it, its usage and its settings. */
     getAgents: () => Promise<AgentInfo[]>;
     /** The models an agent offers, with the reasoning levels of each. The daemon reads them from the agent's own program and keeps them for ten minutes. */
-    getAgentModels: (agentId: string) => Promise<AgentModels>;
+    getAgentModels: (agentId: string, probe?: boolean) => Promise<AgentModels>;
     /** The shells the daemon runs, those of one project when it is named: running ones and recently exited ones, oldest first. */
     listTerminals: (projectId?: ProjectId) => Promise<TerminalInfo[]>;
     /** Starts a shell in a folder of a project, at the given size. Rejects with a `TransportError` that carries the daemon's reason when it refuses. */
@@ -451,15 +498,31 @@ export interface Transport {
     closeTerminal: (terminalId: TerminalId) => Promise<void>;
     /** Follows one terminal: its screen, its output and its end, and types into it. Reconnects by itself until the terminal is gone or the stream is closed. */
     openTerminal: (terminalId: TerminalId, handlers: TerminalStreamHandlers) => TerminalStream;
+    /**
+     * The dev servers a place lists in `.clowdy/launch.json` and `.claude/launch.json`, each with what it is doing now (`servers.ts` of the protocol). Read when asked, never pushed: a client
+     * that shows servers asks again every couple of seconds. Rejects with the daemon's reason: 404 for a project, folder or worktree that is not there, 503 for a worktree not made yet.
+     */
+    listServers: (projectId: ProjectId, place: PlaceRef) => Promise<ServerList>;
+    /**
+     * Starts the server called `name` at once and answers its row (`starting`, or as it is when it already runs). Rejects with a `TransportError` that carries the status and the daemon's
+     * `details`: 409 with `reason: 'external'` and the `port` when something else holds the port, 409 with `reason: 'limit'` past the terminals' limit, 400 for an entry that cannot run, 404 for a name no file lists.
+     */
+    startServer: (projectId: ProjectId, place: PlaceRef, name: string) => Promise<ServerInfo>;
+    /** Ends the server called `name` and its process tree, and answers its row. Rejects as `startServer` does; a server that is not the daemon's (`external`) is 409. */
+    stopServer: (projectId: ProjectId, place: PlaceRef, name: string) => Promise<ServerInfo>;
 }
 
 /** The daemon could not be reached, or answered something other than the contract. */
 export class TransportError extends Error {
-    /** `hint` is a short sentence beside the daemon's own `message`, for a failure it can explain (a git line that names the signing key). */
+    /**
+     * `hint` is a short sentence beside the daemon's own `message`, for a failure it can explain (a git line that names the signing key). `details` is the daemon's own `error.details`, for a
+     * caller that acts on the reason (a start of a server that is refused with `reason: 'external'`); it is whatever the route documents and nothing else is promised of it.
+     */
     constructor(
         message: string,
         readonly status?: number,
-        readonly hint?: string
+        readonly hint?: string,
+        readonly details?: unknown
     ) {
         super(message);
         this.name = 'TransportError';

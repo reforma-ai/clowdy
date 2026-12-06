@@ -1578,12 +1578,19 @@ describe('the heading', () => {
 
         try {
             await press(buttonNamed('Space menu'));
-            await press(menuItem('Add…'));
-            await press(
+            await press(menuItem('Add to space…'));
+            const inDialog = (text: string) =>
                 [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                    item => item.textContent?.trim() === 'Choose folder on computer'
-                )!
-            );
+                    item => item.textContent?.trim() === text
+                )!;
+            await press(inDialog('Add folders…'));
+            await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
+            expect(store.ui.settingsOpen).toBe(false);
+            // The picked folder waits in the dialog until the button sends it.
+            expect(
+                store.projects.find(project => project.id === FIXTURE_PROJECT_ID)?.folders.map(folder => folder.path)
+            ).not.toContain('/Users/dev/notes');
+            await press(inDialog('Add to space'));
             await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
 
             expect(choose).toHaveBeenCalledOnce();
@@ -1596,28 +1603,27 @@ describe('the heading', () => {
         }
     });
 
-    it('opens the clone form from the project menu without keeping the add dialog open', async () => {
+    it('opens the clone form from the project menu over the add dialog, which stays open', async () => {
         const create = Modal.create.bind(Modal);
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+        // A window opened over another is anchored to it and closes when its anchor is not on the page: happy-dom lays nothing out, so every element would be gone.
+        const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box });
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
+        const inDialog = (text: string) =>
+            [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+                node => node.textContent?.trim() === text
+            );
         try {
             await press(buttonNamed('Space menu'));
-            await vi.waitFor(() => expect(menuItem('Add…')).toBeTruthy());
-            await press(menuItem('Add…'));
-            await vi.waitFor(() =>
-                expect(
-                    [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                        node => node.textContent?.trim() === 'Clone Git repository'
-                    )
-                ).toBeTruthy()
-            );
-            const clone = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                node => node.textContent?.trim() === 'Clone Git repository'
-            )!;
-            await press(clone);
+            await vi.waitFor(() => expect(menuItem('Add to space…')).toBeTruthy());
+            await press(menuItem('Add to space…'));
+            await vi.waitFor(() => expect(inDialog('Clone repository…')).toBeTruthy());
+            await press(inDialog('Clone repository…')!);
             await vi.waitFor(() =>
                 expect(document.body.querySelector('input[aria-label="Repository address"]')).not.toBeNull()
             );
-            expect(document.body.querySelector('[aria-label="Add to space"]')).toBeNull();
+            expect(inDialog('Add to space')).toBeDefined();
         } finally {
             for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
             vi.restoreAllMocks();
@@ -1630,7 +1636,9 @@ describe('the heading', () => {
         await press(buttonNamed('Space menu'));
 
         expect(
-            [...document.body.querySelectorAll('[role^="menuitem"]')].some(row => row.textContent?.includes('Add…'))
+            [...document.body.querySelectorAll('[role^="menuitem"]')].some(row =>
+                row.textContent?.includes('Add to space')
+            )
         ).toBe(false);
         expect(menuItem('Space settings')).toBeTruthy();
     });
@@ -3610,6 +3618,7 @@ describe('worktree cards', () => {
         expect(menu.textContent).not.toContain('no longer exists');
         expect(menuItem('Switch branch')).toBeUndefined();
         expect(menuItem('New chat').getAttribute('aria-disabled')).toBe('true');
+        expect(menuItem('Remove worktree…').getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it('folds and unfolds a worktree with its icon control', async () => {
@@ -3953,6 +3962,8 @@ describe('worktree cards', () => {
     });
 
     it('switches projects through the sidebar dots in menu order', async () => {
+        // The dots belong to the selector layout, which is not the one the app starts with.
+        await draw(() => spaceSwitcher.setMode('selector'));
         const navigation = container.querySelector<HTMLElement>('nav[aria-label="Switch space"]')!;
         const buttons = [...navigation.querySelectorAll('button')];
         // Outside the sliding lists, so they stay put under a swipe.

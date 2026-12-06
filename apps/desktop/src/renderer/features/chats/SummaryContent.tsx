@@ -11,6 +11,7 @@ import { summaryWork } from './runningAgentRows';
 import { SummaryPullRequests } from './SummaryBlocks';
 import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
+import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
 import { summaryGitState, useSummaryGit } from './useSummaryGit';
 
@@ -40,6 +41,7 @@ function useBlocksToShow(chat: Chat, run: Run | undefined, stream: RunStream | u
  * changed (the last run's among it) and the pull requests of the branch, the tasks and work in progress, and finally the context window (the same work data the plates
  * above the message box have, which the person may switch off there in Settings > Chat, and which the popover holds all the same).
  * The git groups are the only readers of the place's git, so nothing is read while neither the popover nor the column is drawn, and a reopened one draws the last answer the facts kept at once.
+ * The servers group ends the list, and reads the place's preview servers for as long as it is drawn.
  */
 export function SummaryContent({
     chat,
@@ -103,6 +105,7 @@ export function SummaryContent({
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
             <RunningAgents chat={chat} />
             <SummaryBranchLists git={git} changes={changes} commitsRef={commits} />
+            <SummaryServers place={git.place} />
         </div>
     );
 }

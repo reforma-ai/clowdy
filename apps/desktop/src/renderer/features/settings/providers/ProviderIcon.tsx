@@ -1,4 +1,16 @@
-import { Antigravity, Claude, Copilot, Cursor, Grok, Hermes, Kimi, Openai, Opencode, Pi } from '@clowdy/icons/logo';
+import {
+    Antigravity,
+    Claude,
+    Copilot,
+    Cursor,
+    Grok,
+    Hermes,
+    Kimi,
+    Omp,
+    Openai,
+    Opencode,
+    Pi,
+} from '@clowdy/icons/logo';
 
 import type { SVGProps } from 'react';
 
@@ -14,6 +26,7 @@ const MARKS: Record<string, Mark> = {
     grok: Grok,
     hermes: Hermes,
     kimi: Kimi,
+    omp: Omp,
     opencode: Opencode,
     pi: Pi,
 };

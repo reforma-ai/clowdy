@@ -52,7 +52,7 @@ export function parseSignInOutput(output: string): { url?: string; code?: string
 }
 
 /** The arguments the login program is started with, or `undefined` when the agent has no login the daemon can run. */
-export function signInArgs(provider: Provider | undefined, headless: boolean): string[] | undefined {
+export function signInArgs(provider: Pick<Provider, 'login'> | undefined, headless: boolean): string[] | undefined {
     const login = provider?.login;
 
     if (!login) {
@@ -136,8 +136,9 @@ interface Entry {
 }
 
 export interface LoginOptions {
-    registry: AgentRegistry;
-    providers: ReadonlyMap<string, Provider>;
+    /** What a sign-in asks of the registry: the name to say, and the program with its environment. The GitHub CLI's sign-in has a registry of its own that answers these two. */
+    registry: Pick<AgentRegistry, 'nameOf' | 'probeTarget'>;
+    providers: ReadonlyMap<string, Pick<Provider, 'login'>>;
     /** Tells the clients the session changed. */
     announce: () => void;
     /** Called once a login program ended well: the account is read again. */

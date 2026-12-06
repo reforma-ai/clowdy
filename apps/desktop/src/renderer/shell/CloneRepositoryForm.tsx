@@ -3,22 +3,24 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
-import { toast } from '@clowdy/components/Toast';
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from 'react';
 
-import { TransportError } from '../daemon/transport';
 import { nativeFolderDialog } from '../features/remote/useRemoteMode';
 import { tildePath } from '../shared/displayPath';
 import { homeFolder } from '../shared/homeFolder';
 import styles from './CloneRepositoryForm.module.css';
+import { type CloneFailure, CloneJob, reasonOf } from './cloneJob';
 
 import type { GitCloneTarget } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
 export interface CloneRepositoryProps {
     transport: Transport;
-    /** Called with the folder the clone made, once it is there: the list the dialog was opened from adds it like a folder the person picked. */
-    onAdd: (paths: string[]) => void;
+    /**
+     * Called with the clone as soon as it has started, and the window is gone: it runs on its own (`CloneJob`) and the list the window was opened from shows it, and adds its folder
+     * once it is made, whatever has become of the list meanwhile.
+     */
+    onClone: (job: CloneJob) => void;
 }
 
 /**
@@ -49,23 +51,10 @@ interface TargetAnswer {
     error?: string;
 }
 
-/** What a clone that stopped says: git's line, and the hint the daemon added to it. */
-interface Failure {
-    message: string;
-    hint?: string;
-}
-
 /** A failure belongs to the address and the folder it came with: once either changes it no longer describes them, and it goes. */
-interface KeptFailure extends Failure {
+interface KeptFailure extends CloneFailure {
     inputs: string;
 }
-
-const reasonOf = (error: unknown): Failure => ({
-    message: error instanceof Error && error.message ? error.message : "Couldn't clone the repository",
-    ...(error instanceof TransportError && error.hint && { hint: error.hint }),
-});
-
-const isAbort = (error: unknown): boolean => error instanceof DOMException && error.name === 'AbortError';
 
 /** A path without the separators at its end, and on Windows (a drive letter) without the difference of letter case: two paths of one folder compare equal. */
 function comparable(path: string): string {
@@ -94,7 +83,7 @@ export function targetParts(target: GitCloneTarget & { path: string }): {
  * (`getGitCloneTarget`) and never guesses: a folder that is empty or new becomes the repository itself, a folder that holds files gets the repository in a folder of its own inside,
  * and the line says which. Clone closes the dialog and runs with a cancellable progress notification.
  */
-export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) {
+export function CloneRepositoryForm({ transport, onClone }: CloneRepositoryProps) {
     const { modal } = useModalContext();
     const [url, setUrl] = useState('');
     const [folder, setFolder] = useState('');
@@ -144,52 +133,18 @@ export function CloneRepositoryForm({ transport, onAdd }: CloneRepositoryProps) 
         };
     }, [transport, key, inputs, address, chosen]);
 
-    const clone = async () => {
+    const clone = () => {
         if (!canClone || !path || starting.current) return;
 
         starting.current = true;
-        const controller = new AbortController();
-        let label = 'Starting the clone';
-        let percent: number | undefined;
-        const progress = toast.progress({
-            title: 'Cloning repository',
-            total: 100,
-            initialValue: null,
-            format: () => (percent === undefined ? label : `${label} ${percent}%`),
-            cancel: { label: 'Cancel', onPress: () => controller.abort() },
-        });
+        // The window goes at once: the clone is a job of its own, with its notification, and the list that asked for it shows it.
+        onClone(new CloneJob(transport, { url: address, path }));
         modal.cancel();
-        try {
-            const made = await transport.cloneGit(
-                { url: address, path },
-                next => {
-                    label = next.label;
-                    percent =
-                        next.percent === undefined ? undefined : Math.min(100, Math.max(0, Math.round(next.percent)));
-                    progress.update(percent ?? null);
-                },
-                controller.signal
-            );
-            if (controller.signal.aborted) return;
-            onAdd([made]);
-            toast.success({ title: 'Repository cloned', message: made, timeout: 0 });
-        } catch (error) {
-            if (!controller.signal.aborted && !isAbort(error)) {
-                const failure = reasonOf(error);
-                toast.error({
-                    title: "Couldn't clone the repository",
-                    message: [failure.message, failure.hint].filter(Boolean).join(' — '),
-                    timeout: 10000,
-                });
-            }
-        } finally {
-            progress.close();
-        }
     };
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        void clone();
+        clone();
     };
 
     // A dialog that fails to open is a dialog that was closed: the folder stays as it was. A repository goes to one folder, and the dialog may hand back several.

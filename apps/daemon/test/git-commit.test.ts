@@ -3,9 +3,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { dirname, join } from 'node:path';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_MESSAGE_CHARS } from '@clowdy/protocol';
 
+import { writePullRequestAttribution } from '../src/db/appSettings';
 import { CommandError } from '../src/errors';
 import { failureLine, GitWrites } from '../src/git/commit';
 import { WriteEnvironment } from '../src/git/writeEnv';
+import { COMMIT_ATTRIBUTION } from '../src/runs/prompts';
 import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
 
 import type { GitCommitResult } from '@clowdy/protocol';
@@ -191,6 +193,8 @@ withScripts('POST /v1/projects/:id/git/commit', () => {
 
     test('commits a new file, an edited one and a deleted one in one commit, with the message as written', async () => {
         const h = await start();
+
+        writePullRequestAttribution(h.store.db, false);
         const path = repository();
         const { commit } = await open(path, h);
 
@@ -641,6 +645,179 @@ withScripts('POST /v1/projects/:id/git/commit', () => {
     });
 });
 
+withScripts('Clowdy attribution on a commit', () => {
+    const FIXED = COMMIT_ATTRIBUTION;
+    const messageOf = (path: string) => git(path, 'log', '-1', '--format=%B').trim();
+
+    /** A repository with one edited file, and the request that commits it with `message`; `conclude` finishes a merge instead. */
+    async function setup() {
+        const h = await start();
+        const path = repository();
+        const { project } = h.ok('project.add', { folders: [path] });
+        const folderId = project.folders[0].id as string;
+        const commit = async (message: string, extra: Record<string, unknown> = {}) => {
+            put(path, { 'a.txt': `a\n${Math.random()}\n` });
+
+            return h.fetch(`/v1/projects/${project.id}/git/commit`, {
+                method: 'POST',
+                body: JSON.stringify({ folderId, paths: ['a.txt'], message, ...extra }),
+            });
+        };
+
+        return { h, path, folderId, project, commit };
+    }
+
+    test('is on until it is switched off, and ends a message that has only a subject with a block of its own', async () => {
+        const { path, commit } = await setup();
+        const response = await commit('Edit a');
+        const result = await json<GitCommitResult>(response);
+
+        expect(response.status).toBe(200);
+        // What the person sees of the commit is the message they wrote.
+        expect(result.subject).toBe('Edit a');
+        expect(git(path, 'log', '-1', '--format=%s')).toBe('Edit a');
+        expect(messageOf(path)).toBe(`Edit a\n\n${FIXED}`);
+        expect(git(path, 'log', '-1', '--format=%(trailers:key=Co-Authored-By,valueonly)').trim()).toBe(
+            'Clowdy <noreply@clowdy.app>'
+        );
+    });
+
+    test('puts a block after the body of a message, and extends the block the message has', async () => {
+        const { path, commit } = await setup();
+
+        await commit('feat(files): add a\n\nIt is new.\nAnd a second line.');
+        expect(messageOf(path)).toBe(`feat(files): add a\n\nIt is new.\nAnd a second line.\n\n${FIXED}`);
+
+        await commit('fix: edit a\n\nBody.\n\nSigned-off-by: Max <max@example.com>\nRefs: #12');
+        expect(messageOf(path)).toBe(
+            `fix: edit a\n\nBody.\n\nSigned-off-by: Max <max@example.com>\nRefs: #12\n${FIXED}`
+        );
+    });
+
+    test('leaves a message that has the trailer already as it is, wherever the trailer is and however it is spelled', async () => {
+        const { path, commit } = await setup();
+
+        await commit(`Edit a\n\n${FIXED}`);
+        expect(messageOf(path)).toBe(`Edit a\n\n${FIXED}`);
+
+        await commit(`Edit a\n\nBody.\n\n${FIXED}\nCo-Authored-By: Max <max@example.com>`);
+        expect(messageOf(path)).toBe(`Edit a\n\nBody.\n\n${FIXED}\nCo-Authored-By: Max <max@example.com>`);
+
+        await commit(
+            `Edit a\n\nBody.\n\nco-authored-by: Clowdy <noreply@clowdy.app>\nSigned-off-by: Max <max@example.com>`
+        );
+        expect(messageOf(path)).toBe(
+            'Edit a\n\nBody.\n\nco-authored-by: Clowdy <noreply@clowdy.app>\nSigned-off-by: Max <max@example.com>'
+        );
+    });
+
+    test('goes after the co-authors that are there, and is not taken for one of them', async () => {
+        const { path, commit } = await setup();
+
+        await commit('Edit a\n\nBody.\n\nCo-Authored-By: Max <max@example.com>');
+        expect(messageOf(path)).toBe(`Edit a\n\nBody.\n\nCo-Authored-By: Max <max@example.com>\n${FIXED}`);
+    });
+
+    test('keeps a line of dashes in the body as the body, and ends the message with the trailer', async () => {
+        const { path, commit } = await setup();
+
+        await commit('Edit a\n\nBefore\n---\nAfter');
+        expect(messageOf(path)).toBe(`Edit a\n\nBefore\n---\nAfter\n\n${FIXED}`);
+    });
+
+    test('adds nothing when it is off, and the message is as it was written', async () => {
+        const { h, path, commit } = await setup();
+
+        writePullRequestAttribution(h.store.db, false);
+        await commit('Edit a\n\nBody.');
+        expect(messageOf(path)).toBe('Edit a\n\nBody.');
+
+        // Switched on again, the next commit has it: the setting is read at each commit.
+        writePullRequestAttribution(h.store.db, true);
+        await commit('Edit a again');
+        expect(messageOf(path)).toBe(`Edit a again\n\n${FIXED}`);
+    });
+
+    test('adds nothing and still commits when the setting cannot be read', async () => {
+        const { h, path, commit } = await setup();
+
+        h.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('pullRequestAttributionConflict', 'true')")
+            .run();
+
+        const conflicted = await commit('Edit a');
+
+        expect(conflicted.status).toBe(200);
+        expect(messageOf(path)).toBe('Edit a');
+
+        h.store.db.query("DELETE FROM app_settings WHERE key = 'pullRequestAttributionConflict'").run();
+        h.store.db
+            .query("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pullRequestAttribution', 'yes')")
+            .run();
+
+        const unreadable = await commit('Edit a twice');
+
+        expect(unreadable.status).toBe(200);
+        expect(messageOf(path)).toBe('Edit a twice');
+    });
+
+    test('is given to the commit hooks of the person, which may refuse the message as it will be', async () => {
+        const { path, commit } = await setup();
+        const seen = join(path, '.git', 'seen.txt');
+
+        hook(path, 'commit-msg', `cp "$1" '${seen}'`);
+        await commit('Edit a');
+        expect(readFileSync(seen, 'utf8').trim()).toBe(`Edit a\n\n${FIXED}`);
+
+        hook(path, 'commit-msg', 'grep -q "Co-Authored-By" "$1" && { echo "no co-authors here"; exit 1; }', 'exit 0');
+        put(path, { 'a.txt': 'again\n' });
+
+        const refused = await commit('Edit a');
+
+        expect(refused.status).toBe(409);
+        expect((await json<Failure>(refused)).error.message).toBe('no co-authors here');
+    });
+
+    test('ends the message of a merge that is concluded, once, and not when it is off', async () => {
+        const { h, path, folderId, project } = await setup();
+        const url = `/v1/projects/${project.id}/git/commit`;
+        const conclude = (message: string) =>
+            h.fetch(url, { method: 'POST', body: JSON.stringify({ folderId, paths: [], message, conclude: true }) });
+        const conflictedMerge = (name: string) => {
+            git(path, 'switch', '-q', '-c', name);
+            put(path, { 'b.txt': `${name}\n` });
+            git(path, 'commit', '-q', '-am', `${name} edit`);
+            git(path, 'switch', '-q', 'main');
+            put(path, { 'b.txt': `main ${name}\n` });
+            git(path, 'commit', '-q', '-am', `Main edit ${name}`);
+            expect(Bun.spawnSync(['git', 'merge', name], { cwd: path, stdout: 'pipe', stderr: 'pipe' }).exitCode).toBe(
+                1
+            );
+            put(path, { 'b.txt': `resolved ${name}\n` });
+            git(path, 'add', 'b.txt');
+        };
+
+        conflictedMerge('side');
+
+        const result = await json<GitCommitResult>(await conclude(`Merge side\n\n${FIXED}`));
+
+        expect(result.subject).toBe('Merge side');
+        expect(messageOf(path)).toBe(`Merge side\n\n${FIXED}`);
+
+        conflictedMerge('other');
+
+        const plain = await conclude('Merge other');
+
+        expect(plain.status).toBe(200);
+        expect(messageOf(path)).toBe(`Merge other\n\n${FIXED}`);
+
+        writePullRequestAttribution(h.store.db, false);
+        conflictedMerge('third');
+        await conclude('Merge third');
+        expect(messageOf(path)).toBe('Merge third');
+    });
+});
+
 withScripts('GitWrites', () => {
     /** A place at a checkout, with the writes of a daemon that was started. */
     async function writes(options: { timeoutMs?: number; environment?: WriteEnvironment } = {}) {
@@ -779,6 +956,9 @@ withScripts('GitWrites', () => {
 
     test("never passes a switch that turns the person's checks off", async () => {
         const { h, path, place } = await writes();
+
+        // The line of the commit is read whole below: the trailer of attribution would split it.
+        writePullRequestAttribution(h.store.db, false);
         const argvLog = join(tempDir('git-commit'), 'argv');
         const bin = join(tempDir('git-commit'), 'bin');
 

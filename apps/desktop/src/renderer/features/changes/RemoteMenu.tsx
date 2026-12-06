@@ -2,7 +2,16 @@ import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
-import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Merge, MergeInto, Refresh, Version } from '@clowdy/icons/14';
+import {
+    ArrowDown,
+    ArrowDownRight,
+    ArrowUp,
+    ArrowUpRight,
+    Merge,
+    MergeBase,
+    MergeInto,
+    Refresh,
+} from '@clowdy/icons/14';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { useNow } from '../../shared/useNow';
@@ -12,9 +21,19 @@ import { baseDisplayName } from './baseName';
 import { CommitCountBadge } from './CommitCountBadge';
 import { ComparisonBasePicker } from './ComparisonBasePicker';
 import { changeComparisonBase } from './changeComparisonBase';
-import { commitsWords, isFetchFirst, remoteActions, type SyncView, syncButton, updateFromBase } from './changesActions';
+import {
+    commitsWords,
+    createRepositoryButton,
+    isFetchFirst,
+    remoteActions,
+    type SyncView,
+    syncButton,
+    updateFromBase,
+} from './changesActions';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
+import { openPublishRepositoryDialog } from './PublishRepositoryDialog';
 import styles from './RemoteMenu.module.css';
+import { useCreateRepository } from './useCreateRepository';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { ReactNode } from 'react';
@@ -104,15 +123,19 @@ function SyncWords({ label, line, tone }: SyncCopy) {
 export function RemoteMenu({
     facts,
     checkoutBranch,
+    folderPath,
     model,
 }: {
     facts: PlaceFacts;
     checkoutBranch?: string;
+    /** The folder's path, whose last part is the name Publish repository offers for the repository. */
+    folderPath: string;
     model: PlaceChanges;
 }) {
     const root = useRootStore();
     const { transport } = root;
     const remote = useRemoteActions(facts);
+    const repository = useCreateRepository(facts);
     const now = useNow();
     const anchor = useRef<HTMLDivElement>(null);
     const [baseOpen, setBaseOpen] = useState(false);
@@ -120,7 +143,9 @@ export function RemoteMenu({
     const status = facts.status.value;
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
     const destination = facts.key.workspaceId && checkoutBranch !== current ? checkoutBranch : undefined;
-    const normalView = syncButton(status, remote.running, now, remote.syncPhase);
+    const normalView =
+        createRepositoryButton(status, facts.key.workspaceId, repository.creating) ??
+        syncButton(status, remote.running, now, remote.syncPhase);
     const mainComparison = status?.isRepository ? status.mainWorktree : undefined;
     const mergePrimary =
         normalView?.kind === 'fetch' &&
@@ -157,8 +182,10 @@ export function RemoteMenu({
     const update = updateFromBase(status);
     const { running, notice } = remote;
     const creating = facts.creatingPullRequest;
+    const initializing = repository.creating;
     const off =
         running === undefined &&
+        !initializing &&
         !facts.changingBase &&
         (creating || (!mergePrimary && view.action === undefined) || facts.switching);
     const offHint = creating
@@ -229,7 +256,7 @@ export function RemoteMenu({
                 contentClassName={styles.content}
                 isDisabled={off}
                 disabledReason={off ? offHint : undefined}
-                isPending={running !== undefined || facts.changingBase}
+                isPending={running !== undefined || initializing || facts.changingBase}
                 spinnerPlacement="none"
                 aria-label={view.label}
                 aria-describedby={detail ? detailId : undefined}
@@ -239,10 +266,20 @@ export function RemoteMenu({
                 tooltipPlacement="bottom"
                 onPress={() => {
                     if (creating || facts.switching || facts.changingBase) return;
-                    if (mergePrimary) run('merge-into-checkout');
+                    if (view.action === 'init') void repository.create();
+                    else if (view.action === 'publish_repository')
+                        openPublishRepositoryDialog({
+                            transport,
+                            facts,
+                            folderPath,
+                            openSettings: () => root.ui.openSettings('source-control'),
+                        });
+                    else if (mergePrimary) run('merge-into-checkout');
                     else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}
+                // Everything in the menu is of a repository: the folder that is none has the one button.
+                showMenu={status?.isRepository === true}
                 isMenuDisabled={creating || facts.changingBase}
                 menuLabel="More source control actions"
                 menuTooltip="Source control actions"
@@ -273,7 +310,7 @@ export function RemoteMenu({
                         ))}
                         <MenuItem
                             id="change-base"
-                            icon={<Version aria-hidden="true" />}
+                            icon={<MergeBase aria-hidden="true" />}
                             preserveLabel
                             text="Change base"
                             isDisabled={remote.busy}
@@ -316,7 +353,7 @@ export function RemoteMenu({
                 ) : (
                     <Counts ahead={view.ahead} behind={view.behind} />
                 )}
-                {(running !== undefined || facts.changingBase) && (
+                {(running !== undefined || initializing || facts.changingBase) && (
                     <Spinner size="xxs" className={styles.spinner} aria-hidden />
                 )}
             </SplitButton>

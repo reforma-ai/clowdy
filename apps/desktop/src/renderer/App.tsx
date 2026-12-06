@@ -3,6 +3,7 @@ import { ToastRegion } from '@clowdy/components/Toast';
 import { useEffect } from 'react';
 
 import { root } from './root';
+import { NativeSurface } from './shared/NativeSurface';
 import { useColorScheme } from './shared/useColorScheme';
 import { Shell } from './shell/Shell';
 import { RootStoreProvider } from './stores';
@@ -27,7 +28,10 @@ export function App() {
         <RootStoreProvider value={root}>
             <FileIconColorScheme value={scheme}>
                 <Shell />
-                <ToastRegion wheelInversion={wheelInversion} />
+                <ToastRegion
+                    wheelInversion={wheelInversion}
+                    wrapToast={node => <NativeSurface>{node}</NativeSurface>}
+                />
             </FileIconColorScheme>
         </RootStoreProvider>
     );

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+
+import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +13,7 @@ import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 import { named } from '../accessibleName';
 import { ProvidersPage } from './ProvidersPage';
 
-import type { AgentInfo } from '@clowdy/protocol';
+import type { AgentInfo, CommandResult } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -81,6 +83,13 @@ const press = (element: HTMLElement | undefined) => act(async () => element!.cli
 const switchOf = (within: ParentNode, label: string) => named<HTMLInputElement>(within, 'input', label)!;
 
 const permissionSelect = (within: ParentNode) => within.querySelector<HTMLSelectElement>('select')!;
+/** The key of the line that hands the choice back to Settings > Chat. */
+const FOLLOW = '$follow';
+/** Opens the Advanced part of a card, where the permissions are, and waits for them. */
+const openPermissions = async (name: string) => {
+    await act(async () => button(card(name), 'Advanced')!.click());
+    await vi.waitFor(() => expect(permissionSelect(card(name))).not.toBeNull());
+};
 const choosePermission = (within: ParentNode, value: string) =>
     act(async () => {
         const select = permissionSelect(within);
@@ -147,8 +156,258 @@ describe('the cards', () => {
 
         expect(
             [...container.querySelectorAll('section[aria-label]')].map(section => section.getAttribute('aria-label'))
-        ).toEqual(['Gemini', 'Local']);
+        ).toEqual(['Gemini', 'Local', 'Custom']);
         expect(switchOf(card('Local'), 'Use Local in Clowdy').checked).toBe(true);
+    });
+
+    it('keeps custom arguments when updating the command', async () => {
+        const data = createFixtureData();
+        data.agents.push({
+            id: 'custom',
+            name: 'Custom',
+            custom: true,
+            enabled: true,
+            status: 'ready',
+            launch: 'old acp',
+            customCommand: { command: 'old', args: ['acp', '--flag'] },
+        });
+        await start(new FixtureTransport({ data }));
+        const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
+        const field = card('Custom').querySelector<HTMLInputElement>('input[type="text"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'new acp --flag');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await press(button(card('Custom'), 'Save'));
+        expect(command).toHaveBeenCalledWith({
+            type: 'agent.update',
+            id: 'custom',
+            command: 'new',
+            args: ['acp', '--flag'],
+        });
+    });
+
+    it('adds a custom agent from one command line', async () => {
+        const getAgentModels = vi.fn(async () => ({ state: 'unavailable' as const, models: [] }));
+        await start(overrideTransport(transport, { getAgentModels }));
+        const command = vi.spyOn(store, 'command').mockResolvedValue({ ok: true, requestId: '1', data: {} });
+        const custom = card('Custom');
+        const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+                field,
+                'my-agent acp --flag'
+            );
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await press(button(custom, 'Save'));
+        expect(command).toHaveBeenCalledWith({
+            type: 'agent.add',
+            id: 'custom',
+            name: 'Custom',
+            command: 'my-agent',
+            args: ['acp', '--flag'],
+        });
+        expect(getAgentModels).toHaveBeenCalledWith('custom', true);
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Command saved' });
+    });
+
+    it('does not submit the same command twice and allows retry after a refusal', async () => {
+        await start();
+        let finish!: (result: CommandResult) => void;
+        const pending = new Promise<CommandResult>(resolve => {
+            finish = resolve;
+        });
+        const command = vi.spyOn(store, 'command').mockReturnValueOnce(pending);
+        const custom = card('Custom');
+        const field = custom.querySelector<HTMLInputElement>('input[type="text"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'hermes acp');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const save = button(custom, 'Save')!;
+        await act(async () => {
+            save.click();
+            save.click();
+        });
+        expect(command).toHaveBeenCalledTimes(1);
+        await act(async () => finish({ ok: false, requestId: '1', error: { code: 'invalid', message: 'Refused' } }));
+        expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' });
+        command.mockResolvedValue({ ok: true, requestId: '2', data: {} });
+        await press(button(custom, 'Save'));
+        expect(command).toHaveBeenCalledTimes(2);
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Command saved' });
+    });
+
+    it('shows why a custom agent could not be checked', async () => {
+        const data = createFixtureData();
+        data.agents.push({
+            id: 'custom',
+            name: 'Custom',
+            custom: true,
+            enabled: true,
+            status: 'ready',
+            launch: 'broken',
+            customCommand: { command: 'broken', args: [] },
+        });
+        const base = new FixtureTransport({ data });
+        await start(
+            overrideTransport(base, {
+                getAgentModels: async () => ({ state: 'error', models: [], detail: 'Custom did not answer in time' }),
+            })
+        );
+        await vi.waitFor(() => expect(store.models.of('custom').status).toBe('ready'));
+        await draw();
+        expect(card('Custom').textContent).toContain('Custom did not answer in time');
+    });
+
+    it('keeps the custom card and its input when the agent is added', async () => {
+        await start();
+        const previousCard = card('Custom');
+        const previousInput = previousCard.querySelector<HTMLInputElement>('input[type="text"]')!;
+        runInAction(() => {
+            store.agents = [
+                ...store.agents,
+                {
+                    id: 'custom',
+                    name: 'Custom',
+                    custom: true,
+                    enabled: true,
+                    status: 'ready',
+                    launch: 'hermes acp',
+                    customCommand: { command: 'hermes', args: ['acp'] },
+                },
+            ];
+        });
+        await draw();
+        expect(card('Custom')).toBe(previousCard);
+        expect(card('Custom').querySelector('input[type="text"]')).toBe(previousInput);
+        expect(previousInput.value).toBe('hermes acp');
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(previousInput, 'draft acp');
+            previousInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        runInAction(() => {
+            store.agents = store.agents.map(agent =>
+                agent.id === 'custom' ? { ...agent, customCommand: { command: 'external', args: ['acp'] } } : agent
+            );
+        });
+        await draw();
+        expect(previousInput.value).toBe('draft acp');
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+                previousInput,
+                'external acp'
+            );
+            previousInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        runInAction(() => {
+            store.agents = store.agents.map(agent =>
+                agent.id === 'custom' ? { ...agent, customCommand: { command: 'next', args: ['acp'] } } : agent
+            );
+        });
+        await draw();
+        expect(previousInput.value).toBe('next acp');
+    });
+
+    it('automatically shows the available capabilities without a check button', async () => {
+        const getAgentModels = vi.fn(async () => ({
+            state: 'ok' as const,
+            models: [{ id: 'one', name: 'One', efforts: ['high'], supportsFast: true }],
+        }));
+        const data = createFixtureData();
+        data.agents.find(agent => agent.id === 'claude')!.canCompact = true;
+        await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
+        await draw();
+        expect(getAgentModels).toHaveBeenCalledWith('claude');
+        expect(card('Claude Code').textContent).toContain('1 model');
+        expect(card('Claude Code').textContent).toContain('Reasoning options');
+        expect(card('Claude Code').textContent).toContain('Fast mode');
+        expect(card('Claude Code').textContent).not.toContain('on some models');
+        expect(card('Claude Code').textContent).toContain('Compact context');
+        expect(button(card('Claude Code'), 'Check')).toBeUndefined();
+    });
+
+    it('does not query a disabled provider until it is enabled', async () => {
+        const getAgentModels = vi.fn(async () => ({ state: 'ok' as const, models: [{ id: 'one', name: 'One' }] }));
+        const data = createFixtureData();
+        data.agents.find(agent => agent.id === 'claude')!.enabled = false;
+        await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
+        expect(getAgentModels).not.toHaveBeenCalledWith('claude');
+        await press(switchOf(card('Claude Code'), 'Use Claude Code in Clowdy'));
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'claude')?.enabled).toBe(true));
+        await draw();
+        expect(getAgentModels).toHaveBeenCalledWith('claude');
+    });
+
+    it('keeps known features but hides the old model list after sign-out', async () => {
+        const getAgentModels = vi.fn(async () => ({ state: 'ok' as const, models: [{ id: 'one', name: 'One' }] }));
+        const data = createFixtureData();
+        data.agents.find(agent => agent.id === 'claude')!.canCompact = true;
+        await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
+        await draw();
+        expect(card('Claude Code').textContent).toContain('1 model');
+        runInAction(() => {
+            store.agents = store.agents.map(agent =>
+                agent.id === 'claude' ? { ...agent, signIn: { status: 'signed-out', checkedAt: 1 } } : agent
+            );
+        });
+        await draw();
+        expect(card('Claude Code').textContent).toContain('Compact context');
+        expect(card('Claude Code').textContent).not.toContain('1 model');
+    });
+
+    it('refreshes capabilities when the signed-in account changes', async () => {
+        let reads = 0;
+        const getAgentModels = vi.fn(async (id: string) => ({
+            state: 'ok' as const,
+            models:
+                id === 'claude' && reads++ > 0
+                    ? [
+                          { id: 'a', name: 'A' },
+                          { id: 'b', name: 'B' },
+                      ]
+                    : [{ id: 'a', name: 'A' }],
+        }));
+        await start(overrideTransport(transport, { getAgentModels }));
+        await draw();
+        expect(card('Claude Code').textContent).toContain('1 model');
+        runInAction(() => {
+            store.agents = store.agents.map(agent =>
+                agent.id === 'claude'
+                    ? {
+                          ...agent,
+                          signIn: { status: 'signed-in', checkedAt: 2, account: { email: 'other@example.com' } },
+                      }
+                    : agent
+            );
+        });
+        await draw();
+        await draw();
+        expect(card('Claude Code').textContent).toContain('2 models');
+    });
+
+    it('rechecks after sign-in, but not on a routine account poll', async () => {
+        const getAgentModels = vi.fn(async (_id: string) => ({ state: 'error' as const, models: [] }));
+        await start(overrideTransport(transport, { getAgentModels }));
+        const count = () => getAgentModels.mock.calls.filter(([id]) => id === 'claude').length;
+        const initial = count();
+        runInAction(() => {
+            store.agents = store.agents.map(agent =>
+                agent.id === 'claude' && agent.signIn
+                    ? { ...agent, signIn: { ...agent.signIn, checkedAt: agent.signIn.checkedAt + 1 } }
+                    : agent
+            );
+        });
+        await draw();
+        expect(count()).toBe(initial);
+        runInAction(() => {
+            store.agents = store.agents.map(agent =>
+                agent.id === 'claude' ? { ...agent, signInSession: { step: 'done', startedAt: 123 } } : agent
+            );
+        });
+        await draw();
+        expect(count()).toBe(initial + 1);
     });
 
     it('draws a bar for every window of the usage, with the percent used and the time to reset', async () => {
@@ -449,6 +708,30 @@ describe('the cards', () => {
         expect(button(card('Codex'), 'Update available')).toBeUndefined();
     });
 
+    it('says nothing of updates on a provider that is turned off', async () => {
+        await start(
+            withAgent('codex', agent => {
+                agent.enabled = false;
+                agent.canUpdate = false;
+                agent.release = { state: 'unknown' };
+                agent.updateGuide = 'https://example.org/update';
+            })
+        );
+        expect(button(card('Codex'), 'Update instructions')).toBeUndefined();
+        expect(button(card('Codex'), 'Check for updates')).toBeUndefined();
+        expect(card('Codex').textContent).not.toContain('Could not check for updates');
+
+        await start(
+            withAgent('codex', agent => {
+                agent.enabled = false;
+                agent.canUpdate = true;
+                agent.release = { state: 'available', latestVersion: '1.2.3' };
+            })
+        );
+        expect(button(card('Codex'), 'Update available')).toBeUndefined();
+        expect(button(card('Codex'), 'Update')).toBeUndefined();
+    });
+
     it('keeps the cause of an unknown account without repeating the status', async () => {
         await start(
             withAgent('codex', agent => {
@@ -514,6 +797,8 @@ describe('the switch of a provider', () => {
             expect(permissionSelect(claude)).toBeNull();
             await press(button(claude, 'Advanced'));
             await vi.waitFor(() => expect(claude.querySelector('input[type="text"]')).not.toBeNull());
+            // A provider that is off or missing has no permissions to choose.
+            expect(permissionSelect(claude)).toBeNull();
             const field = claude.querySelector<HTMLInputElement>('input[type="text"]')!;
             await act(async () => {
                 field.focus();
@@ -538,7 +823,9 @@ describe('the switch of a provider', () => {
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'claude')?.enabled).toBe(true));
         await draw();
         expect(switchOf(card('Claude Code'), 'Memory')).not.toBeNull();
-        expect(permissionSelect(card('Claude Code'))).not.toBeNull();
+        // The permissions are in Advanced, and not on the card itself.
+        expect(permissionSelect(card('Claude Code'))).toBeNull();
+        await openPermissions('Claude Code');
     });
 
     it('turns it off through the daemon, and then its usage is gone and the card says it is off', async () => {
@@ -601,17 +888,23 @@ describe('the switch of a provider', () => {
 });
 
 describe('the permission presets', () => {
-    it('shows provider defaults and available choices', async () => {
+    it('are in Advanced, follow the global choice until one is picked, and list the presets the provider has', async () => {
         await start();
-        expect(permissionSelect(card('Claude Code')).value).toBe('auto');
+        expect(permissionSelect(card('Claude Code'))).toBeNull();
+        await openPermissions('Claude Code');
+        await openPermissions('Codex');
+        await openPermissions('Cursor');
+        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
         expect([...permissionSelect(card('Codex')).options].map(option => option.value).filter(Boolean)).toEqual([
+            FOLLOW,
             'ask',
             'accept-edits',
             'auto',
             'full',
         ]);
-        expect(permissionSelect(card('Cursor')).value).toBe('full');
+        expect(permissionSelect(card('Cursor')).value).toBe(FOLLOW);
         expect([...permissionSelect(card('Cursor')).options].map(option => option.value).filter(Boolean)).toEqual([
+            FOLLOW,
             'ask',
             'full',
         ]);
@@ -619,6 +912,8 @@ describe('the permission presets', () => {
 
     it('saves a choice for one provider and keeps the other unchanged', async () => {
         await start();
+        await openPermissions('Codex');
+        await openPermissions('Claude Code');
         const command = vi.spyOn(store, 'command');
         await choosePermission(card('Codex'), 'accept-edits');
         await vi.waitFor(() =>
@@ -627,11 +922,32 @@ describe('the permission presets', () => {
         await draw();
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', permission: 'accept-edits' });
         expect(permissionSelect(card('Codex')).value).toBe('accept-edits');
-        expect(permissionSelect(card('Claude Code')).value).toBe('auto');
+        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
         await act(async () => reactRoot.render(null));
         await store.refreshAgents();
         await draw();
+        await openPermissions('Codex');
         expect(permissionSelect(card('Codex')).value).toBe('accept-edits');
+    });
+
+    it('hands the choice back to the global one', async () => {
+        await start();
+        await openPermissions('Codex');
+        await choosePermission(card('Codex'), 'accept-edits');
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'codex')?.permissions?.value).toBe('accept-edits')
+        );
+        await draw();
+
+        const command = vi.spyOn(store, 'command');
+
+        await choosePermission(card('Codex'), FOLLOW);
+        await vi.waitFor(() =>
+            expect(store.agents.find(agent => agent.id === 'codex')?.permissions?.value).toBeUndefined()
+        );
+        await draw();
+        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', permission: null });
+        expect(permissionSelect(card('Codex')).value).toBe(FOLLOW);
     });
 
     it('retains an unfamiliar saved value', async () => {
@@ -640,6 +956,7 @@ describe('the permission presets', () => {
                 agent.permissions!.value = 'custom-mode' as never;
             })
         );
+        await openPermissions('Claude Code');
         expect(permissionSelect(card('Claude Code')).value).toBe('custom-mode');
     });
 
@@ -658,10 +975,11 @@ describe('the permission presets', () => {
                 },
             })
         );
+        await openPermissions('Claude Code');
         await choosePermission(card('Claude Code'), 'full');
         await draw();
         expect(card('Claude Code').querySelector('[aria-busy="true"]')).not.toBeNull();
-        expect(permissionSelect(card('Claude Code')).value).toBe('auto');
+        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
         await choosePermission(card('Claude Code'), 'ask');
         expect(sent).toHaveBeenCalledTimes(1);
         release();
@@ -675,10 +993,11 @@ describe('the permission presets', () => {
     it('retains the previous value and reports a refusal', async () => {
         const refused = { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } } as const;
         await start(overrideTransport(transport, { command: async () => refused }));
+        await openPermissions('Claude Code');
         await choosePermission(card('Claude Code'), 'full');
         await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
         await draw();
-        expect(permissionSelect(card('Claude Code')).value).toBe('auto');
+        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
     });
 
     it('omits the control when the provider has no presets', async () => {
@@ -687,6 +1006,9 @@ describe('the permission presets', () => {
                 delete agent.permissions;
             })
         );
+        await openPermissions('Claude Code');
+        await act(async () => button(card('Cursor'), 'Advanced')!.click());
+        await vi.waitFor(() => expect(card('Cursor').querySelector('textarea')).not.toBeNull());
         expect(card('Cursor').querySelector('select')).toBeNull();
         expect(permissionSelect(card('Claude Code'))).not.toBeNull();
     });
@@ -716,7 +1038,7 @@ describe('signing in', () => {
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
-    it("follows the daemon's sign-in on a plate with Open sign-in page and Cancel, then shows the account", async () => {
+    it("follows the daemon's sign-in on a plate with Open page next to its heading, then shows the account", async () => {
         await start(signedOut());
         await press(button(card('Codex'), 'Sign in'));
         await act(async () => {
@@ -728,13 +1050,13 @@ describe('signing in', () => {
         await draw();
 
         const codex = card('Codex');
-        const open = button(codex, 'Open sign-in page') as HTMLAnchorElement;
+        const open = button(codex, 'Open page') as HTMLAnchorElement;
 
         expect(codex.textContent).toContain('Continue in your browser');
         expect(button(codex, 'Copy link')).toBeUndefined();
         expect(open.getAttribute('href')).toContain('https://auth.openai.com/oauth/authorize');
         expect(open.getAttribute('target')).toBe('_blank');
-        expect(button(codex, 'Cancel')).toBeDefined();
+        expect(button(codex, 'Cancel')).toBeUndefined();
         expect(button(codex, 'Sign in')).toBeUndefined();
         expect(button(codex, 'Refresh usage')).toBeUndefined();
 
@@ -748,21 +1070,6 @@ describe('signing in', () => {
 
         expect(card('Codex').textContent).toContain('dev@example.com');
         expect(button(card('Codex'), 'Sign in again')).toBeDefined();
-    });
-
-    it('cancels a sign-in that is running, and offers it again without a word on it', async () => {
-        await start(signedOut());
-        await press(button(card('Codex'), 'Sign in'));
-        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'codex')?.signInSession).toBeDefined());
-        await draw();
-        await press(button(card('Codex'), 'Cancel'));
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.signInSession?.step).toBe('cancelled')
-        );
-        await draw();
-
-        expect(card('Codex').textContent).not.toContain('cancelled');
-        expect(button(card('Codex'), 'Sign in')).toBeDefined();
     });
 
     it('shows why a sign-in failed, and offers it again', async () => {
@@ -811,7 +1118,7 @@ describe('signing in', () => {
         );
 
         expect(button(card('Codex'), 'Copy link')).toBeDefined();
-        expect(button(card('Codex'), 'Open sign-in page')).toBeUndefined();
+        expect(button(card('Codex'), 'Open page')).toBeUndefined();
     });
 
     it("shows the vendor's command when the daemon cannot run the sign-in", async () => {
@@ -853,8 +1160,8 @@ describe('signing in with a code pasted back', () => {
 
         expect(field()).not.toBeNull();
         expect(card('Claude Code').textContent).toContain('Sign in on the page, then paste what it shows');
-        expect(button(card('Claude Code'), 'Open sign-in page')).toBeDefined();
-        expect(button(card('Claude Code'), 'Cancel')).toBeDefined();
+        expect(button(card('Claude Code'), 'Open page')).toBeDefined();
+        expect(button(card('Claude Code'), 'Cancel')).toBeUndefined();
         // Nothing to submit until something is pasted.
         expect((button(card('Claude Code'), 'Submit code') as HTMLButtonElement).disabled).toBe(true);
 
@@ -1216,10 +1523,10 @@ describe('before and without the agents', () => {
         expect(card('Codex').textContent).not.toContain('codex login ended without signing in.');
     });
 
-    it('says so when the daemon lists no agents', async () => {
+    it('offers a custom agent when the daemon lists no agents', async () => {
         await start(overrideTransport(transport, { getAgents: async () => [] }));
 
-        expect(container.textContent).toContain('The daemon lists no agents');
+        expect(button(card('Custom'), 'Save')).toBeDefined();
     });
 });
 

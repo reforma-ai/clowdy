@@ -14,6 +14,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider, useProjectState } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
+import { GIT_WATCH_MS } from './gitFacts';
 import { useGitFacts } from './useGitFacts';
 import { useRefreshGitFactsAtRunEnd } from './useRefreshGitFactsAtRunEnd';
 
@@ -142,5 +143,75 @@ describe('useRefreshGitFactsAtRunEnd', () => {
         await settle();
 
         expect(read).not.toHaveBeenCalled();
+    });
+
+    describe('while the run works', () => {
+        const busy = () => ({ ...runOf()!, status: 'running' as const });
+
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        const tick = () =>
+            act(async () => {
+                vi.advanceTimersByTime(GIT_WATCH_MS);
+                await new Promise(resolve => setTimeout(resolve, 0));
+            });
+
+        it('reads the status alone on a timer, and the rest only when the status says something new', async () => {
+            await render(busy());
+            await settle();
+            await settle();
+
+            const read = transport.getGitStatus.bind(transport);
+            const status = vi.spyOn(transport, 'getGitStatus');
+            const changes = vi.spyOn(transport, 'getGitChanges');
+            const pullRequest = vi.spyOn(transport, 'getGitPullRequest');
+
+            await tick();
+
+            expect(status).toHaveBeenCalledTimes(1);
+            expect(changes).not.toHaveBeenCalled();
+            expect(pullRequest).not.toHaveBeenCalled();
+
+            // The agent committed: the status differs, so the round of reads follows, without a second status and without the pull request.
+            status.mockImplementation(async (...args) => {
+                const answer = await read(...args);
+
+                return answer.isRepository ? { ...answer, lastFetchedAt: 1_700_000_000_000 } : answer;
+            });
+            await tick();
+            await settle();
+
+            expect(status).toHaveBeenCalledTimes(2);
+            expect(changes).toHaveBeenCalled();
+            expect(pullRequest).not.toHaveBeenCalled();
+        });
+
+        it('stops when the run ends, and reads nothing when nothing shows the place', async () => {
+            await render(busy());
+            await settle();
+            await settle();
+
+            await render({ ...busy(), status: 'succeeded' as const });
+            await settle();
+
+            const status = vi.spyOn(transport, 'getGitStatus');
+
+            await tick();
+            await tick();
+
+            expect(status).not.toHaveBeenCalled();
+
+            await render(busy(), false);
+            await settle();
+            await tick();
+
+            expect(status).not.toHaveBeenCalled();
+        });
     });
 });

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
+import { GLOBAL_PERMISSION_PRESETS, MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
 import {
     LAST_USED,
@@ -76,6 +76,14 @@ const editorContext = z
             })
             .optional(),
         dirty: z.boolean(),
+    })
+    .strict();
+
+/** The page the Browser tab shows beside the composer when the message is sent: its address and title, for the model to know what the person is looking at. */
+const browserContext = z
+    .object({
+        url: z.string().min(1).max(8192),
+        title: z.string().max(512),
     })
     .strict();
 
@@ -210,6 +218,7 @@ export const commandSchema = z.discriminatedUnion('type', [
      * does not have, that is gone from the disk or that is not the root of a repository. The branch the worktree has checked out is deleted (`git branch -D`, merged or not) only
      * with `deleteBranch`: without it the branch stays and no commit is lost. A worktree whose folder is gone has its record removed alone, and no other stale record of the
      * repository. With `chatDisposition` all linked chats and their descendants must be stopped; they are archived or permanently deleted only after the tree goes. `expectedChatIds` optionally pins the disposition to the exact set confirmed by the person.
+     * `forgetMissing` permits a confirmed chat disposition when Git no longer lists the worktree; it leaves any files and the branch untouched and requires `expectedChatIds`.
      * `expectedBranch` pins a branch deletion to the confirmed checkout and full commit; a changed checkout or tip is refused. If the branch changes after removing the tree,
      * the branch is kept and the partial result is reported. External Git processes can race the final checks. `tidy: true` requires a present, clean, merged worktree and protects the base branch. It refuses discard and chat deletion; optional chat archiving requires the exact confirmed chat IDs. The command waits for git.
      */
@@ -227,6 +236,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         chatDisposition: z.enum(['archive', 'delete']).optional(),
         expectedChatIds: z.array(z.string().min(1)).optional(),
         tidy: z.boolean().optional(),
+        /** Finish the confirmed chat disposition when Git no longer lists the worktree; leaves files and branch untouched. */
+        forgetMissing: z.boolean().optional(),
     }),
 
     /* Chats */
@@ -304,6 +315,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
         mode: queuedMode.optional(),
         editorContext: editorContext.optional(),
+        browserContext: browserContext.optional(),
         reply: replyReference.optional(),
         handoffs: z
             .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
@@ -565,7 +577,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         args: z.array(z.string()).optional(),
         /** Turns the agent's own settings (`AgentInfo.settings`) on or off by id; settings left out keep their value. */
         settings: z.record(z.string(), z.boolean()).optional(),
-        /** Picks one of the agent's permission presets (`AgentInfo.permissions`); `null` goes back to the agent's default. Left out, the choice stays. */
+        /** Picks one of the agent's permission presets (`AgentInfo.permissions`); `null` takes the choice back, and the agent follows the global one (`agents.setPermission`). Left out, the choice stays. */
         permission: z.enum(PERMISSION_PRESETS).nullable().optional(),
     }),
     /** Starts the agent's own login for the person (also to sign in again as someone else). Answers at once; the progress is `AgentInfo.signInSession`. Refused when one is running. */
@@ -626,6 +638,9 @@ export const commandSchema = z.discriminatedUnion('type', [
             .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
             .nullable(),
     }),
+
+    /** Chooses what every agent runs on that has no choice of its own (Settings > Chat). */
+    z.object({ ...base, type: z.literal('agents.setPermission'), preset: z.enum(GLOBAL_PERMISSION_PRESETS) }),
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),
     z.object({ ...base, type: z.literal('settings.setWorkflowConcurrency'), value: z.number().int().min(1).max(64) }),

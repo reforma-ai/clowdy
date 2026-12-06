@@ -1,0 +1,74 @@
+@layer components {
+    .group {
+        --clowdy-control-group-columns: repeat(auto-fit, minmax(0, 1fr));
+        --clowdy-control-group-radius: var(--radius-md);
+        --clowdy-control-group-gap: 1px;
+        --clowdy-control-group-border-width: 1px;
+        --clowdy-control-group-overlap: calc(
+            var(--clowdy-control-group-gap) +
+            var(--clowdy-control-group-border-width)
+        );
+
+        display: grid;
+        grid-template-columns: var(--clowdy-control-group-columns);
+        gap: var(--clowdy-control-group-gap);
+        align-items: start;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .group[data-size='xs'] {
+        --clowdy-control-group-radius: var(--radius-sm);
+    }
+
+    .group[data-size='sm'] {
+        --clowdy-control-group-radius: var(--radius-md);
+    }
+
+    .group[data-size='md'] {
+        --clowdy-control-group-radius: var(--radius-lg);
+    }
+
+    .group[data-size='lg'] {
+        --clowdy-control-group-radius: var(--radius-xl);
+    }
+
+    .group > * {
+        --clowdy-control-group-start-radius: 0;
+        --clowdy-control-group-end-radius: 0;
+
+        position: relative;
+        z-index: 0;
+    }
+
+    .group > :first-child {
+        --clowdy-control-group-start-radius: var(--clowdy-control-group-radius);
+    }
+
+    .group > :last-child {
+        --clowdy-control-group-end-radius: var(--clowdy-control-group-radius);
+    }
+
+    /* Only the outer corners of the row are round. */
+    .group .control[data-size] {
+        width: 100%;
+        min-width: 0;
+        border-radius: 0;
+        border-start-start-radius: calc(var(--clowdy-control-group-start-radius) * var(--squircle-radius-factor));
+        border-end-start-radius: calc(var(--clowdy-control-group-start-radius) * var(--squircle-radius-factor));
+        border-start-end-radius: calc(var(--clowdy-control-group-end-radius) * var(--squircle-radius-factor));
+        border-end-end-radius: calc(var(--clowdy-control-group-end-radius) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+    }
+
+    /* Two borders side by side would be a double line: the next field covers the border of the one before it. */
+    .group:is([data-variant='bordered'], [data-variant='transparent']) > :nth-child(n + 2) {
+        width: calc(100% + var(--clowdy-control-group-overlap));
+        margin-inline-start: calc(var(--clowdy-control-group-overlap) * -1);
+    }
+
+    /* The field that is hovered, focused or invalid shows all of its border, over its neighbours. */
+    .group > :is(:hover, :focus-within, [data-active], [data-invalid]) {
+        z-index: 1;
+    }
+}

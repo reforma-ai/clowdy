@@ -55,7 +55,6 @@ describe('Antigravity provider', () => {
         const permissions = antigravity.permissions!;
 
         expect(permissions.presets.map(preset => preset.id)).toEqual(['ask', 'accept-edits', 'auto', 'full']);
-        expect(permissions.default).toBe('ask');
         expect(permissions.apply('ask')).toEqual({ mode: 'default', strictMode: true, answer: 'ask' });
         expect(permissions.apply('accept-edits')).toEqual({ mode: 'accept-edits', strictMode: true, answer: 'ask' });
         expect(permissions.apply('auto')).toEqual({ mode: 'auto', strictMode: true, answer: 'ask' });
@@ -134,7 +133,7 @@ describe('Antigravity provider', () => {
         const log = join(dir, 'clean.txt');
         const opened = agy(
             `case "$1" in\nacp) exec "${process.execPath}" "${FAKE_AGENT}" ;;\nconversations) echo "$@" >> "${log}" ;;\n*) exit 2 ;;\nesac`,
-            { FAKE_ACP_EFFORT: '1' }
+            { FAKE_ACP_EFFORT: '1', FAKE_ACP_IMAGES: '1' }
         );
 
         expect(await antigravity.models!(opened)).toEqual({
@@ -143,6 +142,7 @@ describe('Antigravity provider', () => {
                 { id: 'fast', name: 'Fast', isDefault: true, efforts: ['low', 'high'], defaultEffort: 'high' },
                 { id: 'smart', name: 'Smart', efforts: ['low', 'high'], defaultEffort: 'high' },
             ],
+            capabilities: { images: true, loadSession: false },
             fetchedAt: 42,
         });
         // The fake agent's first session is `fake-1`: that one conversation, and with `--yes` so it does not wait for an answer.

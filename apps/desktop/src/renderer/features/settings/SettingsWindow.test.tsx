@@ -70,6 +70,7 @@ describe('Settings', () => {
             'Appearance',
             'Chat',
             'Notifications',
+            'System Access',
             'Files',
             'Browser',
             'Source Control',
@@ -130,6 +131,55 @@ describe('Settings', () => {
         } finally {
             act(() => sourceControlPreferences.setCollapseDiffs(true));
         }
+    });
+
+    it('remembers whether Changes starts with viewed files hidden and lines wrapped', async () => {
+        await draw();
+        await press(option('Source Control'));
+
+        const hide = named<HTMLInputElement>(container, 'input', 'Hide viewed files by default')!;
+        const wrap = named<HTMLInputElement>(container, 'input', 'Wrap lines by default')!;
+
+        expect([hide.checked, wrap.checked]).toEqual([false, false]);
+
+        try {
+            await press(hide);
+            await press(wrap);
+            expect([hide.checked, wrap.checked]).toEqual([true, true]);
+
+            const stored = new SourceControlPreferences(window.localStorage);
+
+            expect([stored.hideViewed, stored.wrapLines]).toEqual([true, true]);
+        } finally {
+            act(() => {
+                sourceControlPreferences.setHideViewed(false);
+                sourceControlPreferences.setWrapLines(false);
+            });
+        }
+    });
+
+    it('keeps one Clowdy attribution row for commits and pull requests in the first group, with Git text provider', async () => {
+        store.ui.openSettings('source-control');
+        await draw();
+
+        const sections = [...container.querySelectorAll('section[aria-labelledby]')].map(section => ({
+            section,
+            title: document.getElementById(section.getAttribute('aria-labelledby')!)?.textContent,
+        }));
+        const titles = sections.map(item => item.title);
+        const group = sections.find(item => item.title === 'Commit messages and pull requests')?.section;
+        const toggle = named<HTMLInputElement>(container, 'input', 'Clowdy attribution');
+
+        // The page's groups, in order: the sidebar's own headings come before them and are not part of it.
+        expect(titles.slice(titles.indexOf('Commit messages and pull requests'), titles.indexOf('Sync'))).toEqual([
+            'Commit messages and pull requests',
+        ]);
+        expect(titles).not.toContain('Pull requests');
+        expect(group?.textContent).toContain('Git text provider');
+        expect(group?.textContent).toContain('Credit Clowdy on commits and pull requests');
+        expect(group?.textContent).not.toContain('Credit Clowdy on commits and pull requests.');
+        expect(group?.contains(toggle)).toBe(true);
+        expect(container.textContent!.split('Clowdy attribution')).toHaveLength(2);
     });
 
     it('enables PR attribution by default and remembers when it is turned off', async () => {

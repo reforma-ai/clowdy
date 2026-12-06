@@ -28,8 +28,18 @@ export interface TerminalServiceOptions {
     spawn?: SpawnPty;
     maxTerminals?: number;
     exitedTtlMs?: number;
+    /** How often exited shells past their time are dropped; a minute. A test shortens it. */
+    sweepMs?: number;
     /** `<dataDir>/terminals`. Absent when no log is written. */
     logsDir?: string;
+}
+
+/** What a terminal that runs a preview server (`ServerService`) is given beyond the shell. */
+export interface ServerTerminal {
+    /** The server's name: what `TerminalInfo.server` says. Such a terminal is not dropped when it has exited, so a server that failed can still show why, until it is started or stopped again. */
+    server: string;
+    /** Variables the shell, and so the server it runs, gets on top of the daemon's own. */
+    env?: Record<string, string>;
 }
 
 /**
@@ -38,6 +48,8 @@ export interface TerminalServiceOptions {
  */
 export class TerminalService {
     readonly #sessions = new Map<string, TerminalSession>();
+    /** The terminals that run a preview server, by id, with the server's name. */
+    readonly #servers = new Map<string, string>();
     readonly #options: TerminalServiceOptions;
     readonly #sweeper: ReturnType<typeof setInterval>;
 
@@ -45,7 +57,7 @@ export class TerminalService {
         this.#options = options;
         // A killed daemon never reached stop(), and no shell is alive to own what it left.
         clearLeftoverLogs(options.logsDir);
-        this.#sweeper = setInterval(() => this.#sweep(), SWEEP_MS);
+        this.#sweeper = setInterval(() => this.#sweep(), options.sweepMs ?? SWEEP_MS);
         this.#sweeper.unref?.();
     }
 
@@ -53,9 +65,16 @@ export class TerminalService {
      * Starts a shell in the folder, or below it at `request.path`. With a `place` (`resolvePlace`'s answer for the request's folder and workspace) that is a worktree, the
      * shell starts in the worktree and the terminal says so (`workspaceId`), in place of the folder's own checkout: a project's terminals are told apart by folder and
      * workspace. The place is the caller's to have judged, as the folder lookup is here for a request without one. `typed`, given the shell that was chosen, is the line the
-     * shell is to be typed (Enter included, in its own quoting) once it shows its prompt: what a button that opens a terminal for one command asks for.
+     * shell is to be typed (Enter included, in its own quoting) once it shows its prompt: what a button that opens a terminal for one command asks for. `server` makes it the
+     * terminal of a preview server (`ServerTerminal`).
      */
-    create(project: Project, request: TerminalCreate, place?: Place, typed?: (shell: Shell) => string): TerminalInfo {
+    create(
+        project: Project,
+        request: TerminalCreate,
+        place?: Place,
+        typed?: (shell: Shell) => string,
+        server?: ServerTerminal
+    ): TerminalInfo {
         if (!isTerminalSize(request.cols, request.rows)) {
             throw invalid('The size of the terminal is not one a terminal can have');
         }
@@ -91,7 +110,7 @@ export class TerminalService {
             ...(place?.workspace && { workspaceId: place.workspace.id }),
             cwd: directoryIn(place?.path ?? folder.path, request.path, place?.workspace ? 'worktree' : 'folder'),
             shell,
-            env: terminalEnvironment(this.#options.env?.() ?? process.env),
+            env: { ...terminalEnvironment(this.#options.env?.() ?? process.env), ...server?.env },
             cols: request.cols,
             rows: request.rows,
             ...(this.#options.logsDir && { logPath: join(this.#options.logsDir, project.id, `${id}.log`) }),
@@ -111,7 +130,11 @@ export class TerminalService {
 
         this.#sessions.set(session.id, session);
 
-        return session.info();
+        if (server) {
+            this.#servers.set(session.id, server.server);
+        }
+
+        return this.#info(session);
     }
 
     /** Starts a trusted operation directly on a PTY, preserving its explicit environment and working directory. */
@@ -156,14 +179,14 @@ export class TerminalService {
             throw unavailable(`The process could not be started: ${errorMessage(error)}`);
         }
         this.#sessions.set(id, session);
-        return session.info();
+        return this.#info(session);
     }
 
     /** Running terminals and recently exited ones, oldest first; those of one project when it is named. */
     list(projectId?: string): TerminalInfo[] {
         return [...this.#sessions.values()]
             .filter(session => projectId === undefined || session.spec.projectId === projectId)
-            .map(session => session.info());
+            .map(session => this.#info(session));
     }
 
     find(id: string): TerminalSession | undefined {
@@ -184,6 +207,7 @@ export class TerminalService {
     remove(id: string): void {
         this.require(id).dispose();
         this.#sessions.delete(id);
+        this.#servers.delete(id);
     }
 
     /** Ends every shell: the daemon is stopping. */
@@ -195,13 +219,21 @@ export class TerminalService {
         }
 
         this.#sessions.clear();
+        this.#servers.clear();
+    }
+
+    #info(session: TerminalSession): TerminalInfo {
+        const server = this.#servers.get(session.id);
+
+        return server === undefined ? session.info() : { ...session.info(), server };
     }
 
     #sweep(): void {
         const ttl = this.#options.exitedTtlMs ?? EXITED_TTL_MS;
 
         for (const [id, session] of this.#sessions) {
-            if (session.endedAt !== undefined && Date.now() - session.endedAt > ttl) {
+            // A server's terminal that ended keeps what it printed until the server is started or stopped again (`ServerService` removes it).
+            if (!this.#servers.has(id) && session.endedAt !== undefined && Date.now() - session.endedAt > ttl) {
                 session.dispose();
                 this.#sessions.delete(id);
             }

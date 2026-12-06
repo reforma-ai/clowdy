@@ -632,6 +632,26 @@ describe('runs of tool calls', () => {
         );
     });
 
+    it("says what Clowdy's own commands did to threads and tasks, not that commands ran", async () => {
+        await act(async () =>
+            root.render(
+                <StreamView
+                    items={[
+                        asked,
+                        bash(1, 'clowdy thread tell abc "Go on"'),
+                        bash(2, 'clowdy thread spawn --title "Check"'),
+                        bash(3, 'pwd'),
+                        said(4, 'Sent.', false),
+                    ]}
+                    active
+                />
+            )
+        );
+
+        expect(group('Messaged 1 thread, started 1 thread, ran 1 command')).toBeDefined();
+        expect(container.textContent).not.toContain('Ran 3 commands');
+    });
+
     it('starts the live phase closed and moves a finished edit from the loader into the summary', async () => {
         const read = item(1, {
             kind: 'tool',
@@ -675,6 +695,8 @@ describe('runs of tool calls', () => {
         await drawCalls('running');
         expect(group('Tools')!.getAttribute('aria-expanded')).toBe('false');
         expect(status()?.getAttribute('aria-label')).toBe('Running command date');
+        // The line of what runs is not a step of the list: no rule runs to it from the group above.
+        expect(status()?.hasAttribute('data-unconnected')).toBe(true);
         expect(container.textContent).not.toContain('whoami');
 
         await drawCalls('done');

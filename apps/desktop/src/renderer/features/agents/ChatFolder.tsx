@@ -88,7 +88,7 @@ export function ChatFolder({ name, folder, missing, workspace, showFolder = true
                     git={git}
                     onNewChat={() => openNewChatIn(project, ui, folder, workspace)}
                     extra={
-                        workspace && workspace.ready
+                        workspace
                             ? worktreeMenuExtras({
                                   root,
                                   projectId: project.id,

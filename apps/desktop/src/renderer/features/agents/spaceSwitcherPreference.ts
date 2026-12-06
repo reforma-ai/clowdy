@@ -4,13 +4,17 @@ import { browserStorage, readStored, writeStored } from '../../stores/storage';
 
 export type SpaceSwitcherMode = 'selector' | 'tabs' | 'rail';
 const KEY = 'clowdy:space-switcher-mode';
+const MODES: readonly SpaceSwitcherMode[] = ['selector', 'tabs', 'rail'];
+
+/** The top tabs are the layout to start with; a layout the person chose is kept, the selector included. */
+const DEFAULT_MODE: SpaceSwitcherMode = 'tabs';
 
 class SpaceSwitcherPreference {
     mode: SpaceSwitcherMode;
 
     constructor() {
         const stored = readStored(browserStorage(), KEY);
-        this.mode = stored === 'tabs' || stored === 'rail' ? stored : 'selector';
+        this.mode = MODES.find(mode => mode === stored) ?? DEFAULT_MODE;
         makeAutoObservable(this);
     }
 

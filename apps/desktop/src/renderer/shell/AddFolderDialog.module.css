@@ -1,15 +1,6 @@
-.dialog {
+.form {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-xxl);
     padding: var(--spacing-20);
-}
-
-.dialog > :first-child {
-    margin-bottom: var(--spacing-md);
-}
-
-.path {
-    display: flex;
-    gap: var(--spacing-md);
 }

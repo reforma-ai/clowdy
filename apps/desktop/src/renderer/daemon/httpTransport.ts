@@ -51,7 +51,15 @@ import type {
     GitDiscardResult,
     GitErrorDetails,
     GitFileSides,
+    GitHubAccountResult,
+    GitHubInstallRequest,
+    GitHubSetup,
+    GitHubToolId,
+    GitInitRequest,
+    GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPushRequest,
@@ -78,6 +86,9 @@ import type {
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
+    ServerInfo,
+    ServerList,
+    ServerStartRequest,
     SkillCatalog,
     SleepMode,
     StreamItem,
@@ -142,6 +153,18 @@ function placeQuery({ folderId, workspaceId }: PlaceRef, more: Record<string, st
     ).toString();
 }
 
+/** The body of a start or a stop of a server (`ServerStartRequest`): the place's ids and the entry's name. */
+const serverRequest = (
+    projectId: ProjectId,
+    { folderId, workspaceId }: PlaceRef,
+    name: string
+): ServerStartRequest => ({
+    projectId,
+    folderId,
+    ...(workspaceId !== undefined && { workspaceId }),
+    name,
+});
+
 /** A refused request as an error: the daemon's own reason when it gave one, else its status. */
 async function refusal(response: Response, route: string): Promise<TransportError> {
     const body = (await response.json().catch(() => undefined)) as
@@ -150,7 +173,12 @@ async function refusal(response: Response, route: string): Promise<TransportErro
     const reason = typeof body?.error?.message === 'string' ? body.error.message : undefined;
     const hint = typeof body?.error?.details?.hint === 'string' ? body.error.details.hint : undefined;
 
-    return new TransportError(reason ?? `The daemon answered ${response.status} for ${route}`, response.status, hint);
+    return new TransportError(
+        reason ?? `The daemon answered ${response.status} for ${route}`,
+        response.status,
+        hint,
+        body?.error?.details
+    );
 }
 
 /** Track only pending reads. A slow consumer is not a stalled connection. */
@@ -197,13 +225,16 @@ export function monitorBody(
 function browserSettings(value: unknown): BrowserSettings {
     if (typeof value !== 'object' || value === null || !('siteAccess' in value) || !('revision' in value))
         throw new Error('Browser settings could not be read');
+    // A daemon from before the switch has no `enabled`: its browser is always on.
+    const enabled = 'enabled' in value ? value.enabled : true;
     if (
         (value.siteAccess !== 'ask' && value.siteAccess !== 'allow') ||
+        typeof enabled !== 'boolean' ||
         typeof value.revision !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.revision)
     )
         throw new Error('Browser settings could not be read');
-    return { siteAccess: value.siteAccess, revision: value.revision };
+    return { siteAccess: value.siteAccess, enabled, revision: value.revision };
 }
 
 export class HttpTransport implements Transport {
@@ -513,6 +544,38 @@ export class HttpTransport implements Transport {
 
     discardGit(projectId: ProjectId, place: PlaceRef, paths: string[]): Promise<GitDiscardResult> {
         return this.#write(ROUTES.projectGitDiscard(projectId), { ...place, paths } satisfies GitDiscardRequest);
+    }
+
+    initGit(projectId: ProjectId, place: PlaceRef): Promise<GitInitResult> {
+        return this.#write(ROUTES.projectGitInit(projectId), { ...place } satisfies GitInitRequest);
+    }
+
+    getGitHubAccount(): Promise<GitHubAccountResult> {
+        return this.#read(ROUTES.gitHubAccount);
+    }
+
+    getGitHubSetup(): Promise<GitHubSetup> {
+        return this.#read(ROUTES.github);
+    }
+
+    async installGitHubTool(tool: GitHubToolId): Promise<void> {
+        await this.#write(ROUTES.githubInstall, { tool } satisfies GitHubInstallRequest);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignIn, {});
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignInCancel, {});
+    }
+
+    publishGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ): Promise<GitPublishResult> {
+        return this.#write(ROUTES.projectGitPublish(projectId), { ...place, ...request } satisfies GitPublishRequest);
     }
 
     fetchGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
@@ -838,6 +901,9 @@ export class HttpTransport implements Transport {
     async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
         return browserSettings(await this.#write(ROUTES.browserSettings, { siteAccess, revision }));
     }
+    async setBrowserEnabled(enabled: boolean, revision: string): Promise<BrowserSettings> {
+        return browserSettings(await this.#write(ROUTES.browserSettings, { enabled, revision }));
+    }
 
     setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {
         return this.#write(ROUTES.power, { sleepMode });
@@ -880,8 +946,8 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.agents);
     }
 
-    getAgentModels(agentId: string): Promise<AgentModels> {
-        return this.#get(ROUTES.agentModels(agentId));
+    getAgentModels(agentId: string, probe = false): Promise<AgentModels> {
+        return this.#get(`${ROUTES.agentModels(agentId)}${probe ? '?probe=1' : ''}`);
     }
 
     listTerminals(projectId?: ProjectId): Promise<TerminalInfo[]> {
@@ -915,6 +981,18 @@ export class HttpTransport implements Transport {
         if (!response.ok) throw await refusal(this.#body(response), route);
 
         return (await this.#body(response).json()) as TerminalInfo;
+    }
+
+    listServers(projectId: ProjectId, place: PlaceRef): Promise<ServerList> {
+        return this.#read(`${ROUTES.servers}?${placeQuery(place, { projectId })}`);
+    }
+
+    startServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        return this.#write(ROUTES.serversStart, serverRequest(projectId, place, name));
+    }
+
+    stopServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        return this.#write(ROUTES.serversStop, serverRequest(projectId, place, name));
     }
 
     async closeTerminal(terminalId: TerminalId): Promise<void> {

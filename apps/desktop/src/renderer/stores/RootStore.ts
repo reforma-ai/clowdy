@@ -1,10 +1,13 @@
-import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
+import { makeAutoObservable, observable, observableRef, reaction, runInAction } from 'mobx';
 
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
+import { panelOrder } from '../features/sidePanel/panelOrder';
 import { homeFolder } from '../shared/homeFolder';
 import { ActivityStore } from './ActivityStore';
+import { BrowserSettingsStore } from './BrowserSettingsStore';
+import { GitHubStore } from './GitHubStore';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
 import { ProjectIconsStore } from './ProjectIconsStore';
@@ -81,6 +84,10 @@ export class RootStore {
     readonly models: ModelsStore;
     /** The pictures the projects show in place of the folder icon. */
     readonly projectIcons: ProjectIconsStore;
+    /** `git` and `gh` on the machine the daemon runs on, and the sign-in to GitHub, for Settings > Source control. Read when the page first asks. */
+    readonly github: GitHubStore;
+    /** The daemon's browser settings, with the switch that turns the built-in browser off. The one reader of them: a second one would fence the first one's writes. */
+    readonly browserSettings: BrowserSettingsStore;
     /** Back and forward through what the window showed. */
     readonly history: NavHistory;
     readonly #states = observable.map<ProjectId, ProjectState>({}, { deep: false });
@@ -112,7 +119,13 @@ export class RootStore {
         this.#storage = storage;
         this.#notify = notify;
         this.#activityEvent = activityEvent;
-        this.ui = new UiStore(storage, initialUi, projectId => this.projectState(projectId)?.tasks);
+        this.browserSettings = new BrowserSettingsStore(transport, storage);
+        this.ui = new UiStore(
+            storage,
+            initialUi,
+            projectId => this.projectState(projectId)?.tasks,
+            () => this.browserSettings.enabled
+        );
         this.activity = new ActivityStore({
             projects: () => this.projects,
             projectUi: projectId => this.ui.forProject(projectId),
@@ -132,6 +145,7 @@ export class RootStore {
         this.streams = new StreamStore(transport);
         this.models = new ModelsStore(transport);
         this.projectIcons = new ProjectIconsStore(transport);
+        this.github = new GitHubStore(transport);
         makeAutoObservable<RootStore, 'transport'>(this, {
             transport: false,
             ui: false,
@@ -139,12 +153,22 @@ export class RootStore {
             streams: false,
             models: false,
             projectIcons: false,
+            github: false,
+            browserSettings: false,
             history: false,
             projects: observableRef,
             agents: observableRef,
         });
         // After `makeAutoObservable`: the history watches `selectedProjectId`, which is not observable before it.
         this.history = new NavHistory(this);
+        // The rail, its keys and the panel's order settings list the tabs of `panelOrder`, which has no Browser tab while the built-in browser is off.
+        this.#disposeCallbacks.add(
+            reaction(
+                () => this.browserSettings.enabled,
+                enabled => panelOrder.setHidden(enabled ? [] : ['browser']),
+                { fireImmediately: true }
+            )
+        );
         this.#unsubscribeCommunication = transport.subscribeCommunication?.(status => {
             if (typeof window !== 'undefined') window.desktop?.reportCommunication?.(status);
             runInAction(() => {
@@ -194,6 +218,8 @@ export class RootStore {
     /** Fetches the project list and follows the event feed. Called at start and by the retry button. */
     async load(): Promise<void> {
         this.phase = 'loading';
+        // In step with the snapshot: the Browser tab shows or not by the time the screen is drawn.
+        void this.browserSettings.load();
 
         try {
             const prefixRevision = branchPrefix.revision;
@@ -337,8 +363,12 @@ export class RootStore {
     /**
      * Adds a project of `folders` (the first is the main one; none makes a new folder named after `name`) and switches to it. The daemon
      * answers a project that already has exactly these folders instead of adding one, and the window switches to that: `existing` says so.
+     * With `select: false` the window stays where it is, for a project that is added long after the person asked for it (the end of a clone).
      */
-    async addProject(input: { name?: string; folders: string[] }): Promise<CommandResult<AddedProject>> {
+    async addProject(
+        input: { name?: string; folders: string[] },
+        { select = true }: { select?: boolean } = {}
+    ): Promise<CommandResult<AddedProject>> {
         const result = await this.command({
             type: 'project.add',
             ...(input.name && { name: input.name }),
@@ -355,7 +385,7 @@ export class RootStore {
             runInAction(() => {
                 this.projects = sortProjects(projects);
 
-                if (projects.some(candidate => candidate.id === project.id)) this.selectProject(project.id);
+                if (select && projects.some(candidate => candidate.id === project.id)) this.selectProject(project.id);
             });
         } catch {
             // The command went through; the `project.upserted` event adds the project.
@@ -492,6 +522,9 @@ export class RootStore {
         } else if (data.type === 'agents.changed') {
             // The daemon announces it once per project: one fetch answers them all.
             this.#scheduleAgents();
+        } else if (data.type === 'github.changed') {
+            // Once per project too: the store reads once for all of them.
+            this.github.changed();
         }
 
         this.#states.get(event.projectId)?.applyEvent(event);
@@ -607,6 +640,8 @@ export class RootStore {
             void this.refreshAgents();
             // An `agents.changed` may have been lost in the gap, and the lists that were opened follow it.
             void this.models.reloadOpened();
+            // So may a `github.changed`.
+            this.github.changed();
         } catch {
             this.#resyncTimer = setTimeout(() => void this.#resync(), RESYNC_RETRY_MS);
         }

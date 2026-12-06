@@ -116,6 +116,20 @@ export class TerminalsStore {
     }
 
     /**
+     * Reads the project's shells from the daemon again, whether or not they were read before: for a shell the daemon made on its own (a preview server's, started from another window or since
+     * the last read), which a store that read once does not have. A failure is kept in `error`.
+     */
+    async reload(projectId: ProjectId): Promise<void> {
+        try {
+            await this.#read(projectId);
+        } catch (error) {
+            runInAction(() => {
+                this.error = errorMessage(error);
+            });
+        }
+    }
+
+    /**
      * The place's shell, made when it has none, however it came to have none (the last one was closed, say): opening the tab always gives a prompt, so a tab is
      * never shown without a shell. Two asks at once make one. Resolves `undefined` when none could be made (`error` says why).
      */

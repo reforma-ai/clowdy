@@ -1,5 +1,6 @@
 import { homedir, tmpdir } from 'node:os';
 
+import { failedRead, modelsOf, openedSession } from './acp-options';
 import { PROVIDERS } from './builtin';
 
 import type { AgentModels } from '@clowdy/protocol';
@@ -44,10 +45,10 @@ export class ModelCatalog {
         this.providers = new Map((options.providers ?? PROVIDERS).map(provider => [provider.spec.id, provider]));
     }
 
-    async get(id: string): Promise<AgentModels> {
+    async get(id: string, probe = false): Promise<AgentModels> {
         const provider = this.providers.get(id);
 
-        if (!provider?.models) {
+        if (!provider?.models && !this.options.registry.isCustom(id)) {
             return {
                 state: 'unavailable',
                 models: [],
@@ -61,15 +62,37 @@ export class ModelCatalog {
             return await cached.models;
         }
 
+        if (!provider?.models && !probe) {
+            return { state: 'unavailable', models: [], detail: 'Check the agent to discover its models' };
+        }
+
         // Kept before the first wait, so callers that ask together share one read.
-        const entry = { at: this.now(), models: this.read(id, provider.models.bind(provider)) };
+        const route =
+            provider?.models?.bind(provider) ??
+            (async (context: ProbeContext): Promise<AgentModels> => {
+                let session: Awaited<ReturnType<typeof openedSession>>;
+                try {
+                    session = await openedSession(context, context.args ?? []);
+                } catch (error) {
+                    return { state: 'error', models: [], detail: failedRead(error, this.options.registry.nameOf(id)) };
+                }
+                const models =
+                    modelsOf(session.options)?.map(
+                        ({ efforts: _efforts, defaultEffort: _defaultEffort, ...model }) => model
+                    ) ?? session.legacyModels;
+                const capabilities = session.capabilities;
+                return models
+                    ? { state: 'ok', models, fetchedAt: this.now(), capabilities }
+                    : { state: 'unavailable', models: [], detail: 'The agent did not list models', capabilities };
+            });
+        const entry = { at: this.now(), models: this.read(id, route) };
 
         this.cache.set(id, entry);
 
         const result = await entry.models;
 
         // A failure is asked again next time.
-        if (result.state !== 'ok' && this.cache.get(id) === entry) {
+        if (result.state !== 'ok' && !result.capabilities && this.cache.get(id) === entry) {
             this.cache.delete(id);
         }
 

@@ -53,6 +53,13 @@ const unconfigured: Transport = {
     clearGitViewed: noDaemon,
     commitGit: noDaemon,
     discardGit: noDaemon,
+    initGit: noDaemon,
+    getGitHubAccount: noDaemon,
+    getGitHubSetup: noDaemon,
+    installGitHubTool: noDaemon,
+    startGitHubSignIn: noDaemon,
+    cancelGitHubSignIn: noDaemon,
+    publishGit: noDaemon,
     generateGitMessage: noDaemon,
     createGitPullRequest: noDaemon,
     fetchGit: noDaemon,
@@ -101,6 +108,7 @@ const unconfigured: Transport = {
     getPowerSettings: noDaemon,
     getBrowserSettings: noDaemon,
     setBrowserSiteAccess: noDaemon,
+    setBrowserEnabled: noDaemon,
     getPullRequestAttribution: noDaemon,
     previewArchiveRetention: noDaemon,
     setArchiveRetention: noDaemon,
@@ -112,6 +120,9 @@ const unconfigured: Transport = {
     createTerminal: noDaemon,
     createSignInTerminal: noDaemon,
     closeTerminal: noDaemon,
+    listServers: noDaemon,
+    startServer: noDaemon,
+    stopServer: noDaemon,
     openTerminal: (_id, handlers) => {
         handlers.onGone();
 

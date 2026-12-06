@@ -16,6 +16,7 @@ import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
 import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
+import { SystemAccessPage } from './SystemAccessPage';
 import { SkillsSection } from './skills';
 
 import type { ReactNode } from 'react';
@@ -41,6 +42,13 @@ const PAGES: readonly PageView[] = [
         group: 'General',
         icon: <Notifications size={14} />,
         render: () => <NotificationsSettings />,
+    },
+    {
+        id: 'system-access',
+        label: 'System Access',
+        group: 'General',
+        icon: <Info />,
+        render: () => <SystemAccessPage />,
     },
     { id: 'files', label: 'Files', group: 'General', icon: <Page />, render: () => <FilesPage /> },
     { id: 'browser', label: 'Browser', group: 'General', icon: <Globe />, render: () => <BrowserSettings /> },

@@ -1,6 +1,6 @@
-import { Close } from '@clowdy/icons/14';
+import { Close, Plus } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { Button } from '../Button';
 import { Scrollable } from '../Scrollable';
@@ -51,6 +51,12 @@ export interface TabProps {
     dirty?: boolean;
     /** What the tab shows is gone: the label is struck through. */
     deleted?: boolean;
+    /**
+     * The close button takes no room: the tab is as wide as its label, and the button shows over the end of the label while the pointer or the keyboard is on the tab,
+     * the label fading out in front of it. A label too long for the tab fades at its end all the time, with no ellipsis. The active tab shows no close button until
+     * then, and a `dirty` tab has no dot.
+     */
+    overlayClose?: boolean;
     /** Names the close button, as `Close name.txt`. */
     closeLabel: string;
     className?: string;
@@ -67,18 +73,44 @@ export function Tab({
     active,
     dirty,
     deleted,
+    overlayClose,
     closeLabel,
     className,
     onSelect,
     onClose,
 }: TabProps) {
     const tab = useRef<HTMLDivElement>(null);
+    // A label that does not fit is cut short, and its end fades out where it is cut.
+    const [overflow, setOverflow] = useState(false);
 
     useEffect(() => {
         if (active) {
             tab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
     }, [active]);
+
+    // The label and the icon change what is measured, so a change of either measures again.
+    useLayoutEffect(() => {
+        const element = tab.current;
+        const text = element?.querySelector<HTMLElement>('[data-tab-label]');
+
+        if (!overlayClose || !element || !text) {
+            setOverflow(false);
+
+            return;
+        }
+
+        const measure = () => setOverflow(text.scrollWidth > text.clientWidth);
+
+        measure();
+
+        const observer = new ResizeObserver(measure);
+
+        observer.observe(element);
+        observer.observe(text);
+
+        return () => observer.disconnect();
+    }, [overlayClose, label, icon]);
 
     return (
         <div
@@ -87,6 +119,8 @@ export function Tab({
             data-active={active || undefined}
             data-dirty={dirty || undefined}
             data-deleted={deleted || undefined}
+            data-overlay-close={overlayClose || undefined}
+            data-overflow={overflow || undefined}
             onMouseDown={event => {
                 // Middle click closes instead of starting autoscroll.
                 if (event.button === 1) {
@@ -108,7 +142,13 @@ export function Tab({
                     onClick={onSelect}
                 >
                     {icon}
-                    <Text truncate>{label}</Text>
+                    <Text
+                        truncate={!overlayClose}
+                        className={overlayClose ? styles.label : undefined}
+                        data-tab-label=""
+                    >
+                        {label}
+                    </Text>
                 </button>
             </Tooltip>
             <Button
@@ -124,5 +164,35 @@ export function Tab({
                 <span className={styles.dirtyDot} />
             </Button>
         </div>
+    );
+}
+
+export interface AddTabProps {
+    /** Names the button, and is its text when `showLabel` is set. */
+    label: string;
+    /** Writes the label after the plus: for a strip with no tab, where the button is all there is. */
+    showLabel?: boolean;
+    /** What it adds is showing and nothing else is selected, so it is the active tab for as long as that lasts. */
+    active?: boolean;
+    onPress: () => void;
+}
+
+/** The button that adds a tab, shaped as a tab (as tall as one, as wide as its plus, or as its label after it) so that it can stand in the row as the tab that is not opened yet. */
+export function AddTab({ label, showLabel, active, onPress }: AddTabProps) {
+    return (
+        <Tooltip content={label} isDisabled={showLabel} placement="bottom">
+            <button
+                type="button"
+                className={styles.add}
+                aria-label={label}
+                aria-pressed={Boolean(active)}
+                data-active={active || undefined}
+                data-labelled={showLabel || undefined}
+                onClick={onPress}
+            >
+                <Plus />
+                {showLabel && <Text truncate>{label}</Text>}
+            </button>
+        </Tooltip>
     );
 }

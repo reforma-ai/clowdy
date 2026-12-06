@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Tab, TabStrip } from './TabStrip';
+import { AddTab, Tab, TabStrip } from './TabStrip';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -23,6 +23,76 @@ afterEach(() => {
 
 const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
 const closeButton = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+
+describe('Tab with overlayClose', () => {
+    it('marks the tab, so its close button takes no room, and keeps the close button reachable by name', () => {
+        const onClose = vi.fn();
+
+        act(() =>
+            root.render(
+                <TabStrip>
+                    <Tab label="one" overlayClose closeLabel="Close one" onSelect={() => undefined} onClose={onClose} />
+                    <Tab label="two" closeLabel="Close two" onSelect={() => undefined} onClose={() => undefined} />
+                </TabStrip>
+            )
+        );
+
+        const marked = [...host.querySelectorAll('[data-overlay-close]')];
+
+        expect(marked).toHaveLength(1);
+        expect(marked[0].contains(closeButton('Close one'))).toBe(true);
+
+        act(() => closeButton('Close one').click());
+
+        expect(onClose).toHaveBeenCalledOnce();
+    });
+});
+
+describe('Tab label that does not fit', () => {
+    const tabOf = (name: string) => host.querySelector(`[aria-label="${name}"]`)!.closest('[data-overlay-close]')!;
+    // happy-dom has no layout: the label is cut short when it is wider than its box.
+    const sizes = (scroll: number, client: number) => {
+        Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => scroll });
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => client });
+    };
+
+    afterEach(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+        Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+    });
+
+    const render = () =>
+        act(() =>
+            root.render(
+                <TabStrip>
+                    <Tab label="a long title" overlayClose closeLabel="Close it" onSelect={vi.fn()} onClose={vi.fn()} />
+                </TabStrip>
+            )
+        );
+
+    it('marks a label that is cut short, so its end fades out, and leaves one that fits whole', () => {
+        sizes(100, 100);
+        render();
+        expect(tabOf('Close it').hasAttribute('data-overflow')).toBe(false);
+
+        act(() => root.unmount());
+        root = createRoot(host);
+        sizes(220, 100);
+        render();
+        expect(tabOf('Close it').hasAttribute('data-overflow')).toBe(true);
+    });
+
+    it('keeps no place for the close button after the label, and no ellipsis on it', () => {
+        sizes(100, 100);
+        render();
+
+        const tab = tabOf('Close it');
+        const label = tab.querySelector('[data-tab-label]')!;
+
+        expect(tab.querySelector('span[aria-hidden]')).toBeNull();
+        expect(label.classList.contains('truncate')).toBe(false);
+    });
+});
 
 describe('TabStrip', () => {
     it('lists the tabs under a named tab list, with the end after it', () => {
@@ -150,5 +220,38 @@ describe('TabStrip', () => {
         act(() => root.render(strip(true)));
         expect(tab.hasAttribute('data-active')).toBe(true);
         expect(scroll).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('AddTab', () => {
+    const add = () => host.querySelector<HTMLButtonElement>('button[aria-label="New tab"]')!;
+
+    it('is a button named by its label, pressed while it stands for the tab that is showing', () => {
+        const onPress = vi.fn();
+
+        act(() => root.render(<TabStrip afterTabs={<AddTab label="New tab" onPress={onPress} />}>{[]}</TabStrip>));
+        expect([add().getAttribute('aria-pressed'), add().textContent, add().hasAttribute('data-labelled')]).toEqual([
+            'false',
+            '',
+            false,
+        ]);
+
+        act(() => add().click());
+        expect(onPress).toHaveBeenCalledOnce();
+
+        act(() =>
+            root.render(<TabStrip afterTabs={<AddTab label="New tab" active onPress={onPress} />}>{[]}</TabStrip>)
+        );
+        expect([add().getAttribute('aria-pressed'), add().hasAttribute('data-active')]).toEqual(['true', true]);
+    });
+
+    it('writes its label after the plus when it is asked to', () => {
+        act(() =>
+            root.render(
+                <TabStrip afterTabs={<AddTab label="New tab" showLabel onPress={() => undefined} />}>{[]}</TabStrip>
+            )
+        );
+
+        expect([add().textContent, add().hasAttribute('data-labelled')]).toEqual(['New tab', true]);
     });
 });

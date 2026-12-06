@@ -8,6 +8,7 @@ import {
     parseUpdateStatus,
     WINDOW_MATERIAL_ARGUMENT,
 } from '../shared/bridge';
+import { type DownloadNotice } from '../shared/browserDownloads';
 import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
 
@@ -45,6 +46,10 @@ const remote: RemoteBridge = {
 };
 
 const desktop: DesktopBridge = {
+    systemAccess: {
+        status: () => ipcRenderer.invoke(IPC_CHANNELS.systemAccessStatus),
+        open: kind => ipcRenderer.invoke(IPC_CHANNELS.systemAccessOpen, kind),
+    },
     reportCommunication: status => ipcRenderer.send(IPC_CHANNELS.communicationStatus, status),
     legacyWatch: {
         open: input => ipcRenderer.invoke(IPC_CHANNELS.legacyWatchOpen, input),
@@ -66,6 +71,9 @@ const desktop: DesktopBridge = {
         setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
         cursorPosition: () => ipcRenderer.sendSync(IPC_CHANNELS.askOverlayCursor),
     },
+    surfaceOverlay: {
+        setBounds: (id, bounds, options) => ipcRenderer.invoke(IPC_CHANNELS.surfaceOverlayBounds, id, bounds, options),
+    },
     browser: {
         command: command => ipcRenderer.invoke(IPC_CHANNELS.browserCommand, command),
         importSources: () => ipcRenderer.invoke(IPC_CHANNELS.browserImportSources),
@@ -85,6 +93,11 @@ const desktop: DesktopBridge = {
             ipcRenderer.on(IPC_CHANNELS.browserFocusAddress, handler);
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserFocusAddress, handler);
         },
+        onNewTab: listener => {
+            const handler = () => listener();
+            ipcRenderer.on(IPC_CHANNELS.browserNewTab, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserNewTab, handler);
+        },
         onOpenLink: listener => {
             const handler = (_event: unknown, url: string) => listener(url);
             ipcRenderer.on(IPC_CHANNELS.browserOpenLink, handler);
@@ -96,7 +109,16 @@ const desktop: DesktopBridge = {
             return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserControlRequested, handler);
         },
         setActiveChat: chatId => ipcRenderer.invoke(IPC_CHANNELS.browserActiveChat, chatId),
-        setOpenLinksInternally: enabled => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, enabled),
+        freeze: () => ipcRenderer.invoke(IPC_CHANNELS.browserFreeze),
+        setLinkDestinations: destinations => ipcRenderer.invoke(IPC_CHANNELS.browserLinkPreference, destinations),
+        setDownloads: preferences => ipcRenderer.invoke(IPC_CHANNELS.browserDownloads, preferences),
+        onDownload: listener => {
+            const handler = (_event: unknown, notice: DownloadNotice) => listener(notice);
+            ipcRenderer.on(IPC_CHANNELS.browserDownloaded, handler);
+            return () => void ipcRenderer.removeListener(IPC_CHANNELS.browserDownloaded, handler);
+        },
+        showDownload: id => ipcRenderer.invoke(IPC_CHANNELS.browserShowDownload, id),
+        clearBrowsingData: choice => ipcRenderer.invoke(IPC_CHANNELS.browserClearData, choice),
     },
     titlePointer: () => ipcRenderer.invoke(IPC_CHANNELS.titlePointer),
     platform: process.platform as DesktopBridge['platform'],

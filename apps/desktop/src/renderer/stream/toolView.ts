@@ -10,7 +10,13 @@ export type ToolIcon =
     | 'mcp'
     | 'clock'
     | 'skill'
-    | 'stop';
+    | 'stop'
+    | 'click'
+    | 'drag'
+    | 'type'
+    | 'scroll'
+    | 'look'
+    | 'app';
 
 export interface ToolView {
     icon: ToolIcon;
@@ -24,6 +30,8 @@ export interface ToolView {
     fileOperation?: true;
     /** The header already describes the input; show any meaningful arguments separately. */
     compactInput?: true;
+    /** The keys of the input that the header already shows: the opened call does not repeat them. */
+    shownKeys?: readonly string[];
 }
 
 /** The name of the step the daemon runs, as a tool call of the chat's stream, to make the worktree a chat works in (`Prepare workspace`). Its output is git's own log. */
@@ -109,6 +117,53 @@ const toolKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 /** The daemon's browser call, not unrelated tools that happen to mention a browser. */
 export const isBrowserCall = (name: string) => name.toLowerCase() === 'browser';
 
+/** What a browser call did, from the most telling to the least: the icon of its row is the first one it did. `read` is last because most calls end with a look. */
+const BROWSER_ICONS: readonly (readonly [string, ToolIcon])[] = [
+    ['navigate', 'web'],
+    ['drag', 'drag'],
+    ['click', 'click'],
+    ['type', 'type'],
+    ['select', 'click'],
+    ['scroll', 'scroll'],
+    ['hover', 'click'],
+    ['app', 'app'],
+    ['wait', 'clock'],
+    ['read', 'look'],
+];
+
+/** What a browser call did, in the order it did it, as the daemon says (`input.operations`: `navigate`, `click`, `type`...). Nothing when it does not say. */
+export function browserOperations(input: unknown): string[] {
+    const operations = isRecord(input) && Array.isArray(input.operations) ? input.operations : [];
+
+    return operations.filter((operation): operation is string => typeof operation === 'string');
+}
+
+/** The icon of a browser call: what it did, when the daemon said (`input.operations`), else the globe. */
+export function browserIcon(input: unknown): ToolIcon {
+    const operations = browserOperations(input);
+
+    return BROWSER_ICONS.find(([operation]) => operations.includes(operation))?.[1] ?? 'web';
+}
+
+/**
+ * What the opened call shows of its input, as the person would write it: a text input as it is, a record without the keys the header shows (a title) and
+ * without the empty ones, and the one string a record is left with as it is, not as escaped JSON. Nothing when nothing is left.
+ */
+export function inputText(input: unknown, shown: readonly string[] = []): string | undefined {
+    if (typeof input === 'string') return input.trim() ? input : undefined;
+    if (input === undefined || input === null) return undefined;
+    if (!isRecord(input)) return JSON.stringify(input, null, 2);
+
+    const rest = Object.entries(input).filter(
+        ([key, value]) => !shown.includes(key) && value !== undefined && value !== null && value !== ''
+    );
+
+    if (rest.length === 0) return undefined;
+    if (rest.length === 1 && typeof rest[0][1] === 'string') return rest[0][1];
+
+    return JSON.stringify(Object.fromEntries(rest), null, 2);
+}
+
 /** ACP sometimes supplies only a display title instead of structured arguments. */
 function titledFile(name: string, input: unknown): { operation: 'read' | 'edit' | 'write'; path: string } | undefined {
     if (commandOf(input)) return undefined;
@@ -165,7 +220,12 @@ function commandTitle(input: unknown, command?: string): string {
  * makes the worktree on as its chip.
  */
 export function describeTool(name: string, input: unknown, output?: unknown, status?: ToolStatus): ToolView {
-    if (isBrowserCall(name)) return { icon: 'web', verb: firstString(input, ['title'])?.trim() || 'Using browser' };
+    if (isBrowserCall(name))
+        return {
+            icon: browserIcon(input),
+            verb: firstString(input, ['title'])?.trim() || 'Using browser',
+            shownKeys: ['title', 'url', 'pageTitle', 'operations'],
+        };
     if (name === WORKSPACE_TOOL) {
         const verb =
             status?.state === 'running'
@@ -276,11 +336,13 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
         };
     }
 
-    const target = isRecord(input)
-        ? Object.values(input).find(
-              (value): value is string => typeof value === 'string' && value !== '' && value.length <= 80
+    const targetEntry = isRecord(input)
+        ? Object.entries(input).find(
+              (entry): entry is [string, string] =>
+                  typeof entry[1] === 'string' && entry[1] !== '' && entry[1].length <= 80
           )
         : undefined;
+    const target = targetEntry?.[1];
 
     const mcp = /^mcp(?:__|[/. :])/i.test(name);
     const verb = humanize(name) || 'Tool';
@@ -288,7 +350,13 @@ export function describeTool(name: string, input: unknown, output?: unknown, sta
     const waiting =
         ['wait', 'waitagent'].includes(key) || (key === 'taskoutput' && (!isRecord(input) || input.block !== false));
 
-    return { icon: waiting ? 'clock' : mcp ? 'mcp' : 'tool', verb: mcp ? verb.replace(/^Mcp\b/, 'MCP') : verb, target };
+    return {
+        icon: waiting ? 'clock' : mcp ? 'mcp' : 'tool',
+        verb: mcp ? verb.replace(/^Mcp\b/, 'MCP') : verb,
+        target,
+        // The chip shows this value: the opened call keeps the rest of the input.
+        ...(targetEntry && { shownKeys: [targetEntry[0]] }),
+    };
 }
 
 /** What a tool call does, in the terms a summary of many calls needs (`summarizeTools`). */

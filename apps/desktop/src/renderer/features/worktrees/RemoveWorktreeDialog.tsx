@@ -57,6 +57,7 @@ function Risk({ children, id }: { children: ReactNode; id?: string }) {
 function removeTitle(worktree: ShownWorktree, plan: RemovalPlan): string {
     const name = worktree.branch || worktree.head ? worktreeLabel(worktree) : '';
 
+    if (plan.confirmLabel === 'Finish removal') return `Finish worktree removal${name ? ` ${name}` : ''}`;
     return plan.kind === 'record' ? `Remove worktree record ${name}` : `Remove worktree${name ? ` ${name}` : ''}`;
 }
 
@@ -71,7 +72,6 @@ interface RemoveMessageProps {
     locked: boolean;
     checking: boolean;
     readFailure?: string;
-    changed: boolean;
 }
 
 /**
@@ -89,7 +89,6 @@ function RemoveMessage({
     locked,
     checking,
     readFailure,
-    changed,
 }: RemoveMessageProps) {
     const { deleteBranch, disposition } = choice;
     const warning = deleteBranch && plan.branch ? branchWarning(plan.branch) : undefined;
@@ -100,7 +99,6 @@ function RemoveMessage({
         <Box gap="xl">
             <PathText path={worktree.path} variant="sm" color="secondary" />
 
-            {changed && <Risk>The worktree or linked chats changed. Review your choices again</Risk>}
             {plan.kind !== 'plain' && (
                 <Box gap="xs">
                     <For each={plan.notes}>
@@ -216,7 +214,11 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
         readRemoval(target, { worktree: target.preview, label: target.previewLabel, chats: previewChats }).then(
             next => {
                 if (!active) return;
-                setChoice(current => reconcileChoice(current, next.worktree, next.drift));
+                setChoice(current =>
+                    next.forgotten
+                        ? { ...current, deleteBranch: false, disposition: 'archive' }
+                        : reconcileChoice(current, next.worktree, next.drift)
+                );
                 setRead(next);
             },
             error => {
@@ -230,7 +232,9 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
         };
     }, [target, previewChats]);
 
-    const worktree = read?.worktree ?? target.preview ?? { path: target.path, branch: target.previewLabel };
+    const worktree: ShownWorktree = read?.forgotten
+        ? (target.preview ?? { path: target.path, branch: target.previewLabel })
+        : (read?.worktree ?? target.preview ?? { path: target.path, branch: target.previewLabel });
     const plan = read?.plan ?? (target.preview ? removalPlan(target.preview) : READING_PLAN);
     const chats = read?.chats ?? previewChats;
 
@@ -249,7 +253,6 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     locked={false}
                     checking={!read && !readFailure}
                     readFailure={readFailure}
-                    changed={!!read && (read.drift.branch || read.drift.chats)}
                 />
             }
             confirmLabel={plan.confirmLabel}
@@ -261,7 +264,10 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
             onConfirm={() => {
                 if (!read) return;
                 runningTargets.add(targetKey);
-                const label = worktreeLabel(worktree);
+                const label =
+                    read.forgotten && !worktree.branch && !worktree.head
+                        ? `at ${worktree.path}`
+                        : worktreeLabel(worktree);
                 const progress = toast.progress({
                     title: `Removing worktree ${label}`,
                     total: 1,
@@ -269,7 +275,13 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     format: () => worktree.path,
                 });
                 void removeWorktree(target, read, choice)
-                    .then(() => toast.success({ message: `Removed worktree ${label}` }))
+                    .then(() =>
+                        toast.success({
+                            message: read.forgotten
+                                ? `Finished worktree removal ${label}`
+                                : `Removed worktree ${label}`,
+                        })
+                    )
                     .catch(error =>
                         toast.error({
                             title: "Couldn't remove the worktree",

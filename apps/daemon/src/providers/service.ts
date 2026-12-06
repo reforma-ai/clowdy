@@ -22,6 +22,8 @@ export interface ProvidersOptions {
     registry: AgentRegistry;
     /** Tells every client that agents changed, so it refetches `GET /v1/agents`. */
     announce: () => void;
+    /** Discard model data when a login changes the account. */
+    onSignedIn?: (id: string) => void;
     providers?: readonly Provider[];
     fetch?: typeof fetch;
     now?: () => number;
@@ -94,7 +96,10 @@ export class ProvidersService {
             providers: this.providers,
             announce: () => this.announce(),
             // The account is read again as soon as the vendor's program says it is done.
-            onSignedIn: id => void this.readNow(id).then(() => this.announce()),
+            onSignedIn: id => {
+                this.options.onSignedIn?.(id);
+                void this.readNow(id).then(() => this.announce());
+            },
             now: this.now,
             cwd: options.cwd ?? tmpdir(),
             timeoutMs: options.loginTimeoutMs,

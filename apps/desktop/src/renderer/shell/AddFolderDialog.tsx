@@ -1,19 +1,24 @@
 import { Button } from '@clowdy/components/Button';
-import { Input } from '@clowdy/components/Input';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Text } from '@clowdy/components/Text';
-import { useRef, useState } from 'react';
+import { type FormEvent } from 'react';
 
-import { nativeFolderDialog, useRemoteMode } from '../features/remote/useRemoteMode';
 import styles from './AddFolderDialog.module.css';
-import { openCloneRepository } from './CloneRepositoryForm';
+import { CloneProgress } from './CloneProgress';
+import { FolderList } from './FolderList';
+import { useDraftFolders } from './useDraftFolders';
 
 import type { Transport } from '../daemon/transport';
 
+/**
+ * "Add to space": the folders to add to a space that exists, in the form of Add space without its name: a list the person fills with Add folders… (several at once) or Clone repository…,
+ * and one button that hands the whole list to `onAdd`. Nothing reaches the space until then. It takes the daemon and no `RootStore`: a window made by `Modal.create` has no React context.
+ * 460px wide and drawn with its own heading and the window's close button at the corner, as `openAddProject` is.
+ */
 export function openAddFolderDialog(transport: Transport, onAdd: (paths: string[]) => void): void {
     const lifecycle = { active: true };
     Modal.create({
-        width: 400,
+        width: 460,
         shadow: true,
         clickOut: true,
         closeOnEscape: true,
@@ -26,111 +31,61 @@ export function openAddFolderDialog(transport: Transport, onAdd: (paths: string[
         onClose: () => {
             lifecycle.active = false;
         },
-        component: <AddFolderDialog transport={transport} onAdd={onAdd} lifecycle={lifecycle} />,
+        component: <AddFolderForm transport={transport} onAdd={onAdd} lifecycle={lifecycle} />,
     });
 }
 
-function AddFolderDialog({
+function AddFolderForm({
     transport,
     onAdd,
     lifecycle,
 }: {
     transport: Transport;
     onAdd: (paths: string[]) => void;
+    /** Whether the window is still there: a folder picked after it was dismissed is not wanted, and a clone that ends after it goes to the space itself. */
     lifecycle: { active: boolean };
 }) {
     const { modal } = useModalContext();
-    const [path, setPath] = useState('');
-    // On a remote environment the folder is on the server, which the system's dialog cannot show: the path is typed from the start.
-    const { remote, environmentName } = useRemoteMode();
-    const [enterPath, setEnterPath] = useState(remote);
-    const [pending, setPending] = useState(false);
-    const busy = useRef(false);
-    const choose = nativeFolderDialog();
-    const addPath = () => {
-        const trimmed = path.trim();
-        if (!trimmed) return;
-        const normalized = /^([a-z]:)?[\\/]+$/i.test(trimmed) ? trimmed : trimmed.replace(/[\\/]+$/, '');
-        onAdd([normalized]);
+    // A clone takes as long as it takes: when the window is gone by then, the folder it made goes to the space as the window would have sent it.
+    const draft = useDraftFolders({ isOpen: () => lifecycle.active, onLate: folder => onAdd([folder]) });
+
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
+
+        if (draft.folders.length === 0) return;
+
+        // The folders that are there go now; each one a clone is still making goes by itself when it is made, so the window does not wait for it.
+        lifecycle.active = false;
+
+        if (draft.ready.length > 0) onAdd(draft.ready);
+
         modal.cancel();
     };
 
     return (
-        <div className={styles.dialog}>
+        <form className={styles.form} onSubmit={submit}>
             <Text variant="heading-3">Add to space</Text>
-            {remote && (
-                <Text variant="sm" color="secondary">
-                    {`The folder is on ${environmentName}, so type its path there`}
-                </Text>
-            )}
-            {enterPath ? (
-                <div className={styles.path}>
-                    <Input
-                        type="text"
-                        autoFocus
-                        aria-label={remote ? `Folder path on ${environmentName}` : 'Folder path'}
-                        value={path}
-                        onChange={setPath}
-                        placeholder={remote ? '/home/you/code/my-app' : '/Users/you/code/my-app'}
-                        onKeyDown={event => {
-                            if (event.key === 'Enter') {
-                                event.preventDefault();
-                                addPath();
-                            }
-                        }}
-                    />
-                    <Button variant="bordered" isDisabled={!path.trim()} onPress={addPath}>
-                        Add folder
-                    </Button>
-                </div>
-            ) : (
-                <Button
-                    variant="bordered"
-                    fullWidth
-                    isDisabled={pending}
-                    onPress={() => {
-                        if (!choose) {
-                            setEnterPath(true);
-                            return;
-                        }
-                        if (busy.current) return;
-                        busy.current = true;
-                        setPending(true);
-                        void choose().then(
-                            paths => {
-                                if (!lifecycle.active) return;
-                                busy.current = false;
-                                setPending(false);
-                                if (paths.length) {
-                                    onAdd(paths);
-                                    modal.cancel();
-                                }
-                            },
-                            () => {
-                                if (!lifecycle.active) return;
-                                busy.current = false;
-                                setPending(false);
-                            }
-                        );
-                    }}
-                >
-                    Choose folder on computer
-                </Button>
-            )}
-            <Button
-                variant="bordered"
-                fullWidth
-                isDisabled={pending}
-                onPress={() => {
-                    if (busy.current) return;
-                    busy.current = true;
-                    setPending(true);
-                    lifecycle.active = false;
-                    void modal.close(false).then(() => openCloneRepository({ transport, onAdd }));
-                }}
-            >
-                Clone Git repository
+
+            <div role="group" aria-label="Folders">
+                <FolderList
+                    items={draft.entries}
+                    getKey={entry => entry.path}
+                    getPath={entry => entry.path}
+                    getName={entry => entry.name}
+                    renderDetails={entry => entry.job && <CloneProgress job={entry.job} />}
+                    onRemove={draft.remove}
+                    onAdd={draft.add}
+                    onClone={draft.startClone}
+                    transport={transport}
+                    markMain={false}
+                    empty="Choose folders or clone a repository"
+                />
+            </div>
+
+            {/* No Cancel: the window's close button, Escape and a click outside already close it. */}
+            <Button type="submit" color="primary" fullWidth isDisabled={draft.folders.length === 0}>
+                Add to space
             </Button>
-        </div>
+        </form>
     );
 }

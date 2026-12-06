@@ -1,0 +1,15 @@
+.favicon,
+.placeholder {
+    flex: none;
+    width: 14px;
+    height: 14px;
+}
+
+.favicon {
+    object-fit: contain;
+}
+
+/* Half way to the page: it says there is no icon, and does not ask to be looked at. */
+.placeholder {
+    color: color-mix(in srgb, var(--color-secondary-muted-text) 50%, transparent);
+}

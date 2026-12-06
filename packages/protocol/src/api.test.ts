@@ -31,3 +31,11 @@ describe('ROUTES.projectWorktrees', () => {
         expect(ROUTES.projectWorktrees('a/b?c')).toBe('/v1/projects/a%2Fb%3Fc/worktrees');
     });
 });
+
+describe('ROUTES.servers', () => {
+    test('the list, start and stop of preview servers are three routes under one path', () => {
+        expect(ROUTES.servers).toBe('/v1/servers');
+        expect(ROUTES.serversStart).toBe('/v1/servers/start');
+        expect(ROUTES.serversStop).toBe('/v1/servers/stop');
+    });
+});

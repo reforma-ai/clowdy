@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mainFolder } from '@clowdy/protocol';
+import { BROWSER_DISABLED_MESSAGE, mainFolder } from '@clowdy/protocol';
 
 import { spellReference } from '../domain/taskReferences';
 import { CLOWDY_TAG_PREFIX, clowdyTagged } from '../engine/tags';
@@ -22,6 +22,29 @@ const INTRO = 'You are the orchestrator of a Clowdy chat. Follow clowdy:orchestr
 /** Undefined is used by callers without skill configuration. */
 export function skillAvailable(dir: string | undefined, name: string): boolean {
     return dir === undefined || existsSync(join(dir, 'skills', name, 'SKILL.md'));
+}
+
+export function computerSkillAvailable(dir: string | undefined): boolean {
+    if (!dir) return false;
+    try {
+        return !!readFileSync(join(dir, 'skills', 'computer-use', 'SKILL.md'), 'utf8')
+            .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+            .trim();
+    } catch {
+        return false;
+    }
+}
+
+/** Route computer work only when the run includes the CLI and the materialized skill exists. */
+export function computerUsePrompt(
+    skillsDir: string | undefined,
+    cliRegistered: boolean,
+    browserEnabled = true
+): string {
+    if (!skillsDir || !cliRegistered || !computerSkillAvailable(skillsDir)) return '';
+    if (!browserEnabled)
+        return `For interaction with a macOS app, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI is available. ${BROWSER_DISABLED_MESSAGE}, so there is no browser tool and the browser part of the computer CLI (cua.getBrowser, cua.listTabs, cua.getTab, cua.createBrowserTab) refuses, so ignore the browser sections of that skill. Do not offer to open or control websites in Clowdy; web search remains available for search.`;
+    return `For website interaction, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI or browser tool is available, unless the user chose another browser. Pass this guidance to subagents working on browser tasks. Web search remains available for search; the desktop may be unavailable or remote.`;
 }
 
 /**
@@ -361,15 +384,19 @@ export function lostBackgroundMessage(items: readonly BackgroundItem[]): string 
 /** The link added to a pull request when attribution is on. Generation and the turn instruction share it. */
 export const PULL_REQUEST_ATTRIBUTION = 'Made with [Clowdy](https://github.com/reforma-ai/clowdy)';
 
+/** The trailer added to a commit when attribution is on. The daemon's commits and the turn instruction share it. */
+export const COMMIT_ATTRIBUTION = 'Co-Authored-By: Clowdy <noreply@clowdy.app>';
+
 /**
  * On every non-compact turn, including one that resumes a session: the preference can change between turns, and a
- * resumed session does not see an instruction that lived only in an earlier message.
+ * resumed session does not see an instruction that lived only in an earlier message. One setting covers commits and
+ * pull requests. Every turn pays for these words: add none without need.
  */
 export const PULL_REQUEST_ATTRIBUTION_TURN = [
-    'Before creating any pull request, consult `clowdy git pr-attribution`',
+    'Before creating any commit or pull request, consult `clowdy git pr-attribution`',
     '(or `"$CLOWDY_CLI" git pr-attribution`) and use its current enabled value.',
-    `When enabled, end the body with \`${PULL_REQUEST_ATTRIBUTION}\` once; when disabled, omit it.`,
-    'The user’s explicit instructions for that PR take precedence.',
+    `When enabled, end each commit message with the trailer \`${COMMIT_ATTRIBUTION}\` once and the PR body with \`${PULL_REQUEST_ATTRIBUTION}\` once; when disabled, omit both.`,
+    'The user’s explicit instructions for that commit or PR take precedence.',
     'If the setting cannot be read, do not assume it is enabled.',
-    'Pass this instruction to delegated agents creating PRs.',
+    'Pass this instruction to delegated agents creating commits or PRs.',
 ].join(' ');

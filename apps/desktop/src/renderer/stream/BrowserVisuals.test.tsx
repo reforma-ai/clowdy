@@ -163,10 +163,17 @@ describe('browser activity in chat', () => {
                 button.textContent?.includes('Used the browser')
             )!;
             expect(group.getAttribute('aria-expanded')).toBe('false');
-            expect(container.querySelectorAll('[aria-label^="View action screenshot"]')).toHaveLength(5);
+            expect(container.querySelectorAll('[aria-label^="View action screenshot"]')).toHaveLength(0);
             await act(async () => group.click());
-            for (let index = 1; index <= 5; index++)
+            for (let index = 1; index <= 5; index++) {
                 expect(container.textContent?.match(new RegExp(`Step ${index}`, 'g'))).toHaveLength(1);
+                const title = [...container.querySelectorAll('span')].find(
+                    span => span.textContent === `Step ${index}`
+                )!;
+                expect(
+                    title.closest('[data-state]')?.querySelectorAll('[aria-label^="View action screenshot"]')
+                ).toHaveLength(1);
+            }
         } finally {
             await act(async () => root.unmount());
             container.remove();
@@ -194,7 +201,7 @@ describe('browser activity in chat', () => {
                     </RootStoreProvider>
                 )
             );
-            const open = [...container.querySelectorAll('button')].find(button => button.textContent === 'Open')!;
+            const open = container.querySelector<HTMLButtonElement>('button[aria-label^="Open"]')!;
             expect(open.disabled).toBe(true);
             expect(container.textContent).toContain('Local address on the remote server');
             await act(async () => open.click());
@@ -230,6 +237,90 @@ describe('browser activity in chat', () => {
             );
             expect(container.textContent).toContain('localhost');
             expect(container.querySelector('img')).toBeNull();
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+            store.dispose();
+        }
+    });
+
+    it("draws the page the daemon's own browser call opened as a card with the title of the page", async () => {
+        const item: StreamItem = {
+            ...navigate,
+            body: {
+                kind: 'tool',
+                toolCallId: 'own',
+                name: 'browser',
+                state: 'done',
+                input: {
+                    title: 'Open the docs',
+                    code: 'await tab.goto("https://example.com/docs")',
+                    url: 'https://example.com/docs',
+                    pageTitle: 'Example docs',
+                    operations: ['navigate', 'read'],
+                },
+            },
+        };
+        const store = new RootStore(new FixtureTransport());
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <StreamRow item={item} context={{ active: false }} />
+                    </RootStoreProvider>
+                )
+            );
+            expect(container.querySelector('strong')?.textContent).toBe('Example docs');
+            expect(container.textContent).toContain('example.com/docs');
+            expect(container.querySelector('button[aria-label="Open Example docs"]')).not.toBeNull();
+            expect(container.textContent).not.toContain('await tab.goto');
+        } finally {
+            await act(async () => root.unmount());
+            container.remove();
+            store.dispose();
+        }
+    });
+
+    it('draws a browser call that opened no page as a line, with the code and the screenshot when it is opened', async () => {
+        const item: StreamItem = {
+            ...navigate,
+            body: {
+                kind: 'tool',
+                toolCallId: 'click',
+                name: 'browser',
+                state: 'done',
+                input: { title: 'Close the menu', code: 'await tab.click("#menu")', operations: ['click', 'read'] },
+                images: [{ id: 'shot', mimeType: 'image/png' }],
+            },
+        };
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getToolImage').mockResolvedValue(new Blob(['image'], { type: 'image/png' }));
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:menu-screenshot');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+        const store = new RootStore(transport);
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <StreamRow item={item} context={{ active: false }} />
+                    </RootStoreProvider>
+                )
+            );
+            expect(container.textContent).toContain('Close the menu');
+            expect(container.textContent).not.toContain('Open');
+            expect(container.textContent).not.toContain('await tab.click');
+            const disclosure = container.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
+            await act(async () => disclosure.click());
+            expect(container.querySelector('pre')?.textContent).toBe('await tab.click("#menu")');
+            expect(container.textContent).not.toContain('Input');
+            expect(container.textContent).not.toContain('operations');
+            expect(container.querySelectorAll('img').length).toBeGreaterThan(0);
         } finally {
             await act(async () => root.unmount());
             container.remove();
@@ -275,17 +366,25 @@ describe('browser activity in chat', () => {
                 )
             );
             expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:site-screenshot');
-            const thumbnail = container.querySelector<HTMLButtonElement>('[aria-label="View action screenshot 1"]')!;
-            await act(async () => {
-                thumbnail.focus();
-                await new Promise(resolve => setTimeout(resolve, 350));
-            });
-            expect(document.querySelector('[role="tooltip"] img')?.getAttribute('src')).toBe('blob:site-screenshot');
+            // The picture on the card is only a picture: the card is what is pressed.
+            expect(container.querySelector('[aria-label="View action screenshot 1"]')).toBeNull();
+            expect(container.querySelector('img')?.closest('button')).toBeNull();
             expect(fetch).toHaveBeenCalledOnce();
-            const button = [...container.querySelectorAll('button')].find(element => element.textContent === 'Open')!;
-            await act(async () => button.click());
-            expect(command).toHaveBeenCalledWith({ type: 'new', url: 'http://localhost:3000/dashboard' });
+            const buttons = container.querySelectorAll<HTMLButtonElement>('button');
+            // The title is the card's press and its one tab stop; the arrow is a button of its own that does the same.
+            const [title, arrow, bare] = [...buttons].filter(button => !button.closest('[aria-label^="View"]'));
+            expect(title.getAttribute('aria-label')).toBe('Open localhost');
+            expect(arrow.tabIndex).toBe(-1);
+            expect(arrow.textContent).toBe('Open in Browser');
+            // The same press without its words, for a card too narrow to hold them (the stylesheet picks one).
+            expect(bare.textContent).toBe('');
+            expect(bare.tabIndex).toBe(-1);
+            await act(async () => title.click());
+            expect(command).toHaveBeenCalledTimes(1);
+            expect(command).toHaveBeenLastCalledWith({ type: 'new', url: 'http://localhost:3000/dashboard' });
             expect(store.ui.forProject('project-1').sidePanelTab).toBe('browser');
+            await act(async () => arrow.click());
+            expect(command).toHaveBeenCalledTimes(2);
         } finally {
             await act(async () => root.unmount());
             container.remove();
@@ -369,7 +468,9 @@ describe('browser activity in chat', () => {
                     </RootStoreProvider>
                 )
             );
-            expect(container.querySelectorAll('button[aria-label^="View action screenshot"]')).toHaveLength(2);
+            // The first screenshot is the card's own picture, not a button; only the additional one opens a preview.
+            expect(container.querySelectorAll('button[aria-label^="View action screenshot"]')).toHaveLength(1);
+            expect(container.querySelectorAll('img')).toHaveLength(2);
             expect(container.textContent).toContain('One screenshot was unavailable');
             expect(fetch).toHaveBeenCalledTimes(2);
         } finally {
@@ -379,7 +480,7 @@ describe('browser activity in chat', () => {
         }
     });
 
-    it('keeps action screenshots on the collapsed group and fetches them only once when expanded', async () => {
+    it('keeps an action screenshot on its own call when the group is expanded', async () => {
         const first: StreamItem = {
             ...navigate,
             id: 'click',
@@ -430,10 +531,11 @@ describe('browser activity in chat', () => {
                     </RootStoreProvider>
                 )
             );
-            const thumbnail = container.querySelector<HTMLButtonElement>('[aria-label="View action screenshot 1"]');
-            expect(thumbnail?.querySelector('img')?.getAttribute('src')).toBe('blob:group-screenshot');
+            expect(container.querySelector('[aria-label="View action screenshot 1"]')).toBeNull();
             const disclosure = container.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
             await act(async () => disclosure.click());
+            const thumbnail = container.querySelector<HTMLButtonElement>('[aria-label="View action screenshot 1"]');
+            expect(thumbnail?.querySelector('img')?.getAttribute('src')).toBe('blob:group-screenshot');
             expect(fetch).toHaveBeenCalledTimes(1);
         } finally {
             await act(async () => root.unmount());

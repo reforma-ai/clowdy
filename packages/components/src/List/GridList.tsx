@@ -39,6 +39,8 @@ export type GridListItemProps<T extends object = object> = AriaGridListItemProps
         isDanger?: boolean;
         /** Top-align the icon with the first line. Default rows stay centered. */
         align?: 'start';
+        /** The description goes under the label, in a column, instead of at the row's end (as on `MenuItem`). */
+        stacked?: boolean;
         /**
          * Scroll this row into view when it becomes selected. Off when a parent
          * pager already owns the scroll, so a preselected row cannot jump it.
@@ -94,6 +96,7 @@ export function GridListItem<T extends object>({
     className,
     isDanger,
     align,
+    stacked,
     scrollActive = true,
     plateless,
     ref,
@@ -109,13 +112,14 @@ export function GridListItem<T extends object>({
         description,
         startAffix,
         endAffix,
+        stacked,
         textValue,
     };
 
     return (
         <AriaGridListItem
             ref={mergeRefs(scrollRef, ref)}
-            className={cn(styles.item, isDanger && styles.itemDanger, className)}
+            className={cn(styles.item, stacked && styles.itemStacked, isDanger && styles.itemDanger, className)}
             data-align={align}
             data-plateless={plateless === 'always' ? 'always' : plateless || undefined}
             textValue={textValue}

@@ -1,10 +1,11 @@
-import { watch } from 'node:fs';
+import { existsSync, mkdirSync, watch } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
 import { BROWSER_ERROR, PROTOCOL_VERSION } from '@clowdy/protocol';
 import {
     app,
+    type BaseWindow,
     BrowserWindow,
     ClipboardItem,
     clipboard,
@@ -19,11 +20,20 @@ import {
     safeStorage,
     session,
     shell,
+    type WebContents,
 } from 'electron';
 
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
+import { parseDownloadPreferences } from '../shared/browserDownloads';
+import { parseBrowsingDataChoice } from '../shared/browsingData';
 import { DEV_BUILD_MARKER } from '../shared/dev';
+import {
+    destinationOf,
+    type LinkDestinations,
+    parseLinkDestinations,
+    SYSTEM_LINK_DESTINATIONS,
+} from '../shared/linkDestinations';
 import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
@@ -39,12 +49,15 @@ import { browserUrl, browserUserAgent, browserUserUrl, openTabExternally } from 
 import { BrowserAgent } from './browser/browserAgent';
 import { parseBrowserCommand } from './browser/browserCommands';
 import { BrowserControl } from './browser/browserControl';
+import { clearBrowsingData } from './browser/browserData';
+import { BrowserDownloads } from './browser/browserDownloads';
 import { installBrowserPermissions } from './browser/browserPermissions';
 import { popupAction } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
 import { BrowserSessionStore } from './browser/browserSessionStore';
 import { pruneBunCopies, updatesDir } from './bundle';
 import { createClipboardFiles, systemClipboardFilesDeps } from './clipboardFiles';
+import { NativeComputer } from './computer/nativeComputer';
 import { attachContextMenu } from './contextMenu';
 import { attachDaemon, currentContext, daemonAddress, findRunning } from './daemon';
 import { showDaemonError } from './daemonDialog';
@@ -70,6 +83,7 @@ import {
     isTrustedUrl,
     lockNavigation,
     restrictPermissions,
+    routeAppLink,
     windowOptions,
     windowsBuild,
 } from './security';
@@ -90,7 +104,21 @@ const trustedOrigin = APP_ORIGIN;
 let browserSession: Electron.Session | undefined;
 let browserSessionGate: BrowserSessionGate | undefined;
 let browserImportService: BrowserImportService | undefined;
-let internalLinks = false;
+let linkDestinations: LinkDestinations = SYSTEM_LINK_DESTINATIONS;
+const browserDownloads = new BrowserDownloads({
+    defaultDirectory: () => app.getPath('downloads'),
+    exists: existsSync,
+    makeDirectory: directory => void mkdirSync(directory, { recursive: true }),
+    notify: (window, notice) => {
+        // A popup of the browser is a plain window with no page of the app: its parent shows the notice. A popup that closed since the download began has no parent left to ask, so
+        // the window the browser is in tells.
+        let owner: BaseWindow | null = window.isDestroyed() ? null : window;
+        while (owner && !browsers.has(owner.id)) owner = owner.getParentWindow();
+        const id = owner?.id ?? [...browsers.keys()][0];
+        const target = id === undefined ? null : BrowserWindow.fromId(id);
+        if (target && !target.isDestroyed()) target.webContents.send(IPC_CHANNELS.browserDownloaded, notice);
+    },
+});
 let quitRequested = false;
 let restartRequested = false;
 const closingBrowserWindows = new Set<number>();
@@ -107,6 +135,17 @@ function refreshAppMenu(focused = BrowserWindow.getFocusedWindow()): void {
     Menu.setApplicationMenu(
         createAppMenu({ ...menuOptions, viewOwner: focused && owner && owner !== focused ? owner : undefined })
     );
+}
+
+/**
+ * The page that shows a link the app opens in its browser: the window's own. A link in the Ask overlay, a child window that has no page of the app (nothing listens there), goes to the
+ * window that owns it.
+ */
+function appPageOf(contents: WebContents): WebContents | undefined {
+    const window = BrowserWindow.fromWebContents(contents);
+    const page = window && !window.isDestroyed() ? askOverlayOwner(window).webContents : contents;
+
+    return page.isDestroyed() ? undefined : page;
 }
 
 function saveBrowserState(browser: BrowserViews): void {
@@ -186,9 +225,16 @@ function start(): void {
         lockNavigation(
             contents,
             trustedOrigin,
-            url => {
-                if (internalLinks && !contents.isDestroyed()) contents.send(IPC_CHANNELS.browserOpenLink, url);
-                else void shell.openExternal(url);
+            (url, frameName) => {
+                // Only a link in the person's own content (a chat, a terminal) follows the choice of Settings → Browser; the app's own actions open outside.
+                const page = appPageOf(contents);
+                routeAppLink(
+                    url,
+                    frameName,
+                    destinationOf(linkDestinations, url) === 'clowdy' && !!page,
+                    target => page?.send(IPC_CHANNELS.browserOpenLink, target),
+                    target => void shell.openExternal(target)
+                );
             },
             (url, frameName) => allowAskOverlay(contents, url, frameName)
         );
@@ -305,22 +351,64 @@ function start(): void {
                 return url && browserUrl(url);
             })
         );
-        installBrowserPermissions(browserSession, id => {
-            for (const browser of browsers.values()) {
-                const window = browser.windowFor(id);
-                if (window) return window;
-            }
-            return undefined;
-        });
-        ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, enabled: unknown) => {
+        installBrowserPermissions(
+            browserSession,
+            id => {
+                for (const browser of browsers.values()) {
+                    const window = browser.windowFor(id);
+                    if (window) return window;
+                }
+                return undefined;
+            },
+            browserDownloads
+        );
+        ipcMain.handle(IPC_CHANNELS.browserDownloads, (event, preferences: unknown) => {
+            const parsed = parseDownloadPreferences(preferences);
             if (
                 !event.senderFrame ||
                 event.senderFrame !== event.sender.mainFrame ||
                 !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
-                typeof enabled !== 'boolean'
+                !parsed ||
+                (parsed.directory !== null && !path.isAbsolute(parsed.directory))
             )
                 throw new Error('Untrusted sender');
-            internalLinks = enabled;
+            return { directory: browserDownloads.configure(parsed) };
+        });
+        ipcMain.handle(IPC_CHANNELS.browserClearData, async (event, choice: unknown) => {
+            const parsed = parseBrowsingDataChoice(choice);
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                !parsed
+            )
+                throw new Error('Untrusted sender');
+            if (!browserSession) throw new Error('Browser unavailable');
+            // A site-data import is writing into the same session: deleting under it would leave a half import.
+            if (browserImportService?.busy || browserSessionGate?.busy) throw new Error('Browser is busy');
+            await clearBrowsingData(browserSession, parsed);
+        });
+        ipcMain.handle(IPC_CHANNELS.browserShowDownload, (event, id: unknown) => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                typeof id !== 'string'
+            )
+                throw new Error('Untrusted sender');
+            const file = browserDownloads.pathOf(id);
+            if (file) shell.showItemInFolder(file);
+        });
+        ipcMain.handle(IPC_CHANNELS.browserLinkPreference, (event, destinations: unknown) => {
+            const parsed = parseLinkDestinations(destinations);
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin) ||
+                !parsed
+            )
+                throw new Error('Untrusted sender');
+            linkDestinations = parsed;
         });
         ipcMain.handle(IPC_CHANNELS.browserActiveChat, (event, chatId: unknown) => {
             if (
@@ -334,6 +422,17 @@ function start(): void {
             if (!window) throw new Error('Browser window unavailable');
             if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
             else browserActiveChats.delete(window.id);
+        });
+        ipcMain.handle(IPC_CHANNELS.browserFreeze, async event => {
+            if (
+                !event.senderFrame ||
+                event.senderFrame !== event.sender.mainFrame ||
+                !isTrustedUrl(event.senderFrame.url, trustedOrigin)
+            )
+                throw new Error('Untrusted sender');
+            const window = BrowserWindow.fromWebContents(event.sender);
+
+            return (window && (await browsers.get(window.id)?.freeze())) || null;
         });
         ipcMain.handle(IPC_CHANNELS.browserCommand, async (event, input: unknown) => {
             if (
@@ -553,6 +652,7 @@ function start(): void {
         });
         const context = currentContext(runtime);
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
+        const nativeComputer = new NativeComputer();
         const browserControl = new BrowserControl(
             id => browserAgent.end(id),
             async (request, valid) => {
@@ -596,7 +696,44 @@ function start(): void {
                 return browserAgent.execute(request, browser, browserActiveChats.get(window.id) === request.chatId);
             },
             () => browserAgent.endAll(),
-            (id, title) => browserAgent.setCallTitle(id, title)
+            (id, title) => browserAgent.setCallTitle(id, title),
+            nativeComputer,
+            async ({ chatId, spaceId, mark }) => {
+                const window = BrowserWindow.getAllWindows().find(
+                    candidate =>
+                        !candidate.isDestroyed() &&
+                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
+                        browserActiveChats.get(candidate.id) === chatId
+                );
+                const browser = window && browsers.get(window.id);
+                if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
+                    throw new Error(BROWSER_ERROR.tabHidden);
+                if (mark) {
+                    browserAgent.markBlankTab(chatId, spaceId, mark.tabId, browser, mark.marker);
+                    return '';
+                }
+                return JSON.stringify(
+                    browser.agentTabs(spaceId).map(tab => ({
+                        ...tab,
+                        ...(browserAgent.ownsBlankTab(chatId, spaceId, tab.id, browser) && { ownedBlank: true }),
+                        ...(browserAgent.tabMarker(chatId, spaceId, tab.id, browser) && {
+                            marker: browserAgent.tabMarker(chatId, spaceId, tab.id, browser),
+                        }),
+                    }))
+                );
+            },
+            async ({ chatId, spaceId, tabId }, signal) => {
+                const window = BrowserWindow.getAllWindows().find(
+                    candidate =>
+                        !candidate.isDestroyed() &&
+                        isTrustedUrl(candidate.webContents.getURL(), trustedOrigin) &&
+                        browserActiveChats.get(candidate.id) === chatId
+                );
+                const browser = window && browsers.get(window.id);
+                if (!browser || browserSessionGate?.busy || closingBrowserWindows.has(window!.id))
+                    throw new Error(BROWSER_ERROR.tabHidden);
+                await browserAgent.closeCreatedTab(chatId, spaceId, tabId, browser, signal);
+            }
         );
         let controlRefresh = false;
         const refreshControl = async () => {

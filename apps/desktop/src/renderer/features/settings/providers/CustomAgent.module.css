@@ -1,0 +1,10 @@
+.inputs {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.inputs > :first-child {
+    flex: 1;
+    min-width: 0;
+}
