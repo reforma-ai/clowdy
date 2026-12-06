@@ -254,6 +254,34 @@ describe('Remove in Manage worktrees', () => {
         expect(removals()).toEqual([]);
     });
 
+    it('finishes a forgotten worktree with the confirmed chat deletion', async () => {
+        const data = dataWithKinds();
+        await open({ data });
+        data.worktreeEdits = { [CAR_RENTAL]: { created: [], removed: [CLOWDY_WORKTREE], deleted: [], kept: [] } };
+        act(() => {
+            void openRemoveWorktree({
+                root: store,
+                projectId: FIXTURE_PROJECT_ID,
+                folderId: 'fld_car_rental',
+                path: CLOWDY_WORKTREE,
+            });
+        });
+        await settle();
+        expect(confirmation().textContent).toContain('remaining files and the branch will be kept');
+        await click(deleteChats()!);
+        await confirm('Finish removal');
+        expect(removals()).toEqual([
+            expect.objectContaining({
+                path: CLOWDY_WORKTREE,
+                forgetMissing: true,
+                chatDisposition: 'delete',
+                expectedChatIds: ['c-9', 'c-10'],
+            }),
+        ]);
+        const snapshot = await store.transport.getProjectSnapshot(FIXTURE_PROJECT_ID);
+        expect(snapshot.chats.filter(chat => ['c-9', 'c-10'].includes(chat.id))).toEqual([]);
+    });
+
     it('opens only one confirmation for repeated requests', async () => {
         await open();
         let release!: () => void;

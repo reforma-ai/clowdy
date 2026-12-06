@@ -3618,6 +3618,7 @@ describe('worktree cards', () => {
         expect(menu.textContent).not.toContain('no longer exists');
         expect(menuItem('Switch branch')).toBeUndefined();
         expect(menuItem('New chat').getAttribute('aria-disabled')).toBe('true');
+        expect(menuItem('Remove worktree…').getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it('folds and unfolds a worktree with its icon control', async () => {

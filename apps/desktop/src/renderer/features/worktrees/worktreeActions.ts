@@ -27,9 +27,22 @@ export async function readWorktree({ root, projectId, folderId, path, workspaceI
     const worktree = workspaceId
         ? rows.find(row => row.workspaceId === workspaceId)
         : rows.find(row => samePath(row.path, path));
-    if (!worktree) throw new Error('This worktree is no longer listed by Git');
     const snapshot = await root.transport.getProjectSnapshot(projectId);
-    return { worktree, snapshot };
+    if (worktree) return { worktree, snapshot, forgotten: false };
+    const fallback: WorktreeInfo = {
+        path,
+        workspaceId,
+        head: '',
+        main: false,
+        missing: true,
+        changes: 0,
+        submodules: false,
+        managed: false,
+        chats: [],
+    };
+    if (!affectedChats(fallback, snapshot, folderId).ids.size)
+        throw new Error('This worktree is no longer listed by Git');
+    return { worktree: fallback, snapshot, forgotten: true };
 }
 
 /** Direct links as reported by Git's worktree list or the more recent chat snapshot. */
@@ -182,17 +195,27 @@ export interface RemovalRead {
     plan: RemovalPlan;
     chats: AffectedChats;
     drift: RemovalDrift;
+    forgotten: boolean;
 }
 
 /** Reads the worktree and its chats for the confirmation, and refuses one that moved, is the project checkout, or cannot be removed now. */
 export async function readRemoval(target: WorktreeTarget, preview: RemovalPreview): Promise<RemovalRead> {
-    const { worktree, snapshot } = await readWorktree(target);
+    const { worktree, snapshot, forgotten } = await readWorktree(target);
     if (!samePath(worktree.path, target.path))
         throw new Error('The worktree location changed. Close and reopen this dialog');
     const chats = affectedChats(worktree, snapshot, target.folderId);
     const hint = worktree.main ? 'This is the folder checkout' : (removeHint(worktree) ?? chats.blocker);
     if (hint) throw new Error(hint);
-    return { worktree, plan: removalPlan(worktree), chats, drift: removalDrift(preview, worktree, chats) };
+    const plan: RemovalPlan = forgotten
+        ? {
+              kind: 'record',
+              title: 'Finish removal',
+              confirmLabel: 'Finish removal',
+              notes: ['Git no longer lists this worktree. Any remaining files and the branch will be kept'],
+              stranded: false,
+          }
+        : removalPlan(worktree);
+    return { worktree, plan, chats, drift: removalDrift(preview, worktree, chats), forgotten };
 }
 
 /**
@@ -201,7 +224,7 @@ export async function readRemoval(target: WorktreeTarget, preview: RemovalPrevie
  */
 export async function removeWorktree(
     target: WorktreeTarget,
-    { worktree, plan, chats }: Pick<RemovalRead, 'worktree' | 'plan' | 'chats'>,
+    { worktree, plan, chats, forgotten }: Pick<RemovalRead, 'worktree' | 'plan' | 'chats' | 'forgotten'>,
     { deleteBranch, disposition }: RemoveChoice
 ): Promise<void> {
     if (deleteBranch && (!worktree.branch || !worktree.headOid)) throw new Error('Could not verify the branch commit');
@@ -209,6 +232,7 @@ export async function removeWorktree(
     const noChats = chats.ids.size === 0;
     try {
         const current = await readWorktree(target);
+        if (current.forgotten !== forgotten) throw new Error('The worktree changed. Close and reopen the dialog');
         const currentChats = affectedChats(current.worktree, current.snapshot, target.folderId);
         if (chatPreviewChanged(chats.affected, currentChats.affected))
             throw new Error('The linked chats changed. Try again');
@@ -228,6 +252,7 @@ export async function removeWorktree(
         projectId: target.projectId,
         folderId: target.folderId,
         path: worktree.path,
+        ...(forgotten && { forgetMissing: true }),
         ...(discard && { discard: true }),
         ...(plan.branch &&
             deleteBranch &&
