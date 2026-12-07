@@ -112,9 +112,9 @@ export function AnnotationComposerCard({
                         <div className={styles.actions}>
                             {model.editing && (
                                 <Button
-                                    size="sm"
+                                    size="xs"
                                     color="secondary"
-                                    variant="transparent"
+                                    variant="filling"
                                     iconOnly
                                     className={styles.delete}
                                     aria-label="Delete comment"
@@ -126,7 +126,7 @@ export function AnnotationComposerCard({
                             )}
                             {model.editing && (
                                 <Button
-                                    size="sm"
+                                    size="xs"
                                     rounded
                                     color="secondary"
                                     variant="filled"
@@ -137,7 +137,7 @@ export function AnnotationComposerCard({
                                 </Button>
                             )}
                             <Button
-                                size="sm"
+                                size={model.editing ? 'xs' : 'sm'}
                                 rounded
                                 variant="filled"
                                 color="accent"
