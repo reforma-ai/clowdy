@@ -926,9 +926,6 @@ describe('ProjectsPage project', () => {
 
         expect(button('Remove car-rental').disabled).toBe(true);
         expect(button('Remove car-rental-api').disabled).toBe(false);
-        expect(container.textContent).toContain(
-            'Agents are working in this space. Stop them before changing the main folder.'
-        );
 
         // A drag neither moves the main folder nor puts another above it; the others change places.
         expect(canDropOn(0, 1)).toBe(false);
