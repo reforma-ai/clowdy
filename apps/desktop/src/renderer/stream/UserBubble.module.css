@@ -58,6 +58,8 @@
     max-width: 90%;
 }
 
-.comment {
-    white-space: pre-wrap;
+.commentReferences {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-xs);
 }

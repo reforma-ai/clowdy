@@ -6,7 +6,12 @@ import { SkillChip } from '../../../features/chats/MentionChip';
 import { currentPlace } from '../../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../../stores';
 import { StreamLinksContext } from '../../StreamLinks';
-import { AnnotationReferences, AttachmentReference, AttachmentReferences } from '../AttachmentReferences';
+import {
+    AnnotationReference,
+    AnnotationReferences,
+    AttachmentReference,
+    AttachmentReferences,
+} from '../AttachmentReferences';
 import { ChatReferenceChip } from '../ChatReferenceChip';
 import { ClipboardChip } from '../ClipboardChip';
 import { chipLabelFromPath } from '../chipPath';
@@ -30,12 +35,7 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const text = children?.toString() ?? '';
     if (annotations && text.startsWith('browser-comment:')) {
         const index = annotations.findIndex(item => item.id === text.slice('browser-comment:'.length));
-        if (index >= 0)
-            return (
-                <Chip data-chip title={annotations[index]!.comment}>
-                    Comment {index + 1}
-                </Chip>
-            );
+        if (index >= 0) return <AnnotationReference annotation={annotations[index]!} index={index} />;
     }
     if (attachments && /^attachment:[a-zA-Z0-9_-]+:(?:Image|Attachment) [1-9][0-9]*$/.test(text))
         return <AttachmentReference text={text} />;
