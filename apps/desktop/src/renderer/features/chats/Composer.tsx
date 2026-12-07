@@ -749,7 +749,7 @@ export function Composer({
                 !valid ||
                 messageOf(draftOf(key), model.choice?.engine) !== draftMessage ||
                 filesOf(key) !== held ||
-                (!editMode && annotationsOf(key) !== heldAnnotations)
+                (!editMode && JSON.stringify(annotationsOf(key)) !== JSON.stringify(heldAnnotations))
             )
                 return;
         }
