@@ -9,7 +9,20 @@ import type { FixtureMachine } from './fixtureGitHubSetup';
  */
 export type FixturePublishScript = 'ok' | 'slow' | 'failed' | 'taken' | 'create_required' | 'grant_required';
 
-export type FixtureGitHubScript = 'ready' | 'slow' | 'not_signed_in' | 'failed' | 'no_git' | 'none' | 'no_installer';
+/**
+ * What the fixture's `GET git/github/account` says, and what Settings > Source control > GitHub starts from (the page's `&github=`): the account is signed in (`ready`), it takes a while (`slow`),
+ * `gh` is not on the machine (`no_gh`), it has no login for github.com (`not_signed_in`), or it cannot be asked (`failed`); and for the block alone, `git` is not on the machine (`no_git`), neither
+ * is (`none`), or `gh` is missing and the machine has no installer for it (`no_installer`, which shows the guide).
+ */
+export type FixtureGitHubScript =
+    | 'ready'
+    | 'slow'
+    | 'no_gh'
+    | 'not_signed_in'
+    | 'failed'
+    | 'no_git'
+    | 'none'
+    | 'no_installer';
 
 /** The words the page's `&publish=` and `&github=` switches know. */
 export const FIXTURE_PUBLISH_SCRIPTS = [
@@ -21,6 +34,7 @@ export const FIXTURE_PUBLISH_SCRIPTS = [
 ] as const satisfies readonly FixturePublishScript[];
 export const FIXTURE_GITHUB_SCRIPTS = [
     'slow',
+    'no_gh',
     'not_signed_in',
     'failed',
     'no_git',
@@ -33,12 +47,14 @@ export interface FixtureGitPublishOptions {
     github?: FixtureGitHubScript;
 }
 
+/** The account `gh` is signed in to in the fixtures, and the organizations it belongs to, in the order GitHub lists them. */
 export const FIXTURE_GITHUB_LOGIN = 'dev';
 export const FIXTURE_GITHUB_ORGANIZATIONS: readonly string[] = ['acme', 'reforma'];
 
-export const FIXTURE_GITHUB_FAILED_LINE = 'GitHub did not answer in time';
-
-export const FIXTURE_GITHUB_SETUP_LINE = 'Connect GitHub to publish this repository';
+/** What the daemon says when `gh` cannot be asked in time. */
+export const FIXTURE_GITHUB_FAILED_LINE = 'GitHub CLI did not answer in time';
+/** What the daemon says when `gh` is missing or has no login, whichever of the two it is. */
+export const FIXTURE_GITHUB_SETUP_LINE = 'Install GitHub CLI and sign in';
 /** What git says when the push after the repository was made fails. */
 export const FIXTURE_PUBLISH_PUSH_LINE =
     "fatal: unable to access 'https://github.com/dev/': Could not resolve host: github.com";
@@ -59,6 +75,10 @@ function nameProblem(name: string): string | undefined {
 /** The last part of a folder's path. */
 const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
+/**
+ * What `GET git/github/account` and `POST git/publish` do in the fixtures, judged as the daemon judges them: `gh` missing or without a login is `503`, a name or a description GitHub would not take and an
+ * organization the account is not in are `400`, a name the owner has already is `409`. A repository made stays: publishing the same name again for the same owner is refused.
+ */
 export class FixtureGitPublish {
     readonly #script: FixtureGitPublishOptions;
     /** What the machine has: the same one the GitHub block of Settings installs into and signs in on. */
@@ -102,6 +122,7 @@ export class FixtureGitPublish {
         const owner = organization ?? account.login;
         const key = `${owner}/${name}`.toLowerCase();
         const installUrl = 'https://github.com/apps/clowdy-app/installations/new';
+        // The refusals of a repository switched to the Clowdy GitHub App, which never creates one.
         if (this.#script.publish === 'create_required') {
             throw new TransportError('Create the repository on GitHub, then grant Clowdy access', 409, undefined, {
                 reason: 'create_required',
@@ -132,16 +153,19 @@ export class FixtureGitPublish {
 
         if (this.#script.publish === 'failed')
             throw new TransportError(
-                `Connected ${owner}/${name}, but publishing the branch failed: ${FIXTURE_PUBLISH_PUSH_LINE}`,
+                `Created ${owner}/${name} on GitHub, but publishing the branch failed: ${FIXTURE_PUBLISH_PUSH_LINE}`,
                 409
             );
 
         return { url, remote, branch };
     }
 
+    /** What `gh` says, with no wait. */
     #account(): GitHubAccountResult {
         const { github } = this.#script;
         const machine = this.#machine;
+
+        if (machine ? !machine.gh : github === 'no_gh') return { state: 'no_gh' };
 
         if (machine ? !machine.signedIn : github === 'not_signed_in') return { state: 'not_signed_in' };
 

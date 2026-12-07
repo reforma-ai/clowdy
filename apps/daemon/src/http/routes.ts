@@ -930,6 +930,24 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
+            method: 'POST',
+            pattern: /^\/v1\/github\/sign-in$/,
+            handle: async () => {
+                await services.github.signIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/sign-in\/cancel$/,
+            handle: () => {
+                services.github.cancelSignIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
             method: 'GET',
             pattern: /^\/v1\/github\/app$/,
             handle: async () => json(await services.githubConnection.read()),
@@ -961,6 +979,21 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/github-access$/,
             handle: async (_request, url, [id]) => json(await services.githubConnection.access(gitPlaceOf(id, url))),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/github-access$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(
+                    request,
+                    gitRemoteBody.extend({
+                        mode: z.enum(['app', 'native']),
+                        repository: z.object({ owner: z.string().min(1).max(100), name: z.string().min(1).max(100) }),
+                    })
+                );
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                return json(await services.githubConnection.setMode(place, body));
+            },
         },
         {
             method: 'GET',

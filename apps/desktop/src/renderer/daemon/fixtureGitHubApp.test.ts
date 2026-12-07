@@ -59,3 +59,17 @@ it('adding another repository preserves previous grants and does not grant unrel
     expect((await setup.repositoryAccess('acme', 'car-rental')).state).toBe('granted');
     expect((await setup.repositoryAccess('other', 'secret')).state).toBe('grant_required');
 });
+
+it('switches only the chosen repository to the GitHub App, and back to Git and GitHub CLI', async () => {
+    const setup = new FixtureGitHubSetup(fixtureMachine('ready'), {}, () => {});
+    const modeOf = async (owner: string, name: string) => {
+        const access = await setup.repositoryAccess(owner, name);
+        return 'mode' in access ? access.mode : undefined;
+    };
+    expect(await modeOf('acme', 'second')).toBe('native');
+    setup.setRepositoryMode('Acme', 'Second', 'app');
+    expect(await setup.repositoryAccess('acme', 'second')).toMatchObject({ state: 'grant_required', mode: 'app' });
+    expect(await modeOf('acme', 'third')).toBe('native');
+    setup.setRepositoryMode('acme', 'second', 'native');
+    expect(await modeOf('acme', 'second')).toBe('native');
+});

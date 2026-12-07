@@ -8,6 +8,7 @@ import {
     type CommunicationStatus,
     type FeedStatus,
     type GitCloneProgress,
+    type GitHubRepositoryAccessMode,
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
@@ -56,6 +57,7 @@ import type {
     GitHubAppStatus,
     GitHubInstallRequest,
     GitHubRepositoryAccess,
+    GitHubRepositoryAccessModeRequest,
     GitHubSetup,
     GitHubToolId,
     GitInitRequest,
@@ -577,12 +579,33 @@ export class HttpTransport implements Transport {
         return this.#read(`${ROUTES.projectGitGitHubAccess(projectId)}?${placeQuery(place)}`);
     }
 
+    setGitHubRepositoryAccessMode(
+        projectId: ProjectId,
+        place: PlaceRef,
+        mode: GitHubRepositoryAccessMode,
+        repository: { owner: string; name: string }
+    ): Promise<GitHubRepositoryAccess> {
+        return this.#write(ROUTES.projectGitGitHubAccess(projectId), {
+            ...place,
+            mode,
+            repository,
+        } satisfies GitHubRepositoryAccessModeRequest);
+    }
+
     getGitHubSetup(): Promise<GitHubSetup> {
         return this.#read(ROUTES.github);
     }
 
     async installGitHubTool(tool: GitHubToolId): Promise<void> {
         await this.#write(ROUTES.githubInstall, { tool } satisfies GitHubInstallRequest);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignIn, {});
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignInCancel, {});
     }
 
     publishGit(

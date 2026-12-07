@@ -1,6 +1,6 @@
 # Repository-scoped GitHub access
 
-**Goal:** Replace Clowdy's built-in GitHub CLI integration with explicit, contextual repository access.
+**Goal:** Keep native Git and GitHub CLI as the default; offer explicit, contextual GitHub App access as an optional mode.
 **Task:** CLO-635
 
 ## Decisions
@@ -8,7 +8,7 @@
 - GitHub App user tokens via device flow; no hosted token issuer or bot identity.
 - Public registration: https://github.com/apps/clowdy-app; App ID 6104719; Client ID Iv23livgSfoXF0jxoELy. No client secret or private key required.
 - Request access when a GitHub repository is encountered; previous grants remain available. GitHub controls installation selection and organization approvals.
-- No automatic fallback to gh, SSH credentials, or ambient authentication for built-in GitHub operations. Preserve native Git for non-GitHub hosts and local operations.
+- Revised 2026-12-07: native Git and gh are the default. The GitHub App is explicit per-repository opt-in; App mode never falls back to native credentials. Preserve native Git for non-GitHub hosts and local operations.
 - No agent-shell credential isolation in this scope.
 
 ## Stage 1 — Authorization foundation
@@ -58,3 +58,19 @@
 
 **Done when:** integrated user flow and focused checks pass; review and commit verified.
 **Commits:** None yet.
+
+## Stage 3b — Native default and optional GitHub App
+
+**Task:** CLO-637
+**Depends on:** GitHub App transport and contextual UI.
+**Revised decision:** Native Git and gh are the default again. A user can explicitly select GitHub App mode for a specific canonical repository, or return to the default. Existing grants must not auto-select App mode. GitHub authorization and organization policies apply; no credential extraction or silent fallback between modes. The prior App-only migration is retained as the optional integration.
+
+- [x] Complete
+  - [x] Persist mode per canonical repository on the daemon, with explicit opt-in to App. Fail closed on ambiguous remotes and never transfer a preference to a different repository.
+  - [x] Restore default native Git and gh PR, CI and publish operations; preserve App transport and API for opted-in repositories.
+  - [x] Restore gh setup/install/login and expose optional App setup/selection/reversal in contextual UI.
+  - [x] Verify native default, optional App, persistence, switch back, scope checks, non-GitHub behavior, and focused tests; independently review and commit.
+
+**Done when:** Native Git and gh work without registering an App or requesting installation, and an explicitly opted-in repository uses only App authorization without fallback.
+**Checks:** Parent reran 97 daemon tests (361 assertions, exit 0) and 34 desktop tests (exit 0). Independent review passed, including restored missing-gh UI in hidden fixtures and cache invalidation across mode changes. Desktop broader checks retain one branch-history failure and two type errors. Live GitHub, Windows and remote host flows are unverified. Two early fixture runs may have performed live read-only gh account requests; fixture isolation was corrected. No live writes or credential values observed.
+**Commit:** Native default and optional App integration (this commit).

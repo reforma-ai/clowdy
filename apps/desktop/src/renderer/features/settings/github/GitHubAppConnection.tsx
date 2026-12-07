@@ -75,7 +75,7 @@ export function GitHubAppConnection({
         <Box gap="sm">
             {!status && !error && (
                 <Text role="status" variant="sm">
-                    Checking GitHub connection…
+                    Checking GitHub App connection…
                 </Text>
             )}
             {error && (
@@ -101,10 +101,10 @@ export function GitHubAppConnection({
                             weight={status.connected ? 'medium' : undefined}
                         >
                             {status.connected
-                                ? 'GitHub connected'
+                                ? 'GitHub App connected'
                                 : compact
-                                  ? 'Connect GitHub to access this repository'
-                                  : 'Connect GitHub to access your repositories'}
+                                  ? 'Connect the GitHub App to reach this repository'
+                                  : 'Not connected'}
                         </Text>
                     )}
                     {status.authorization ? (
@@ -156,7 +156,7 @@ export function GitHubAppConnection({
                                     onPress={() => void send(() => transport.startGitHubAppAuthorization())}
                                 >
                                     {!pending && <Github size={14} aria-hidden="true" />}
-                                    Connect GitHub
+                                    Connect GitHub App
                                 </Button>
                             )}
                             {status.connected && (
@@ -176,7 +176,7 @@ export function GitHubAppConnection({
                                             })
                                         }
                                     >
-                                        Disconnect GitHub
+                                        Disconnect GitHub App
                                     </Button>
                                 </>
                             )}

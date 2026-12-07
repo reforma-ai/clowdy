@@ -1,24 +1,21 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { GitPublish } from '../src/git/publish';
-import { PullRequests } from '../src/git/pullRequest';
+import { GitPublish } from '../src/git/nativePublish';
+import { PullRequests } from '../src/git/nativePullRequest';
 import { GitRemote } from '../src/git/remote';
 import { WriteEnvironment } from '../src/git/writeEnv';
-import { FAKE_TOKEN, FakeGitHub } from './githubFake';
 import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
 
-import type { GitHubAccountResult, GitPublishRequest, GitPublishResult } from '@clowdy/protocol';
-import type { Services } from '../src/commands/context';
+import type { GitHubAccountResult, GitPublishRequest, GitPublishResult, GitRemoteResult } from '@clowdy/protocol';
 import type { Place } from '../src/domain/places';
-import type { GitNetwork } from '../src/github/gitTransport';
 import type { Harness } from './helpers';
 
 afterAll(cleanTempDirs);
 
 const posix = process.platform !== 'win32';
-/** The hooks and the trap `gh` are POSIX shell scripts: on Windows these cases are skipped. */
+/** The stand-in `gh` and the hooks are POSIX shell scripts: on Windows these cases are skipped, not run against another program. */
 const withStandIn = posix ? describe : describe.skip;
 
 const harnesses: Harness[] = [];
@@ -31,89 +28,109 @@ const json = async <T>(response: Response) => (await response.json()) as T;
 
 interface Failure {
     ok: false;
-    error: { code: string; message: string; details?: Record<string, unknown> };
+    error: { code: string; message: string; details?: { hint?: string } };
 }
 
-/** The real `git`, by its path, for the bare repositories of the stand-in's GitHub. */
+/** A shell word for `text`, which no character of it can end. */
+const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+
+/** The one `git` the stand-in uses to make a repository on its "GitHub": the real one, by its path, since the stand-in's `PATH` holds little else. */
 const GIT = Bun.which('git') ?? '/usr/bin/git';
 
-/** A Git transport that runs git as it is: the GitHub credential transport is tested on its own, here the push goes to the stand-in's bare repositories. */
-const passThrough: GitNetwork = {
-    run: (target, _kind, env, run) => run([], env, 'address' in target ? target.address : target.remote),
-};
-
 /**
- * GitHub's API and the App connection over a GitHub of local bare repositories: `remotes/<owner>/<name>.git`, which `https://github.com/` is rewritten to for the git of the
- * daemon's writes (`gitConfig`), so a push goes there. `create` makes one (granted to the app unless told otherwise, public or private); the API answers `GET /user`,
- * `GET /user/orgs`, `GET /repos/<owner>/<name>` (a private one only with a token of an account that may see it, here a granted one) and its `branches`.
+ * A `gh` that is a shell script, with a GitHub of local bare repositories behind it. It answers what `gh` is asked here: `--version`, `auth status` (a login unless the folder holds
+ * `signed-out`), `config get git_protocol` (`https`, or what `protocol` holds), `api user` (the login in `login`), `api user/orgs` (the lines of `orgs`) and the creation of a repository
+ * (`api user/repos` and `api orgs/<organization>/repos`), which makes the bare repository `remotes/<owner>/<name>.git` that the address it answers is rewritten to (`gitConfig`, the
+ * `insteadOf` of the git of the daemon's writes), so a push goes there. The files of the folder switch what it does: `revoked` (a login `gh api` finds no good), `down` (GitHub does not
+ * answer), `orgs-denied`, `no-rights`, `taken` (the names of repositories that already exist), `no-bare` (the repository is made on GitHub but nothing is there to push to),
+ * `unprocessable` (a 422 that is no name taken), `odd-answer` and `add-origin-to` (the path of a repository that gets an `origin` while the repository is made). Every call is written to `calls.log`.
  */
-class StandIn extends FakeGitHub {
+class StandIn {
     readonly root = tempDir('gh-publish');
+    readonly bin = join(this.root, 'bin');
     readonly remotes = join(this.root, 'remotes');
+    readonly log = join(this.root, 'calls.log');
     readonly gitConfig = join(this.root, 'gitconfig');
-    login = 'octo';
-    organizations: string[] | 'denied' = [];
-    readonly #public = new Set<string>();
 
-    constructor() {
-        super();
-        this.granted.clear();
+    constructor(login = 'octo') {
+        mkdirSync(this.bin);
         mkdirSync(this.remotes);
+        writeFileSync(this.file('login'), login);
+
+        const script = `#!/bin/sh
+state=\${0%/*}/..
+{ for arg in "$@"; do printf '%s\\n' "$arg"; done; echo '---'; } >> "$state/calls.log"
+endpoint=''
+name=''
+private=''
+for arg in "$@"; do
+    case "$arg" in
+        user|user/orgs|user/repos|orgs/*/repos) endpoint=$arg ;;
+        name=*) name=\${arg#name=} ;;
+        private=*) private=\${arg#private=} ;;
+    esac
+done
+case "$1" in
+    --version) echo 'gh version 0.0.0 (stand-in)'; exit 0 ;;
+    auth)
+        if [ -f "$state/signed-out" ]; then echo 'You are not logged into any GitHub hosts. To log in, run: gh auth login' >&2; exit 1; fi
+        echo 'Logged in to github.com account (stand-in)'; exit 0 ;;
+    config)
+        if [ -f "$state/protocol" ]; then cat "$state/protocol"; else echo https; fi
+        exit 0 ;;
+    api)
+        if [ -f "$state/revoked" ]; then echo '{"message":"Bad credentials"}'; echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1; fi
+        if [ -f "$state/down" ]; then echo 'gh: Service Unavailable (HTTP 503)' >&2; exit 1; fi
+        case "$endpoint" in
+            user) printf '{"login":"%s","id":1}' "$(cat "$state/login")"; exit 0 ;;
+            user/orgs)
+                if [ -f "$state/orgs-denied" ]; then echo '{"message":"Resource not accessible"}'; echo 'gh: Resource not accessible by personal access token (HTTP 403)' >&2; exit 1; fi
+                if [ -f "$state/orgs" ]; then cat "$state/orgs"; fi
+                exit 0 ;;
+            user/repos|orgs/*/repos)
+                if [ "$endpoint" = user/repos ]; then
+                    owner=$(cat "$state/login")
+                else
+                    owner=\${endpoint#orgs/}
+                    owner=\${owner%/repos}
+                    if ! grep -qx "$owner" "$state/orgs" 2>/dev/null; then echo '{"message":"Not Found"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
+                    if [ -f "$state/no-rights" ]; then echo '{"message":"You do not have permission to create repositories in this organization"}'; echo 'gh: You do not have permission (HTTP 403)' >&2; exit 1; fi
+                fi
+                if grep -qx "$name" "$state/taken" 2>/dev/null || [ -d "$state/remotes/$owner/$name.git" ]; then
+                    echo '{"message":"Repository creation failed.","errors":[{"resource":"Repository","code":"custom","field":"name","message":"name already exists on this account"}]}'
+                    echo 'gh: Repository creation failed.: name already exists on this account (HTTP 422)' >&2
+                    exit 1
+                fi
+                if [ -f "$state/unprocessable" ]; then
+                    echo '{"message":"Repository creation failed.","errors":[{"resource":"Repository","code":"custom","message":"private repositories are not available for this organization."}]}'
+                    echo 'gh: Repository creation failed. (HTTP 422)' >&2
+                    exit 1
+                fi
+                if [ ! -f "$state/no-bare" ]; then "${GIT}" init -q --bare -b main "$state/remotes/$owner/$name.git"; fi
+                if [ -f "$state/add-origin-to" ]; then "${GIT}" -C "$(cat "$state/add-origin-to")" remote add origin file:///elsewhere; fi
+                if [ -f "$state/odd-answer" ]; then printf '{"full_name":"%s/%s","clone_url":"https://example.com/elsewhere.git"}' "$owner" "$name"; exit 0; fi
+                printf '{"name":"%s","full_name":"%s/%s","private":%s,"html_url":"https://github.com/%s/%s","clone_url":"https://github.com/%s/%s.git","ssh_url":"git@github.com:%s/%s.git"}' "$name" "$owner" "$name" "$private" "$owner" "$name" "$owner" "$name" "$owner" "$name"
+                exit 0 ;;
+        esac ;;
+esac
+exit 64
+`;
+
+        writeFileSync(join(this.bin, 'gh'), script);
+        chmodSync(join(this.bin, 'gh'), 0o755);
+        // What the daemon's own git writes see of the person's configuration: the addresses of GitHub are these folders.
         writeFileSync(
             this.gitConfig,
             `[url "file://${this.remotes}/"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = git@github.com:\n`
         );
-        this.on(request => {
-            const path = request.path.split('?')[0]!;
-            const signed = request.headers.authorization !== undefined;
-            if (request.method !== 'GET') return undefined;
-            if (path === '/user') return signed ? { body: { login: this.login, id: 1 } } : { status: 401, body: {} };
-            if (path === '/user/orgs') {
-                if (this.organizations === 'denied') return { status: 403, body: { message: 'Forbidden' } };
-                return { body: this.organizations.map(login => ({ login })) };
-            }
-            const repo = /^\/repos\/([^/]+)\/([^/]+)(\/branches)?$/.exec(path);
-            if (!repo) return undefined;
-            const fullName = `${repo[1]}/${repo[2]}`.toLowerCase();
-            const visible =
-                existsSync(this.repository(fullName)) &&
-                (this.#public.has(fullName) || (signed && this.granted.has(fullName)));
-            if (!visible) return { status: 404, body: { message: 'Not Found' } };
-            if (!repo[3]) return { body: { full_name: `${repo[1]}/${repo[2]}`, private: !this.#public.has(fullName) } };
-            const refs = Bun.spawnSync([GIT, 'for-each-ref', '--format=%(refname:short)', 'refs/heads'], {
-                cwd: this.repository(fullName),
-            })
-                .stdout.toString()
-                .split('\n')
-                .filter(Boolean);
-            return { body: refs.slice(0, 1).map(name => ({ name })) };
-        });
     }
 
-    /** Makes `<owner>/<name>` on the stand-in's GitHub, empty, granted to the app unless told otherwise. */
-    create(fullName: string, { granted = true, visible = false, commit = false } = {}): string {
-        const path = this.repository(fullName);
-        Bun.spawnSync([GIT, 'init', '-q', '--bare', '-b', 'main', path]);
-        if (granted) this.grant(fullName);
-        if (visible) this.#public.add(fullName.toLowerCase());
-        if (commit) {
-            const work = makeRepo(tempDir('gh-publish-existing'));
-            git(work, 'push', '-q', path, 'HEAD:refs/heads/main');
-        }
-        return path;
+    file(name: string): string {
+        return join(this.root, name);
     }
 
-    /** Where the stand-in's GitHub keeps `<owner>/<name>`. */
-    repository(fullName: string): string {
-        return join(this.remotes, `${fullName.toLowerCase()}.git`);
-    }
-
-    /** The branches the stand-in's GitHub has of `<owner>/<name>`. */
-    branches(fullName: string): string {
-        return Bun.spawnSync([GIT, 'for-each-ref', '--format=%(refname)'], { cwd: this.repository(fullName) })
-            .stdout.toString()
-            .trim();
-    }
+    /** The environment that finds this `gh`, with the few programs its script uses. */
+    env = (): Record<string, string> => ({ PATH: `${this.bin}:/usr/bin:/bin` });
 
     /** The `WriteEnvironment` of the daemon in a test: the person's own configuration and the system's stay out, and what the stand-in's GitHub is is in. */
     writes = (): WriteEnvironment =>
@@ -125,36 +142,78 @@ class StandIn extends FakeGitHub {
                 SHELL: '/usr/bin/true',
             }),
         });
-}
 
-/** A publisher over the stand-in, pushing to its bare repositories. */
-function publisherOf(gh: StandIn, h: Harness, now?: () => number): GitPublish {
-    const environment = gh.writes();
-    return new GitPublish({
-        store: h.store,
-        github: gh.tokens,
-        fetch: gh.fetch,
-        remote: new GitRemote({ store: h.store, environment, network: passThrough }),
-        ...(now && { now }),
-    });
+    /** Turns on what a file of the folder switches. */
+    set(name: string, text = ''): void {
+        writeFileSync(this.file(name), text);
+    }
+
+    unset(name: string): void {
+        rmSync(this.file(name), { force: true });
+    }
+
+    organizations(...logins: string[]): void {
+        this.set('orgs', logins.map(login => `${login}\n`).join(''));
+    }
+
+    /** The calls so far: the arguments of each. */
+    calls(): string[][] {
+        if (!existsSync(this.log)) return [];
+
+        return readFileSync(this.log, 'utf8')
+            .split('---\n')
+            .filter(call => call !== '')
+            .map(call => call.replace(/\n$/, '').split('\n'));
+    }
+
+    /** The calls that made a repository. */
+    creations(): string[][] {
+        return this.calls().filter(call => call.includes('POST'));
+    }
+
+    /** The whole log, for a test that looks for what must not be in it. */
+    text(): string {
+        return existsSync(this.log) ? readFileSync(this.log, 'utf8') : '';
+    }
+
+    /** Where the stand-in's GitHub keeps `<owner>/<name>`. */
+    repository(fullName: string): string {
+        return join(this.remotes, `${fullName}.git`);
+    }
 }
 
 interface Started {
     h: Harness;
     gh: StandIn;
-    publisher: GitPublish;
+    pullRequests: PullRequests;
 }
 
-/** A daemon whose GitHub is the stand-in for the publish and the account routes, and whose git writes reach its bare repositories. */
-async function start(gh = new StandIn(), pullRequests = new PullRequests({ github: gh.tokens, fetch: gh.fetch })) {
+/** A daemon whose `gh` is the stand-in, and whose git writes reach its GitHub. */
+async function start(gh = new StandIn(), env: () => Record<string, string> = gh.env): Promise<Started> {
+    const pullRequests = new PullRequests({ env, fallbackPaths: [] });
     const h = await startHarness({}, { gitEnvironment: gh.writes(), pullRequests });
 
     harnesses.push(h);
 
-    const publisher = publisherOf(gh, h);
-    (h.daemon.services as Services).gitPublish = publisher;
+    return { h, gh, pullRequests };
+}
 
-    return { h, gh, publisher } satisfies Started;
+/** The service on its own, with a clock the test moves: what is kept for a time is judged by it. */
+async function directly(gh = new StandIn()) {
+    const pullRequests = new PullRequests({ env: gh.env, fallbackPaths: [] });
+    const h = await startHarness({}, { gitEnvironment: gh.writes(), pullRequests });
+
+    harnesses.push(h);
+
+    const clock = { now: 1_000_000 };
+    const publisher = new GitPublish({
+        store: h.store,
+        pullRequests,
+        remote: new GitRemote({ store: h.store, environment: gh.writes() }),
+        now: () => clock.now,
+    });
+
+    return { h, gh, publisher, clock };
 }
 
 /** A repository on `main` with one commit, no `origin` and its own identity. */
@@ -226,90 +285,147 @@ function open(h: Harness, path: string) {
 
 const account = async (h: Harness) => json<GitHubAccountResult>(await h.fetch('/v1/git/github/account'));
 
+/** Every first word of what the stand-in was asked (`api`, `auth status`, `config get`): what `gh` was used for. */
+const usedFor = (gh: StandIn): string[] =>
+    [...new Set(gh.calls().map(call => (call[0] === 'api' ? 'api' : call.slice(0, 2).join(' '))))].sort();
+
 withStandIn('GET /v1/git/github/account', () => {
-    test('says which account is connected to the app and its organizations, in the order GitHub lists them', async () => {
+    test('says who gh is signed in as on github.com and the organizations of that account, in the order GitHub lists them', async () => {
         const { h, gh } = await start();
 
-        gh.organizations = ['acme', 'beta-labs', 'gamma-inc'];
+        gh.organizations('acme', 'beta-labs', 'gamma_inc');
 
         expect(await account(h)).toEqual({
             state: 'ready',
             host: 'github.com',
             login: 'octo',
-            organizations: ['acme', 'beta-labs', 'gamma-inc'],
+            organizations: ['acme', 'beta-labs', 'gamma_inc'],
         });
-        expect(gh.requests.map(request => request.url)).toEqual([
-            'https://api.github.com/user',
-            'https://api.github.com/user/orgs?per_page=100&page=1',
+        expect(gh.calls()).toEqual([
+            ['--version'],
+            ['auth', 'status', '--hostname', 'github.com', '--active'],
+            ['api', '--hostname', 'github.com', 'user'],
+            ['api', '--hostname', 'github.com', 'user/orgs', '--paginate', '--jq', '.[].login'],
         ]);
-        for (const request of gh.requests) {
-            expect(request.headers.authorization).toBe(`Bearer ${FAKE_TOKEN}`);
-            expect(request.redirect).toBe('error');
-        }
     });
 
-    test('has no organizations for an account with none, and none when they cannot be read', async () => {
-        const { h, gh, publisher } = await start();
+    test('has no organizations for an account with none', async () => {
+        const { h } = await start();
 
         expect(await account(h)).toEqual({ state: 'ready', host: 'github.com', login: 'octo', organizations: [] });
-        gh.organizations = 'denied';
-        publisher.forgetAccount();
+    });
+
+    test('has no organizations, and no failure, when they cannot be read (the read:org scope is missing)', async () => {
+        const { h, gh } = await start();
+
+        gh.set('orgs-denied');
+        gh.organizations('acme');
+
         expect(await account(h)).toEqual({ state: 'ready', host: 'github.com', login: 'octo', organizations: [] });
     });
 
     test('leaves out a login that is not one', async () => {
         const { h, gh } = await start();
 
-        gh.organizations = ['acme', '../etc', '', 'bad org', 'acme', '-dash', 'ok-1'];
+        gh.set('orgs', 'acme\n../etc\n\nbad org\nacme\n-dash\nok-1\n');
 
         expect(((await account(h)) as { organizations: string[] }).organizations).toEqual(['acme', 'ok-1']);
     });
 
-    test('says not_signed_in when no account is connected, without asking GitHub', async () => {
-        const { h, gh } = await start();
+    test('says gh is not installed when there is none on the path or in the usual places, and runs nothing', async () => {
+        const gh = new StandIn();
+        const { h } = await start(gh, () => ({ PATH: tempDir('empty-path') }));
 
-        gh.signedIn = false;
-
-        expect(await account(h)).toEqual({ state: 'not_signed_in' });
-        expect(gh.requests).toEqual([]);
+        expect(await account(h)).toEqual({ state: 'no_gh' });
+        expect(gh.calls()).toEqual([]);
     });
 
-    test('says not_signed_in when GitHub no longer takes the token', async () => {
+    test('says gh is not signed in for github.com, without asking GitHub anything', async () => {
         const { h, gh } = await start();
 
-        gh.route('GET', '/user', { status: 401, body: { message: 'Bad credentials' } });
+        gh.set('signed-out');
 
         expect(await account(h)).toEqual({ state: 'not_signed_in' });
+        expect(usedFor(gh)).toEqual(['--version', 'auth status']);
     });
 
-    test('is unavailable when GitHub does not answer, with a reason of ours', async () => {
-        const { h, gh, publisher } = await start();
+    test('says not signed in when the login that was good has gone bad, and asks for the login again next time', async () => {
+        const { publisher, clock, gh } = await directly();
+        const asked = () => gh.calls().filter(call => call[0] === 'auth').length;
 
-        gh.unreachable = true;
-        let response = await h.fetch('/v1/git/github/account');
+        expect(await publisher.account()).toMatchObject({ state: 'ready' });
+        expect(asked()).toBe(1);
+
+        // The answer is kept for a moment: a login that is gone shows once it is asked again.
+        gh.set('revoked');
+        clock.now += 6000;
+        expect(await publisher.account()).toEqual({ state: 'not_signed_in' });
+        expect(asked()).toBe(1);
+
+        // The login `gh` was believed to have is forgotten with it, so `gh auth status` is asked again, and says what it says.
+        gh.unset('revoked');
+        gh.set('signed-out');
+        expect(await publisher.account()).toEqual({ state: 'not_signed_in' });
+        expect(asked()).toBe(2);
+        publisher.stop();
+    });
+
+    test('does not go on showing the account once a publish found its login no good', async () => {
+        const { publisher, gh } = await directly();
+        const place = { path: repository() } as Place;
+
+        expect(await publisher.account()).toMatchObject({ state: 'ready', login: 'octo' });
+
+        // The login goes bad inside the few seconds the answer is kept: the publish finds out, and what was kept goes with it.
+        gh.set('revoked');
+        await expect(publisher.publish(place, { folderId: 'none', name: 'app', private: true })).rejects.toMatchObject({
+            code: 'unavailable',
+            message: 'Install GitHub CLI and sign in',
+        });
+        expect(await publisher.account()).toEqual({ state: 'not_signed_in' });
+        publisher.stop();
+    });
+
+    test('is unavailable when GitHub does not answer, with a reason of ours and none of gh', async () => {
+        const { h, gh } = await start();
+
+        gh.set('down');
+
+        const response = await h.fetch('/v1/git/github/account');
+
         expect(response.status).toBe(503);
         expect((await json<Failure>(response)).error.message).toBe("GitHub didn't answer");
+    });
 
-        gh.unreachable = false;
-        publisher.forgetAccount();
-        gh.route('GET', '/user', 'network');
-        response = await h.fetch('/v1/git/github/account');
-        expect(response.status).toBe(503);
-        expect((await json<Failure>(response)).error.message).toBe("GitHub didn't answer");
+    test('uses gh for nothing but its login, the protocol it is set to use and the reads and the creation of this account', async () => {
+        const { h, gh } = await start();
+        const path = repository();
+        const { ok } = open(h, path);
+
+        gh.organizations('acme');
+        await account(h);
+        await ok();
+
+        expect(usedFor(gh)).toEqual(['--version', 'api', 'auth status', 'config get']);
+
+        // No token is asked for or shown, no other account is switched to, and what `gh` keeps is never changed.
+        for (const call of gh.calls()) {
+            expect(call).not.toContain('--show-token');
+            expect(call).not.toContain('token');
+            expect(call[0] === 'auth' ? call[1] : 'status').toBe('status');
+            expect(call[0] === 'config' ? call[1] : 'get').toBe('get');
+        }
     });
 
     test('keeps the answer for a few seconds, so opening the dialog twice asks GitHub once, and asks again after', async () => {
-        const gh = new StandIn();
-        const { h } = await start(gh);
-        const clock = { now: 1_000_000 };
-        const publisher = publisherOf(gh, h, () => clock.now);
-        const users = () => gh.requests.filter(request => request.path === '/user').length;
+        const { publisher, clock, gh } = await directly();
+        const users = () => gh.calls().filter(call => call.at(-1) === 'user').length;
 
         expect(await publisher.account()).toMatchObject({ state: 'ready', login: 'octo' });
         expect(await publisher.account()).toMatchObject({ state: 'ready', login: 'octo' });
         expect(users()).toBe(1);
 
-        gh.login = 'someone-else';
+        gh.set('login', 'someone-else');
         clock.now += 4000;
         expect(await publisher.account()).toMatchObject({ login: 'octo' });
         clock.now += 2000;
@@ -321,9 +437,8 @@ withStandIn('GET /v1/git/github/account', () => {
     test('asks GitHub once for requests that come together', async () => {
         const { h, gh } = await start();
 
-        gh.delayMs = 50;
         await Promise.all([account(h), account(h), account(h)]);
-        expect(gh.requests.filter(request => request.path === '/user')).toHaveLength(1);
+        expect(gh.calls().filter(call => call.at(-1) === 'user')).toHaveLength(1);
     });
 
     test('is behind the token', async () => {
@@ -334,24 +449,33 @@ withStandIn('GET /v1/git/github/account', () => {
 });
 
 withStandIn('POST /v1/projects/:id/git/publish', () => {
-    test('publishes into the empty repository of the account granted to the app: origin over https, the branch with its upstream set', async () => {
+    test('makes a private repository for the account, adds it as origin over https and publishes the branch with its upstream set', async () => {
         const { h, gh } = await start();
         const path = repository();
         const { ok, status } = open(h, path);
-
-        gh.create('octo/app');
 
         expect(await ok({ name: 'app' })).toEqual({
             url: 'https://github.com/octo/app',
             remote: 'https://github.com/octo/app.git',
             branch: 'main',
         });
-        // The repository is read, never created: nothing but reads is sent to GitHub.
-        expect(gh.requests.map(request => `${request.method} ${request.path}`)).toEqual([
-            'GET /user',
-            'GET /repos/octo/app',
-            'GET /repos/octo/app/branches?per_page=1',
+
+        // One creation, for the account, with the name and the privacy and no description, and not a repository with a first commit of its own.
+        expect(gh.creations()).toEqual([
+            [
+                'api',
+                'user/repos',
+                '--hostname',
+                'github.com',
+                '--method',
+                'POST',
+                '-f',
+                'name=app',
+                '-F',
+                'private=true',
+            ],
         ]);
+        expect(gh.text()).not.toContain('auto_init');
         expect(configOf(path, 'remote.origin.url')).toBe('https://github.com/octo/app.git');
         expect(configOf(path, 'branch.main.remote')).toBe('origin');
         expect(configOf(path, 'branch.main.merge')).toBe('refs/heads/main');
@@ -360,25 +484,51 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         expect((await status()).upstream).toMatchObject({ ahead: 0, behind: 0 });
     });
 
-    test('publishes into a repository of an organization, without reading the account', async () => {
+    test('makes it in an organization, public, with a description, and takes the ssh address when gh is set to use ssh', async () => {
         const { h, gh } = await start();
         const path = repository();
         const { ok } = open(h, path);
 
-        gh.create('acme/my.app_2');
+        gh.organizations('acme');
+        gh.set('protocol', 'ssh\n');
 
         expect(
             await ok({ name: 'my.app_2', description: '  A small app  ', private: false, organization: 'acme' })
         ).toEqual({
             url: 'https://github.com/acme/my.app_2',
-            remote: 'https://github.com/acme/my.app_2.git',
+            remote: 'git@github.com:acme/my.app_2.git',
             branch: 'main',
         });
-        expect(gh.requests.some(request => request.path === '/user')).toBe(false);
-        expect(configOf(path, 'remote.origin.url')).toBe('https://github.com/acme/my.app_2.git');
+        expect(gh.creations()).toEqual([
+            [
+                'api',
+                'orgs/acme/repos',
+                '--hostname',
+                'github.com',
+                '--method',
+                'POST',
+                '-f',
+                'name=my.app_2',
+                '-f',
+                'description=A small app',
+                '-F',
+                'private=false',
+            ],
+        ]);
+        expect(configOf(path, 'remote.origin.url')).toBe('git@github.com:acme/my.app_2.git');
         expect(git(gh.repository('acme/my.app_2'), 'rev-parse', 'refs/heads/main')).toBe(
             git(path, 'rev-parse', 'HEAD')
         );
+    });
+
+    test('takes the https address when gh says nothing of a protocol, or something else', async () => {
+        const { h, gh } = await start();
+        const path = repository();
+        const { ok } = open(h, path);
+
+        gh.set('protocol', 'git\n');
+
+        expect((await ok()).remote).toBe('https://github.com/octo/app.git');
     });
 
     test('publishes the branch that is checked out, whatever its name, and only that one', async () => {
@@ -386,164 +536,58 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         const path = repository();
         const { ok } = open(h, path);
 
-        gh.create('octo/app');
         git(path, 'switch', '-q', '-c', 'feature/login');
         writeFileSync(join(path, 'login.txt'), 'x\n');
         git(path, 'add', 'login.txt');
         git(path, 'commit', '-q', '-m', 'Add login');
 
         expect((await ok()).branch).toBe('feature/login');
-        expect(gh.branches('octo/app')).toBe('refs/heads/feature/login');
+        expect(git(gh.repository('octo/app'), 'for-each-ref', '--format=%(refname)')).toBe('refs/heads/feature/login');
         expect(configOf(path, 'branch.feature/login.remote')).toBe('origin');
     });
 
-    test('asks to create a repository GitHub does not have, with github.com/new prefilled, and sets no origin', async () => {
+    test('is refused by a name that is already taken, with the name in the words, and leaves the repository as it was', async () => {
         const { h, gh } = await start();
         const path = repository();
         const { failure } = open(h, path);
 
-        const error = await failure(409, {
-            name: 'new-app',
-            private: false,
-            description: 'A small app',
-            organization: 'acme',
-        });
+        gh.set('taken', 'app\n');
 
-        expect(error).toMatchObject({
-            code: 'conflict',
-            message: 'Create acme/new-app on GitHub and grant Clowdy access to it',
-            details: {
-                reason: 'create_required',
-                owner: 'acme',
-                name: 'new-app',
-                installUrl: 'https://github.com/apps/clowdy-app/installations/new',
-            },
-        });
-        const created = new URL(String(error.details?.createUrl));
-        expect(created.origin + created.pathname).toBe('https://github.com/new');
-        expect(Object.fromEntries(created.searchParams)).toEqual({
-            name: 'new-app',
-            owner: 'acme',
-            visibility: 'public',
-            description: 'A small app',
-        });
-        // The anonymous read carries no credential.
-        const anonymous = gh.requests.at(-1)!;
-        expect(anonymous.path).toBe('/repos/acme/new-app');
-        expect(anonymous.headers.authorization).toBeUndefined();
+        const error = await failure(409);
+
+        expect(error).toMatchObject({ code: 'conflict', message: 'A repository named app already exists' });
+        expect(gh.creations()).toHaveLength(1);
         expect(configOf(path, 'remote.origin.url')).toBeUndefined();
-        expect(gh.requests.every(request => request.method === 'GET')).toBe(true);
+        expect(existsSync(gh.repository('octo/app'))).toBe(false);
     });
 
-    test('asks to create or grant a private repository that is not granted, since GitHub shows it to nobody', async () => {
+    test('is refused with the reason GitHub gives when it will not take the repository for another reason, without its full stop', async () => {
         const { h, gh } = await start();
         const path = repository();
         const { failure } = open(h, path);
 
-        gh.create('octo/app', { granted: false });
+        gh.set('unprocessable');
 
-        expect(await failure(409)).toMatchObject({
-            code: 'conflict',
-            details: { reason: 'create_required', owner: 'octo', name: 'app' },
+        expect(await failure(400)).toMatchObject({
+            code: 'invalid',
+            message:
+                "GitHub doesn't take this repository: private repositories are not available for this organization",
         });
-        expect(gh.branches('octo/app')).toBe('');
-    });
-
-    test('asks to grant an existing public repository that is not granted to the app, and pushes nothing', async () => {
-        const { h, gh } = await start();
-        const path = repository();
-        const { failure } = open(h, path);
-
-        gh.create('octo/app', { granted: false, visible: true });
-
-        expect(await failure(409)).toMatchObject({
-            code: 'conflict',
-            details: {
-                github: 'grant_required',
-                owner: 'octo',
-                name: 'app',
-                installUrl: 'https://github.com/apps/clowdy-app/installations/new',
-            },
-        });
-        expect(configOf(path, 'remote.origin.url')).toBeUndefined();
-        expect(gh.branches('octo/app')).toBe('');
-    });
-
-    test('refuses a repository that already has commits, so a project with history is never pushed into', async () => {
-        const { h, gh } = await start();
-        const path = repository();
-        const { failure } = open(h, path);
-
-        gh.create('octo/app', { commit: true });
-        const before = gh.branches('octo/app');
-
-        expect(await failure(409)).toMatchObject({
-            code: 'conflict',
-            message: 'octo/app already has commits, publish only into an empty repository',
-        });
-        expect(configOf(path, 'remote.origin.url')).toBeUndefined();
-        expect(gh.branches('octo/app')).toBe(before);
-    });
-
-    test('refuses without a connected account, and is unavailable when GitHub cannot be asked, and sets no origin', async () => {
-        const { h, gh } = await start();
-        const path = repository();
-        const { failure } = open(h, path);
-
-        gh.create('octo/app');
-        gh.signedIn = false;
-        expect(await failure(409)).toMatchObject({ code: 'conflict', details: { github: 'login_required' } });
-
-        gh.signedIn = true;
-        gh.unreachable = true;
-        expect(await failure(503)).toMatchObject({ code: 'unavailable', message: "GitHub didn't answer" });
-
-        gh.unreachable = false;
-        gh.route('GET', '/repos/octo/app/branches', {
-            status: 403,
-            body: { message: 'API rate limit exceeded' },
-            headers: { 'x-ratelimit-remaining': '0' },
-        });
-        expect(await failure(503)).toMatchObject({ code: 'unavailable', message: "GitHub's rate limit is reached" });
         expect(configOf(path, 'remote.origin.url')).toBeUndefined();
     });
 
-    test('takes the longest name and an empty organization as none', async () => {
+    test('is refused as taken in an organization too', async () => {
         const { h, gh } = await start();
         const path = repository();
-        const { ok } = open(h, path);
-        const name = 'n'.repeat(100);
+        const { failure } = open(h, path);
 
-        gh.create(`octo/${name}`);
+        gh.organizations('acme');
+        gh.set('taken', 'app\n');
 
-        expect((await ok({ name, description: '😀'.repeat(350), organization: '' })).url).toBe(
-            `https://github.com/octo/${name}`
-        );
-    });
-
-    test('never runs gh, and the token is in no URL and no answer', async () => {
-        const bin = tempDir('trap-gh');
-        const ran = join(bin, 'ran');
-        writeFileSync(join(bin, 'gh'), `#!/bin/sh\ntouch '${ran}'\nexit 0\n`);
-        chmodSync(join(bin, 'gh'), 0o755);
-        const original = process.env.PATH;
-        process.env.PATH = `${bin}:${original}`;
-        try {
-            const { h, gh } = await start();
-            const path = repository();
-            const { ok, failure } = open(h, path);
-
-            gh.organizations = ['acme'];
-            expect(JSON.stringify(await account(h))).not.toContain(FAKE_TOKEN);
-            expect(JSON.stringify(await failure(409, { name: 'missing' }))).not.toContain(FAKE_TOKEN);
-            gh.create('octo/app');
-            expect(JSON.stringify(await ok())).not.toContain(FAKE_TOKEN);
-            expect(gh.requests.some(request => request.url.includes(FAKE_TOKEN))).toBe(false);
-            expect(configOf(path, 'remote.origin.url')).not.toContain(FAKE_TOKEN);
-        } finally {
-            process.env.PATH = original;
-        }
-        expect(existsSync(ran)).toBe(false);
+        expect(await failure(409, { organization: 'acme' })).toMatchObject({
+            code: 'conflict',
+            message: 'A repository named app already exists',
+        });
     });
 
     test('is refused for a name, a description or an organization GitHub would not take, before GitHub is asked anything', async () => {
@@ -565,7 +609,28 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         await refused({ organization: '../orgs' });
         await refused({ organization: '-x?y=1' });
 
-        expect(gh.requests).toEqual([]);
+        expect(gh.calls()).toEqual([]);
+    });
+
+    test('takes the longest name and description and the empty ones', async () => {
+        const { h, gh } = await start();
+        const path = repository();
+        const { ok } = open(h, path);
+
+        expect((await ok({ name: 'n'.repeat(100), description: '😀'.repeat(350), organization: '' })).url).toBe(
+            `https://github.com/octo/${'n'.repeat(100)}`
+        );
+        // An empty description says nothing.
+        const creation = gh.creations()[0] as string[];
+
+        expect(creation).toContain('description=' + '😀'.repeat(350));
+        expect(creation).toContain('user/repos');
+
+        const other = repository();
+        const second = open(h, other);
+
+        await second.ok({ name: 'second', description: '   ' });
+        expect(gh.creations()[1]?.some(arg => arg.startsWith('description='))).toBe(false);
     });
 
     test('is refused for a place that has an origin already, and asks GitHub nothing', async () => {
@@ -576,7 +641,7 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         git(path, 'remote', 'add', 'origin', 'https://example.com/elsewhere.git');
 
         expect(await failure(409)).toMatchObject({ code: 'conflict', message: 'The repository already has an origin' });
-        expect(gh.requests).toEqual([]);
+        expect(gh.calls()).toEqual([]);
         expect(configOf(path, 'remote.origin.url')).toBe('https://example.com/elsewhere.git');
     });
 
@@ -589,7 +654,7 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         const { failure } = open(h, path);
 
         expect(await failure(409)).toMatchObject({ code: 'conflict', message: 'main has no commits yet' });
-        expect(gh.requests).toEqual([]);
+        expect(gh.calls()).toEqual([]);
     });
 
     test('is refused for a HEAD that is on no branch', async () => {
@@ -603,7 +668,7 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
             code: 'conflict',
             message: 'HEAD is detached, switch to a branch to publish',
         });
-        expect(gh.requests).toEqual([]);
+        expect(gh.calls()).toEqual([]);
     });
 
     test('is refused while a merge or a rebase is under way, and says to finish or abort it', async () => {
@@ -629,7 +694,7 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         git(path, 'merge', '--abort');
         mkdirSync(join(path, '.git', 'rebase-merge'));
         expect(await failure(409)).toMatchObject({ code: 'conflict', message: 'A rebase is in progress' });
-        expect(gh.requests).toEqual([]);
+        expect(gh.calls()).toEqual([]);
     });
 
     test('is refused for a branch that tracks something but origin, before a repository is made for it', async () => {
@@ -645,7 +710,7 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
             code: 'invalid',
             message: 'feat tracks a local branch, and only origin is used',
         });
-        expect(gh.requests).toEqual([]);
+        expect(gh.calls()).toEqual([]);
     });
 
     test('is refused for a place that is no repository', async () => {
@@ -657,7 +722,7 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
             code: 'invalid',
             message: 'The folder is not the root of a git repository',
         });
-        expect(gh.requests).toEqual([]);
+        expect(gh.calls()).toEqual([]);
     });
 
     test('is refused for a folder inside a repository, which is no place of its own', async () => {
@@ -669,55 +734,163 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         const { failure } = open(h, join(path, 'inner'));
 
         expect(await failure(400)).toMatchObject({ code: 'invalid' });
-        expect(gh.requests).toEqual([]);
+        expect(gh.calls()).toEqual([]);
     });
 
-    test('keeps origin when the push fails, and says so: a hook that refuses the push is the reason', async () => {
+    test('is unavailable without gh, and with a gh that is not signed in, and makes nothing', async () => {
+        const gh = new StandIn();
+        const none = await start(gh, () => ({ PATH: tempDir('empty-path') }));
+        const path = repository();
+        const first = open(none.h, path);
+
+        expect(await first.failure(503)).toMatchObject({
+            code: 'unavailable',
+            message: 'Install GitHub CLI and sign in',
+        });
+
+        const { h } = await start(gh);
+        const second = open(h, repository());
+
+        gh.set('signed-out');
+        expect(await second.failure(503)).toMatchObject({
+            code: 'unavailable',
+            message: 'Install GitHub CLI and sign in',
+        });
+        expect(gh.creations()).toEqual([]);
+        expect(configOf(path, 'remote.origin.url')).toBeUndefined();
+    });
+
+    test('is unavailable when the login has gone bad by the time the repository is made', async () => {
         const { h, gh } = await start();
         const path = repository();
         const { failure } = open(h, path);
 
-        gh.create('octo/app');
+        gh.set('revoked');
+
+        expect(await failure(503)).toMatchObject({ code: 'unavailable', message: 'Install GitHub CLI and sign in' });
+        expect(configOf(path, 'remote.origin.url')).toBeUndefined();
+    });
+
+    test('is unavailable when GitHub does not answer, with a reason of ours and nothing of gh', async () => {
+        const { h, gh } = await start();
+        const path = repository();
+        const { failure } = open(h, path);
+
+        gh.set('down');
+
+        const error = await failure(503);
+
+        expect(error).toMatchObject({ code: 'unavailable', message: "GitHub didn't answer" });
+        expect(error.message).not.toContain('gh:');
+        expect(configOf(path, 'remote.origin.url')).toBeUndefined();
+    });
+
+    test('says an organization that is not the account’s, and one the account may not make repositories in', async () => {
+        const { h, gh } = await start();
+        const path = repository();
+        const { failure } = open(h, path);
+
+        gh.organizations('acme');
+
+        expect(await failure(400, { organization: 'stranger' })).toMatchObject({
+            code: 'invalid',
+            message: "stranger isn't an organization you can create a repository in",
+        });
+
+        gh.set('no-rights');
+        expect(await failure(400, { organization: 'acme' })).toMatchObject({
+            code: 'invalid',
+            message: "You can't create a repository in acme",
+        });
+        expect(configOf(path, 'remote.origin.url')).toBeUndefined();
+    });
+
+    test('is unavailable, and sets no origin, when GitHub answers with something that is not a repository', async () => {
+        const { h, gh } = await start();
+        const path = repository();
+        const { failure } = open(h, path);
+
+        gh.set('odd-answer');
+
+        expect(await failure(503)).toMatchObject({
+            code: 'unavailable',
+            message: "GitHub's answer couldn't be read, the repository may have been created",
+        });
+        expect(configOf(path, 'remote.origin.url')).toBeUndefined();
+    });
+
+    test('keeps origin when the push fails after the repository was made, says so, and the sidebar publishes the branch from there', async () => {
+        const { h, gh } = await start();
+        const path = repository();
+        const { project, folderId, failure } = open(h, path);
+
+        // The repository is made on GitHub and there is nothing at its address to push to.
+        gh.set('no-bare');
+
+        const error = await failure(409);
+
+        expect(error.code).toBe('conflict');
+        expect(error.message).toStartWith('Created octo/app on GitHub, but publishing the branch failed: ');
+        expect(error.message.split('\n')).toHaveLength(1);
+        expect(gh.creations()).toHaveLength(1);
+        expect(configOf(path, 'remote.origin.url')).toBe('https://github.com/octo/app.git');
+        // The repository is never deleted: gh was asked nothing else.
+        expect(gh.text()).not.toMatch(/DELETE|delete/);
+
+        // The same publish, again: the place has an origin now, so it is refused, and no second repository is made.
+        expect(await failure(409)).toMatchObject({ message: 'The repository already has an origin' });
+        expect(gh.creations()).toHaveLength(1);
+
+        // The sidebar's own Publish branch finishes it once there is something at the address.
+        Bun.spawnSync([GIT, 'init', '-q', '--bare', '-b', 'main', gh.repository('octo/app')]);
+
+        const push = await h.fetch(`/v1/projects/${project.id}/git/push`, {
+            method: 'POST',
+            body: JSON.stringify({ folderId }),
+        });
+
+        expect(push.status).toBe(200);
+        expect(await json<GitRemoteResult>(push)).toMatchObject({ state: 'done', action: 'push', published: true });
+        expect(git(gh.repository('octo/app'), 'rev-parse', 'refs/heads/main')).toBe(git(path, 'rev-parse', 'HEAD'));
+    });
+
+    test('has the push behave as the sidebar’s own: a hook that refuses the push is the reason, and origin stays', async () => {
+        const { h, gh } = await start();
+        const path = repository();
+        const { failure } = open(h, path);
+
         hook(path, 'pre-push', "echo '✖ not today' >&2", 'exit 1');
 
         const error = await failure(409);
 
-        expect(error.message).toBe('Connected octo/app, but publishing the branch failed: ✖ not today');
+        expect(error.message).toBe('Created octo/app on GitHub, but publishing the branch failed: ✖ not today');
         expect(configOf(path, 'remote.origin.url')).toBe('https://github.com/octo/app.git');
-        expect(gh.branches('octo/app')).toBe('');
-
-        // The same publish, again: the place has an origin now, so it is refused.
-        expect(await failure(409)).toMatchObject({ message: 'The repository already has an origin' });
-
-        // The branch is published from there, as the sidebar's Publish branch does.
-        hook(path, 'pre-push', 'exit 0');
-        const place = { path, folder: { id: 'f', path } } as Place;
-        const remote = new GitRemote({ store: h.store, environment: gh.writes(), network: passThrough });
-        await remote.pushOnLine(place);
-        expect(git(gh.repository('octo/app'), 'rev-parse', 'refs/heads/main')).toBe(git(path, 'rev-parse', 'HEAD'));
+        expect(gh.creations()).toHaveLength(1);
+        expect(
+            Bun.spawnSync([GIT, 'rev-parse', '--verify', '-q', 'refs/heads/main'], { cwd: gh.repository('octo/app') })
+                .exitCode
+        ).not.toBe(0);
     });
 
-    test('says the repository was connected to nothing when an origin was added by somebody else meanwhile, and does not touch it', async () => {
+    test('says the repository was made and where, when an origin was added by somebody else meanwhile, and does not touch it', async () => {
         const { h, gh } = await start();
         const path = repository();
         const { failure } = open(h, path);
 
-        gh.create('octo/app');
-        // While GitHub is read, somebody gives the folder an origin.
-        gh.on(request => {
-            if (request.path.startsWith('/repos/octo/app/branches'))
-                Bun.spawnSync([GIT, '-C', path, 'remote', 'add', 'origin', 'file:///elsewhere']);
-            return undefined;
-        });
+        // While GitHub makes the repository, somebody gives the folder an origin.
+        gh.set('add-origin-to', path);
 
         const error = await failure(409);
 
         expect(error.code).toBe('conflict');
         expect(error.message).toBe(
-            'Connected octo/app (https://github.com/octo/app.git), but adding it as origin failed: An origin was added meanwhile, so the repository was not connected'
+            'Created octo/app on GitHub (https://github.com/octo/app.git), but adding it as origin failed: An origin was added meanwhile, so the repository was not connected'
         );
         expect(configOf(path, 'remote.origin.url')).toBe('file:///elsewhere');
-        expect(gh.branches('octo/app')).toBe('');
+        expect(
+            Bun.spawnSync([GIT, 'rev-parse', '--verify', '-q', 'refs/heads/main'], { cwd: gh.repository('octo/app') })
+                .exitCode
+        ).not.toBe(0);
     });
 
     test('makes one repository when two requests for one place come together, and refuses the other', async () => {
@@ -725,15 +898,12 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         const path = repository();
         const { publish } = open(h, path);
 
-        gh.create('octo/first');
-        gh.create('octo/second');
-
         // Different names, so a name that is taken cannot be what stops the second.
         const [first, second] = await Promise.all([publish({ name: 'first' }), publish({ name: 'second' })]);
         const statuses = [first.status, second.status].sort();
 
         expect(statuses).toEqual([200, 409]);
-        expect([gh.branches('octo/first'), gh.branches('octo/second')].filter(Boolean)).toHaveLength(1);
+        expect(gh.creations()).toHaveLength(1);
 
         const refused = await json<Failure>(first.status === 409 ? first : second);
 
@@ -747,8 +917,6 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         const tree = join(tempDir('git-publish'), 'chat-tree');
 
         git(path, 'worktree', 'add', '-q', '-b', 'chat-branch', tree);
-        gh.create('octo/one');
-        gh.create('octo/two');
 
         const { project, publish } = open(h, path);
         const workspaceId = (
@@ -758,7 +926,7 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         const responses = await Promise.all([publish({ name: 'one' }, { workspaceId }), publish({ name: 'two' })]);
 
         expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
-        expect([gh.branches('octo/one'), gh.branches('octo/two')].filter(Boolean)).toHaveLength(1);
+        expect(gh.creations()).toHaveLength(1);
 
         const refused = await json<Failure>(responses.find(response => response.status === 409) as Response);
 
@@ -774,7 +942,6 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         writeFileSync(join(tree, 'in-the-tree.txt'), 'x\n');
         git(tree, 'add', 'in-the-tree.txt');
         git(tree, 'commit', '-q', '-m', 'Add a file');
-        gh.create('octo/app');
 
         const { project, ok } = open(h, path);
         const workspaceId = (
@@ -783,7 +950,7 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
         ).id;
 
         expect((await ok({}, { workspaceId })).branch).toBe('chat-branch');
-        expect(gh.branches('octo/app')).toBe('refs/heads/chat-branch');
+        expect(git(gh.repository('octo/app'), 'for-each-ref', '--format=%(refname)')).toBe('refs/heads/chat-branch');
         expect(git(tree, 'rev-parse', 'refs/remotes/origin/chat-branch')).toBe(git(tree, 'rev-parse', 'HEAD'));
         // The origin is the repository's, so the checkout has it too; its own branch is not sent.
         expect(configOf(path, 'remote.origin.url')).toBe('https://github.com/octo/app.git');
@@ -833,12 +1000,14 @@ withStandIn('POST /v1/projects/:id/git/publish', () => {
             }
         }
 
-        const pullRequests = new Watching({ github: gh.tokens, fetch: gh.fetch });
-        const { h } = await start(gh, pullRequests);
+        const pullRequests = new Watching({ env: gh.env, fallbackPaths: [] });
+        const h = await startHarness({}, { gitEnvironment: gh.writes(), pullRequests });
+
+        harnesses.push(h);
+
         const path = repository();
         const { ok, failure } = open(h, path);
 
-        gh.create('octo/app');
         await failure(400, { name: '' });
         expect(pullRequests.forgotten).toHaveLength(1);
         await ok();

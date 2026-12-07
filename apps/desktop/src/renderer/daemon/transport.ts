@@ -36,6 +36,7 @@ import type {
     GitHubAppDisconnectResult,
     GitHubAppStatus,
     GitHubRepositoryAccess,
+    GitHubRepositoryAccessMode,
     GitHubSetup,
     GitHubToolId,
     GitInitResult,
@@ -257,16 +258,44 @@ export interface Transport {
      */
     initGit: (projectId: ProjectId, place: PlaceRef) => Promise<GitInitResult>;
 
+    /**
+     * Who is signed in to github.com through the person's own `gh` (`GET git/github/account`), and the organizations that account belongs to, for the dialog that publishes a repository. `no_gh` and
+     * `not_signed_in` are answers, not failures: the dialog says what to do. Rejects with a `TransportError` when `gh` cannot be asked in time (503). Asked each time the dialog opens.
+     */
     getGitHubAccount: () => Promise<GitHubAccountResult>;
 
+    /** The optional Clowdy GitHub App: its connection (`GET /v1/github/app`), a device authorization, and forgetting it. Only repositories switched to the app use it. */
     getGitHubAppStatus: () => Promise<GitHubAppStatus>;
     startGitHubAppAuthorization: () => Promise<void>;
     cancelGitHubAppAuthorization: () => Promise<void>;
     disconnectGitHubApp: () => Promise<GitHubAppDisconnectResult>;
+    /** How the place's GitHub repository is reached (`mode`) and, for the app, whether it is granted (`GET git/github-access`). */
     getGitHubRepositoryAccess: (projectId: ProjectId, place: PlaceRef) => Promise<GitHubRepositoryAccess>;
+    /**
+     * `POST /v1/projects/:id/git/github-access`: how Git and GitHub reach the place's repository, saved by the daemon for that repository alone. `native` (the default) uses Git and the person's `gh`
+     * login; `app` uses only the Clowdy GitHub App and fails closed without its grant. `repository` is the one the person saw, so the daemon refuses the switch when `origin` names another one by now.
+     * Answers the access as it is after the switch.
+     */
+    setGitHubRepositoryAccessMode: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        mode: GitHubRepositoryAccessMode,
+        repository: { owner: string; name: string }
+    ) => Promise<GitHubRepositoryAccess>;
+    /**
+     * What Settings > Source control > GitHub shows (`GET /v1/github`): whether `git` and `gh` are on the machine the daemon runs on, how to install them, who `gh` is signed in as, and the install and the
+     * sign-in the daemon runs. Read again on each ask (the page asks when it opens, when the window gets the focus and when `github.changed` arrives). Rejects with a `TransportError` when the daemon cannot say.
+     */
     getGitHubSetup: () => Promise<GitHubSetup>;
-
+    /**
+     * Runs the installer of the machine for `git` or `gh` in a terminal (`POST /v1/github/install`) and answers at once; the progress is `GitHubTool.maintenance`. Rejects with a `TransportError` carrying the daemon's
+     * reason: 409 while one runs, 400 when the tool is there already or this machine has no installer for it. Not retried.
+     */
     installGitHubTool: (tool: GitHubToolId) => Promise<void>;
+    /** Starts `gh auth login --web --hostname github.com` (`POST /v1/github/sign-in`) and answers at once; its link and one-time code are `GitHubSetup.signInSession`. 409 while one runs, 400 without `gh`. Not retried. */
+    startGitHubSignIn: () => Promise<void>;
+    /** Stops the sign-in in progress (`POST /v1/github/sign-in/cancel`). */
+    cancelGitHubSignIn: () => Promise<void>;
 
     publishGit: (
         projectId: ProjectId,
@@ -539,3 +568,5 @@ export class TransportError extends Error {
         this.name = 'TransportError';
     }
 }
+
+export type { GitHubRepositoryAccessMode };

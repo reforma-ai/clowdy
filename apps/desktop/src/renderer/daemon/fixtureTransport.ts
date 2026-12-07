@@ -64,6 +64,7 @@ import {
     type CommandInput,
     type FeedStatus,
     type GitCloneProgress,
+    type GitHubRepositoryAccessMode,
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
@@ -1196,6 +1197,22 @@ export class FixtureTransport implements Transport {
         return this.#gitHub.repositoryAccess(found[1]!, found[2]!);
     }
 
+    async setGitHubRepositoryAccessMode(
+        projectId: ProjectId,
+        place: PlaceRef,
+        mode: GitHubRepositoryAccessMode,
+        repository: { owner: string; name: string }
+    ): Promise<GitHubRepositoryAccess> {
+        const access = await this.getGitHubRepositoryAccess(projectId, place);
+        if (
+            !('owner' in access) ||
+            `${access.owner}/${access.name}`.toLowerCase() !== `${repository.owner}/${repository.name}`.toLowerCase()
+        )
+            throw new TransportError("The folder's origin no longer names this repository", 409);
+        this.#gitHub.setRepositoryMode(access.owner, access.name, mode);
+        return this.getGitHubRepositoryAccess(projectId, place);
+    }
+
     /** Simulates returning from GitHub after granting a repository, without live account access */
     grantFixtureGitHubRepository(owner: string, name: string): void {
         this.#gitHub.grantRepository(owner, name);
@@ -1207,6 +1224,14 @@ export class FixtureTransport implements Transport {
 
     async installGitHubTool(tool: GitHubToolId): Promise<void> {
         this.#gitHub.install(tool);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        this.#gitHub.signIn();
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        this.#gitHub.cancelSignIn();
     }
 
     async publishGit(
@@ -1283,10 +1308,7 @@ export class FixtureTransport implements Transport {
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
         const info = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
         if (!info || !info.isRepository || info.access !== 'ready')
-            throw new TransportError('Connect GitHub to create a pull request', 409, undefined, {
-                github: 'login_required',
-                installUrl: 'https://github.com/apps/clowdy-app/installations/new',
-            });
+            throw new TransportError('Sign in to GitHub with gh and try again', 503);
         if (info.pullRequest?.state === 'open' || info.pullRequest?.state === 'draft')
             throw new TransportError('A pull request already exists for this branch', 409);
         const scripts = this.#data.pullRequests[folder.path] ?? {};

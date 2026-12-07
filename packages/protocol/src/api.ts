@@ -220,6 +220,8 @@ export const ROUTES = {
     gitHubAccount: '/v1/git/github/account',
     github: '/v1/github',
     githubInstall: '/v1/github/install',
+    githubSignIn: '/v1/github/sign-in',
+    githubSignInCancel: '/v1/github/sign-in/cancel',
 
     githubApp: '/v1/github/app',
     githubAppAuthorize: '/v1/github/app/authorize',

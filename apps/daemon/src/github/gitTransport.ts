@@ -10,6 +10,7 @@ import { gitHubAccessError } from './access';
 import { GitHubAppError } from './appAuth';
 
 import type { GitHubTokens } from './access';
+import type { RepositoryModes } from './repositoryModes';
 
 type Env = Record<string, string>;
 
@@ -163,6 +164,7 @@ function transportedEnv(env: Env, protocol: string): Env {
 }
 
 export interface GitHubGitTransportOptions {
+    modes?: RepositoryModes;
     tokens: GitHubTokens;
     /** A daemon-owned folder for the per-operation credential files; made private (0700) on first use. Never inside a repository. */
     directory: string;
@@ -189,13 +191,21 @@ export interface GitHubGitTransportOptions {
  *   A configuration the binding cannot hold against (an `insteadOf` rule for exactly that address) is refused, not worked around.
  */
 export class GitHubGitTransport implements GitNetwork {
+    readonly #modes?: RepositoryModes;
     readonly #tokens: GitHubTokens;
     readonly #directory: string;
     readonly #readTimeoutMs: number;
     readonly #server: string;
     #prepared?: Promise<void>;
 
-    constructor({ tokens, directory, readTimeoutMs = READ_TIMEOUT_MS, server = GITHUB }: GitHubGitTransportOptions) {
+    constructor({
+        modes,
+        tokens,
+        directory,
+        readTimeoutMs = READ_TIMEOUT_MS,
+        server = GITHUB,
+    }: GitHubGitTransportOptions) {
+        this.#modes = modes;
         this.#tokens = tokens;
         this.#directory = directory;
         this.#readTimeoutMs = readTimeoutMs;
@@ -206,10 +216,11 @@ export class GitHubGitTransport implements GitNetwork {
      * The GitHub.com repository a target goes to, or nothing when it goes elsewhere, judged as a run judges it (no token, no network): `conflict` for a remote
      * that mixes it with other addresses or a configuration the binding cannot hold against.
      */
-    async route(target: GitNetworkTarget, env: Env): Promise<GitHubRoute | undefined> {
+    async route(target: GitNetworkTarget, env: Env, validateAppBinding = true): Promise<GitHubRoute | undefined> {
         const route = await this.#resolve(target, env);
 
-        if (route) await this.#unsupported(target.cwd, route, transportedEnv(env, protocolOf(route)));
+        if (route && validateAppBinding && this.#modes?.read(route.owner, route.name) === 'app')
+            await this.#unsupported(target.cwd, route, transportedEnv(env, protocolOf(route)));
 
         return route;
     }
@@ -222,7 +233,8 @@ export class GitHubGitTransport implements GitNetwork {
     ): Promise<T> {
         const route = await this.#resolve(target, env);
 
-        if (!route) return git([], env, 'address' in target ? target.address : target.remote);
+        if (!route || (this.#modes?.read(route.owner, route.name) ?? 'native') === 'native')
+            return git([], env, 'address' in target ? target.address : target.remote);
 
         const scoped = transportedEnv(env, protocolOf(route));
         const hooks = await this.#prepare().then(() => join(this.#directory, 'no-hooks'));

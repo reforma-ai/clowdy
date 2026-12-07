@@ -69,7 +69,7 @@ export interface Services {
     /** The preview servers of a project's places: the dev servers its launch files list, run as terminals. */
     servers: ServerService;
     /** The pull request of a place's branch, read through the person's `gh`. */
-    pullRequests: PullRequests;
+    pullRequests: Pick<PullRequests, 'read' | 'readHistory' | 'archiveHistory' | 'baseHint' | 'forget' | 'stop'>;
     createPullRequests: CreatePullRequests;
     /** What the daemon writes to a person's repository: the commit of the files they ticked. */
     gitWrites: GitWrites;
@@ -86,7 +86,7 @@ export interface Services {
     /** Makes a folder that is no repository one: `git init -b main` and an empty first commit. */
     gitInit: GitInit;
     /** Publishes a repository that has no origin to github.com through the person's own gh: the account to make it for, and the creation, `origin` and the first push. */
-    gitPublish: GitPublish;
+    gitPublish: Pick<GitPublish, 'account' | 'publish' | 'stop' | 'forgetAccount'>;
     /** The install of `git` and `gh` and the sign-in to GitHub, for Settings > Source control. */
     github: GitHubSetupService;
     /** The commit message an agent the person chose writes for the files they ticked. */

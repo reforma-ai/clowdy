@@ -382,6 +382,17 @@ withStandIn('PullRequests', () => {
     }
 
     describe('access', () => {
+        test('a mode reset discards a previously ready App answer after access is revoked', async () => {
+            const { place } = repoOn();
+            gh.reply('feature', { body: graphql([]) });
+            expect(ready(await pullRequests.read(place))).toMatchObject({ access: 'ready', gitHubCreate: true });
+            gh.signOut();
+            pullRequests.clearModeCache();
+            const fresh = ready(await pullRequests.read(place));
+            expect(fresh.access).toBe('grant_required');
+            expect(fresh.gitHubCreate).toBeUndefined();
+        });
+
         test('reads a granted repository with the app token, on the API origin only, refusing redirects', async () => {
             const { place } = repoOn();
 
@@ -395,16 +406,15 @@ withStandIn('PullRequests', () => {
             expect(request!.headers['x-github-api-version']).toBe('2022-11-28');
         });
 
-        test('says not_signed_in when no account is connected, without a request', async () => {
+        test('says grant_required when no account is connected, without a request', async () => {
             const { place } = repoOn();
 
             gh.signOut();
 
             expect(await pullRequests.read(place)).toEqual({
                 isRepository: true,
-                access: 'not_signed_in',
+                access: 'grant_required',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
-                gitHubCreate: true,
             });
             expect(gh.requests).toEqual([]);
         });
@@ -416,7 +426,6 @@ withStandIn('PullRequests', () => {
                 isRepository: true,
                 access: 'grant_required',
                 repo: { host: 'github.com', owner: 'acme', name: 'private' },
-                gitHubCreate: true,
             });
             expect(gh.requests).toEqual([]);
 
@@ -436,7 +445,7 @@ withStandIn('PullRequests', () => {
             expect(ready(await pullRequests.read(denied.place)).access).toBe('grant_required');
             gh.signOut();
             now += 6000;
-            expect(ready(await pullRequests.read(denied.place)).access).toBe('not_signed_in');
+            expect(ready(await pullRequests.read(denied.place)).access).toBe('grant_required');
             expect(gh.requests).toEqual([]);
         });
 
@@ -478,7 +487,7 @@ withStandIn('PullRequests', () => {
             const { place } = repoOn();
 
             gh.reply('feature', { status: 401, body: { message: 'Bad credentials' } });
-            expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
+            expect(ready(await pullRequests.read(place)).access).toBe('grant_required');
 
             gh.reply('feature', { body: graphql([node()]) });
             expect((await pullRequestOf(place))?.number).toBe(7);
@@ -543,7 +552,7 @@ withStandIn('PullRequests', () => {
             });
         });
 
-        test('offers GitHub browser creation only when all origin push destinations match the fetch repository', async () => {
+        test('does not offer GitHub browser creation without App access even for matching push destinations', async () => {
             const { path, place } = repoOn('https://user:secret@github.com/acme/app.git');
             gh.signOut();
             git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'git@github.com:acme/app.git');
@@ -551,14 +560,13 @@ withStandIn('PullRequests', () => {
             git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'ssh://git@ssh.github.com:443/acme/app.git');
             expect(await pullRequests.read(place)).toEqual({
                 isRepository: true,
-                access: 'not_signed_in',
+                access: 'grant_required',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
-                gitHubCreate: true,
             });
             git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'git@github.com:acme/other.git');
             expect(await pullRequests.read(place)).toEqual({
                 isRepository: true,
-                access: 'not_signed_in',
+                access: 'grant_required',
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
             });
         });
@@ -620,7 +628,7 @@ withStandIn('PullRequests', () => {
                 expect((await pullRequestOf(place))?.number).toBe(7);
                 gh.signOut();
                 now += 60_000;
-                expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
+                expect(ready(await pullRequests.read(place)).access).toBe('grant_required');
             } finally {
                 process.env.PATH = path;
             }
@@ -1250,6 +1258,32 @@ withStandIn('PullRequests', () => {
     });
 
     describe('the base of the pull request', () => {
+        test('a delayed App read cannot restore a base or cached access after a mode reset', async () => {
+            const { place } = repoOn();
+            gh.reply('feature', { body: graphql([node({ baseRefName: 'dev' })]) });
+            let release!: () => void;
+            let started!: () => void;
+            const waiting = new Promise<void>(resolve => (release = resolve));
+            const entered = new Promise<void>(resolve => (started = resolve));
+            const fetch = (async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+                started();
+                await waiting;
+                return gh.fetch(input, init);
+            }) as typeof globalThis.fetch;
+            pullRequests.stop();
+            pullRequests = new PullRequests({ github: gh.tokens, fetch, now: () => now });
+            const old = pullRequests.read(place);
+            await entered;
+            pullRequests.clearModeCache();
+            release();
+            expect(ready(await old).access).toBe('ready');
+            expect(await pullRequests.baseHint(place)).toBeUndefined();
+            gh.signOut();
+            const fresh = ready(await pullRequests.read(place));
+            expect(fresh.access).toBe('grant_required');
+            expect(fresh.gitHubCreate).toBeUndefined();
+        });
+
         test('is the last one found for the place, forgotten when a read finds none or the place is not a repository', async () => {
             const { place, path, head } = repoOn();
 
@@ -1681,7 +1715,7 @@ withStandIn('Branch pull request history', () => {
         gh.signOut();
         pullRequests = new PullRequests({ github: gh.tokens, fetch: gh.fetch, now: () => now });
         expect(await read(place)).toMatchObject({
-            access: 'not_signed_in',
+            access: 'grant_required',
             stale: true,
             pullRequests: [{ number: 3 }, { number: 2, archived: true }, { number: 1 }],
         });
@@ -1706,7 +1740,7 @@ withStandIn('Branch pull request history', () => {
         gh.signOut();
         now += 31_000;
         expect(await read(place)).toMatchObject({
-            access: 'not_signed_in',
+            access: 'grant_required',
             stale: true,
             pullRequests: [{ number: 3 }],
         });
@@ -2063,7 +2097,6 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             isRepository: true,
             access: 'grant_required',
             repo: { host: 'github.com', owner: 'acme', name: 'app' },
-            gitHubCreate: true,
         });
 
         // The routes of the local git answer on this machine all the same.

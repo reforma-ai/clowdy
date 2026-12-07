@@ -113,6 +113,11 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
                 title={accessHintTitle(facts.access, facts.repo)}
                 onPress={() => {
                     closeSummary();
+                    // GitHub CLI is set up in Settings; a repository switched to the GitHub App is granted in context.
+                    if (facts.access !== 'grant_required') {
+                        root.ui.openSettings('source-control');
+                        return;
+                    }
                     openConfirmModal({
                         title: 'GitHub repository access',
                         message: (

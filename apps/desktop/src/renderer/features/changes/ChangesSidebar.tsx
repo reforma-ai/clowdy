@@ -17,6 +17,7 @@ import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
 import { CreatePullRequest } from './CreatePullRequest';
 import { createRepositoryButton } from './changesActions';
+import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubSetup } from './GitHubSetup';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
@@ -162,7 +163,13 @@ export function ChangesSidebar({
                         )}
                         {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
-                        {!git?.gone && provider === 'GitHub' && <GitHubSetup facts={facts} />}
+                        {!git?.gone && provider === 'GitHub' && (
+                            <GitHubAccessCard facts={facts}>
+                                {(facts.access === 'no_gh' || facts.access === 'not_signed_in') && (
+                                    <GitHubSetup facts={facts} />
+                                )}
+                            </GitHubAccessCard>
+                        )}
                     </div>
                 )}
 

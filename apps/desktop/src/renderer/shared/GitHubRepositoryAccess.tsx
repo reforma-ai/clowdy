@@ -3,73 +3,160 @@ import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
 import { Text } from '@clowdy/components/Text';
 import { Github } from '@clowdy/icons/logo';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { openEffects } from '../features/openWith';
 import { GitHubAppConnection } from '../features/settings/github/GitHubAppConnection';
 
 import type { GitHubRepositoryAccess as RepositoryAccess } from '@clowdy/protocol';
-import type { PlaceRef, Transport } from '../daemon/transport';
+import type { GitHubRepositoryAccessMode, PlaceRef, Transport } from '../daemon/transport';
 
-/** Repository grants are checked independently, so granting another repository preserves earlier access. */
+type RepositoryState = Extract<RepositoryAccess, { owner: string }>;
+
+/** The reads and switches of one place: a place that changed, or a newer request, makes an older answer stale. */
+interface Requests {
+    active: boolean;
+    sequence: number;
+    /** A switch is waiting for its answer; a read asked for meanwhile runs after it, so it cannot report the mode from before. */
+    writing: boolean;
+    deferred: boolean;
+    refresh: () => void;
+}
+
+/**
+ * How Git and GitHub reach a place's repository on GitHub. Git with the computer's own credentials and the person's GitHub CLI login is the default (`native`): `children` is what a contextual
+ * (`outlined`) card shows then, and Settings names the mode and offers the optional Clowdy GitHub App. A repository the person switched to the app (`app`) uses only the app and its grant, and
+ * fails closed without it: the card shows the grant and the way back. Grants are checked per repository, so granting another one keeps earlier access.
+ */
 export function GitHubRepositoryAccess({
     transport,
     projectId,
     place,
-    onGranted,
+    onAccessChanged,
     outlined = false,
+    children,
 }: {
     transport: Transport;
     projectId: string;
     place: PlaceRef;
-    onGranted?: () => void;
+    /** Called when the repository is granted, and after a switch of mode: what Git and GitHub can do there changed. */
+    onAccessChanged?: () => void;
+    /** The contextual card of the Changes tab and the summary; without it, the row of a folder in Settings. */
     outlined?: boolean;
+    /** What a contextual card shows while the repository uses Git and GitHub CLI, or before its mode is known. */
+    children?: ReactNode;
 }) {
     const [access, setAccess] = useState<RepositoryAccess>();
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(true);
+    const [switching, setSwitching] = useState<GitHubRepositoryAccessMode>();
     const [attempt, setAttempt] = useState(0);
-    const granted = useRef(onGranted);
-    granted.current = onGranted;
+    const changed = useRef(onAccessChanged);
+    changed.current = onAccessChanged;
+    const requests = useRef<Requests>({
+        active: false,
+        sequence: 0,
+        writing: false,
+        deferred: false,
+        refresh: () => {},
+    });
     const { folderId, workspaceId } = place;
     useEffect(() => {
-        let active = true;
-        let sequence = 0;
+        const current: Requests = { active: true, sequence: 0, writing: false, deferred: false, refresh: () => {} };
+        requests.current = current;
         const refresh = async () => {
-            const request = ++sequence;
+            if (current.writing) {
+                current.deferred = true;
+                return;
+            }
+            const request = ++current.sequence;
             setLoading(true);
             try {
                 const result = await transport.getGitHubRepositoryAccess(projectId, { folderId, workspaceId });
-                if (!active || request !== sequence) return;
+                if (!current.active || request !== current.sequence) return;
                 setAccess(result);
                 setError('');
-                if (result.state === 'granted') granted.current?.();
+                if (result.state === 'granted') changed.current?.();
             } catch (failure) {
-                if (active && request === sequence)
-                    setError(failure instanceof Error ? failure.message : String(failure));
+                if (current.active && request === current.sequence) setError(errorText(failure));
             } finally {
-                if (active && request === sequence) setLoading(false);
+                if (current.active && request === current.sequence) setLoading(false);
             }
         };
+        current.refresh = () => void refresh();
         void refresh();
         const focus = () => void refresh();
         window.addEventListener('focus', focus);
         const unsubscribe = transport.subscribe(
             0,
             event => {
-                if (event.data.type === 'github.changed') void refresh();
+                if (event.data.type === 'github.changed') {
+                    changed.current?.();
+                    void refresh();
+                }
             },
             () => {}
         );
         return () => {
-            active = false;
+            current.active = false;
             window.removeEventListener('focus', focus);
             unsubscribe();
         };
     }, [transport, projectId, folderId, workspaceId, attempt]);
     const recheck = () => setAttempt(value => value + 1);
 
-    if (!error && (!access || access.state === 'not_github' || access.state === 'granted')) return null;
+    const switchMode = async (repository: RepositoryState, mode: GitHubRepositoryAccessMode) => {
+        const current = requests.current;
+        if (!current.active || current.writing) return;
+        // Answers of reads already on their way describe the mode from before.
+        const request = ++current.sequence;
+        current.writing = true;
+        setSwitching(mode);
+        setError('');
+        try {
+            const result = await transport.setGitHubRepositoryAccessMode(projectId, { folderId, workspaceId }, mode, {
+                owner: repository.owner,
+                name: repository.name,
+            });
+            if (!current.active || request !== current.sequence) return;
+            setAccess(result);
+            setLoading(false);
+            changed.current?.();
+        } catch (failure) {
+            if (current.active && request === current.sequence) setError(errorText(failure));
+        } finally {
+            current.writing = false;
+            if (current.active) {
+                setSwitching(undefined);
+                if (current.deferred) {
+                    current.deferred = false;
+                    current.refresh();
+                }
+            }
+        }
+    };
+
+    const repository = access && 'owner' in access ? access : undefined;
+    const app = repository?.mode === 'app';
+    const busy = loading || switching !== undefined;
+    const fallback = outlined && children ? <>{children}</> : null;
+    if (!error && (!access || access.state === 'not_github')) return fallback;
+    if (!error && repository && !app && outlined) return fallback;
+    if (!error && repository && app && repository.state === 'granted' && outlined) return null;
+
+    const switchButton = (mode: GitHubRepositoryAccessMode, label: string) =>
+        repository && (
+            <Button
+                size="xs"
+                variant="bordered"
+                isDisabled={switching !== undefined && switching !== mode}
+                isPending={switching === mode}
+                onPress={() => void switchMode(repository, mode)}
+            >
+                {label}
+            </Button>
+        );
+
     const content = (
         <Box gap="sm" align="start" role="group" aria-label="GitHub repository access">
             {error && (
@@ -82,47 +169,69 @@ export function GitHubRepositoryAccess({
                     {access.detail}
                 </Text>
             )}
-            {access && 'owner' in access && access.state !== 'granted' && (
-                <>
-                    <Text variant="xs" weight="medium">
-                        {access.owner}/{access.name}
+            {repository && (
+                <Text variant="xs" weight="medium">
+                    {repository.owner}/{repository.name}
+                    <Text variant="xs" color="secondary">
+                        {app ? ' uses the Clowdy GitHub App' : ' uses Git and GitHub CLI'}
                     </Text>
-                    {access.state === 'login_required' ? (
-                        <GitHubAppConnection transport={transport} onChanged={recheck} compact={outlined} />
-                    ) : (
-                        <>
-                            <Text variant="xs" color="secondary">
-                                {access.state === 'unavailable'
-                                    ? 'GitHub access could not be checked'
-                                    : 'Grant this repository to Clowdy, keeping your existing repository access'}
-                            </Text>
-                            {access.state === 'grant_required' && (
-                                <Button
-                                    size="xs"
-                                    color="contrast"
-                                    isDisabled={loading}
-                                    onPress={() => openEffects.openUrl(access.installUrl)}
-                                >
-                                    <Github size={14} aria-hidden="true" />
-                                    Grant GitHub access
-                                </Button>
-                            )}
-                        </>
-                    )}
+                </Text>
+            )}
+            {repository && !app && (
+                <>
+                    <Text variant="xs" color="secondary">
+                        Git uses the credentials set up on this computer, and pull requests, checks and publishing use
+                        your GitHub CLI login. You can switch this repository to the optional Clowdy GitHub App.
+                    </Text>
+                    {switchButton('app', 'Use GitHub App')}
                 </>
             )}
-            {(error || access?.state === 'unavailable') && (
-                <Button size="sm" variant="bordered" isDisabled={loading} onPress={recheck}>
+            {repository && app && (
+                <>
+                    <Text variant="xs" color="secondary">
+                        {repository.state === 'granted'
+                            ? 'Clowdy reaches this repository only through the app, never through Git credentials or GitHub CLI'
+                            : 'Clowdy reaches this repository only through the app. Until it has access, fetch, push and pull requests stop instead of using Git credentials or GitHub CLI.'}
+                    </Text>
+                    {repository.state === 'login_required' && (
+                        <GitHubAppConnection transport={transport} onChanged={recheck} compact={outlined} />
+                    )}
+                    {repository.state === 'grant_required' && (
+                        <Button
+                            size="xs"
+                            color="contrast"
+                            isDisabled={busy}
+                            onPress={() => openEffects.openUrl(repository.installUrl)}
+                        >
+                            <Github size={14} aria-hidden="true" />
+                            Grant GitHub access
+                        </Button>
+                    )}
+                    {repository.state === 'unavailable' && (
+                        <Text variant="xs" color="secondary">
+                            GitHub access could not be checked
+                        </Text>
+                    )}
+                    {switchButton('native', 'Use Git and GitHub CLI')}
+                </>
+            )}
+            {(error || (app && repository?.state === 'unavailable')) && (
+                <Button size="sm" variant="bordered" isDisabled={busy} onPress={recheck}>
                     Try again
                 </Button>
             )}
         </Box>
     );
     return outlined ? (
-        <Card variant="bordered" size="sm" padding="md">
-            {content}
-        </Card>
+        <>
+            {!app && children}
+            <Card variant="bordered" size="sm" padding="md">
+                {content}
+            </Card>
+        </>
     ) : (
         content
     );
 }
+
+const errorText = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));

@@ -16,6 +16,7 @@ import type { AgentRegistry } from '../engine/acp/registry';
 import type { GitHubTokens } from '../github/access';
 import type { GitHubCall } from '../github/api';
 import type { ProvidersService } from '../providers/service';
+import type { CreatePullRequests as NativeCreatePullRequests } from './nativeCreatePullRequest';
 import type { BaseOptions } from './status';
 
 /** The generated body plus the footer when attribution is on, without a second copy, and without a trailing footer when it is off. */
@@ -51,12 +52,17 @@ export class CreatePullRequests {
         readonly providers: Pick<ProvidersService, 'signedIn'>,
         readonly writer: DescriptionWriter,
         github: GitHubTokens,
-        options: { fetch?: typeof fetch } = {}
+        private readonly options: {
+            fetch?: typeof fetch;
+            native?: NativeCreatePullRequests;
+            useApp?: (place: Place) => Promise<boolean>;
+        } = {}
     ) {
         this.#api = new GitHubApi({ tokens: github, ...(options.fetch && { fetch: options.fetch }) });
     }
 
     stop(): void {
+        this.options.native?.stop();
         this.#stopper.abort();
         this.#api.stop();
         this.writer.stop();
@@ -68,6 +74,8 @@ export class CreatePullRequests {
         requestSignal: AbortSignal,
         current: () => Promise<{ place: Place; options: BaseOptions }> = async () => ({ place, options: {} })
     ): Promise<{ url: string }> {
+        if (this.options.native && !(await this.options.useApp!(place)))
+            return this.options.native.create(place, target, requestSignal, current);
         const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
         signal.throwIfAborted();
         if (!(await workingTreeRoot(place.path))) throw invalid('Choose a repository');

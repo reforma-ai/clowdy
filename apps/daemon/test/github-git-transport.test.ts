@@ -176,7 +176,15 @@ function tokens(answer: 'granted' | 'denied' | 'login_required' = 'granted'): To
 }
 
 function transport(given: GitHubTokens, directory = join(temp('daemon'), 'github-git')) {
-    return { network: new GitHubGitTransport({ tokens: given, directory, server: base }), directory };
+    return {
+        network: new GitHubGitTransport({
+            modes: { read: () => 'app', write: () => {} },
+            tokens: given,
+            directory,
+            server: base,
+        }),
+        directory,
+    };
 }
 
 /** Runs one git command through the transport, recording what git got, and answers git's result. */

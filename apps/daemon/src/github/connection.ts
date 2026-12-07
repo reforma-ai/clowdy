@@ -1,4 +1,4 @@
-import { CommandError } from '../errors';
+import { CommandError, conflict } from '../errors';
 import { inheritedEnv } from '../process/env';
 import { GITHUB_INSTALL_URL, GitHubAppError } from './appAuth';
 
@@ -7,13 +7,17 @@ import type {
     GitHubAppDisconnectResult,
     GitHubAppStatus,
     GitHubRepositoryAccess,
+    GitHubRepositoryAccessModeRequest,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { GitHubAppAuth } from './appAuth';
 import type { GitHubGitTransport } from './gitTransport';
+import type { RepositoryModes } from './repositoryModes';
 
 export interface GitHubConnectionOptions {
     auth: Pick<GitHubAppAuth, 'authorize' | 'cancelAuthorization' | 'disconnect' | 'connected' | 'checkRepository'>;
+    modes?: RepositoryModes;
+    modeChanged?: () => void;
     network: Pick<GitHubGitTransport, 'route'>;
     /** Tells the clients that `GET /v1/github/app` changed (`github.changed`). */
     announce: () => void;
@@ -92,6 +96,25 @@ export class GitHubConnection {
         }
     }
 
+    async setMode(place: Place, request: GitHubRepositoryAccessModeRequest): Promise<GitHubRepositoryAccess> {
+        const route = await this.#options.network.route(
+            { cwd: place.path, remote: 'origin' },
+            (this.#options.env ?? (() => inheritedEnv()))(),
+            false
+        );
+        if (
+            !route ||
+            route.owner.toLowerCase() !== request.repository.owner.toLowerCase() ||
+            route.name.toLowerCase() !== request.repository.name.toLowerCase()
+        )
+            throw conflict('The repository changed; refresh and try again');
+        if (!this.#options.modes) throw conflict('Repository preferences are unavailable');
+        this.#options.modes.write(route.owner, route.name, request.mode);
+        this.#options.modeChanged?.();
+        this.#options.announce();
+        return this.access(place);
+    }
+
     /** Whether built-in GitHub operations can use the place's origin. Reads the origin's addresses, then asks GitHub for the grants; no fetch, no push. */
     async access(place: Place): Promise<GitHubRepositoryAccess> {
         let route: Awaited<ReturnType<GitHubConnectionOptions['network']['route']>>;
@@ -113,6 +136,7 @@ export class GitHubConnection {
 
         return {
             state: access.state,
+            mode: this.#options.modes?.read(route.owner, route.name) ?? 'native',
             owner: route.owner,
             name: route.name,
             installUrl: access.state === 'granted' ? GITHUB_INSTALL_URL : access.installUrl,

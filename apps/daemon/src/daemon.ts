@@ -20,7 +20,9 @@ import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
 import { GitInit } from './git/init';
 import { CommitMessages } from './git/message';
-import { GitPublish } from './git/publish';
+import { CreatePullRequests as NativeCreatePullRequests } from './git/nativeCreatePullRequest';
+import { GitPublish as NativeGitPublish } from './git/nativePublish';
+import { PullRequests as NativePullRequests } from './git/nativePullRequest';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
 import { treeReadsAfterRest } from './git/state';
@@ -31,11 +33,13 @@ import { GitHubAppAuth } from './github/appAuth';
 import { createAppTokenStore } from './github/appWindowsStore';
 import { GitHubConnection } from './github/connection';
 import { GitHubGitTransport } from './github/gitTransport';
+import { GitHubRepositoryModes } from './github/repositoryModes';
 import { GitHubSetupService } from './github/setup';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
 import { PowerService, type SleepBlocker } from './power';
+import { inheritedEnv } from './process/env';
 import { announceAgentsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
@@ -96,7 +100,9 @@ export interface DaemonOptions {
     /** The timings of the preview servers' look at their ports and of the sweep of those whose place is gone; tests shorten them. */
     servers?: ServerTuning;
     /** Replaces the reader of pull requests; tests use it to put a `gh` of their own in the place of the person's. */
-    pullRequests?: PullRequests;
+    nativePullRequests?: NativePullRequests;
+    pullRequests?: Pick<PullRequests, 'read' | 'readHistory' | 'archiveHistory' | 'baseHint' | 'forget' | 'stop'> &
+        Partial<Pick<PullRequests, 'clearModeCache'>>;
     /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
     github?: GitHubSetupService;
     /** Replaces the GitHub App connection; tests use it to put a mocked GitHub and a store of their own in the place of the real ones. */
@@ -173,8 +179,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // The one GitHub App connection: the only holder of the user's GitHub token, which reaches built-in source control operations through a callback and nothing else.
         const githubApp =
             options.githubApp ?? new GitHubAppAuth({ store: createAppTokenStore(join(config.dataDir, 'github-app')) });
-        // Every built-in fetch, pull, push and clone: a GitHub.com remote runs with the App's access to that repository only, any other as before.
-        const gitNetwork = new GitHubGitTransport({ tokens: githubApp, directory: join(config.dataDir, 'github-git') });
+        // Native Git is the default; App transport requires an explicit repository preference.
+        const githubModes = new GitHubRepositoryModes(store.db);
+        const gitNetwork = new GitHubGitTransport({
+            modes: githubModes,
+            tokens: githubApp,
+            directory: join(config.dataDir, 'github-git'),
+        });
         const driver = new RunDriver({
             store,
             gitNetwork,
@@ -250,14 +261,24 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const files = new FilesService();
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
-        // Pull request reads and publishing reach GitHub's API with the App's token only; the first-publish push is the sidebar's own.
-        const pullRequests = options.pullRequests ?? new PullRequests({ github: githubApp });
+        // API operations follow the repository mode; new repositories publish through the existing gh login.
+        const nativePullRequests =
+            options.nativePullRequests ??
+            (options.pullRequests instanceof NativePullRequests ? options.pullRequests : new NativePullRequests());
+        const useApp = async (place: import('./domain/places').Place) => {
+            const route = await gitNetwork.route({ cwd: place.path, remote: 'origin' }, inheritedEnv());
+            return route !== undefined && githubModes.read(route.owner, route.name) === 'app';
+        };
+        const pullRequests =
+            options.pullRequests ?? new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
         const gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
-        const gitPublish = new GitPublish({ store, github: githubApp, remote: gitRemote });
-        // The install of `git` and `gh` and the sign-in of `gh` in Settings > Source control; built-in source control no longer uses `gh`.
+        const gitPublish = new NativeGitPublish({ store, pullRequests: nativePullRequests, remote: gitRemote });
+        // Settings uses the same native gh discovery and account reader as source control.
         const github =
             options.github ??
             new GitHubSetupService({
+                pullRequests: nativePullRequests,
+                publish: gitPublish,
                 operationRunner,
                 announce: () => announceGitHubChanged(store),
             });
@@ -270,6 +291,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             browser,
             githubApp,
             githubConnection: new GitHubConnection({
+                modes: githubModes,
+                modeChanged: () => pullRequests.clearModeCache?.(),
                 auth: githubApp,
                 network: gitNetwork,
                 announce: () => announceGitHubChanged(store),
@@ -301,7 +324,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     target: id => agents.probeTarget(id),
                     providers: agents.providerDeclarations(),
                 }),
-                githubApp
+                githubApp,
+                {
+                    useApp,
+                    native: new NativeCreatePullRequests(
+                        agents,
+                        providers,
+                        new PullRequestDescriptions({
+                            target: id => agents.probeTarget(id),
+                            providers: agents.providerDeclarations(),
+                        })
+                    ),
+                }
             ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote,

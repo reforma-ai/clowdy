@@ -2302,11 +2302,11 @@ describe('the fixture sub-agents', () => {
     });
 
     it('announces a change of the GitHub setup to every project when an install or a sign-in starts and ends', async () => {
-        const { transport, events } = await connected({ gitWrites: { github: 'no_git' } });
+        const { transport, events } = await connected({ gitWrites: { github: 'no_gh' } });
         const changed = () => events.filter(event => event.data.type === 'github.changed');
         const projects = (await transport.getRootSnapshot()).projects.length;
 
-        await transport.installGitHubTool('git');
+        await transport.installGitHubTool('gh');
         await vi.advanceTimersByTimeAsync(0);
 
         expect(changed()).toHaveLength(projects);
@@ -2315,15 +2315,20 @@ describe('the fixture sub-agents', () => {
         await vi.advanceTimersByTimeAsync(2000);
 
         expect(changed()).toHaveLength(projects * 2);
-        expect((await transport.getGitHubSetup()).git.installed).toBe(true);
+        expect((await transport.getGitHubSetup()).gh.installed).toBe(true);
     });
 
     it('shares the machine with the Publish dialog: an install and a sign-in show in the account it reads', async () => {
-        const { transport } = await connected({ gitWrites: { github: 'not_signed_in' } });
+        const { transport } = await connected({ gitWrites: { github: 'no_gh' } });
 
-        expect(await transport.getGitHubAccount()).toEqual({ state: 'not_signed_in' });
+        expect(await transport.getGitHubAccount()).toEqual({ state: 'no_gh' });
 
-        await transport.startGitHubAppAuthorization();
+        await transport.installGitHubTool('gh');
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(await transport.getGitHubAccount()).toMatchObject({ state: 'not_signed_in' });
+
+        await transport.startGitHubSignIn();
         await vi.advanceTimersByTimeAsync(2000);
 
         expect(await transport.getGitHubAccount()).toMatchObject({ state: 'ready', login: 'dev' });

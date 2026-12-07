@@ -30,6 +30,7 @@ import type {
 import type { Place } from '../domain/places';
 import type { GitHubTokens } from '../github/access';
 import type { Store } from '../store';
+import type { PullRequests as NativePullRequests } from './nativePullRequest';
 
 /** How long one answer about a branch is kept: windows that ask within it share it, and a check that finishes shows within it. */
 const ANSWER_TTL_MS = 15_000;
@@ -83,9 +84,9 @@ export function hostAccess(repo: GitHubRepo): 'unsupported' | 'unknown_host' | u
 }
 
 /** The access an answer says for a failure of the connection (no account, no grant); nothing for any other failure, which stays an error. */
-function accessOfFailure(error: unknown): Extract<GitHubAccess, 'not_signed_in' | 'grant_required'> | undefined {
+function accessOfFailure(error: unknown): Extract<GitHubAccess, 'grant_required'> | undefined {
     const problem = accessProblemOf(error);
-    if (problem === 'login_required') return 'not_signed_in';
+    if (problem === 'login_required') return 'grant_required';
     if (problem === 'grant_required') return 'grant_required';
     return undefined;
 }
@@ -97,6 +98,8 @@ interface Found {
 }
 
 export interface PullRequestsOptions {
+    native?: NativePullRequests;
+    useApp?: (place: Place) => Promise<boolean>;
     /** The GitHub App connection: the only credential pull requests are read with. */
     github: GitHubTokens;
     /** The HTTP client of the API: the global `fetch` unless a test gives one. */
@@ -232,7 +235,8 @@ export class PullRequests {
     readonly #hints: TtlCache<{ branch: string; base: string }>;
     readonly #stopper = new AbortController();
 
-    constructor({ github, fetch, now = Date.now, keep = MAX_KEPT }: PullRequestsOptions) {
+    constructor(private readonly options: PullRequestsOptions) {
+        const { github, fetch, now = Date.now, keep = MAX_KEPT } = options;
         this.#github = github;
         this.#api = new GitHubApi({ tokens: github, ...(fetch && { fetch }) });
         this.#access = new TtlCache({ limit: keep, now });
@@ -243,8 +247,20 @@ export class PullRequests {
 
     /** Ends the requests that are going on, and refuses new ones. */
     stop(): void {
+        this.options.native?.stop();
         this.#stopper.abort();
         this.#api.stop();
+    }
+
+    #modeGeneration = 0;
+
+    clearModeCache(): void {
+        this.#modeGeneration++;
+        this.options.native?.clearModeCache();
+        this.#access.clear();
+        this.#answers.clear();
+        this.#historyAnswers.clear();
+        this.#hints.clear();
     }
 
     /**
@@ -254,6 +270,7 @@ export class PullRequests {
      * while ago (`HINT_TTL_MS`).
      */
     async baseHint(place: Place): Promise<string | undefined> {
+        if (this.options.native && !(await this.options.useApp!(place))) return this.options.native.baseHint(place);
         const hint = this.#hints.peek(place.path);
 
         // Most places have none: git is not asked for those.
@@ -267,6 +284,7 @@ export class PullRequests {
      * opened for it, its checks started) without moving HEAD, which is what the answer is kept by; a fetch brings the commit of a merged pull request that `read` judges it by.
      */
     async forget(place: Place): Promise<void> {
+        await this.options.native?.forget(place);
         const { branch, commit, repo } = await this.#target(place.path);
 
         if (repo && branch !== undefined) {
@@ -287,6 +305,8 @@ export class PullRequests {
 
     /** One complete history per repository and branch, with the archives shared by every checkout and chat. */
     async readHistory(store: Store, place: Place, branch: string): Promise<GitBranchPullRequests> {
+        if (this.options.native && !(await this.options.useApp!(place)))
+            return this.options.native.readHistory(store, place, branch);
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) return { branch, access: 'no_remote', pullRequests: [] };
@@ -369,6 +389,8 @@ export class PullRequests {
         archived: boolean,
         expectedRepo: GitHubRepo
     ): Promise<GitBranchPullRequests> {
+        if (this.options.native && !(await this.options.useApp!(place)))
+            return this.options.native.archiveHistory(store, place, branch, number, archived, expectedRepo);
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) throw invalid('This folder has no GitHub remote');
@@ -435,13 +457,17 @@ export class PullRequests {
 
     /** What GitHub says of the place's branch (`GET .../git/pull-request`): see `GitPullRequestInfo`. */
     async read(place: Place): Promise<GitPullRequestInfo> {
+        if (this.options.native && !(await this.options.useApp!(place))) return this.options.native.read(place);
         const cwd = place.path;
+        const generation = this.#modeGeneration;
+        const answer = (cwd: string, info: GitPullRequestInfo, branch?: string) =>
+            generation === this.#modeGeneration ? this.#answer(cwd, info, branch) : info;
 
-        if (!(await workingTreeRoot(cwd))) return this.#answer(cwd, { isRepository: false });
+        if (!(await workingTreeRoot(cwd))) return answer(cwd, { isRepository: false });
 
         const { branch, commit, repo, githubCom } = await this.#target(cwd);
 
-        if (!repo) return this.#answer(cwd, { isRepository: true, access: 'no_remote' });
+        if (!repo) return answer(cwd, { isRepository: true, access: 'no_remote' });
         const remoteState = hostAccess(repo);
         // The app pushes to origin explicitly. `get-url` applies insteadOf and pushInsteadOf, so compare those
         // effective addresses before a browser link.
@@ -456,7 +482,7 @@ export class PullRequests {
         const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
         if (remoteState) {
             // GitLab.com is known; any other host, GitHub Enterprise included, is not read.
-            return this.#answer(cwd, {
+            return answer(cwd, {
                 isRepository: true,
                 repo,
                 access: remoteState,
@@ -469,7 +495,7 @@ export class PullRequests {
         // A detached HEAD and a branch with no commit have no branch to look up: only whether the repository is granted is asked.
         if (branch === undefined || commit === undefined) {
             const access = await this.#accessOf(repo);
-            return this.#answer(cwd, { isRepository: true, access, repo, ...browser });
+            return answer(cwd, { isRepository: true, access, repo, ...(access === 'ready' && browser) });
         }
 
         const info = await this.#answers.get(answerKey(repo, branch, commit), async () => {
@@ -491,7 +517,7 @@ export class PullRequests {
             };
         });
 
-        return this.#answer(cwd, { ...info, ...browser }, branch);
+        return answer(cwd, { ...info, ...(info.isRepository && info.access === 'ready' && browser) }, branch);
     }
 
     /** Remembers the base of the pull request in the answer for the place and its branch (and forgets it when there is none), and gives the answer back. */
@@ -515,7 +541,7 @@ export class PullRequests {
                 checked.state === 'granted'
                     ? 'ready'
                     : checked.state === 'login_required'
-                      ? 'not_signed_in'
+                      ? 'grant_required'
                       : 'grant_required';
             return { value: access, keepMs: access === 'ready' ? ACCESS_TTL_MS : ACCESS_MISS_TTL_MS };
         });

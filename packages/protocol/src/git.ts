@@ -413,7 +413,14 @@ export interface GitViewedSet {
  * repository is not granted to the app (the UI offers Grant GitHub access); `no_remote`; `unsupported` for a known host that is not read (GitLab.com, and any host but
  * github.com, GitHub Enterprise included); `unknown_host` for a nested path on an unidentified host. `not_signed_in` is no longer produced and stays only until the desktop drops it.
  */
-export type GitHubAccess = 'ready' | 'not_signed_in' | 'grant_required' | 'no_remote' | 'unsupported' | 'unknown_host';
+export type GitHubAccess =
+    | 'ready'
+    | 'no_gh'
+    | 'not_signed_in'
+    | 'grant_required'
+    | 'no_remote'
+    | 'unsupported'
+    | 'unknown_host';
 
 /** The repository a place's `origin` names, as `host/owner/name`: nothing else of the remote's address (a credential in it, a port of ssh) is kept. */
 export interface GitHubRepo {
@@ -874,7 +881,7 @@ export type GitHubAccountResult =
           organizations: string[];
       }
     /** No GitHub account is connected to the Clowdy GitHub App. */
-    | { state: 'not_signed_in' };
+    | { state: 'no_gh' | 'not_signed_in' };
 
 /** The body of `POST /v1/projects/:id/git/publish`: the place whose repository is published and what GitHub is told of the new repository. */
 export interface GitPublishRequest {

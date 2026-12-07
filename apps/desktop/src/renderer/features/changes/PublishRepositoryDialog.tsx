@@ -14,7 +14,6 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { type Transport, TransportError } from '../../daemon/transport';
 import { openEffects } from '../openWith';
-import { GitHubAppConnection } from '../settings/github/GitHubAppConnection';
 import { GitHubAccessActions } from './GitHubAccessActions';
 import styles from './PublishRepositoryDialog.module.css';
 import {
@@ -37,15 +36,15 @@ export interface PublishRepositoryOptions {
     facts: PlaceFacts;
     /** The folder's path, whose last part is the name the repository is offered under. */
     folderPath: string;
-    /** Retained for callers while settings navigation migrates to contextual access */
+    /** Opens Settings > Source control, where `gh` is installed and signed in: the dialog has no `RootStore`. It closes first, so Settings is not under it. */
     openSettings: () => void;
 }
 
-/** The connected account, or the state that prevents publishing */
+/** What the dialog knows of the person's GitHub login: it is being read, there is one, `gh` cannot tell (missing, no login) or it could not be asked. */
 type AccountState =
     | { kind: 'loading' }
     | { kind: 'ready'; login: string; organizations: string[] }
-    | { kind: 'not_signed_in' }
+    | { kind: 'no_gh' | 'not_signed_in' }
     | { kind: 'failed'; message: string };
 
 /** Why a publish failed, with the daemon's hint when it has one. */
@@ -72,7 +71,7 @@ const failureOf = (error: unknown): Failure => {
 const NONE = 'none:';
 const orgKey = (login: string) => `org:${login}`;
 
-/** Opens "Publish Repository": the form that creates the repository on GitHub for the connected GitHub account and publishes the place's branch. It takes the daemon and the facts and no `RootStore`: a window made by `Modal.create` has no React context. */
+/** Opens "Publish Repository": the form that creates the repository on GitHub for the account `gh` is signed in to and publishes the place's branch. It takes the daemon and the facts and no `RootStore`: a window made by `Modal.create` has no React context. */
 export function openPublishRepositoryDialog(options: PublishRepositoryOptions): void {
     openFormDialog({
         id: 'publish-repository',
@@ -127,7 +126,22 @@ function Notice({ color = 'warning', children }: { color?: 'warning' | 'danger';
     );
 }
 
-export function PublishRepositoryDialog({ transport, facts, folderPath }: PublishRepositoryOptions) {
+/** `gh` cannot tell who is signed in, with what to do about it: the way to Settings, where GitHub is set up. */
+function Setup({ title, hint, onSetup }: { title: string; hint: string; onSetup: () => void }) {
+    return (
+        <Notice>
+            <AlertTitle>{title}</AlertTitle>
+            <AlertDescription className="select-text">{hint}</AlertDescription>
+            <AlertAction>
+                <Button variant="bordered" size="sm" onPress={onSetup}>
+                    {TEXT.openSettings}
+                </Button>
+            </AlertAction>
+        </Notice>
+    );
+}
+
+export function PublishRepositoryDialog({ transport, facts, folderPath, openSettings }: PublishRepositoryOptions) {
     const { modal } = useModalContext();
     const { account, retry } = useGitHubAccount(transport);
     const [name, setName] = useState(() => repositoryNameOf(folderPath));
@@ -164,6 +178,10 @@ export function PublishRepositoryDialog({ transport, facts, folderPath }: Publis
         }
     };
 
+    const setup = () => {
+        modal.cancel();
+        openSettings();
+    };
     const hint = failure?.hint ?? (failure && leavesOrigin(failure.message) ? TEXT.createdHint : undefined);
     const organizations = ready ? account.organizations : [];
     const choices = [
@@ -196,7 +214,10 @@ export function PublishRepositoryDialog({ transport, facts, folderPath }: Publis
                     {TEXT.loading}
                 </Text>
             )}
-            {account.kind === 'not_signed_in' && <GitHubAppConnection transport={transport} onChanged={retry} />}
+            {account.kind === 'no_gh' && <Setup title={TEXT.noGh} hint={TEXT.noGhHint} onSetup={setup} />}
+            {account.kind === 'not_signed_in' && (
+                <Setup title={TEXT.notSignedIn} hint={TEXT.notSignedInHint} onSetup={setup} />
+            )}
             {account.kind === 'failed' && (
                 <Notice color="danger">
                     <AlertTitle>{TEXT.accountFailed}</AlertTitle>

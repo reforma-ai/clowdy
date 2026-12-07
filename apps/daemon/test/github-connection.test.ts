@@ -156,6 +156,7 @@ describe('GitHubConnection', () => {
 
         expect(await connection.access(repository(['url', 'git@github.com:acme/app.git']))).toEqual({
             state: 'granted',
+            mode: 'native',
             owner: 'acme',
             name: 'app',
             installUrl: GITHUB_INSTALL_URL,
@@ -227,11 +228,22 @@ describe('GitHub App routes', () => {
             const body = await access.text();
             expect(JSON.parse(body)).toEqual({
                 state: 'granted',
+                mode: 'native',
                 owner: 'acme',
                 name: 'app',
                 installUrl: GITHUB_INSTALL_URL,
             });
             expect(body).not.toContain('SECRET');
+            const setMode = (mode: string, name = 'app') =>
+                h.fetch(`/v1/projects/${project.id}/git/github-access`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ folderId, mode, repository: { owner: 'acme', name } }),
+                });
+            expect((await setMode('native', 'stale')).status).toBe(409);
+            expect((await setMode('automatic')).status).toBe(400);
+            expect(await (await setMode('native')).json()).toMatchObject({ state: 'granted', mode: 'native' });
+            expect(await (await setMode('app')).json()).toMatchObject({ state: 'granted', mode: 'app' });
 
             expect((await h.fetch('/v1/github/app/authorize/cancel', { method: 'POST' })).status).toBe(200);
             const disconnected = await (await h.fetch('/v1/github/app/disconnect', { method: 'POST' })).text();

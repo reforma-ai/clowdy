@@ -60,8 +60,11 @@ const unconfigured: Transport = {
     cancelGitHubAppAuthorization: noDaemon,
     disconnectGitHubApp: noDaemon,
     getGitHubRepositoryAccess: noDaemon,
+    setGitHubRepositoryAccessMode: noDaemon,
     getGitHubSetup: noDaemon,
     installGitHubTool: noDaemon,
+    startGitHubSignIn: noDaemon,
+    cancelGitHubSignIn: noDaemon,
 
     publishGit: noDaemon,
     generateGitMessage: noDaemon,

@@ -40,13 +40,15 @@ export const deletionsWords = (summary: BranchSummary) => (summary.deletions ? `
 export const filesWords = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
 
 /**
- * Actionable guidance when GitHub.com cannot be asked. Other hosts cannot be identified reliably from their addresses.
+ * Actionable guidance when GitHub.com cannot be asked: `gh` is missing or signed out (the default, Git and GitHub CLI), or a repository switched to the Clowdy GitHub App is not granted.
+ * Other hosts cannot be identified reliably from their addresses.
  */
 export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (repo?.host !== 'github.com') return undefined;
 
+    if (access === 'no_gh') return 'Install gh to see pull requests';
+    if (access === 'not_signed_in') return 'Sign in with gh';
     if (access === 'grant_required') return 'Grant GitHub access';
-    if (access === 'not_signed_in') return 'Connect GitHub for this repository';
 
     return undefined;
 }
@@ -55,8 +57,9 @@ export function accessHint(access: GitHubAccess | undefined, repo: GitHubRepo | 
 export function accessHintTitle(access: GitHubAccess | undefined, repo: GitHubRepo | undefined): string | undefined {
     if (repo?.host !== 'github.com') return undefined;
 
-    if (access === 'grant_required') return 'Grant this repository to Clowdy';
-    if (access === 'not_signed_in') return 'Connect your GitHub account';
+    if (access === 'no_gh') return 'Opens Settings to install GitHub CLI';
+    if (access === 'not_signed_in') return 'Opens Settings to sign in to GitHub';
+    if (access === 'grant_required') return 'Grant this repository to the Clowdy GitHub App';
 
     return undefined;
 }
