@@ -643,6 +643,9 @@ export const DelegationPage = observer(function DelegationPage() {
                         </FormField>
                         <FormField layout="vertical">
                             <FormField.Label>When to choose this role</FormField.Label>
+                            <FormField.Description>
+                                Keep this brief so the orchestrator knows when to assign this role
+                            </FormField.Description>
                             <Textarea
                                 aria-label="Role description"
                                 placeholder="e.g. Write and update project documentation"
@@ -653,6 +656,9 @@ export const DelegationPage = observer(function DelegationPage() {
                         </FormField>
                         <FormField layout="vertical">
                             <FormField.Label>Additional instructions for delegated agents</FormField.Label>
+                            <FormField.Description>
+                                Added to the delegated agent’s system prompt. Describe in detail how it should work.
+                            </FormField.Description>
                             <Textarea
                                 aria-label="Role instructions"
                                 placeholder="e.g. Check the code before updating documentation. Keep examples concise and accurate."
