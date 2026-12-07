@@ -10,13 +10,3 @@
     pointer-events: none;
     z-index: 0;
 }
-
-/* Why the message is not going: a line of its own in the card, above the row with Send, at the text's inset. */
-.status {
-    margin: var(--spacing-xs) var(--spacing-sm) 0;
-    cursor: default;
-}
-
-.status[hidden] {
-    display: none;
-}

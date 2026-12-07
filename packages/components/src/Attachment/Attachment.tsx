@@ -116,7 +116,7 @@ export function Attachment({
     const src = imageSource(data);
     const [failedSrc, setFailedSrc] = useState<string>();
     const interactive = onPress !== undefined && !loading && !previewLoading && !error && (!src || src !== failedSrc);
-    const removable = onRemove !== undefined && !loading;
+    const removable = onRemove !== undefined;
     const size = data.size === undefined ? undefined : formatFileSize(data.size);
 
     const content = (

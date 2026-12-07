@@ -42,7 +42,7 @@ import { ChatControls } from './ChatControls';
 import styles from './Composer.module.css';
 import { ComposerField } from './ComposerField';
 import { ComposerQueue } from './ComposerQueue';
-import { ComposerSendSlot, ComposerSendStatus } from './ComposerSendSlot';
+import { ComposerSendSlot } from './ComposerSendSlot';
 import { ContextRing } from './ContextRing';
 import { readRememberedMode, startingMode, writeRememberedMode } from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
@@ -729,7 +729,7 @@ export function Composer({
         const pending = start?.journal?.get()?.operation ?? start?.journal?.get()?.firstMessage;
         const held = filesOf(key);
         const message = sentAttachmentMessage(from, held, model.choice?.engine);
-        // Nothing to send, or Send is off for a reason the box shows (`ComposerSendStatus`): a file still uploading or failed, no provider, the folder not read yet.
+        // Nothing to send, or Send is off for a reason the box shows (the Send tooltip): a file still uploading or failed, no provider, the folder not read yet.
         if (
             (!message && held.length === 0 && (editMode || annotationsOf(key).length === 0) && !pending) ||
             held.some(file => file.status !== 'ready') ||
@@ -1570,15 +1570,6 @@ export function Composer({
                             </Button>
                         )}
 
-                        <ComposerSendStatus
-                            docBox={docBox}
-                            docKey={key}
-                            pageDoc={start?.draftDoc}
-                            hasOther={hasOther}
-                            blockedHint={blocked}
-                            note={retryNote}
-                        />
-
                         <div className={styles.row}>
                             <div className={styles.start}>
                                 {!editMode && (model.noProvider || needsSignIn) && (
@@ -1644,6 +1635,7 @@ export function Composer({
                                     pageDoc={start?.draftDoc}
                                     hasOther={hasOther}
                                     blockedHint={blocked}
+                                    tooltipHint={retryNote}
                                     inFlight={inFlight}
                                     label={editMode ? 'Submit edit' : undefined}
                                     isPending={editMode?.isPending || inFlight || checking}

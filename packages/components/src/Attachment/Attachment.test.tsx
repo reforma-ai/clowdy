@@ -217,14 +217,18 @@ describe('Attachment', () => {
         expect(button('Remove report.pdf')).not.toBeNull();
     });
 
-    it('shows a placeholder while loading, without remove, retry or the image', () => {
-        render(<Attachment data={photo} loading onRemove={vi.fn()} onRetry={vi.fn()} error />);
+    it('shows a removable placeholder while loading, without retry or the image', () => {
+        const remove = vi.fn();
+        render(<Attachment data={photo} loading onRemove={remove} onRetry={vi.fn()} error />);
 
         const tile = container.querySelector('[data-slot="attachment"]');
 
         expect(tile?.getAttribute('aria-busy')).toBe('true');
         expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull();
-        expect(container.querySelector('button')).toBeNull();
+        expect(button('Retry photo.png')).toBeNull();
+        expect(button('Remove photo.png')).not.toBeNull();
+        act(() => button('Remove photo.png')!.click());
+        expect(remove).toHaveBeenCalledOnce();
         expect(container.querySelector('img')).toBeNull();
     });
 

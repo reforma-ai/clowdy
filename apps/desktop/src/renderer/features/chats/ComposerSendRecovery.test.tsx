@@ -177,6 +177,18 @@ const editor = () => (field() as HTMLElement & { editor: Editor }).editor;
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const tiles = () => [...container.querySelectorAll('[data-slot="attachments"] > *')];
 const status = () => container.querySelector('[role="status"]:not([hidden])')?.textContent ?? '';
+async function sendTooltip() {
+    const trigger =
+        container.querySelector<HTMLElement>('[role="button"][aria-disabled][aria-label="Send"]') ?? button('Send')!;
+    await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+        trigger.focus();
+    });
+    await settle();
+    const text = document.querySelector('[role="tooltip"]')?.textContent;
+    act(() => trigger.blur());
+    return text;
+}
 /** Lets every answer that is already there arrive, as the next turn of the event loop does. */
 const settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 0)));
 
@@ -336,7 +348,8 @@ describe('the first message of a new chat, over the stored draft', () => {
         expect(editor().getText()).toBe('With the file');
         expect(tiles()).toHaveLength(1);
         expect(tiles()[0]!.getAttribute('data-error')).toBe('true');
-        expect(status()).toBe('Retry or remove the file that did not upload');
+        expect(await sendTooltip()).toBe('Retry or remove the file that did not upload');
+        expect(status()).toBe('');
         expect(toasts.error).toHaveBeenCalledWith(
             expect.objectContaining({ title: 'lost.txt is no longer available' })
         );
@@ -383,12 +396,13 @@ describe('the first message of a new chat, over the stored draft', () => {
         expect(drafts.get(id)).toBeUndefined();
     });
 
-    it('says why a first message waits, in the card and not only in a tooltip', async () => {
+    it('says why a first message waits, in the Send tooltip without adding a status row', async () => {
         const drafts = new NewChatDrafts('p', memory());
         await mountPage(drafts, undefined, "Wait until the folder's worktrees are read");
         expect(status()).toBe('');
         type('Start');
-        expect(status()).toBe("Wait until the folder's worktrees are read");
+        expect(await sendTooltip()).toBe("Wait until the folder's worktrees are read");
+        expect(status()).toBe('');
 
         await pressEnter();
         await settle();
@@ -404,9 +418,18 @@ describe('the first message of a new chat, over the stored draft', () => {
         uploads.mockImplementationOnce(() => upload.promise);
         await pick(new File(['a'], 'slow.txt', { type: 'text/plain' }));
 
-        expect(status()).toBe('Wait until the files are uploaded');
-        await act(async () => upload.resolve({ id: 'a-slow', name: 'slow.txt', mediaType: 'text/plain', size: 1 }));
+        expect(await sendTooltip()).toBe('Wait until the files are uploaded');
         expect(status()).toBe('');
+        type('Send without the file');
+        await act(async () => button('Remove slow.txt')!.click());
+        expect(tiles()).toHaveLength(0);
+        expect(button('Send')!.disabled).toBe(false);
+        await act(async () => upload.resolve({ id: 'a-slow', name: 'slow.txt', mediaType: 'text/plain', size: 1 }));
+        expect(tiles()).toHaveLength(0);
+        await pressEnter();
+        await settle();
+        expect(sent[1]).toMatchObject({ type: 'chat.send', text: 'Send without the file' });
+        expect(sent[1]).not.toHaveProperty('attachmentIds');
     });
 });
 
@@ -514,7 +537,8 @@ describe('a message in a chat', () => {
         await settle();
 
         expect(sent).toHaveLength(1);
-        expect(status()).toBe('Your last message has not been sent yet; press Send to try again');
+        expect(await sendTooltip()).toBe('Your last message has not been sent yet; press Send to try again');
+        expect(status()).toBe('');
         expect(button('Send')!.disabled).toBe(false);
 
         answer = () => accepted();

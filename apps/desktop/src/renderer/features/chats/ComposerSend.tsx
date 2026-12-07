@@ -16,6 +16,8 @@ const WAITS: Record<QueuedMessageMode, string> = {
 export interface ComposerSendProps {
     /** What the button is called, for a screen reader and its tooltip: `Send` unless the message box is an edit frame's. */
     label?: string;
+    /** Guidance for retrying an earlier message. */
+    tooltipHint?: string;
     /** There is a message to send. */
     canSend: boolean;
     /** It cannot go yet (a file is still uploading, or failed): Send stays off. The caller says why. */
@@ -34,6 +36,7 @@ export interface ComposerSendProps {
 /** The round button at the end of the composer: Send, or Stop while the orchestrator works and nothing is typed. */
 export function ComposerSend({
     label = 'Send',
+    tooltipHint,
     canSend,
     blocked = false,
     isPending = false,
@@ -70,7 +73,7 @@ export function ComposerSend({
             isDisabled={!canSend || blocked}
             isPending={isPending}
             aria-label={label}
-            tooltip={tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter')}
+            tooltip={tooltipHint ?? tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter')}
             onPress={onSend}
         >
             <SendBold />
