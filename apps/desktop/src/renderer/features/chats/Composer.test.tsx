@@ -10,6 +10,7 @@ import { type RootStore, RootStoreProvider } from '../../stores';
 import { busyEnter } from './busyEnter';
 import { Composer, type ComposerProps } from './Composer';
 import { addAnnotationReference, annotationsOf, setAnnotations } from './composerAnnotations';
+import { useDraftSender } from './composerBridge';
 import { setReplyQuote } from './composerQuotes';
 import { modelStore } from './modelTestKit';
 
@@ -123,7 +124,8 @@ async function mount(
     run?: Run,
     folders = FOLDERS,
     start?: ComposerProps['start'],
-    suppressSuggestions = false
+    suppressSuggestions = false,
+    extra?: React.ReactNode
 ) {
     const command = vi.fn(async (input: CommandInput) => {
         sent.push(input);
@@ -163,6 +165,7 @@ async function mount(
                     start={start}
                     suppressSuggestions={suppressSuggestions}
                 />
+                {extra}
             </RootStoreProvider>
         );
     });
@@ -467,6 +470,29 @@ describe('Composer', () => {
         await press('Enter');
         expect(sent).toMatchObject([
             { type: 'chat.send', annotationRevision: 0, chatId: chat.id, text: '', annotations: [first] },
+        ]);
+        expect(annotationsOf(chat.id)).toEqual([]);
+    });
+
+    it('sends the matching draft through the browser footer action', async () => {
+        const first = comment(chat.id, 'footer');
+        setAnnotations(chat.id, [first]);
+        function Footer() {
+            const submit = useDraftSender(chat.id);
+            const other = useDraftSender('other-chat');
+            return (
+                <button type="button" disabled={!submit || !!other} onClick={submit}>
+                    Browser send
+                </button>
+            );
+        }
+        await mount(accepted, undefined, FOLDERS, undefined, false, <Footer />);
+        type('Additional instruction');
+        await act(async () => {
+            [...container.querySelectorAll('button')].find(node => node.textContent === 'Browser send')!.click();
+        });
+        expect(sent).toMatchObject([
+            { type: 'chat.send', chatId: chat.id, text: 'Additional instruction', annotations: [first] },
         ]);
         expect(annotationsOf(chat.id)).toEqual([]);
     });

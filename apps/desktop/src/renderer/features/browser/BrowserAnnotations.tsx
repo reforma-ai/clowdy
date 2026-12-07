@@ -21,6 +21,8 @@ import {
     setAnnotationDraft,
     useAnnotations,
 } from '../chats/composerAnnotations';
+import { useDraftSender } from '../chats/composerBridge';
+import { useDraftSending } from '../chats/draftSending';
 import { AnnotationSurface } from './AnnotationSurface';
 import styles from './BrowserAnnotations.module.css';
 import { annotationComposerDock } from './browserAnnotationDock';
@@ -121,6 +123,8 @@ export function useBrowserAnnotations(
 ) {
     const owner = scope?.owner ?? '';
     const annotations = useAnnotations(owner);
+    const sendDraft = useDraftSender(owner);
+    const sendingDraft = useDraftSending(owner);
     const [mode, setMode] = useState(false);
     const [editorHeight, setEditorHeight] = useState(44);
     const [suspended, setSuspended] = useState(false);
@@ -554,6 +558,28 @@ export function useBrowserAnnotations(
         }
     }
 
+    async function discardComments() {
+        if (!scope || !transport || !displayed || edit || mutation.current || sendingDraft) return;
+        const bound = scope;
+        mutation.current = bound.owner;
+        setPending(true);
+        setMode(false);
+        try {
+            const next = await replaceDraftAnnotations(transport, bound.projectId, bound.owner, displayed.revision, []);
+            if (current.current.scope?.owner === bound.owner) setDisplayed(next);
+        } catch {
+            toast.error({ message: 'Could not discard browser comments. Try again' });
+            if (current.current.scope?.owner === bound.owner) {
+                await refreshAnnotationDraft(transport, bound.projectId, bound.owner)
+                    .then(setDisplayed)
+                    .catch(() => undefined);
+            }
+        } finally {
+            mutation.current = undefined;
+            if (current.current.scope?.owner === bound.owner) setPending(false);
+        }
+    }
+
     const selected = edit?.id ? undefined : capture?.selection;
     const rect = selected?.target.kind === 'element' ? selected.target.rect : selected?.target.rects.at(-1);
     const anchor =
@@ -570,6 +596,31 @@ export function useBrowserAnnotations(
     const dock = annotationComposerDock(pageArea, live ?? anchor, editorHeight);
     const editorHidden = suspended || live === null || dock.width < 32 || dock.maxHeight < 18;
     return {
+        footer: valid && (enabled || annotations.length > 0) && (
+            <div className={styles.footer} aria-label="Browser comment actions">
+                <span>
+                    {annotations.length} {annotations.length === 1 ? 'comment' : 'comments'}
+                </span>
+                <Button
+                    size="xs"
+                    variant="filled"
+                    color="accent"
+                    isDisabled={!sendDraft || !!edit || pending || !annotations.length}
+                    onPress={sendDraft}
+                >
+                    Send
+                </Button>
+                <Button
+                    size="xs"
+                    variant="filling"
+                    color="secondary"
+                    isDisabled={!!edit || pending || sendingDraft || !annotations.length || !displayed}
+                    onPress={() => void discardComments()}
+                >
+                    Discard
+                </Button>
+            </div>
+        ),
         button: bridge && (
             <>
                 <Button
@@ -586,7 +637,7 @@ export function useBrowserAnnotations(
                             : 'Point at elements to add comments'
                     }
                     tooltipPlacement="bottom"
-                    isDisabled={!valid && !createDraft}
+                    isDisabled={pending || (!valid && !createDraft)}
                     onPress={() => {
                         if (!valid && createDraft) createDraft();
                         setEditor(undefined);

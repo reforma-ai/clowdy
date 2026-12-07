@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NewChatDrafts } from '../../stores/NewChatDrafts';
 import { addAnnotationReference, annotationDraftOf } from '../chats/composerAnnotations';
-import { draftOf } from '../chats/composerDrafts';
+import { useRegisterDraftSender } from '../chats/composerBridge';
+import { draftOf, saveDraft } from '../chats/composerDrafts';
 import { AnnotationComposerCard } from './AnnotationComposerCard';
 import { annotationOwner, saveNewAnnotation, useBrowserAnnotations } from './BrowserAnnotations';
 import { annotationComposerDock } from './browserAnnotationDock';
@@ -437,6 +438,60 @@ describe('browser comment ownership', () => {
             div.remove();
         }
         expect(unsubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts saved comments and discards only the comments of the matching draft', async () => {
+        const owner = 'footer-comments-chat';
+        const identity = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const annotation: AnnotationDraftState['annotations'][number] = {
+            version: 1,
+            id: 'footer',
+            owner: { projectId: 'project', draftId: owner },
+            comment: 'A comment',
+            page: { url: 'https://example.test', document: identity, frame: identity },
+            viewport: { width: 400, height: 300 },
+            target: { kind: 'element', rect: { x: 10, y: 10, width: 10, height: 10 } },
+            screenshotId: 'image',
+        };
+        const transport = {
+            getAnnotationDraftState: vi.fn(async () => ({ revision: 3, annotations: [annotation] })),
+            replaceAnnotationDraftState: vi.fn(async () => ({ revision: 4, annotations: [] })),
+        } as unknown as Transport;
+        const send = vi.fn();
+        const bridge = vi.fn(async () => ({ active: true }));
+        const div = document.createElement('div');
+        document.body.append(div);
+        const root = createRoot(div);
+        function Panel() {
+            useRegisterDraftSender(owner, send);
+            return useBrowserAnnotations(bridge, transport, { owner, projectId: 'project', tabId: 'tab' }).footer;
+        }
+        try {
+            await act(async () => root.render(<Panel />));
+            expect(div.textContent).toContain('1 comment');
+            saveDraft(owner, {
+                type: 'doc',
+                content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Keep words' }] }],
+            });
+            addAnnotationReference(owner, annotation);
+            await act(async () =>
+                [...div.querySelectorAll('button')].find(button => button.textContent === 'Send')!.click()
+            );
+            expect(send).toHaveBeenCalledOnce();
+            await act(async () =>
+                [...div.querySelectorAll('button')].find(button => button.textContent === 'Discard')!.click()
+            );
+            expect(transport.replaceAnnotationDraftState).toHaveBeenCalledWith('project', owner, {
+                revision: 3,
+                annotations: [],
+            });
+            expect(annotationDraftOf(owner).annotations).toEqual([]);
+            expect(docMentions(draftOf(owner))).toEqual([]);
+            expect(JSON.stringify(draftOf(owner))).toContain('Keep words');
+        } finally {
+            await act(async () => root.unmount());
+            div.remove();
+        }
     });
 
     it('opens a saved marker, edits and deletes through the accessible editor at the displayed revision', async () => {

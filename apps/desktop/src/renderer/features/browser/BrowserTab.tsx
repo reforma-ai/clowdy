@@ -464,6 +464,7 @@ export default function BrowserTab() {
                     <BrowserFrozenPage page={frozen} area={area} viewport={current?.viewport} />
                 )}
             </div>
+            {comments.footer}
         </div>
     );
 }
