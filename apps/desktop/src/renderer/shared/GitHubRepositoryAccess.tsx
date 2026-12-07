@@ -2,6 +2,7 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
 import { Text } from '@clowdy/components/Text';
+import { Github } from '@clowdy/icons/logo';
 import { useEffect, useRef, useState } from 'react';
 
 import { openEffects } from '../features/openWith';
@@ -97,11 +98,12 @@ export function GitHubRepositoryAccess({
                             </Text>
                             {access.state === 'grant_required' && (
                                 <Button
-                                    size="sm"
-                                    variant="bordered"
+                                    size="xs"
+                                    color="contrast"
                                     isDisabled={loading}
                                     onPress={() => openEffects.openUrl(access.installUrl)}
                                 >
+                                    <Github size={14} aria-hidden="true" />
                                     Grant GitHub access
                                 </Button>
                             )}

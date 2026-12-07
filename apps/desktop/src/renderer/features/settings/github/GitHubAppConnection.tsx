@@ -72,7 +72,7 @@ export function GitHubAppConnection({
     };
 
     return (
-        <Box gap="md">
+        <Box gap="sm">
             {!status && !error && (
                 <Text role="status" variant="sm">
                     Checking GitHub connection…
@@ -95,7 +95,11 @@ export function GitHubAppConnection({
             {status && (
                 <>
                     {!status.authorization && (
-                        <Text variant={compact ? 'xs' : 'sm'} color={compact ? 'secondary' : undefined}>
+                        <Text
+                            variant="xs"
+                            color={status.connected ? undefined : 'secondary'}
+                            weight={status.connected ? 'medium' : undefined}
+                        >
                             {status.connected
                                 ? 'GitHub connected'
                                 : compact
@@ -105,7 +109,7 @@ export function GitHubAppConnection({
                     )}
                     {status.authorization ? (
                         <Box gap="sm">
-                            <Text variant={compact ? 'xs' : 'sm'} color={compact ? 'secondary' : undefined}>
+                            <Text variant="xs" color="secondary">
                                 Enter this code on GitHub to authorize Clowdy
                             </Text>
                             <Box direction="row" gap="sm" align="center">
@@ -121,7 +125,7 @@ export function GitHubAppConnection({
                             </Box>
                             <Box direction="row" gap="sm" wrap>
                                 <Button
-                                    size={compact ? 'xs' : 'sm'}
+                                    size="xs"
                                     color="contrast"
                                     href={status.authorization.verificationUri}
                                     onPress={() => {
@@ -132,8 +136,8 @@ export function GitHubAppConnection({
                                     {compact ? 'Open GitHub' : 'Open GitHub authorization'}
                                 </Button>
                                 <Button
-                                    size={compact ? 'xs' : 'sm'}
-                                    variant={compact ? 'ghost' : 'bordered'}
+                                    size="xs"
+                                    variant="ghost"
                                     isPending={pending}
                                     onPress={() => void send(() => transport.cancelGitHubAppAuthorization())}
                                 >
@@ -145,7 +149,7 @@ export function GitHubAppConnection({
                         <Box direction="row" gap="sm" wrap>
                             {!status.connected && (
                                 <Button
-                                    size={compact ? 'xs' : 'sm'}
+                                    size="xs"
                                     color="contrast"
                                     isPending={pending}
                                     spinnerPlacement="start"
@@ -157,12 +161,13 @@ export function GitHubAppConnection({
                             )}
                             {status.connected && (
                                 <>
-                                    <Button size="sm" variant="bordered" href={status.installUrl}>
+                                    <Button size="xs" color="contrast" href={status.installUrl}>
+                                        <Github size={14} aria-hidden="true" />
                                         Manage repository access
                                     </Button>
                                     <Button
-                                        size="sm"
-                                        variant="bordered"
+                                        size="xs"
+                                        variant="ghost"
                                         isPending={pending}
                                         onPress={() =>
                                             void send(async () => {

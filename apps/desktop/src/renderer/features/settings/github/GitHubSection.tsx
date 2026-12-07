@@ -1,3 +1,4 @@
+import { Card } from '@clowdy/components/Card';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
@@ -29,11 +30,9 @@ export const GitHubSection = observer(function GitHubSection() {
 
     return (
         <SettingsLayout.Section title="GitHub">
-            <SettingsLayout.Card>
-                <SettingsLayout.Block>
-                    <GitHubAppConnection transport={transport} />
-                </SettingsLayout.Block>
-            </SettingsLayout.Card>
+            <Card variant="bordered" size="sm" padding="md">
+                <GitHubAppConnection transport={transport} />
+            </Card>
             {status === 'failed' && (
                 <ReadFailed
                     message={`Git installation could not be checked. ${error}`}
