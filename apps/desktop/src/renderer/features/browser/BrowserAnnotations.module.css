@@ -129,3 +129,17 @@
     flex: 1;
     min-width: 0;
 }
+
+.previewCard {
+    @ruleset typography-text-md;
+    box-sizing: border-box;
+    background: var(--color-surface-float);
+    color: var(--color-text);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-md);
+    padding: var(--spacing-md) var(--spacing-lg);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow: hidden;
+    pointer-events: none;
+}

@@ -30,6 +30,8 @@ type Session = {
     suspended?: boolean;
     dragging?: boolean;
     moveQueued?: boolean;
+    markerHover?: NonNullable<BrowserAnnotationResult['markerHover']>;
+    hoverEpoch?: number;
     pendingId?: string;
     editor?: boolean;
     capturing?: boolean;
@@ -127,6 +129,7 @@ export class BrowserAnnotationController {
         if (
             !result.selection &&
             !result.markerId &&
+            result.markerHover === undefined &&
             !result.reason &&
             result.suspended === undefined &&
             !result.outsideClick
@@ -142,7 +145,24 @@ export class BrowserAnnotationController {
         else session.result = { ...session.result, ...result };
     }
 
-    #queue(session: Session, code: string, onSettled?: () => void, committed = false): void {
+    #setMarkerHover(session: Session, value: unknown): void {
+        if (this.#session !== session) return;
+        const candidate = value as BrowserAnnotationResult['markerHover'];
+        const marker =
+            !session.editor &&
+            !session.dragging &&
+            !session.suspended &&
+            candidate &&
+            session.markers.has(candidate.id) &&
+            validPosition(candidate.position)
+                ? candidate
+                : undefined;
+        if (JSON.stringify(marker) === JSON.stringify(session.markerHover)) return;
+        session.markerHover = marker;
+        this.#publish(session, { markerHover: marker ?? null });
+    }
+
+    #queue(session: Session, code: string, onSettled?: () => void, committed = false, hoverEpoch?: number): void {
         this.#tail = this.#tail
             .catch(() => undefined)
             .then(async () => {
@@ -152,7 +172,9 @@ export class BrowserAnnotationController {
                     if (committed) this.#publish(session, { active: true, reason: 'capture-changed' });
                     return;
                 }
-                await this.#run(session, code);
+                const result = await this.#run(session, code);
+                if (hoverEpoch !== undefined && hoverEpoch === (session.hoverEpoch ?? 0))
+                    this.#setMarkerHover(session, result);
                 if (committed) {
                     try {
                         const result = await this.#captureCommitted(session);
@@ -190,6 +212,10 @@ export class BrowserAnnotationController {
     pointer(contents: WebContents, input: MouseInputEvent, fit: number): boolean {
         const session = this.#session;
         if (!session || session.contents !== contents || !session.valid()) return false;
+        if (input.type !== 'mouseMove') {
+            session.hoverEpoch = (session.hoverEpoch ?? 0) + 1;
+            this.#setMarkerHover(session, null);
+        }
         if (session.swallowUp && input.type === 'mouseUp') {
             session.swallowUp = false;
             return true;
@@ -242,7 +268,8 @@ export class BrowserAnnotationController {
                       session.moveQueued = false;
                   }
                 : undefined,
-            phase === 'up' && !!drag && !session.suspended
+            phase === 'up' && !!drag && !session.suspended,
+            phase === 'move' ? (session.hoverEpoch ?? 0) : undefined
         );
         // Drag motion is withheld while the selection is in progress; ordinary hover is not.
         return !session.suspended && (phase !== 'move' || !!drag);
@@ -267,6 +294,8 @@ export class BrowserAnnotationController {
         if (session.editor) return true;
         if (session.suspended !== down) {
             session.suspended = down;
+            session.hoverEpoch = (session.hoverEpoch ?? 0) + 1;
+            this.#setMarkerHover(session, null);
             session.dragging = false;
             this.#queue(
                 session,
@@ -397,6 +426,7 @@ export class BrowserAnnotationController {
                 }
                 if (command.type === 'editor') {
                     session.editor = true;
+                    this.#setMarkerHover(session, null);
                     session.suspended = false;
                     await this.#run(session, annotationGuestScript('editor'));
                     this.#publish(session, { suspended: false });
@@ -421,6 +451,8 @@ export class BrowserAnnotationController {
                     await this.#run(session, annotationGuestScript('markers', markers));
                     this.#check(session);
                     session.markers = new Set(markers.map(marker => marker.id));
+                    if (session.markerHover && !session.markers.has(session.markerHover.id))
+                        this.#setMarkerHover(session, null);
                 }
                 if (command.type !== 'poll') return { active: true };
                 // Poll is delivery-only compatibility for an isolated fixture without a notifier.

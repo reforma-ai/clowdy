@@ -58,7 +58,9 @@ type Controller = {
     poll(): AnnotationGuestPoll;
     markers(markers: AnnotationGuestMarker[]): void;
     verify(sequence: number): boolean;
-    pointer(input: AnnotationGuestPointer): void;
+    pointer(
+        input: AnnotationGuestPointer
+    ): { id: string; position: { x: number; y: number; viewport: Viewport } } | null | undefined;
     space(held: boolean, point?: AnnotationGuestPoint | null): void;
     position(id: string): { x: number; y: number; viewport: Viewport } | null | undefined;
     bind(input: AnnotationGuestBind): boolean;
@@ -779,8 +781,11 @@ function guestController(): Controller {
         if (input.phase === 'down') {
             updateHover();
             begin(event);
-        } else if (input.phase === 'move') move(event);
-        else if (input.phase === 'up') finish(event);
+        } else if (input.phase === 'move') {
+            move(event);
+            const marker = syncMarkerHover();
+            return marker ? { id: marker.id, position: marker.pin } : null;
+        } else if (input.phase === 'up') finish(event);
     }
     function reset() {
         if (gesture) clearOwnedSelection();

@@ -66,7 +66,7 @@ function update(entry: Entry) {
     if (parent.contentView.children.at(-1) !== view) parent.contentView.addChildView(view);
     const visible = native.width > 0 && native.height > 0;
     if (view.getVisible() !== visible) view.setVisible(visible);
-    if (visible && !entry.focused && parent.isFocused()) {
+    if (visible && !model.preview && !entry.focused && parent.isFocused()) {
         entry.focused = true;
         view.webContents.focus();
     }
@@ -151,6 +151,7 @@ function validModel(id: string, model: AnnotationSurfaceModel) {
     return (
         model &&
         model.id === id &&
+        (model.preview === undefined || typeof model.preview === 'boolean') &&
         typeof model.text === 'string' &&
         model.text.length <= 4000 &&
         ['editing', 'pending', 'canSave', 'dark'].every(
@@ -217,6 +218,7 @@ export function registerAnnotationSurfaceIpc(
     ipc.on(ANNOTATION_SURFACE.action, (event, id: string, action: AnnotationSurfaceAction) => {
         const entry = children.get(event.sender.id);
         if (!entry || !trusted(event) || event.senderFrame?.url !== URL || entry.model?.id !== id || !action) return;
+        if (entry.model.preview && action.type !== 'size') return;
         if (
             action.type === 'text'
                 ? typeof action.text === 'string' && action.text.length <= 4000

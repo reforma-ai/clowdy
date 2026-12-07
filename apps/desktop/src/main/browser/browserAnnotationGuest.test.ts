@@ -137,11 +137,14 @@ describe('annotation guest isolated program', () => {
         run('dismiss');
         run('markers', [{ id: 'comment-a', target: selection.target }]);
         const marker = shadow.querySelector<HTMLButtonElement>('button.annotation-pin')!;
-        point('move', 50, 40);
+        expect(point('move', 50, 40)).toEqual({
+            id: 'comment-a',
+            position: { x: 40, y: 50, viewport: { width: innerWidth, height: innerHeight } },
+        });
         expect(marker.hasAttribute('data-hovered')).toBe(true);
         expect(shadow.querySelector<HTMLElement>('.annotation-cursor')?.dataset.kind).toBe('pointer');
         expect(shadow.querySelector('button.annotation-pin')).toBe(marker);
-        point('move', 100, 100);
+        expect(point('move', 100, 100)).toBeNull();
         expect(marker.hasAttribute('data-hovered')).toBe(false);
         expect(shadow.querySelector<HTMLElement>('.annotation-cursor')?.dataset.kind).toBe('comment');
         point('down', 50, 40);

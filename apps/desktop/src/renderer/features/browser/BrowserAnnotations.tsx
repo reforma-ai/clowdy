@@ -127,6 +127,13 @@ export function useBrowserAnnotations(
     const sendingDraft = useDraftSending(owner);
     const [mode, setMode] = useState(false);
     const [editorHeight, setEditorHeight] = useState(44);
+    const [hovered, setHovered] = useState<{
+        owner: string;
+        tabId: string;
+        marker: NonNullable<BrowserAnnotationResult['markerHover']>;
+    }>();
+    const [previewId, setPreviewId] = useState<string>();
+    const [previewHeight, setPreviewHeight] = useState(44);
     const [suspended, setSuspended] = useState(false);
     const [warning, setWarning] = useState(0);
     const warned = useRef<string | undefined>(undefined);
@@ -207,6 +214,7 @@ export function useBrowserAnnotations(
         setSuspended(false);
         setLiveAnchor(undefined);
         setMarkerAnchor(undefined);
+        setHovered(undefined);
         setDisplayed(undefined);
         // A persisted draft is not permission to open a composer on an arbitrary page.
         setEditor(undefined);
@@ -304,7 +312,15 @@ export function useBrowserAnnotations(
             }
         }
         if (!active()) return;
-        if (result.suspended !== undefined) setSuspended(result.suspended);
+        if (result.markerHover !== undefined) {
+            setHovered(
+                result.markerHover ? { owner: bound.owner, tabId: bound.tabId, marker: result.markerHover } : undefined
+            );
+        }
+        if (result.suspended !== undefined) {
+            setSuspended(result.suspended);
+            if (result.suspended) setHovered(undefined);
+        }
         if (result.outsideClick && selection) {
             replayOutside(bound);
         } else if (
@@ -377,6 +393,7 @@ export function useBrowserAnnotations(
         setEditor(undefined);
         setLiveAnchor(undefined);
         setMarkerAnchor(undefined);
+        setHovered(undefined);
         let alive = true;
         let timer: ReturnType<typeof setTimeout>;
         let lastSequence = -1;
@@ -460,6 +477,18 @@ export function useBrowserAnnotations(
     }, [annotations, valid, mode, tabId, owner, bridge]);
 
     const enabled = mode && valid;
+    const hover =
+        enabled && !edit && !suspended && !pending && hovered?.owner === owner && hovered.tabId === tabId
+            ? hovered.marker
+            : undefined;
+    const hoveredComment = hover && annotations.find(item => item.id === hover.id);
+    useEffect(() => {
+        setPreviewId(undefined);
+        setPreviewHeight(44);
+        if (!hoveredComment) return;
+        const timer = setTimeout(() => setPreviewId(hoveredComment.id), 220);
+        return () => clearTimeout(timer);
+    }, [hoveredComment?.id, owner, tabId]);
     const positionId = edit?.id ?? (capture?.tabId === tabId ? capture?.id : undefined);
     useEffect(() => {
         if (!enabled || !edit || !positionId || !tabId) return;
@@ -595,6 +624,7 @@ export function useBrowserAnnotations(
             : undefined;
     const dock = annotationComposerDock(pageArea, live ?? anchor, editorHeight);
     const editorHidden = suspended || live === null || dock.width < 32 || dock.maxHeight < 18;
+    const previewDock = annotationComposerDock(pageArea, hover?.position, previewHeight, 240);
     return {
         footer: valid && (enabled || annotations.length > 0) && (
             <div className={styles.footer} aria-label="Browser comment actions">
@@ -682,6 +712,34 @@ export function useBrowserAnnotations(
                 )}
             </>
         ),
+        preview: hoveredComment &&
+            hoveredComment.id === previewId &&
+            previewDock.width >= 32 &&
+            previewDock.maxHeight >= 18 && (
+                <div
+                    className={styles.dock}
+                    style={{ left: previewDock.left, top: previewDock.top, width: previewDock.width }}
+                >
+                    <AnnotationSurface
+                        key={`${owner}:${previewId}:preview`}
+                        model={{
+                            preview: true,
+                            text: hoveredComment.comment,
+                            editing: false,
+                            pending: false,
+                            canSave: false,
+                            dark: document.documentElement.classList.contains('dark'),
+                            maxHeight: previewDock.maxHeight,
+                        }}
+                        width={previewDock.width}
+                        height={Math.min(previewHeight, previewDock.maxHeight)}
+                        hidden={false}
+                        onAction={action => {
+                            if (action.type === 'size') setPreviewHeight(action.height);
+                        }}
+                    />
+                </div>
+            ),
         editor: valid && enabled && edit && (
             <div className={styles.dock} style={{ left: dock.left, top: dock.top, width: dock.width }}>
                 <AnnotationSurface

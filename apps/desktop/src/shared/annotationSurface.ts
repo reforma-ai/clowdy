@@ -10,6 +10,7 @@ export const ANNOTATION_SURFACE = {
 export interface AnnotationSurfaceModel {
     id: string;
     text: string;
+    preview?: boolean;
     warning?: number;
     editing: boolean;
     pending: boolean;

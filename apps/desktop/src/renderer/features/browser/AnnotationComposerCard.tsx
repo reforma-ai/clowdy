@@ -157,3 +157,13 @@ export function AnnotationComposerCard({
         </div>
     );
 }
+
+export function AnnotationPreviewCard({ text, maxHeight }: Pick<AnnotationSurfaceModel, 'text' | 'maxHeight'>) {
+    return (
+        <div className={styles.surface}>
+            <div role="tooltip" className={styles.previewCard} style={{ maxHeight: Math.max(0, maxHeight - 8) }}>
+                {text}
+            </div>
+        </div>
+    );
+}

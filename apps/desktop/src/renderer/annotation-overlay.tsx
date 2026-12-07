@@ -2,7 +2,7 @@ import './styles';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { AnnotationComposerCard } from './features/browser/AnnotationComposerCard';
+import { AnnotationComposerCard, AnnotationPreviewCard } from './features/browser/AnnotationComposerCard';
 import { startComposerRing } from './stream/composerRing';
 
 import type { AnnotationSurfaceChildBridge, AnnotationSurfaceModel } from '../shared/annotationSurface';
@@ -42,13 +42,17 @@ function App() {
     }, [model?.id, text, model?.status, model?.error, model?.maxHeight]);
     return model ? (
         <div ref={root}>
-            <AnnotationComposerCard
-                model={{ ...model, text }}
-                onAction={action => {
-                    if (action.type === 'text') setText(action.text);
-                    bridge.action(model.id, action);
-                }}
-            />
+            {model.preview ? (
+                <AnnotationPreviewCard {...model} />
+            ) : (
+                <AnnotationComposerCard
+                    model={{ ...model, text }}
+                    onAction={action => {
+                        if (action.type === 'text') setText(action.text);
+                        bridge.action(model.id, action);
+                    }}
+                />
+            )}
         </div>
     ) : null;
 }

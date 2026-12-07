@@ -670,6 +670,21 @@ async function checkRealComposer() {
         );
         await wait(async () => await run(`!!document.querySelector('[aria-label="Browser comment drafts"]')`));
         await sleep(150);
+        contents.sendInputEvent({ type: 'mouseMove', x: 90, y: 30 });
+        await wait(
+            async () =>
+                child()?.getVisible() &&
+                (await child().webContents.executeJavaScript(
+                    'document.querySelector("[role=tooltip]")?.textContent === "Please adjust the spacing"'
+                ))
+        );
+        assert.equal(await child().webContents.executeJavaScript('!!document.querySelector("textarea")'), false);
+        const previewBounds = await snapshot('03-preview');
+        assert(previewBounds.width <= 320);
+        contents.sendInputEvent({ type: 'mouseMove', x: 550, y: 300 });
+        await wait(async () => !child());
+        contents.sendInputEvent({ type: 'mouseMove', x: 90, y: 30 });
+        await wait(async () => child()?.getVisible());
         click(90, 30);
         await wait(visibleEditor);
         await snapshot('03-saved');

@@ -440,6 +440,70 @@ describe('browser comment ownership', () => {
         expect(unsubscribe).toHaveBeenCalledTimes(1);
     });
 
+    it('shows saved comment text only while hovering its marker', async () => {
+        const owner = 'hover-preview-chat';
+        const identity = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const item: AnnotationDraftState['annotations'][number] = {
+            version: 1,
+            id: 'hover',
+            owner: { projectId: 'project', draftId: owner },
+            comment: 'Private preview text',
+            page: { url: 'https://example.test', document: identity, frame: identity },
+            viewport: { width: 400, height: 300 },
+            target: { kind: 'element', rect: { x: 10, y: 10, width: 10, height: 10 } },
+            screenshotId: 'image',
+        };
+        let listener: ((event: BrowserAnnotationEvent) => void) | undefined;
+        const subscribe = (next: typeof listener) => {
+            listener = next;
+            return () => {
+                listener = undefined;
+            };
+        };
+        const transport = {
+            getAnnotationDraftState: vi.fn(async () => ({ revision: 1, annotations: [item] })),
+        } as unknown as Transport;
+        const bridge = vi.fn(async () => ({ active: true }));
+        const div = document.createElement('div');
+        document.body.append(div);
+        const root = createRoot(div);
+        function Panel() {
+            const comments = useBrowserAnnotations(
+                bridge,
+                transport,
+                { owner, projectId: 'project', tabId: 'tab' },
+                undefined,
+                subscribe,
+                { x: 0, y: 0, width: 400, height: 300 }
+            );
+            return (
+                <>
+                    {comments.button}
+                    {comments.preview}
+                </>
+            );
+        }
+        try {
+            await act(async () => root.render(<Panel />));
+            await act(async () => div.querySelector('button')!.click());
+            await act(async () => {
+                listener!({
+                    owner,
+                    tabId: 'tab',
+                    result: { markerHover: { id: item.id, position: { x: 30, y: 40, viewport: item.viewport } } },
+                });
+            });
+            await act(async () => new Promise(resolve => setTimeout(resolve, 250)));
+            expect(div.querySelector('[role="tooltip"]')?.textContent).toBe(item.comment);
+            expect(div.querySelector('textarea')).toBeNull();
+            await act(async () => listener!({ owner, tabId: 'tab', result: { markerHover: null } }));
+            expect(div.querySelector('[role="tooltip"]')).toBeNull();
+        } finally {
+            await act(async () => root.unmount());
+            div.remove();
+        }
+    });
+
     it('counts saved comments and discards only the comments of the matching draft', async () => {
         const owner = 'footer-comments-chat';
         const identity = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };

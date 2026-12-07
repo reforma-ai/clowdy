@@ -458,6 +458,7 @@ export default function BrowserTab() {
                         mode={drafting ? 'browser-new-tab' : 'navigate'}
                     />
                 )}
+                {comments.preview}
                 {comments.editor}
                 {current?.error && <div className={styles.message}>Couldn't load this page</div>}
                 {frozen && !current?.error && (

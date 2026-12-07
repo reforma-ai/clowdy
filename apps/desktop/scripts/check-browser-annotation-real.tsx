@@ -63,6 +63,7 @@ function Fixture() {
                 </button>
             </div>
             <div id="real-page" style={{ position: 'relative', height, width: 600 }}>
+                {annotation.preview}
                 {annotation.editor}
             </div>
             <ToastRegion />
