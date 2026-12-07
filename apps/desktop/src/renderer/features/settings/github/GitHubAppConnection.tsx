@@ -94,7 +94,7 @@ export function GitHubAppConnection({
             )}
             {status && (
                 <>
-                    {(!compact || !status.authorization) && (
+                    {!status.authorization && (
                         <Text variant={compact ? 'xs' : 'sm'} color={compact ? 'secondary' : undefined}>
                             {status.connected
                                 ? 'GitHub connected'
@@ -106,7 +106,7 @@ export function GitHubAppConnection({
                     {status.authorization ? (
                         <Box gap="sm">
                             <Text variant={compact ? 'xs' : 'sm'} color={compact ? 'secondary' : undefined}>
-                                Enter this code on GitHub
+                                Enter this code on GitHub to authorize Clowdy
                             </Text>
                             <Box direction="row" gap="sm" align="center">
                                 <Text variant="code" select="text">
@@ -115,7 +115,7 @@ export function GitHubAppConnection({
                                 <CopyButton
                                     value={status.authorization.userCode}
                                     size="xs"
-                                    variant="ghost"
+                                    variant="filling"
                                     aria-label="Copy code"
                                 />
                             </Box>
