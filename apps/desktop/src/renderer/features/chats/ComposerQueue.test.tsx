@@ -140,7 +140,9 @@ describe('the queue in the composer', () => {
             requestId: 'unsent',
             error: { code: 'unavailable', message: 'Offline' },
         });
-        await act(async () => previewOf('Queued words Comment 1').click());
+        const preview = previewOf('Queued words Comment 1: change');
+        expect(preview.textContent).toBe('Queued words Comment 1: change');
+        await act(async () => preview.click());
         const first = sent[0];
         expect(annotationsOf(chat.id)).toEqual([]);
         await act(async () => {
