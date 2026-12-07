@@ -201,7 +201,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 <SettingsLayout.Block className={styles.row}>
                     <div className={styles.body}>
                         <div className={styles.heading}>
-                            <Text variant="md" weight="medium">
+                            <Text variant="sm" weight="medium">
                                 Briefback
                             </Text>
                             <Chip size="xs" data-testid="briefback-status">
