@@ -2,7 +2,10 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
+import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
+import { Dialog } from '@clowdy/components/Modal';
+import { DialogLayout } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
@@ -520,70 +523,6 @@ export const DelegationPage = observer(function DelegationPage() {
                             Add role
                         </Button>
                     </SettingsLayout.Row>
-                    {editing && (
-                        <SettingsLayout.Row title="Role profile" description={editing.id} stacked>
-                            <Box gap="sm">
-                                <Text variant="sm">Name</Text>
-                                <Input
-                                    type="text"
-                                    aria-label="Role name"
-                                    value={editing.label}
-                                    onChange={label => setEditing({ ...editing, label })}
-                                />
-                                <Text variant="sm">When to choose this role</Text>
-                                <Textarea
-                                    aria-label="Role description"
-                                    value={editing.description}
-                                    onChange={description => setEditing({ ...editing, description })}
-                                />
-                                <Text variant="sm">Additional instructions for delegated agents</Text>
-                                <Textarea
-                                    aria-label="Role instructions"
-                                    value={editing.instructions ?? ''}
-                                    onChange={instructions => setEditing({ ...editing, instructions })}
-                                />
-                                <RoleToolDeny
-                                    deny={editing.deny}
-                                    onChange={deny => {
-                                        const { deny: _previous, ...rest } = editing;
-                                        setEditing({ ...rest, ...(deny && { deny }) });
-                                    }}
-                                />
-                                <Box direction="row" gap="xs">
-                                    <Button
-                                        size="sm"
-                                        isDisabled={!editing.label.trim()}
-                                        onPress={() => {
-                                            const { models: _models, ...fields } = editing;
-                                            save(previous => {
-                                                const existing = previous.profiles?.find(item => item.id === fields.id);
-                                                return {
-                                                    ...previous,
-                                                    profiles: existing
-                                                        ? previous.profiles?.map(item => {
-                                                              if (item.id !== fields.id) return item;
-                                                              // A role whose denials were all cleared is unrestricted again.
-                                                              const { deny: _deny, ...kept } = item;
-                                                              return { ...kept, ...fields, label: fields.label.trim() };
-                                                          })
-                                                        : [
-                                                              ...(previous.profiles ?? []),
-                                                              { ...fields, label: fields.label.trim() },
-                                                          ],
-                                                };
-                                            });
-                                            setEditing(undefined);
-                                        }}
-                                    >
-                                        Save role
-                                    </Button>
-                                    <Button size="sm" variant="ghost" onPress={() => setEditing(undefined)}>
-                                        Cancel
-                                    </Button>
-                                </Box>
-                            </Box>
-                        </SettingsLayout.Row>
-                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Model usage">
@@ -638,6 +577,95 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            <Dialog
+                name="delegation-role"
+                width={640}
+                isOpen={editing !== undefined}
+                onOpenChange={open => {
+                    if (!open) setEditing(undefined);
+                }}
+                closeButton
+                closeOnEscape
+                clickOut
+            >
+                {editing && (
+                    <DialogLayout
+                        title={
+                            delegationProfiles(settings ?? {}).some(profile => profile.id === editing.id)
+                                ? 'Edit role'
+                                : 'Add role'
+                        }
+                        actions={
+                            <>
+                                <Button variant="bordered" onPress={() => setEditing(undefined)}>
+                                    Cancel
+                                </Button>
+                                <Button
+                                    color="primary"
+                                    isDisabled={!editing.label.trim()}
+                                    onPress={() => {
+                                        const { models: _models, ...fields } = editing;
+                                        save(previous => {
+                                            const existing = previous.profiles?.find(item => item.id === fields.id);
+                                            return {
+                                                ...previous,
+                                                profiles: existing
+                                                    ? previous.profiles?.map(item => {
+                                                          if (item.id !== fields.id) return item;
+                                                          const { deny: _deny, ...kept } = item;
+                                                          return { ...kept, ...fields, label: fields.label.trim() };
+                                                      })
+                                                    : [
+                                                          ...(previous.profiles ?? []),
+                                                          { ...fields, label: fields.label.trim() },
+                                                      ],
+                                            };
+                                        });
+                                        setEditing(undefined);
+                                    }}
+                                >
+                                    Save role
+                                </Button>
+                            </>
+                        }
+                    >
+                        <FormField layout="vertical">
+                            <FormField.Label>Name</FormField.Label>
+                            <Input
+                                type="text"
+                                aria-label="Role name"
+                                value={editing.label}
+                                onChange={label => setEditing({ ...editing, label })}
+                            />
+                        </FormField>
+                        <FormField layout="vertical">
+                            <FormField.Label>When to choose this role</FormField.Label>
+                            <Textarea
+                                aria-label="Role description"
+                                value={editing.description}
+                                rows={3}
+                                onChange={description => setEditing({ ...editing, description })}
+                            />
+                        </FormField>
+                        <FormField layout="vertical">
+                            <FormField.Label>Additional instructions for delegated agents</FormField.Label>
+                            <Textarea
+                                aria-label="Role instructions"
+                                value={editing.instructions ?? ''}
+                                rows={5}
+                                onChange={instructions => setEditing({ ...editing, instructions })}
+                            />
+                        </FormField>
+                        <RoleToolDeny
+                            deny={editing.deny}
+                            onChange={deny => {
+                                const { deny: _previous, ...rest } = editing;
+                                setEditing({ ...rest, ...(deny && { deny }) });
+                            }}
+                        />
+                    </DialogLayout>
+                )}
+            </Dialog>
         </SettingsLayout.Page>
     );
 });

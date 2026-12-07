@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +15,8 @@ let store: RootStore;
 let transport: FixtureTransport;
 
 beforeEach(async () => {
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     transport = new FixtureTransport();
     await transport.command({
         type: 'settings.setDelegation',
@@ -38,8 +41,12 @@ beforeEach(async () => {
     await vi.waitFor(() => expect(container.querySelector('[aria-label^="Research selection:"]')).not.toBeNull());
 });
 
-afterEach(() => {
-    act(() => root.unmount());
+afterEach(async () => {
+    await act(async () => {
+        for (const modal of Modal.opened) await modal.close(false);
+        root.unmount();
+    });
+    vi.restoreAllMocks();
     container.remove();
     store.dispose();
 });
@@ -69,15 +76,17 @@ const press = async (element: Element) => {
 describe('delegation settings', () => {
     it('creates a custom role and keeps its ID when renamed', async () => {
         const button = (name: string) =>
-            [...container.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+            [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
         const name = (value: string) =>
             act(() => {
-                const input = container.querySelector<HTMLInputElement>('input[aria-label="Role name"]')!;
+                const input = document.querySelector<HTMLInputElement>('input[aria-label="Role name"]')!;
                 input.focus();
                 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
                 input.dispatchEvent(new Event('input', { bubbles: true }));
             });
         await press(button('Add role'));
+        expect(Modal.opened).toHaveLength(1);
+        expect(container.querySelector('input[aria-label="Role name"]')).toBeNull();
         name('Documentation');
         await press(button('Save role'));
         await vi.waitFor(async () =>
@@ -96,9 +105,9 @@ describe('delegation settings', () => {
 
     it('denies Clowdy tools for a built-in role and clears the denial again', async () => {
         const button = (name: string) =>
-            [...container.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+            [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
         const box = (label: string) =>
-            [...container.querySelectorAll('label')]
+            [...document.querySelectorAll('label')]
                 .find(element => element.textContent?.trim() === label)!
                 .querySelector('input')!;
         const research = async () =>
@@ -128,16 +137,16 @@ describe('delegation settings', () => {
 
     it('denies Claude Code tools apart from Clowdy tools and says other agents are not restricted', async () => {
         const button = (name: string) =>
-            [...container.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+            [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
         const box = (label: string) =>
-            [...container.querySelectorAll('label')]
+            [...document.querySelectorAll('label')]
                 .find(element => element.textContent?.trim() === label)!
                 .querySelector('input')!;
         const research = async () =>
             (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
         await press(button('Edit Research'));
-        expect(container.textContent).toContain('Codex and other agents have no such setting');
-        expect(container.textContent).toContain('This is not a sandbox');
+        expect(document.body.textContent).toContain('Codex and other agents have no such setting');
+        expect(document.body.textContent).toContain('This is not a sandbox');
         await act(async () => box('Shell').click());
         await act(async () => box('Tasks').click());
         await press(button('Save role'));
