@@ -3187,6 +3187,17 @@ describe('worktree cards', () => {
         }
     );
 
+    it('opens folder settings from the folder menu', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        await draw();
+        await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await press(menuItem('Folder settings…'));
+        await vi.waitFor(() => expect(document.querySelector('input[aria-label="Base branch"]')).not.toBeNull());
+        expect(document.body.textContent).toContain('Settings of car-rental');
+        for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+    });
+
     it('opens branch selection for the main checkout without creating a workspace', async () => {
         await restart();
         const commands = vi.spyOn(store.transport, 'command');
