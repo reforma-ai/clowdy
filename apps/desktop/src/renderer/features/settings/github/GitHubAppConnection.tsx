@@ -87,7 +87,6 @@ export function GitHubAppConnection({
             {status.connected && (
                 <>
                     <Button size={settings ? 'sm' : 'xs'} variant="bordered" href={status.installUrl}>
-                        <Github size={14} aria-hidden="true" />
                         Manage repository access
                     </Button>
                     <Button
