@@ -18,6 +18,7 @@ export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
             projectId={key.projectId}
             place={placeRef(key)}
             onGranted={refresh}
+            outlined
         />
     );
 }

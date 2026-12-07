@@ -1,5 +1,6 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Card } from '@clowdy/components/Card';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useRef, useState } from 'react';
 
@@ -15,11 +16,13 @@ export function GitHubRepositoryAccess({
     projectId,
     place,
     onGranted,
+    outlined = false,
 }: {
     transport: Transport;
     projectId: string;
     place: PlaceRef;
     onGranted?: () => void;
+    outlined?: boolean;
 }) {
     const [access, setAccess] = useState<RepositoryAccess>();
     const [error, setError] = useState('');
@@ -66,7 +69,7 @@ export function GitHubRepositoryAccess({
     const recheck = () => setAttempt(value => value + 1);
 
     if (!error && (access?.state === 'not_github' || access?.state === 'granted')) return null;
-    return (
+    const content = (
         <Box gap="sm" align="start" role="group" aria-label="GitHub repository access">
             {loading && (
                 <Text variant="xs" role="status">
@@ -117,5 +120,12 @@ export function GitHubRepositoryAccess({
                 </Button>
             )}
         </Box>
+    );
+    return outlined ? (
+        <Card variant="bordered" size="sm">
+            {content}
+        </Card>
+    ) : (
+        content
     );
 }
