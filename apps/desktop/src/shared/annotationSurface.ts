@@ -11,6 +11,7 @@ export interface AnnotationSurfaceModel {
     id: string;
     text: string;
     preview?: boolean;
+    footer?: { count: number; canDiscard: boolean };
     warning?: number;
     editing: boolean;
     pending: boolean;
@@ -23,7 +24,8 @@ export interface AnnotationSurfaceModel {
 export type AnnotationSurfaceAction =
     | { type: 'text'; text: string }
     | { type: 'size'; height: number }
-    | { type: 'save' | 'cancel' | 'delete' };
+    | { type: 'save' | 'cancel' | 'delete' }
+    | { type: 'send' | 'discard' };
 export interface AnnotationSurfaceBridge {
     set(id: string, model: AnnotationSurfaceModel | null, bounds: BrowserBounds | null): Promise<void>;
     onAction(listener: (id: string, action: AnnotationSurfaceAction) => void): () => void;

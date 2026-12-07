@@ -764,6 +764,61 @@ async function checkRealComposer() {
         );
         await run(`document.querySelector('[aria-label="Browser comments"]').click()`);
         await sleep(250);
+        await run('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Show footer").click()');
+        await run(`document.querySelector('[aria-label="Browser comments"]').click()`);
+        await sleep(150);
+        assert.equal(child(), undefined, 'empty annotation mode must have no footer');
+        const beforeFooter = guest.getBounds();
+        click(80, 40);
+        await wait(visibleEditor);
+        await typeDraft('Footer comment');
+        await child().webContents.executeJavaScript(
+            `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`
+        );
+        const surfaces = () =>
+            parent.contentView.children.filter(
+                view =>
+                    view.webContents &&
+                    !view.webContents.isDestroyed() &&
+                    view.webContents.getURL().includes('annotation-overlay.html')
+            );
+        await wait(
+            async () =>
+                surfaces().length === 1 &&
+                (await surfaces()[0].webContents.executeJavaScript(
+                    `document.querySelector('[aria-label="Browser comment actions"]')?.textContent.includes('1 comment')`
+                ))
+        );
+        const footer = surfaces()[0];
+        const footerBounds = footer.getBounds();
+        await snapshot('06-footer');
+        assert.deepEqual(guest.getBounds(), beforeFooter);
+        assert(
+            footerBounds.y >= beforeFooter.y &&
+                footerBounds.y + footerBounds.height <= beforeFooter.y + beforeFooter.height
+        );
+        assert(footerBounds.width < beforeFooter.width);
+        click(90, 30);
+        await wait(
+            async () =>
+                surfaces().length === 2 &&
+                (await surfaces().at(-1).webContents.executeJavaScript('!!document.querySelector("textarea")'))
+        );
+        assert.equal(surfaces()[0], footer, 'footer and editor must coexist with the editor on top');
+        await surfaces()
+            .at(-1)
+            .webContents.executeJavaScript(
+                `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`
+            );
+        await wait(() => surfaces().length === 1);
+        await footer.webContents.executeJavaScript(
+            `Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Discard').click()`
+        );
+        await wait(() => surfaces().length === 0);
+        assert.deepEqual(guest.getBounds(), beforeFooter);
+        console.log(
+            'Verified floating comment footer, no zero-count surface, simultaneous editor and footer, and discard without resizing the native page'
+        );
         console.log(
             'Verified actual BrowserAnnotations React editor and toolbar, saving and editing marker, short viewport, chat switch, guest privacy and unchanged page bounds'
         );

@@ -39,6 +39,7 @@ const subscribe = (listener: (event: BrowserAnnotationEvent) => void) => {
 function Fixture() {
     const [owner, setOwner] = useState('fixture-chat');
     const [height, setHeight] = useState(360);
+    const [showFooter, setShowFooter] = useState(false);
     const annotation = useBrowserAnnotations(
         fixture.command,
         transport,
@@ -61,8 +62,12 @@ function Fixture() {
                 <button type="button" onClick={() => setHeight(value => (value === 130 ? 360 : 130))}>
                     Short page
                 </button>
+                <button type="button" onClick={() => setShowFooter(true)}>
+                    Show footer
+                </button>
             </div>
             <div id="real-page" style={{ position: 'relative', height, width: 600 }}>
+                {showFooter && annotation.footer}
                 {annotation.preview}
                 {annotation.editor}
             </div>

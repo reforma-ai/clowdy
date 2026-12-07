@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { MAX_BROWSER_COMMENTS } from '@clowdy/protocol';
 import { app, BrowserWindow, WebContentsView } from 'electron';
 
 import { ANNOTATION_SURFACE } from '../../shared/annotationSurface';
@@ -12,6 +13,7 @@ import type { BrowserBounds } from '../../shared/browser';
 const URL = APP_ORIGIN + '/annotation-overlay.html';
 type Entry = {
     parent: BrowserWindow;
+    slot: 'editor' | 'footer';
     view?: WebContentsView;
     viewId?: number;
     pageVisible?: boolean;
@@ -23,7 +25,7 @@ type Entry = {
     offscreen?: boolean;
     releaseSpace?: () => void;
 };
-const entries = new Map<number, Entry>();
+const entries = new Map<number, { editor: Entry; footer: Entry }>();
 const children = new Map<number, Entry>();
 
 function dispose(entry: Entry) {
@@ -63,49 +65,72 @@ function update(entry: Entry) {
     const prior = view.getBounds();
     if (prior.x !== native.x || prior.y !== native.y || prior.width !== native.width || prior.height !== native.height)
         view.setBounds(native);
-    if (parent.contentView.children.at(-1) !== view) parent.contentView.addChildView(view);
+    const siblings = parent.contentView.children;
+    const editor = entries.get(parent.webContents.id)?.editor.view;
+    if (entry.slot === 'footer' && editor && siblings.includes(editor)) {
+        if (siblings.indexOf(view) !== siblings.indexOf(editor) - 1 || siblings.at(-1) !== editor) {
+            parent.contentView.addChildView(view);
+            parent.contentView.addChildView(editor);
+        }
+    } else if (siblings.at(-1) !== view) parent.contentView.addChildView(view);
     const visible = native.width > 0 && native.height > 0;
     if (view.getVisible() !== visible) view.setVisible(visible);
-    if (visible && !model.preview && !entry.focused && parent.isFocused()) {
+    if (visible && !model.preview && !model.footer && !entry.focused && parent.isFocused()) {
         entry.focused = true;
         view.webContents.focus();
     }
 }
 
 export function attachAnnotationSurface(parent: BrowserWindow, releaseSpace?: Entry['releaseSpace']) {
-    const entry: Entry = { parent, ready: false, focused: false, releaseSpace, pageVisible: true };
+    const make = (slot: Entry['slot']): Entry => ({
+        parent,
+        slot,
+        ready: false,
+        focused: false,
+        releaseSpace,
+        pageVisible: true,
+    });
+    const slots = { editor: make('editor'), footer: make('footer') };
+    const all = Object.values(slots);
     const contentsId = parent.webContents.id;
-    entries.set(contentsId, entry);
-    const refresh = () => update(entry);
+    entries.set(contentsId, slots);
+    const refresh = () => all.forEach(update);
     parent.on('resize', refresh);
     parent.on('show', refresh);
     parent.on('hide', refresh);
     parent.on('restore', refresh);
     parent.on('minimize', refresh);
     parent.on('sheet-begin', () => {
-        entry.sheetOpen = true;
+        all.forEach(entry => {
+            entry.sheetOpen = true;
+        });
         refresh();
     });
     parent.on('sheet-end', () => {
-        entry.sheetOpen = false;
+        all.forEach(entry => {
+            entry.sheetOpen = false;
+        });
         refresh();
     });
     parent.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-        if (mainFrame && !inPlace) dispose(entry);
+        if (mainFrame && !inPlace) all.forEach(dispose);
     });
     parent.once('closed', () => {
         entries.delete(contentsId);
-        dispose(entry);
+        all.forEach(dispose);
     });
 }
 
 export function setAnnotationSurfacePageVisible(parent: BrowserWindow, visible: boolean) {
     if (parent.isDestroyed() || !parent.webContents) return;
-    const entry = entries.get(parent.webContents.id);
-    if (entry && entry.pageVisible !== visible) {
-        entry.pageVisible = visible;
-        update(entry);
-    }
+    const slots = entries.get(parent.webContents.id);
+    if (slots)
+        for (const entry of Object.values(slots)) {
+            if (entry.pageVisible !== visible) {
+                entry.pageVisible = visible;
+                update(entry);
+            }
+        }
 }
 
 async function create(entry: Entry, preload: string, offscreen = false) {
@@ -152,6 +177,13 @@ function validModel(id: string, model: AnnotationSurfaceModel) {
         model &&
         model.id === id &&
         (model.preview === undefined || typeof model.preview === 'boolean') &&
+        (model.footer === undefined ||
+            (model.footer !== null &&
+                Number.isSafeInteger(model.footer.count) &&
+                model.footer.count > 0 &&
+                model.footer.count <= MAX_BROWSER_COMMENTS &&
+                typeof model.footer.canDiscard === 'boolean' &&
+                !model.preview)) &&
         typeof model.text === 'string' &&
         model.text.length <= 4000 &&
         ['editing', 'pending', 'canSave', 'dark'].every(
@@ -189,13 +221,14 @@ export function registerAnnotationSurfaceIpc(
     ipc.handle(
         ANNOTATION_SURFACE.set,
         async (event, id: string, model: AnnotationSurfaceModel | null, bounds: BrowserBounds | null) => {
-            const entry = entries.get(event.sender.id);
-            if (!entry || !trusted(event) || typeof id !== 'string' || id.length > 100)
+            const slots = entries.get(event.sender.id);
+            if (!slots || !trusted(event) || typeof id !== 'string' || id.length > 100)
                 throw new Error('Untrusted sender');
             if (model === null) {
-                if (entry.model?.id === id) dispose(entry);
+                for (const entry of Object.values(slots)) if (entry.model?.id === id) dispose(entry);
                 return;
             }
+            const entry = model.footer ? slots.footer : slots.editor;
             if (!validModel(id, model) || !validBounds(bounds, entry.parent))
                 throw new Error('Invalid annotation surface');
             if (entry.model && entry.model.id !== id) dispose(entry);
@@ -220,11 +253,17 @@ export function registerAnnotationSurfaceIpc(
         if (!entry || !trusted(event) || event.senderFrame?.url !== URL || entry.model?.id !== id || !action) return;
         if (entry.model.preview && action.type !== 'size') return;
         if (
+            entry.model.footer
+                ? !['size', 'send', 'discard'].includes(action.type)
+                : ['send', 'discard'].includes(action.type)
+        )
+            return;
+        if (
             action.type === 'text'
                 ? typeof action.text === 'string' && action.text.length <= 4000
                 : action.type === 'size'
                   ? Number.isFinite(action.height) && action.height > 0 && action.height <= 512
-                  : ['save', 'cancel', 'delete'].includes(action.type)
+                  : ['save', 'cancel', 'delete', 'send', 'discard'].includes(action.type)
         ) {
             if (!entry.parent.isDestroyed()) entry.parent.webContents.send(ANNOTATION_SURFACE.action, id, action);
         }

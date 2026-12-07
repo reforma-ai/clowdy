@@ -550,6 +550,7 @@ describe('browser comment ownership', () => {
                 annotations: [],
             });
             expect(annotationDraftOf(owner).annotations).toEqual([]);
+            expect(div.querySelector('[aria-label="Browser comment actions"]')).toBeNull();
             expect(docMentions(draftOf(owner))).toEqual([]);
             expect(JSON.stringify(draftOf(owner))).toContain('Keep words');
         } finally {
