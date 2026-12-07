@@ -470,7 +470,8 @@ export function useBrowserAnnotations(
             } catch {
                 // Keep the original capture and text; a transient position read cannot discard the draft.
             } finally {
-                if (alive) timer = setTimeout(read, 120);
+                // Follow the live anchor at frame cadence, with only one position read in flight.
+                if (alive) timer = setTimeout(read, 16);
             }
         };
         void read();

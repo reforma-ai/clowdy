@@ -204,11 +204,12 @@ export function registerAnnotationSurfaceIpc(
             if (!validModel(id, model) || !validBounds(bounds, entry.parent))
                 throw new Error('Invalid annotation surface');
             if (entry.model && entry.model.id !== id) dispose(entry);
+            const modelChanged = JSON.stringify(entry.model) !== JSON.stringify(model);
             entry.model = model;
             entry.bounds = bounds;
             if (!entry.view) await create(entry, preload, offscreen);
             if (entry.model?.id !== id) return;
-            if (entry.ready) entry.view?.webContents.send(ANNOTATION_SURFACE.state, entry.model);
+            if (entry.ready && modelChanged) entry.view?.webContents.send(ANNOTATION_SURFACE.state, entry.model);
             update(entry);
         }
     );

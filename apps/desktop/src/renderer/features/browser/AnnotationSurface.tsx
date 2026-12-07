@@ -42,7 +42,7 @@ export function AnnotationSurface({
         last.current = key;
         serial.current = serial.current
             .catch(() => undefined)
-            .then(() => (alive.current ? bridge.set(id, value, bounds) : undefined))
+            .then(() => (alive.current && last.current === key ? bridge.set(id, value, bounds) : undefined))
             .catch(() => {
                 void bridge.set(id, null, null).catch(() => undefined);
                 if (alive.current) setFailed(true);

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { AnnotationComposerCard } from './features/browser/AnnotationComposerCard';
+import { startComposerRing } from './stream/composerRing';
 
 import type { AnnotationSurfaceChildBridge, AnnotationSurfaceModel } from '../shared/annotationSurface';
 
@@ -51,5 +52,6 @@ function App() {
         </div>
     ) : null;
 }
+startComposerRing();
 document.documentElement.style.background = 'transparent';
 createRoot(document.getElementById('root')!).render(<App />);
