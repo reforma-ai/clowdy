@@ -13,6 +13,7 @@ import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Close, Lock, Split, Undo } from '@clowdy/icons/12';
+import { Sliders } from '@clowdy/icons/14';
 import {
     BUILTIN_DELEGATION_ROLES,
     CLAUDE_NATIVE_TOOL_CATEGORIES,
@@ -443,15 +444,17 @@ export const DelegationPage = observer(function DelegationPage() {
                         return (
                             <SettingsLayout.Row key={role} title={profile.label} description={profile.description}>
                                 <Button
-                                    size="xs"
+                                    size="sm"
                                     variant="ghost"
+                                    aria-label={`Edit ${profile.label}`}
                                     isDisabled={!settings}
                                     onPress={() => {
                                         setModelsChanged(false);
                                         setEditing(profile);
                                     }}
                                 >
-                                    Edit {profile.label}
+                                    <Sliders aria-hidden="true" />
+                                    Edit
                                 </Button>
                             </SettingsLayout.Row>
                         );

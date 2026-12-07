@@ -47,7 +47,9 @@ beforeEach(async context => {
     await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
     await vi.waitFor(() =>
         expect(
-            [...container.querySelectorAll('button')].find(button => button.textContent === 'Edit Research')
+            [...container.querySelectorAll('button')].find(
+                button => button.getAttribute('aria-label') === 'Edit Research'
+            )
         ).not.toBeNull()
     );
 });
@@ -85,7 +87,9 @@ const press = async (element: Element) => {
 };
 
 const button = (name: string) =>
-    [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+    [...document.querySelectorAll('button')].find(
+        element => element.getAttribute('aria-label') === name || element.textContent?.trim() === name
+    )!;
 const openCode = () => press(button('Edit Code'));
 const saveRole = () => press(button('Save role'));
 const draftModels = () => document.querySelectorAll('[aria-label^="Remove Code model"]');
@@ -93,7 +97,9 @@ const draftModels = () => document.querySelectorAll('[aria-label^="Remove Code m
 describe('delegation settings', () => {
     it('creates a custom role and keeps its ID when renamed', async () => {
         const button = (name: string) =>
-            [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+            [...document.querySelectorAll('button')].find(
+                element => element.getAttribute('aria-label') === name || element.textContent?.trim() === name
+            )!;
         const name = (value: string) =>
             act(() => {
                 const input = document.querySelector<HTMLInputElement>('input[aria-label="Role name"]')!;
@@ -176,7 +182,9 @@ describe('delegation settings', () => {
 
     it('denies Clowdy tools for a built-in role and clears the denial again', async () => {
         const button = (name: string) =>
-            [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+            [...document.querySelectorAll('button')].find(
+                element => element.getAttribute('aria-label') === name || element.textContent?.trim() === name
+            )!;
         const box = (label: string) =>
             [...document.querySelectorAll('label')]
                 .find(element => element.textContent?.trim() === label)!
@@ -223,7 +231,9 @@ describe('delegation settings', () => {
 
     it('denies Claude Code tools apart from Clowdy tools and says other agents are not restricted', async () => {
         const button = (name: string) =>
-            [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+            [...document.querySelectorAll('button')].find(
+                element => element.getAttribute('aria-label') === name || element.textContent?.trim() === name
+            )!;
         const box = (label: string) =>
             [...document.querySelectorAll('label')]
                 .find(element => element.textContent?.trim() === label)!
