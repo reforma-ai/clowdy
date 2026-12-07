@@ -95,8 +95,10 @@ describe('GitHubConnection', () => {
         expect(await flow.connection.read()).toEqual({ connected: false, installUrl: GITHUB_INSTALL_URL });
 
         flow.connection.authorize();
+        expect((await flow.connection.read()).authorizing).toBe(true);
         flow.code();
         expect((await flow.connection.read()).authorization?.userCode).toBe('ABCD-1234');
+        expect((await flow.connection.read()).authorizing).toBeUndefined();
 
         flow.succeed();
         await settle();

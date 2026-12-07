@@ -7,6 +7,8 @@ import { Text } from '@clowdy/components/Text';
 import { Github } from '@clowdy/icons/logo';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { watchGitHubChanges } from '../../../shared/watchGitHubChanges';
+
 import type { GitHubAppStatus } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
@@ -25,7 +27,6 @@ export function GitHubAppConnection({
     const [status, setStatus] = useState<GitHubAppStatus>();
     const [error, setError] = useState('');
     const [pending, setPending] = useState(false);
-    const [revokeUrl, setRevokeUrl] = useState<string>();
     const generation = useRef(0);
     const lastConnected = useRef<boolean | undefined>(undefined);
     const changed = useRef(onChanged);
@@ -45,16 +46,9 @@ export function GitHubAppConnection({
     }, [transport]);
 
     useEffect(() => {
-        void refresh();
         const focus = () => void refresh();
         window.addEventListener('focus', focus);
-        const unsubscribe = transport.subscribe(
-            0,
-            event => {
-                if (event.data.type === 'github.changed') void refresh();
-            },
-            () => {}
-        );
+        const unsubscribe = watchGitHubChanges(transport, focus);
         return () => {
             ++generation.current;
             window.removeEventListener('focus', focus);
@@ -75,17 +69,18 @@ export function GitHubAppConnection({
         }
     };
 
+    const connecting = pending || status?.authorizing;
     const actions = status && !status.authorization && (
         <Box direction="row" gap="sm" wrap>
             {!status.connected && (
                 <Button
                     size={settings ? 'sm' : 'xs'}
                     color="contrast"
-                    isPending={pending}
+                    isPending={connecting}
                     spinnerPlacement="start"
                     onPress={() => void send(() => transport.startGitHubAppAuthorization())}
                 >
-                    {!pending && <Github size={14} aria-hidden="true" />}
+                    {!connecting && <Github size={14} aria-hidden="true" />}
                     Connect GitHub App
                 </Button>
             )}
@@ -101,8 +96,7 @@ export function GitHubAppConnection({
                         isPending={pending}
                         onPress={() =>
                             void send(async () => {
-                                const result = await transport.disconnectGitHubApp();
-                                setRevokeUrl(result.revokeUrl);
+                                await transport.disconnectGitHubApp();
                             })
                         }
                     >
@@ -192,16 +186,6 @@ export function GitHubAppConnection({
                     )}
                 </>
             )}
-            {revokeUrl && (
-                <Box gap="sm">
-                    <Text variant="sm">
-                        Disconnected from Clowdy — revoke the authorization on GitHub to remove it there too
-                    </Text>
-                    <Button size="sm" variant="bordered" href={revokeUrl}>
-                        Revoke on GitHub
-                    </Button>
-                </Box>
-            )}
             {error && (
                 <Button size="sm" variant="bordered" isDisabled={pending} onPress={() => void refresh()}>
                     Try again
@@ -223,11 +207,20 @@ export function GitHubAppConnection({
                         )}
                     </Box>
                 }
-                description="An alternative to GitHub CLI with access limited to selected repositories"
+                description={
+                    <>
+                        An alternative to GitHub CLI with access limited to selected repositories
+                        <Box as="span" direction="row" align="start">
+                            <Button variant="inline" href="https://github.com/settings/apps/authorizations">
+                                Manage access on GitHub
+                            </Button>
+                        </Box>
+                    </>
+                }
             >
                 {actions}
             </SettingsLayout.Row>
-            {(!status || error || status.failure || status.authorization || revokeUrl) && (
+            {(!status || error || status.failure || status.authorization) && (
                 <SettingsLayout.Block>{details}</SettingsLayout.Block>
             )}
         </>

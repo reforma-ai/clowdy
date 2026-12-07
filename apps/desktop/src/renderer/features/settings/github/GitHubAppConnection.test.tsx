@@ -23,8 +23,8 @@ afterEach(() => {
     container.remove();
 });
 
-async function render(transport: Transport) {
-    await act(async () => root.render(<GitHubAppConnection transport={transport} />));
+async function render(transport: Transport, settings = false) {
+    await act(async () => root.render(<GitHubAppConnection transport={transport} settings={settings} />));
 }
 async function press(label: string) {
     await act(async () => {
@@ -45,14 +45,24 @@ it('authorizes without gh, shows the device code and cancels without completing 
     expect((await base.getGitHubAppStatus()).connected).toBe(false);
 });
 
-it('disconnects locally and offers separate GitHub revocation', async () => {
+it('keeps the GitHub authorization management link after disconnect and remount', async () => {
     const base = new FixtureTransport();
-    await render(base);
-    expect(container.textContent).toContain('GitHub App connected');
-    expect(container.querySelector('a')?.getAttribute('href')).toContain('/clowdy-app/installations/new');
+    await render(base, true);
+    expect(container.textContent).toContain('Connected');
+    const management = () =>
+        [...container.querySelectorAll('a')].find(item => item.textContent === 'Manage access on GitHub');
+    expect(management()?.getAttribute('href')).toBe('https://github.com/settings/apps/authorizations');
+    expect(
+        [...container.querySelectorAll('a')].some(item =>
+            item.getAttribute('href')?.includes('/clowdy-app/installations/new')
+        )
+    ).toBe(true);
     await press('Disconnect GitHub App');
     expect((await base.getGitHubAppStatus()).connected).toBe(false);
-    expect(container.textContent).toContain('Revoke on GitHub');
+    expect(management()).toBeDefined();
+    await act(async () => root.render(null));
+    await render(base, true);
+    expect(management()).toBeDefined();
     expect(container.textContent).toContain('Connect GitHub App');
 });
 
@@ -66,4 +76,36 @@ it('refreshes after returning from GitHub and reports a failed status read with 
     await press('Try again');
     expect(container.textContent).not.toContain('GitHub is unavailable');
     expect(read).toHaveBeenCalledTimes(3);
+});
+
+it('follows the current cursor and keeps Connect pending until the code arrives', async () => {
+    const base = new FixtureTransport();
+    let event: Parameters<Transport['subscribe']>[1] | undefined;
+    let status = { connected: false, installUrl: 'https://github.com/apps/clowdy-app/installations/new' } as Awaited<
+        ReturnType<Transport['getGitHubAppStatus']>
+    >;
+    const subscribe = vi.fn((cursor: number, callback: Parameters<Transport['subscribe']>[1]) => {
+        event = callback;
+        return () => {};
+    });
+    await render(
+        overrideTransport(base, {
+            getRootSnapshot: async () => ({ ...(await base.getRootSnapshot()), cursor: 42 }),
+            subscribe,
+            getGitHubAppStatus: async () => status,
+            startGitHubAppAuthorization: async () => {
+                status = { ...status, authorizing: true };
+            },
+        })
+    );
+    expect(subscribe.mock.calls[0]?.[0]).toBe(42);
+    await press('Connect GitHub App');
+    expect(container.querySelector('button[data-pending="true"]')).not.toBeNull();
+    status = {
+        ...status,
+        authorizing: false,
+        authorization: { userCode: 'CODE-1234', verificationUri: 'https://github.com/login/device', expiresAt: 1234 },
+    };
+    await act(async () => event?.({ cursor: 43, at: 0, projectId: 'test', data: { type: 'github.changed' } }));
+    expect(container.textContent).toContain('CODE-1234');
 });

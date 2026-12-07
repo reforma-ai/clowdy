@@ -32,6 +32,7 @@ export interface GitHubConnectionOptions {
 export class GitHubConnection {
     readonly #options: GitHubConnectionOptions;
     #authorization?: GitHubAppAuthorization;
+    #authorizing = false;
     #failure?: GitHubAppStatus['failure'];
     #flow = 0;
 
@@ -42,6 +43,7 @@ export class GitHubConnection {
     async read(): Promise<GitHubAppStatus> {
         return {
             connected: await this.#options.auth.connected(),
+            ...(this.#authorizing && { authorizing: true }),
             ...(this.#authorization && { authorization: this.#authorization }),
             ...(this.#failure && { failure: this.#failure }),
             installUrl: GITHUB_INSTALL_URL,
@@ -53,12 +55,14 @@ export class GitHubConnection {
         const flow = ++this.#flow;
 
         this.#authorization = undefined;
+        this.#authorizing = true;
         this.#failure = undefined;
         this.#options.announce();
 
         this.#options.auth
             .authorize(code => {
                 if (flow !== this.#flow) return;
+                this.#authorizing = false;
                 this.#authorization = code;
                 this.#options.announce();
             })
@@ -72,6 +76,7 @@ export class GitHubConnection {
             )
             .finally(() => {
                 if (flow !== this.#flow) return;
+                this.#authorizing = false;
                 this.#authorization = undefined;
                 this.#options.announce();
             });
@@ -79,6 +84,7 @@ export class GitHubConnection {
 
     cancel(): void {
         this.#flow++;
+        this.#authorizing = false;
         this.#options.auth.cancelAuthorization();
         this.#authorization = undefined;
         this.#failure = undefined;
@@ -87,6 +93,7 @@ export class GitHubConnection {
 
     async disconnect(): Promise<GitHubAppDisconnectResult> {
         this.#flow++;
+        this.#authorizing = false;
         this.#authorization = undefined;
         this.#failure = undefined;
         try {

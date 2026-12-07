@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { openEffects } from '../features/openWith';
 import { GitHubAppConnection } from '../features/settings/github/GitHubAppConnection';
+import { watchGitHubChanges } from './watchGitHubChanges';
 
 import type { GitHubRepositoryAccess as RepositoryAccess } from '@clowdy/protocol';
 import type { GitHubRepositoryAccessMode, PlaceRef, Transport } from '../daemon/transport';
@@ -84,19 +85,12 @@ export function GitHubRepositoryAccess({
             }
         };
         current.refresh = () => void refresh();
-        void refresh();
         const focus = () => void refresh();
         window.addEventListener('focus', focus);
-        const unsubscribe = transport.subscribe(
-            0,
-            event => {
-                if (event.data.type === 'github.changed') {
-                    changed.current?.();
-                    void refresh();
-                }
-            },
-            () => {}
-        );
+        const unsubscribe = watchGitHubChanges(transport, focus, () => {
+            changed.current?.();
+            void refresh();
+        });
         return () => {
             current.active = false;
             window.removeEventListener('focus', focus);

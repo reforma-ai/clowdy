@@ -80,6 +80,8 @@ export interface GitHubAppAuthorization {
  */
 export interface GitHubAppStatus {
     connected: boolean;
+    /** Waiting for GitHub to issue the device code. */
+    authorizing?: boolean;
     authorization?: GitHubAppAuthorization;
     failure?: 'expired' | 'denied' | 'unavailable';
     /** Where the user installs the app on an account or organization, or adds repositories to it. */

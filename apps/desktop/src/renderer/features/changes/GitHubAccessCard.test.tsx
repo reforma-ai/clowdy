@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     event: undefined as ((event: { data: { type: string } }) => void) | undefined,
 }));
 const transport = {
+    getRootSnapshot: async () => ({ cursor: 42 }),
     getGitHubRepositoryAccess: mocks.access,
     setGitHubRepositoryAccessMode: mocks.setMode,
     subscribe: (_: number, callback: typeof mocks.event) => {
