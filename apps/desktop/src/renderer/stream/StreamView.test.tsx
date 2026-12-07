@@ -970,6 +970,32 @@ describe('StreamView', () => {
         expect(container.textContent).not.toContain('Compact conversation');
     });
 
+    it('only renders history from the penultimate completed compaction until expanded', async () => {
+        const compact = (n: number, state: 'done' | 'running') =>
+            item(n, { kind: 'tool', name: 'compact', toolCallId: `compact-${n}`, input: {}, state });
+        const history = [
+            ...items,
+            compact(4, 'done'),
+            item(5, { kind: 'user', text: 'Between compactions' }),
+            compact(6, 'done'),
+            item(7, { kind: 'user', text: 'Latest message' }),
+            compact(8, 'running'),
+        ];
+        await act(async () => root.render(<StreamView items={history.slice(0, 6)} trimCompactedHistory />));
+        expect(container.textContent).toContain('Fix the form');
+
+        await act(async () => root.render(<StreamView items={history} trimCompactedHistory />));
+        expect(container.textContent).not.toContain('Fix the form');
+        expect(container.textContent).toContain('Between compactions');
+        expect(container.textContent).toContain('Latest message');
+        const showOlder = [...container.querySelectorAll('button')].find(
+            button => button.textContent === 'Show older messages'
+        );
+        expect(showOlder).toBeDefined();
+        await act(async () => showOlder!.click());
+        expect(container.textContent).toContain('Fix the form');
+    });
+
     it('ends on the compaction alone while it runs, without the working line under it', async () => {
         const compacting = item(4, {
             kind: 'tool',

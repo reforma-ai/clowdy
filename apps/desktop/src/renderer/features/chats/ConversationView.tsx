@@ -37,6 +37,7 @@ function usageLimitMessage(reason: string): string {
 export interface ConversationViewProps
     extends Pick<
         StreamViewProps,
+        | 'trimCompactedHistory'
         | 'scrollMemory'
         | 'messageActions'
         | 'editing'
