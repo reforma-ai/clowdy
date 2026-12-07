@@ -143,6 +143,9 @@ export function codexWindows(response: {
                 kind: limitId === 'codex' ? 'quota' : 'scoped',
                 label: modelWindowLabel(windowLabel(window.windowDurationMins, fallback), model),
                 usedPercent: Math.min(100, Math.max(0, window.usedPercent)),
+                ...(typeof window.windowDurationMins === 'number' &&
+                    Number.isFinite(window.windowDurationMins) &&
+                    window.windowDurationMins > 0 && { durationMinutes: window.windowDurationMins }),
                 ...(typeof window.resetsAt === 'number' && { resetsAt: window.resetsAt * 1000 }),
             });
         }

@@ -175,6 +175,8 @@ export interface AgentUsageWindow {
     kind?: 'quota' | 'scoped' | 'spend';
     /** 0-100, how much of the window is used. */
     usedPercent: number;
+    /** Length of the quota window in minutes, when reported by the provider. */
+    durationMinutes?: number;
     /** Epoch milliseconds when the window resets. */
     resetsAt?: number;
 }

@@ -12,6 +12,7 @@ import { getRunWork } from '../src/db/runs';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
+import { codexWindows } from '../src/providers/codex/account';
 import { boundNote, threadIntro } from '../src/runs/prompts';
 import { delegationWeight } from '../src/runs/threads';
 import { toolsFor } from '../src/runs/tools';
@@ -424,13 +425,55 @@ describe('thread_spawn', () => {
         expect(readDelegation(h.store.db)).toEqual({ default: [choice], code: [], research: [] });
     });
 
+    test('balances usage before the reduction threshold', () => {
+        const weight = (usedPercent: number) =>
+            delegationWeight(
+                { state: 'ok', windows: [{ id: 'session', label: 'Session', usedPercent }] },
+                'sonnet',
+                80,
+                100
+            );
+        expect(weight(0)).toBe(1);
+        expect(weight(20)).toBeGreaterThan(weight(70));
+        expect(weight(70)).toBeGreaterThan(weight(80));
+        expect(weight(80) - weight(90)).toBeGreaterThan(weight(70) - weight(80));
+        expect(weight(100)).toBe(0);
+    });
+
+    test('compares reset time relative to window duration and respects the tightest quota', () => {
+        const hour = 3_600_000;
+        const now = 10 * hour;
+        const session = { id: 'session', label: 'Session', usedPercent: 90, resetsAt: now + hour };
+        const week = { id: 'weekly', label: 'Week', usedPercent: 90, resetsAt: now + (168 * hour) / 5 };
+        const weight = (...windows: (typeof session)[]) =>
+            delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, now);
+        expect(weight(session)).toBeCloseTo(weight(week), 10);
+        expect(weight(session)).toBeCloseTo(weight({ ...session, id: 'daily', resetsAt: now + (24 * hour) / 5 }), 10);
+        expect(weight(session)).toBeCloseTo(weight({ ...session, id: '5-hour' }), 10);
+        const codex = codexWindows({
+            rateLimits: {
+                primary: { usedPercent: 90, windowDurationMins: 10080, resetsAt: week.resetsAt / 1000 },
+            },
+        });
+        expect(delegationWeight({ state: 'ok', windows: codex }, 'sonnet', 80, 100, now)).toBeCloseTo(weight(week), 10);
+        expect(delegationWeight({ state: 'ok', windows: [session] }, 'sonnet', 70, 90, now)).toBe(0);
+
+        expect(weight(session)).toBeGreaterThan(weight({ ...session, resetsAt: now + 4 * hour }));
+        expect(weight({ ...session, usedPercent: 50 })).toBeGreaterThan(weight(session));
+        const tightWeek = { ...week, usedPercent: 99, resetsAt: now + 72 * hour };
+        expect(weight({ ...session, usedPercent: 50 }, tightWeek)).toBe(weight(tightWeek));
+        expect(weight({ ...week, usedPercent: 100, resetsAt: now + 1 })).toBe(0);
+        expect(weight({ ...week, usedPercent: 100, resetsAt: now })).toBe(1);
+        expect(weight({ ...session, usedPercent: 80.00001 })).toBeCloseTo(weight({ ...session, usedPercent: 80 }), 5);
+    });
+
     test('quota weights use the highest active shared or matching scoped window', () => {
         const windows = [
             { id: 'session', label: 'Session', usedPercent: 90 },
             { id: 'weekly', label: 'Week', usedPercent: 100, resetsAt: 10 },
             { id: 'weekly:opus', label: 'Opus', kind: 'scoped' as const, usedPercent: 100 },
         ];
-        expect(delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, 10)).toBe(0.5);
+        expect(delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, 10)).toBeCloseTo(0.275);
         expect(delegationWeight({ state: 'ok', windows }, 'opus', 80, 100, 10)).toBe(0);
         expect(delegationWeight(undefined, 'sonnet', 80, 100, 10)).toBe(1);
         expect(delegationWeight({ state: 'error', windows }, 'opus', 80, 100, 10)).toBe(1);
@@ -467,6 +510,36 @@ describe('thread_spawn', () => {
             );
         } finally {
             providers.usageOf = original;
+        }
+    });
+
+    test('weights random selection rather than always taking the least used model', async () => {
+        const { h, root, project } = await setup();
+        const { run } = await root('Pool parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                default: [
+                    { kind: 'model', engine: 'claude', model: 'opus' },
+                    { kind: 'model', engine: 'claude', model: 'sonnet' },
+                ],
+            },
+        });
+        const { providers, threads } = h.daemon.services;
+        const originalUsage = providers.usageOf.bind(providers);
+        const originalRandom = Math.random;
+        providers.usageOf = () => ({
+            state: 'ok',
+            windows: [{ id: 'weekly:opus', label: 'Opus', kind: 'scoped', usedPercent: 90 }],
+        });
+        try {
+            const selection = () => threads.resolveSelection(run, getProject(h.store.db, project.id)!, {});
+            Math.random = () => 0.1;
+            expect(selection().model).toBe('opus');
+            Math.random = () => 0.3;
+            expect(selection().model).toBe('sonnet');
+        } finally {
+            Math.random = originalRandom;
+            providers.usageOf = originalUsage;
         }
     });
 

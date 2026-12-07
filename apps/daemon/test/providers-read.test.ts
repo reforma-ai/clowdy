@@ -552,13 +552,28 @@ describe('Codex', () => {
         };
 
         expect(codexWindows(response)).toEqual([
-            { id: 'codex:primary', label: 'Session', kind: 'quota', usedPercent: 3, resetsAt: 1_795_030_875_000 },
-            { id: 'codex:secondary', label: 'Week', kind: 'quota', usedPercent: 18, resetsAt: 1_795_102_146_000 },
+            {
+                id: 'codex:primary',
+                label: 'Session',
+                kind: 'quota',
+                usedPercent: 3,
+                durationMinutes: 300,
+                resetsAt: 1_795_030_875_000,
+            },
+            {
+                id: 'codex:secondary',
+                label: 'Week',
+                kind: 'quota',
+                usedPercent: 18,
+                durationMinutes: 10080,
+                resetsAt: 1_795_102_146_000,
+            },
             {
                 id: 'spark:secondary',
                 label: 'Codex Spark',
                 kind: 'scoped',
                 usedPercent: 40,
+                durationMinutes: 10080,
                 resetsAt: 1_795_102_146_000,
             },
         ]);
@@ -627,7 +642,14 @@ describe('Codex', () => {
             state: 'ok',
             fetchedAt: 1_000,
             windows: [
-                { id: 'codex:primary', label: 'Session', kind: 'quota', usedPercent: 3, resetsAt: 1_795_030_875_000 },
+                {
+                    id: 'codex:primary',
+                    label: 'Session',
+                    kind: 'quota',
+                    usedPercent: 3,
+                    durationMinutes: 300,
+                    resetsAt: 1_795_030_875_000,
+                },
             ],
         });
     });

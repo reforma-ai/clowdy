@@ -205,9 +205,31 @@ export function delegationWeight(
             .filter(scope => scope && !['weekly', 'week', 'session', 'primary', 'secondary'].includes(scope));
         return scopes.some(scope => `-${name}-`.includes(`-${scope}-`));
     });
-    const used = Math.max(0, ...windows.map(window => window.usedPercent));
-    if (!windows.length || used < reduce) return 1;
-    return used >= stop ? 0 : (stop - used) / (stop - reduce);
+    return Math.min(
+        1,
+        ...windows.map(window => {
+            const used = Math.max(0, window.usedPercent);
+            if (used >= stop) return 0;
+            // Known fixed-length windows also cover older provider snapshots.
+            const period = window.id.split(':')[0];
+            const duration =
+                window.durationMinutes ??
+                (period === 'session' || period === '5-hour'
+                    ? 300
+                    : period === 'daily'
+                      ? 1440
+                      : period === 'weekly'
+                        ? 10080
+                        : undefined);
+            const remaining =
+                duration && duration > 0 && window.resetsAt !== undefined
+                    ? Math.max(0, Math.min(1, (window.resetsAt - now) / (duration * 60_000)))
+                    : 1;
+            // Keep a usage penalty even just before reset, and accelerate it above the reduction threshold.
+            const base = 1 - 0.5 * (used / stop) * (0.25 + 0.75 * remaining);
+            return used <= reduce ? base : base * ((stop - used) / (stop - reduce));
+        })
+    );
 }
 
 /** What a thread or a workflow worker runs on, as `ThreadService.resolveSelection` resolved it. */
