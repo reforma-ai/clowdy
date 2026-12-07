@@ -71,7 +71,7 @@ export function GitHubRepositoryAccess({
     if (!error && (access?.state === 'not_github' || access?.state === 'granted')) return null;
     const content = (
         <Box gap="sm" align="start" role="group" aria-label="GitHub repository access">
-            {loading && (
+            {loading && !access && !error && (
                 <Text variant="xs" role="status">
                     Checking GitHub access…
                 </Text>
