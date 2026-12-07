@@ -12,6 +12,7 @@ import type {
     BrowserAnnotationPosition,
     BrowserAnnotationResult,
 } from '../../shared/browserAnnotation';
+import type { AnnotationGuestPoint } from './browserAnnotationGuest';
 
 const WORLD_ID = 771;
 type Session = {
@@ -23,6 +24,7 @@ type Session = {
     document: BrowserDocument;
     valid: () => boolean;
     visible: () => boolean;
+    pointerPosition?: () => AnnotationGuestPoint | undefined;
     captured: Map<number, BrowserAnnotation['target']>;
     markers: Set<string>;
     suspended?: boolean;
@@ -165,7 +167,7 @@ export class BrowserAnnotationController {
                         session.capturing = false;
                         session.outsidePending = false;
                         session.editor = false;
-                        await this.#run(session, annotationGuestScript('dismiss'));
+                        await this.#run(session, annotationGuestScript('dismiss', session.pointerPosition?.()));
                         const message = error instanceof Error ? error.message : '';
                         this.#publish(session, {
                             active: true,
@@ -314,7 +316,12 @@ export class BrowserAnnotationController {
 
     command(
         command: BrowserAnnotationCommand,
-        target?: { contents: WebContents; valid: () => boolean; visible: () => boolean }
+        target?: {
+            contents: WebContents;
+            valid: () => boolean;
+            visible: () => boolean;
+            pointerPosition?: () => AnnotationGuestPoint | undefined;
+        }
     ): Promise<BrowserAnnotationResult> {
         const same =
             this.#requested?.tabId === command.tabId &&
@@ -398,7 +405,7 @@ export class BrowserAnnotationController {
                 if (command.type === 'dismiss') {
                     session.editor = false;
                     session.pendingId = undefined;
-                    await this.#run(session, annotationGuestScript('dismiss'));
+                    await this.#run(session, annotationGuestScript('dismiss', session.pointerPosition?.()));
                 }
                 if (command.type === 'markers') {
                     const markers = command.markers

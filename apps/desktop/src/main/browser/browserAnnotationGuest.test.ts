@@ -84,6 +84,18 @@ describe('annotation guest isolated program', () => {
         expect(run('verify', result.selection!.sequence)).toBe(false);
     });
 
+    it('restores the cursor at the current pointer on dismissal and hides it outside the page', () => {
+        point('down', 35, 40);
+        point('up', 35, 40);
+        run('dismiss', { x: 120, y: 90, visualScale: 0.5 });
+        const cursor = shadow.querySelector<HTMLElement>('.annotation-cursor')!;
+        expect(cursor.style.transform).toBe('translate(120px, 90px) scale(0.5)');
+        expect(cursor.dataset.kind).toBe('comment');
+        run('editor');
+        run('dismiss');
+        expect(cursor.dataset.kind).toBe('');
+    });
+
     it('refuses a visible password field and invalidates regions on viewport changes', () => {
         const input = document.createElement('input');
         input.type = 'password';
@@ -218,7 +230,7 @@ describe('annotation guest isolated program', () => {
             run('pointer', { phase: 'up', x: 30, y: 40, forceElement: true, button: 0 });
             expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('element');
             expect(shadow.querySelector('.selected-element')).not.toBeNull();
-            run('dismiss');
+            run('dismiss', { x: 30, y: 40, visualScale: 1 });
             run('modifiers', {});
             expect(cursor.dataset.kind).toBe('text');
             expect(cursor.querySelector('.bubble')).toBe(bubble);

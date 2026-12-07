@@ -12,6 +12,7 @@ export type AnnotationGuestSelection = {
 };
 export type AnnotationGuestBind = { id: string; sequence: number };
 export type AnnotationGuestModifiers = { forceElement?: boolean };
+export type AnnotationGuestPoint = { x: number; y: number; visualScale: number };
 export type AnnotationGuestPointer = AnnotationGuestModifiers & {
     phase: 'down' | 'move' | 'up';
     x: number;
@@ -63,7 +64,7 @@ type Controller = {
     position(id: string): { x: number; y: number; viewport: Viewport } | null | undefined;
     modifiers(input: AnnotationGuestModifiers): void;
     bind(input: AnnotationGuestBind): boolean;
-    dismiss(): void;
+    dismiss(point?: AnnotationGuestPoint): void;
     editor(): void;
 };
 
@@ -929,7 +930,9 @@ function guestController(): Controller {
             editingMarker = true;
             updateHover(true);
         },
-        dismiss() {
+        dismiss(point) {
+            lastPointer = point ? { x: point.x, y: point.y } : undefined;
+            if (point) visualScale = point.visualScale;
             current = undefined;
             editingMarker = false;
             preview = [];
@@ -1000,6 +1003,7 @@ export function annotationGuestScript(
         | string
         | number
         | AnnotationGuestPointer
+        | AnnotationGuestPoint
         | AnnotationGuestModifiers
         | boolean
         | AnnotationGuestBind
@@ -1019,7 +1023,7 @@ export function annotationGuestScript(
         case 'editor':
             return `${reference}?.editor()`;
         case 'dismiss':
-            return `${reference}?.dismiss()`;
+            return `${reference}?.dismiss(${JSON.stringify(data)})`;
         case 'pointer':
             return `${reference}?.pointer(${JSON.stringify(data)})`;
         case 'theme':

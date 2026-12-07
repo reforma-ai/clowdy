@@ -33,7 +33,8 @@ function fixture() {
     } as unknown as WebContents;
     const notify = vi.fn();
     const controller = new BrowserAnnotationController(notify);
-    const target = { contents, valid: () => true, visible: () => true };
+    const pointerPosition = vi.fn(() => ({ x: 20, y: 25, visualScale: 0.5 }));
+    const target = { contents, valid: () => true, visible: () => true, pointerPosition };
     return { controller, contents, target, execute, notify };
 }
 
@@ -79,6 +80,10 @@ describe('browser annotation session boundary', () => {
         await controller.command({ type: 'poll', ...scope }, target);
         expect(notify.mock.calls.some(([event]) => event.result.outsideClick)).toBe(true);
         await controller.command({ type: 'dismiss', ...scope }, target);
+        expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
+            action: 'dismiss',
+            input: { x: 20, y: 25, visualScale: 0.5 },
+        });
         controller.modifiers(contents, false, true);
         controller.modifiers(contents, false, false);
         expect(controller.space(contents, true)).toBe(true);
