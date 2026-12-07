@@ -268,7 +268,8 @@ export class GitRemote {
 
             if (underway !== undefined) return { state: 'conflicts', action: 'update', conflicts: underway };
 
-            const base = await mergeBaseOf(place, await baseOptions());
+            const resolveBase = async () => mergeBaseOf(place, { ...(await baseOptions()), syncBase });
+            const base = await resolveBase();
 
             if (base.state === 'no_base') throw invalid('There is no branch to update from');
 
@@ -303,7 +304,7 @@ export class GitRemote {
             if (behind > 0) {
                 const env = await this.environment.of(place.path);
                 await this.#syncHead(place, repo, branch, before);
-                const latestBase = await mergeBaseOf(place, await baseOptions());
+                const latestBase = await resolveBase();
                 if (latestBase.state !== 'ready' || latestBase.name !== base.name || latestBase.commit !== base.commit)
                     throw conflict('The comparison base changed; refresh and try again');
                 const stopped = await this.#merge(
@@ -365,7 +366,11 @@ export class GitRemote {
         const counts = await this.#apart(place, `${local}...${remote}`);
         if (!counts) throw unavailable("Couldn't compare the base with origin");
         if (counts.ahead && counts.behind) throw conflict(`${branch} and origin/${branch} have diverged`);
-        if (counts.ahead) throw conflict(`${branch} has local commits that have not been pushed`);
+        if (counts.ahead) {
+            // The local base already contains origin. Keep it intact and merge the selected tip without publishing.
+            if (selected !== local) throw conflict(`${branch} changed while updating; try again`);
+            return undefined;
+        }
         if (selected !== remote) throw conflict(`${ORIGIN}/${branch} changed while updating; try again`);
         try {
             if (await checkoutOf(place.path, branch)) return { branch, reason: 'checked_out' };

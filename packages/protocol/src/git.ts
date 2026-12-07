@@ -91,7 +91,7 @@
  *                                         has started and is left for the person. A merge that no path is unmerged in but a hook refused to commit (`commit-msg` rejecting the message) is `conflict` with the hook's line and a `details.hint`
  *                                         that the merge is still open. Nothing is rebased, reset or discarded. `pulled` says how many commits came in (0: already up to date).
  * POST /v1/projects/:id/git/update   -> GitRemoteResult. Body `GitUpdateRequest`. Fetches `origin`, then merges the place's base (`git merge --no-edit <base>`, the same base a comparison uses) into the branch.
- *                                         When `syncBase` is true, checks the base on origin and fast-forwards an unchecked-out local base without pushing. Local-only or diverged commits refuse the update;
+ *                                         When `syncBase` is true, checks the base on origin and fast-forwards an unchecked-out local base without pushing. An ahead local base is merged as-is; diverged histories refuse the update;
  *                                         a checked-out base is left alone and reported in `baseWarning`.
  *                                         Refused when HEAD is that base branch, is detached or has no commit, and when there is no base. Already containing the base answers `pulled: 0`. Conflicts are
  *                                         `state: 'conflicts'`, as a pull's are.

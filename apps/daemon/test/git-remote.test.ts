@@ -1205,20 +1205,26 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
         });
 
-        test('refuses an ahead base without publishing its local commits', async () => {
-            const h = await start();
-            const { path, origin } = repository();
-            git(path, 'branch', 'feature');
-            const remote = git(origin, 'rev-parse', 'refs/heads/main');
-            const local = commitFile(path, 'local.txt');
-            git(path, 'switch', '-q', 'feature');
-            const { failure } = await open(path, h);
+        test.each([undefined, 'main', 'origin/main'])(
+            'merges an ahead base without publishing its local commits: %s',
+            async baseBranch => {
+                const h = await start();
+                const { path, origin } = repository();
+                git(path, 'branch', 'feature');
+                const remote = git(origin, 'rev-parse', 'refs/heads/main');
+                const local = commitFile(path, 'local.txt');
+                git(path, 'switch', '-q', 'feature');
+                const { project, folderId, result } = await open(path, h);
+                if (baseBranch)
+                    h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch } });
 
-            expect((await failure('update', 409, { syncBase: true })).message).toContain('local commits');
-            expect(git(path, 'rev-parse', 'main')).toBe(local);
-            expect(git(path, 'rev-parse', 'HEAD')).toBe(remote);
-            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
-        });
+                expect(await result('update', { syncBase: true })).toMatchObject({ state: 'done', pulled: 1 });
+                expect(git(path, 'rev-parse', 'main')).toBe(local);
+                expect(git(path, 'rev-parse', 'HEAD')).toBe(local);
+                expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+                expect(await result('update', { syncBase: true })).toMatchObject({ state: 'done', pulled: 0 });
+            }
+        );
 
         test.each([true, false])('refuses a deleted origin base, local branch exists: %s', async keepLocal => {
             class WithPullRequestBase extends PullRequests {

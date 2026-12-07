@@ -25,6 +25,8 @@ const STATUS_RECORDS = 4 + 2 * (MAX_GIT_STATUS_ENTRIES + 1);
 export interface BaseOptions {
     /** A branch name (`main`, `origin/next`), tried before the worktree's own base and the folder's. The pull request of the branch names it (Stage 2). */
     base?: string;
+    /** During base sync, resolve origin branch names against their local counterparts too. */
+    syncBase?: boolean;
 }
 
 /**
@@ -118,9 +120,11 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
 
     if (!head) return { state: 'unborn' };
 
+    const resolveBase = (name: string) =>
+        resolveRef(cwd, options.syncBase ? name.replace(/^(?:refs\/remotes\/)?origin\//, '') : name);
     const explicit = place.workspace?.comparisonBase;
     if (explicit) {
-        const base = await resolveRef(cwd, explicit);
+        const base = await resolveBase(explicit);
         if (!base) return { state: 'no_base', name: explicit };
         const mergeBase = await gitAnswer(cwd, ['merge-base', base.commit, head]);
         return mergeBase
@@ -133,7 +137,7 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
     let base: ResolvedRef | undefined;
 
     for (const name of asked) {
-        base = await resolveRef(cwd, name);
+        base = await resolveBase(name);
 
         if (base) break;
     }
@@ -142,7 +146,7 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
         // The folder's own base reads the repository's branches, which a worktree shares with its folder: the place's path is read, so a folder that moved does not matter.
         const fallback = await baseOf({ ...place.folder, path: cwd });
 
-        if (fallback && !asked.includes(fallback)) base = await resolveRef(cwd, fallback);
+        if (fallback && !asked.includes(fallback)) base = await resolveBase(fallback);
 
         if (!base) {
             const name = asked[0] ?? fallback;
