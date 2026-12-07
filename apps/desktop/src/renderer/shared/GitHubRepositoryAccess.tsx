@@ -26,28 +26,19 @@ interface Requests {
     refresh: () => void;
 }
 
-/**
- * How Git and GitHub reach a place's repository on GitHub. Git with the computer's own credentials and the person's GitHub CLI login is the default (`native`): `children` is what a contextual
- * (`outlined`) card shows then, and Settings names the mode and offers the optional Clowdy GitHub App. A repository the person switched to the app (`app`) uses only the app and its grant, and
- * fails closed without it: the card shows the grant and the way back. Grants are checked per repository, so granting another one keeps earlier access.
- */
-export function GitHubRepositoryAccess({
+/** Reads and writes the daemon's per-repository preference with stale-response protection. */
+export function useGitHubRepositoryAccess({
     transport,
     projectId,
     place,
     onAccessChanged,
-    outlined = false,
-    children,
+    enabled = true,
 }: {
     transport: Transport;
     projectId: string;
     place: PlaceRef;
-    /** Called when the repository is granted, and after a switch of mode: what Git and GitHub can do there changed. */
     onAccessChanged?: () => void;
-    /** The contextual card of the Changes tab and the summary; without it, the row of a folder in Settings. */
-    outlined?: boolean;
-    /** What a contextual card shows while the repository uses Git and GitHub CLI, or before its mode is known. */
-    children?: ReactNode;
+    enabled?: boolean;
 }) {
     const [access, setAccess] = useState<RepositoryAccess>();
     const [error, setError] = useState('');
@@ -65,6 +56,14 @@ export function GitHubRepositoryAccess({
     });
     const { folderId, workspaceId } = place;
     useEffect(() => {
+        setAccess(undefined);
+        setError('');
+        setLoading(true);
+        setSwitching(undefined);
+    }, [transport, projectId, folderId, workspaceId, enabled]);
+
+    useEffect(() => {
+        if (!enabled) return;
         const current: Requests = { active: true, sequence: 0, writing: false, deferred: false, refresh: () => {} };
         requests.current = current;
         const refresh = async () => {
@@ -98,7 +97,7 @@ export function GitHubRepositoryAccess({
             window.removeEventListener('focus', focus);
             unsubscribe();
         };
-    }, [transport, projectId, folderId, workspaceId, attempt]);
+    }, [transport, projectId, folderId, workspaceId, attempt, enabled]);
     const recheck = () => setAttempt(value => value + 1);
 
     const switchMode = async (repository: RepositoryState, mode: GitHubRepositoryAccessMode) => {
@@ -132,6 +131,37 @@ export function GitHubRepositoryAccess({
         }
     };
 
+    return { access, error, loading, switching, switchMode, recheck };
+}
+
+export type GitHubAccessController = ReturnType<typeof useGitHubRepositoryAccess>;
+
+/** Contextual GitHub grant recovery; the full access picker is also available in the chat summary. */
+export function GitHubRepositoryAccess({
+    transport,
+    projectId,
+    place,
+    onAccessChanged,
+    outlined = false,
+    children,
+    controller,
+}: {
+    transport: Transport;
+    projectId: string;
+    place: PlaceRef;
+    onAccessChanged?: () => void;
+    outlined?: boolean;
+    children?: ReactNode;
+    controller?: GitHubAccessController;
+}) {
+    const local = useGitHubRepositoryAccess({
+        transport,
+        projectId,
+        place,
+        onAccessChanged,
+        enabled: !controller,
+    });
+    const { access, error, loading, switching, switchMode, recheck } = controller ?? local;
     const repository = access && 'owner' in access ? access : undefined;
     const app = repository?.mode === 'app';
     const busy = loading || switching !== undefined;

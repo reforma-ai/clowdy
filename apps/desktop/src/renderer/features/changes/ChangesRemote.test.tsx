@@ -322,6 +322,35 @@ describe('the sync button in the sidebar', () => {
         ).toBe('feature/payments');
     });
 
+    it('chooses GitHub access in the source control menu and refreshes the grant card', async () => {
+        await start({ gitWrites: { github: 'not_signed_in' } });
+        const change = vi.spyOn(transport, 'setGitHubRepositoryAccessMode');
+        await openMenu();
+        expect(item('GitHub access').textContent).toContain('GitHub CLI');
+        await act(async () => {
+            item('GitHub access').dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+            );
+        });
+        await settle();
+        const options = () => [
+            ...document.querySelectorAll<HTMLElement>(
+                '[role="menu"][aria-label="GitHub access"] [role="menuitemradio"]'
+            ),
+        ];
+        const choice = (label: string) => options().find(candidate => candidate.textContent === label)!;
+        expect(choice('GitHub CLI').getAttribute('aria-checked')).toBe('true');
+        await press(choice('GitHub App'));
+        await settle();
+        expect(change).toHaveBeenCalledWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+            'app',
+            expect.objectContaining({ owner: 'acme', name: 'car-rental' })
+        );
+        expect(container.textContent).toContain('Connect GitHub App');
+    });
+
     it('uses Sync to publish an unpublished branch and keeps Update from the base available', async () => {
         await start();
         const sync = vi.spyOn(transport, 'syncGit');
@@ -335,6 +364,7 @@ describe('the sync button in the sidebar', () => {
             'Pull origin',
             'Push origin',
             'Change basemain',
+            'GitHub accessGitHub CLI',
             ...mergeLabels.slice(0, 2),
             updateLabel,
             mergeLabels[2],

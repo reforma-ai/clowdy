@@ -1241,17 +1241,6 @@ describe('ProjectsPage workspace', () => {
         expect(container.querySelector('button[aria-label^="Folder settings:"]')).toBeNull();
     });
 
-    it('keeps the GitHub access mode in folder settings rather than the folder list', async () => {
-        await open(FIXTURE_PROJECT_ID, {}, folders());
-        expect(container.querySelector('[aria-label="GitHub access"]')).toBeNull();
-        await click(openButton('car-rental')!);
-        await flush();
-        const native = [...(form()?.querySelectorAll('button') ?? [])].find(
-            item => item.textContent === 'Git and GitHub CLI'
-        );
-        expect(native?.getAttribute('aria-checked')).toBe('true');
-    });
-
     it("opens with what the folder has set, and with the repository's default branch as the placeholder of the base branch", async () => {
         await openDialog('car-rental-api', {}, folders(SETTINGS));
 

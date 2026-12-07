@@ -31,12 +31,14 @@ import {
     updateFromBase,
 } from './changesActions';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
+import { GitHubModeMenu } from './GitHubModeMenu';
 import { openPublishRepositoryDialog } from './PublishRepositoryDialog';
 import styles from './RemoteMenu.module.css';
 import { useCreateRepository } from './useCreateRepository';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { ReactNode } from 'react';
+import type { GitHubAccessController } from '../../shared/GitHubRepositoryAccess';
 import type { PlaceFacts } from './gitFacts';
 import type { PlaceChanges } from './PlaceChanges';
 
@@ -125,12 +127,14 @@ export function RemoteMenu({
     checkoutBranch,
     folderPath,
     model,
+    github,
 }: {
     facts: PlaceFacts;
     checkoutBranch?: string;
     /** The folder's path, whose last part is the name Publish repository offers for the repository. */
     folderPath: string;
     model: PlaceChanges;
+    github?: GitHubAccessController;
 }) {
     const root = useRootStore();
     const { transport } = root;
@@ -320,6 +324,9 @@ export function RemoteMenu({
                                 </Text>
                             }
                         />
+                        {github && hasOrigin && (
+                            <GitHubModeMenu controller={github} disabled={remote.busy || creating} />
+                        )}
                         <MenuSeparator />
                         <MenuItem
                             id="merge-from"
