@@ -128,7 +128,7 @@ export function GitHubAppConnection({
                             {!status.connected && (
                                 <Button
                                     size={compact ? 'xs' : 'sm'}
-                                    color={compact ? 'contrast' : 'primary'}
+                                    color="contrast"
                                     isPending={pending}
                                     onPress={() => void send(() => transport.startGitHubAppAuthorization())}
                                 >
