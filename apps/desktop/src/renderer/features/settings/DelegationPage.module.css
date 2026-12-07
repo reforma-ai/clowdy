@@ -57,6 +57,11 @@
     padding-inline-start: var(--spacing-20);
 }
 
+/* Clip the sticky footer to the modal's own rounded outer shape without creating another scrollport. */
+.roleWindow {
+    overflow: clip;
+}
+
 /* DialogLayout's actions are the final row in the scrollable window. */
 .roleEditor > :last-child {
     position: sticky;

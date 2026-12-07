@@ -553,6 +553,7 @@ export const DelegationPage = observer(function DelegationPage() {
             </SettingsLayout.Section>
             <Dialog
                 name="delegation-role"
+                class={styles.roleWindow}
                 width={520}
                 isOpen={editing !== undefined}
                 onOpenChange={open => {
