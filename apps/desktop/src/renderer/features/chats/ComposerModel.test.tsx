@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type RootStore, RootStoreProvider, UiStore } from '../../stores';
 import { Composer } from './Composer';
 import { readRememberedMode, writeRememberedMode } from './chatModeMemory';
+import { annotationsOf } from './composerAnnotations';
 import { newChatDraftKey, saveDraft } from './composerDrafts';
 import { readRemembered, writeRemembered } from './modelSelection';
 import { type ModelStoreOptions, modelStore } from './modelTestKit';
@@ -34,6 +35,10 @@ const refused: CommandResult = {
 };
 
 const transport = {
+    getAnnotationDraftState: vi.fn(async (_project: string, key: string) => ({
+        revision: 0,
+        annotations: [...annotationsOf(key)],
+    })),
     getDocsTree: vi.fn(async () => []),
     getProjectFiles: vi.fn(async () => []),
     getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),

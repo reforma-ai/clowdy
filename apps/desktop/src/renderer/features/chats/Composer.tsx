@@ -42,7 +42,7 @@ import { ChatControls } from './ChatControls';
 import styles from './Composer.module.css';
 import { ComposerField } from './ComposerField';
 import { ComposerQueue } from './ComposerQueue';
-import { ComposerSendSlot } from './ComposerSendSlot';
+import { ComposerSendSlot, ComposerSendStatus } from './ComposerSendSlot';
 import { ContextRing } from './ContextRing';
 import { readRememberedMode, startingMode, writeRememberedMode } from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
@@ -177,6 +177,20 @@ function handoffsOf(doc: ComposerDoc): NonNullable<FirstMessage['handoffs']> {
             ? [{ chatId, through, checkpoint }]
             : [];
     });
+}
+
+/** The same files, in the same order and state, as far as sending them goes: a preview that loads meanwhile does not make another message. */
+function sameFiles(a: readonly DraftFile[], b: readonly DraftFile[]): boolean {
+    return (
+        a === b ||
+        (a.length === b.length &&
+            a.every(
+                (file, index) =>
+                    file.key === b[index]!.key &&
+                    file.status === b[index]!.status &&
+                    file.attachment?.id === b[index]!.attachment?.id
+            ))
+    );
 }
 
 function replyReference(reply: ReplyMessage | undefined): FirstMessage['reply'] {
@@ -362,10 +376,14 @@ export function Composer({
     const dismissSuggestion = useRef<() => void>(undefined);
     const { stop, isStopping } = useStopRun(run);
     const inFlight = useDraftSending(start?.draftKey ?? (chat && !editMode ? key : undefined));
+    // The keys whose message is being checked before it goes (its browser comments and its files, with the daemon): Send spins, and a second press waits for the first.
+    const checkingKeys = useRef(new Set<string>());
+    const [, setCheckingRevision] = useState(0);
+    const checking = checkingKeys.current.has(key);
     const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
     const discarding = Boolean(start?.journal?.get()?.deleting);
     const boundElsewhere = Boolean(start?.journal?.get()?.boundChatId);
-    const draftLocked = Boolean(start && (inFlight || unresolved || discarding));
+    const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
     // The mode a new chat starts in: what was picked on this page for this project, else where the project and the last pick say it starts.
     const [rememberedMode, setRememberedMode] = useState(readRememberedMode);
     const [pickedMode, setPickedMode] = useState<{ projectId: ProjectId | undefined; mode: ChatMode }>();
@@ -402,11 +420,7 @@ export function Composer({
         key,
         chat?.projectId ?? start?.projectId,
         start?.journal?.setHasFiles,
-        start && !start.journal && start.ensureJournal ? () => start.ensureJournal!().key : undefined,
-        fileKey => {
-            edit(removeMentionsByIds(draftOf(key), [fileKey]));
-            start?.journal?.setAttachments?.(filesOf(key).flatMap(item => (item.attachment ? [item.attachment] : [])));
-        }
+        start && !start.journal && start.ensureJournal ? () => start.ensureJournal!().key : undefined
     );
     const restoredAttachments = useRef(new Set<string>());
     useEffect(() => {
@@ -462,7 +476,6 @@ export function Composer({
             !running
     );
     const picker = useRef<HTMLInputElement>(null);
-    const validating = useRef(false);
     const existingPending = chat && !editMode ? existingState(key).pending : undefined;
     const annotations = useAnnotations(key);
     const authoritativeKey = !editMode && (chat?.id === key || /^@new-chat:[^:]+:[0-9a-f-]{36}$/i.test(key));
@@ -489,9 +502,11 @@ export function Composer({
     // A file still going up, or one that failed, holds the message back until the person has dealt with it.
     const uploadHint = attach.uploading
         ? 'Wait until the files are uploaded'
-        : attach.failed
-          ? 'Retry or remove the file that did not upload'
-          : undefined;
+        : attach.unrecoverable
+          ? 'Remove the file that is no longer available, or attach it again'
+          : attach.failed
+            ? 'Retry or remove the file that did not upload'
+            : undefined;
     // An edit rewrites the chat from its message, which the daemon does only at rest (the Edit button says so): if the agent starts working while the frame is open,
     // Submit waits for it to stop, as it waits for a file, rather than sending what is refused.
     const blocked = boundElsewhere
@@ -507,6 +522,16 @@ export function Composer({
               : existingPending
                 ? undefined
                 : (uploadHint ?? (target ? undefined : start?.waiting));
+
+    // A message of this chat that has not reached the daemon (it could not be reached): the box is empty again, so it says what Send will do.
+    const retryNote =
+        chat && !editMode && !inFlight
+            ? existingPending
+                ? 'Your last message has not been sent yet; press Send to try again'
+                : existingState(key).pendingQueueEdit
+                  ? 'The queued message is not back in the box yet; press Send to try again'
+                  : undefined
+            : undefined;
 
     const edit = (next: ComposerDoc) => {
         dismissSuggestion.current?.();
@@ -662,8 +687,10 @@ export function Composer({
                     reply,
                     annotations,
                 })
-            )
+            ) {
+                toast.error({ message: "Couldn't save the recovered message. Press Send to try again." });
                 return;
+            }
             syncAnnotations();
             syncDraft(chatKey, restoredDoc);
             syncFiles(chatKey, files);
@@ -689,13 +716,8 @@ export function Composer({
 
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
     const send = async (from: ComposerDoc, mod = false) => {
-        if (boundElsewhere) return;
-        const draftMessage = messageOf(from, model.choice?.engine);
-        const handoffs = handoffsOf(from);
-        const held = filesOf(key);
-        let heldAnnotations = editMode ? [] : annotationsOf(key);
-        let annotationRevision: number | undefined;
-        const message = sentAttachmentMessage(from, held, model.choice?.engine);
+        // A press while the same message is being checked or sent waits for that one: it would send the message twice.
+        if (boundElsewhere || checkingKeys.current.has(key)) return;
         if (chat && !editMode && existingState(key).pendingQueueEdit) {
             await recoverQueuedEdit(key);
             return;
@@ -705,53 +727,89 @@ export function Composer({
             return;
         }
         const pending = start?.journal?.get()?.operation ?? start?.journal?.get()?.firstMessage;
-        if (authoritativeKey && !pending) {
-            try {
-                const state = await refreshComments(key);
-                if (
-                    JSON.stringify(
-                        state.annotations.map(item => ({ ...item, owner: { ...item.owner, draftId: key } }))
-                    ) !== JSON.stringify(heldAnnotations)
-                ) {
-                    toast.warning({ message: 'Browser comments changed; review the draft before sending' });
-                    return;
-                }
-                heldAnnotations = annotationsOf(key);
-                annotationRevision = state.revision;
-                if (messageOf(draftOf(key), model.choice?.engine) !== draftMessage || filesOf(key) !== held) return;
-            } catch {
-                toast.error({ message: 'Could not check browser comments' });
-                return;
-            }
-        }
-
+        const held = filesOf(key);
+        const message = sentAttachmentMessage(from, held, model.choice?.engine);
+        // Nothing to send, or Send is off for a reason the box shows (`ComposerSendStatus`): a file still uploading or failed, no provider, the folder not read yet.
         if (
-            (!message && held.length === 0 && heldAnnotations.length === 0 && !pending) ||
+            (!message && held.length === 0 && (editMode || annotationsOf(key).length === 0) && !pending) ||
             held.some(file => file.status !== 'ready') ||
             (model.noProvider && !pending) ||
             (!target && start?.waiting !== undefined && !pending)
         )
             return;
+        checkingKeys.current.add(key);
+        setCheckingRevision(current => current + 1);
+        try {
+            await sendChecked(from, mod, pending, held, message);
+        } catch {
+            toast.error({ message: "Couldn't complete the send. Press Send to try again." });
+        } finally {
+            checkingKeys.current.delete(key);
+            setCheckingRevision(current => current + 1);
+        }
+    };
 
-        if (validating.current) return;
+    /**
+     * Checks the message with the daemon (its browser comments, and that the daemon still has its files), then sends it. Every way it stops short says why:
+     * a toast for a check that could not run or a message the person changed meanwhile, a failed tile for a file the daemon lost.
+     */
+    const sendChecked = async (
+        from: ComposerDoc,
+        mod: boolean,
+        pending: FirstMessage | Extract<Command, { type: 'chat.create' | 'chat.send' }> | undefined,
+        held: readonly DraftFile[],
+        message: string
+    ) => {
+        const engine = model.choice?.engine;
+        const draftMessage = messageOf(from, engine);
+        const handoffs = handoffsOf(from);
+        let heldAnnotations = editMode ? [] : annotationsOf(key);
+        let annotationRevision: number | undefined;
+        const heldReply = editMode ? undefined : replyQuoteOf(key);
+        const epochAtSend = keyEpoch.current;
+        // What the person did to the message while it was checked: other words in the box (when it still shows this draft), other files, another reply card or other comments.
+        // A preview that loaded or a save of the same files is not a change.
+        const changedMeanwhile = () => {
+            const shown = docBox.get();
+            const changed =
+                activeKey.current !== key ||
+                keyEpoch.current !== epochAtSend ||
+                (shown.key === key && messageOf(shown.doc, engine) !== draftMessage) ||
+                !sameFiles(filesOf(key), held) ||
+                (!editMode && replyQuoteOf(key) !== heldReply) ||
+                (!editMode && JSON.stringify(annotationsOf(key)) !== JSON.stringify(heldAnnotations));
+            if (changed) toast.info({ message: 'The message changed while it was being checked, so it was not sent' });
+            return changed;
+        };
+        if (authoritativeKey && !pending) {
+            let state: Awaited<ReturnType<typeof refreshComments>>;
+            try {
+                state = await refreshComments(key);
+            } catch {
+                toast.error({
+                    message: "Couldn't check the browser comments, so the message was not sent. Send it again.",
+                });
+                return;
+            }
+            if (
+                JSON.stringify(state.annotations.map(item => ({ ...item, owner: { ...item.owner, draftId: key } }))) !==
+                JSON.stringify(heldAnnotations)
+            ) {
+                toast.warning({ message: 'Browser comments changed; review the draft before sending' });
+                return;
+            }
+            heldAnnotations = annotationsOf(key);
+            annotationRevision = state.revision;
+            if (changedMeanwhile()) return;
+        }
+
         const ui = root.ui?.forProject(project.project.id);
         const editorContext = ui && visibleEditorContext(root, project, ui);
         const browserContext = ui && visibleBrowserContext(ui);
         if (!pending && held.length) {
-            validating.current = true;
-            let valid: boolean;
-            try {
-                valid = await attach.validate(held);
-            } finally {
-                validating.current = false;
-            }
-            if (
-                !valid ||
-                messageOf(draftOf(key), model.choice?.engine) !== draftMessage ||
-                filesOf(key) !== held ||
-                (!editMode && JSON.stringify(annotationsOf(key)) !== JSON.stringify(heldAnnotations))
-            )
-                return;
+            // A file the daemon lost turns into a failed tile, and a check that could not run says so: either way the message stays.
+            if (!(await attach.validate(held))) return;
+            if (changedMeanwhile()) return;
         }
 
         if (chat && !editMode) {
@@ -791,13 +849,15 @@ export function Composer({
                         annotations: structuredClone([...heldAnnotations]),
                     },
                 })
-            )
+            ) {
+                toast.error({ message: "Couldn't save the message before sending it, so it stays in the box" });
                 return;
+            }
             syncDraft(key, emptyComposerDoc());
             syncFiles(key, []);
             syncAnnotations();
             syncReplyQuote();
-            setShown({ key, doc: emptyComposerDoc() });
+            setShown(previous => (previous.key === key ? { key, doc: emptyComposerDoc() } : previous));
             onSendMessage?.();
             await recoverExisting(key, !chat.orchestratorRunId);
             return;
@@ -826,6 +886,7 @@ export function Composer({
             if (sendKey !== key) {
                 if (!setFiles(sendKey, [...filesOf(sendKey), ...filesOf(key)])) {
                     setDraftSending(sendKey, false);
+                    toast.error({ message: "Couldn't save the message before sending it, so it stays in the box" });
                     return;
                 }
                 takeFiles(key);
@@ -882,7 +943,7 @@ export function Composer({
             if (restored !== current) {
                 saveDraft(sendKey, restored);
                 start?.onDraftChange?.(restored);
-                setShown({ key: sendKey, doc: restored });
+                setShown(previous => (activeKey.current === key ? { key: sendKey, doc: restored } : previous));
             }
             const present = new Set(filesOf(sendKey).map(file => file.attachment?.id ?? file.key));
             restoreFiles(
@@ -1088,7 +1149,11 @@ export function Composer({
                     moveAnnotationReferences(sendKey, chatId);
                 }
                 if (start?.onStarted(chatId, journal?.key) === false) {
+                    // The daemon took the message, but the page could not let go of the draft: it keeps the same request, which Send repeats without sending it twice.
                     entrance?.clearEntrances();
+                    toast.error({
+                        message: "The message was sent, but its draft couldn't be closed. Press Send to finish.",
+                    });
                     return;
                 }
             }
@@ -1220,7 +1285,7 @@ export function Composer({
     }, [key, chat?.id, editMode]);
 
     const editQueued = (item: QueuedMessage) => {
-        if (!chat || editMode || isDraftSending(key)) return;
+        if (!chat || editMode || isDraftSending(key) || checkingKeys.current.has(key)) return;
         const state = existingState(key);
         if (state.pending || state.pendingQueueEdit) return;
         if (item.reply && state.reply) {
@@ -1505,6 +1570,15 @@ export function Composer({
                             </Button>
                         )}
 
+                        <ComposerSendStatus
+                            docBox={docBox}
+                            docKey={key}
+                            pageDoc={start?.draftDoc}
+                            hasOther={hasOther}
+                            blockedHint={blocked}
+                            note={retryNote}
+                        />
+
                         <div className={styles.row}>
                             <div className={styles.start}>
                                 {!editMode && (model.noProvider || needsSignIn) && (
@@ -1572,7 +1646,7 @@ export function Composer({
                                     blockedHint={blocked}
                                     inFlight={inFlight}
                                     label={editMode ? 'Submit edit' : undefined}
-                                    isPending={editMode?.isPending || inFlight}
+                                    isPending={editMode?.isPending || inFlight || checking}
                                     running={running && !editMode}
                                     waits={busy && !editMode ? busyEnter.mode : undefined}
                                     isStopping={isStopping}

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { Composer, type ComposerHandle } from './Composer';
+import { annotationsOf } from './composerAnnotations';
 import { quoteIntoComposer, registerComposer } from './composerBridge';
 import { draftOf, editDraftKey, messageOf } from './composerDrafts';
 import { type DraftFile, setFiles } from './composerFiles';
@@ -65,6 +66,10 @@ async function mount(page: Page = { chat }, ...answers: Array<CommandResult | Pr
     });
     const transport = {
         getAttachment: vi.fn(async () => new Blob(['file'])),
+        getAnnotationDraftState: vi.fn(async (_project: string, key: string) => ({
+            revision: 0,
+            annotations: [...annotationsOf(key)],
+        })),
         getDocsTree: vi.fn(async () => []),
         getProjectFiles: vi.fn(async () => []),
         getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
@@ -296,6 +301,8 @@ describe('sending a reply', () => {
         act(() => {
             field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         });
+        // The message is checked with the daemon first; the card is picked once it is on its way.
+        await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
         await reply(person);
         await act(async () => {
             finish(refused);
@@ -327,6 +334,7 @@ describe('sending a reply', () => {
                 type: 'chat.send',
                 chatId: chat.id,
                 text: '> Use the blue one\n\nWhy?',
+                annotationRevision: 0,
                 mode: 'steer',
                 requestId: expect.any(String),
             },
@@ -382,6 +390,7 @@ describe('sending a reply', () => {
                 chatId: chat.id,
                 text: '> Use the blue one',
                 attachmentIds: ['a-shot.txt'],
+                annotationRevision: 0,
                 mode: 'steer',
                 requestId: expect.any(String),
             },
