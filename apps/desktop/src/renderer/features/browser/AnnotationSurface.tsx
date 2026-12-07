@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { AnnotationComposerCard, AnnotationPreviewCard } from './AnnotationComposerCard';
+import { AnnotationComposerCard, AnnotationFooterCard, AnnotationPreviewCard } from './AnnotationComposerCard';
 
 import type { AnnotationSurfaceAction, AnnotationSurfaceModel } from '../../../shared/annotationSurface';
 import type { BrowserBounds } from '../../../shared/browser';
@@ -112,7 +112,7 @@ export function AnnotationSurface({
         };
     }, [bridge, failed, id]);
     const fallback = !bridge || failed;
-    const showFallback = fallback && !hidden && !(model.preview && failed);
+    const showFallback = fallback && !hidden && !((model.preview || model.footer) && failed);
     useLayoutEffect(() => {
         if (!fallback || !anchor.current || hidden) return;
         const report = () => {
@@ -137,7 +137,9 @@ export function AnnotationSurface({
             }}
         >
             {showFallback &&
-                (model.preview ? (
+                (model.footer ? (
+                    <AnnotationFooterCard model={{ ...model, id }} onAction={onAction} />
+                ) : model.preview ? (
                     <AnnotationPreviewCard {...model} />
                 ) : (
                     <AnnotationComposerCard model={{ ...model, id }} onAction={onAction} />

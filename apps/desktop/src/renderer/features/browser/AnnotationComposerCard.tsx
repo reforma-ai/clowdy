@@ -167,3 +167,41 @@ export function AnnotationPreviewCard({ text, maxHeight }: Pick<AnnotationSurfac
         </div>
     );
 }
+
+export function AnnotationFooterCard({
+    model,
+    onAction,
+}: {
+    model: AnnotationSurfaceModel;
+    onAction: (action: AnnotationSurfaceAction) => void;
+}) {
+    const footer = model.footer;
+    if (!footer || footer.count === 0) return null;
+    return (
+        <div className={styles.surface}>
+            <div className={styles.footer} aria-label="Browser comment actions">
+                <span>
+                    {footer.count} {footer.count === 1 ? 'comment' : 'comments'}
+                </span>
+                <Button
+                    size="xs"
+                    variant="filled"
+                    color="accent"
+                    isDisabled={!model.canSave}
+                    onPress={() => onAction({ type: 'send' })}
+                >
+                    Send
+                </Button>
+                <Button
+                    size="xs"
+                    variant="filling"
+                    color="secondary"
+                    isDisabled={!footer.canDiscard}
+                    onPress={() => onAction({ type: 'discard' })}
+                >
+                    Discard
+                </Button>
+            </div>
+        </div>
+    );
+}

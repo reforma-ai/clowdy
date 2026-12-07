@@ -626,29 +626,30 @@ export function useBrowserAnnotations(
     const editorHidden = suspended || live === null || dock.width < 32 || dock.maxHeight < 18;
     const previewDock = annotationComposerDock(pageArea, hover?.position, previewHeight, 240);
     return {
-        footer: valid && (enabled || annotations.length > 0) && (
-            <div className={styles.footer} aria-label="Browser comment actions">
-                <span>
-                    {annotations.length} {annotations.length === 1 ? 'comment' : 'comments'}
-                </span>
-                <Button
-                    size="xs"
-                    variant="filled"
-                    color="accent"
-                    isDisabled={!sendDraft || !!edit || pending || !annotations.length}
-                    onPress={sendDraft}
-                >
-                    Send
-                </Button>
-                <Button
-                    size="xs"
-                    variant="filling"
-                    color="secondary"
-                    isDisabled={!!edit || pending || sendingDraft || !annotations.length || !displayed}
-                    onPress={() => void discardComments()}
-                >
-                    Discard
-                </Button>
+        footer: valid && annotations.length > 0 && (
+            <div className={styles.footerDock}>
+                <AnnotationSurface
+                    key={`${owner}:footer`}
+                    width={Math.min(300, Math.max(180, (pageArea?.width || 324) - 24))}
+                    height={44}
+                    hidden={false}
+                    model={{
+                        footer: {
+                            count: annotations.length,
+                            canDiscard: !edit && !pending && !sendingDraft && !!displayed,
+                        },
+                        text: '',
+                        editing: false,
+                        pending,
+                        canSave: !!sendDraft && !edit && !pending,
+                        dark: document.documentElement.classList.contains('dark'),
+                        maxHeight: 44,
+                    }}
+                    onAction={action => {
+                        if (action.type === 'send' && !edit && !pending) sendDraft?.();
+                        else if (action.type === 'discard') void discardComments();
+                    }}
+                />
             </div>
         ),
         button: bridge && (
@@ -772,7 +773,8 @@ export function useBrowserAnnotations(
                             } catch {
                                 setError('Could not save the comment draft');
                             }
-                        } else void mutate(action.type);
+                        } else if (action.type === 'save' || action.type === 'cancel' || action.type === 'delete')
+                            void mutate(action.type);
                     }}
                 />
             </div>
