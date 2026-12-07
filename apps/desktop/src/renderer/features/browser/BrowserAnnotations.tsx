@@ -185,6 +185,7 @@ export function useBrowserAnnotations(
             persistText(bound.owner, id, fresh.comment);
 
             warned.current = undefined;
+            setWarning(0);
             setEditor({ owner: bound.owner, id });
             if (attempt.outside) replayOutside(bound, id);
         } catch {
@@ -281,6 +282,7 @@ export function useBrowserAnnotations(
                     setError('');
                     setLiveAnchor(undefined);
                     warned.current = undefined;
+                    setWarning(0);
                     setEditor({ owner: bound.owner });
                     if (!selection.annotationId) {
                         await command({

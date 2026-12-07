@@ -538,6 +538,44 @@ describe('browser comment ownership', () => {
 });
 
 describe('browser comment card', () => {
+    it('shakes only when a new warning arrives, not when the card mounts', async () => {
+        const div = document.createElement('div');
+        document.body.append(div);
+        const root = createRoot(div);
+        const animate = vi.spyOn(Element.prototype, 'animate');
+        const originalMatchMedia = window.matchMedia.bind(window);
+        const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => {
+            const result = originalMatchMedia(query);
+            if (query === '(prefers-reduced-motion: reduce)')
+                Object.defineProperty(result, 'matches', { value: false });
+            return result;
+        });
+        const model = {
+            id: 'comment',
+            text: 'Comment',
+            editing: false,
+            pending: false,
+            canSave: true,
+            dark: false,
+            maxHeight: 132,
+        };
+        const render = (warning: number) =>
+            act(() => root.render(<AnnotationComposerCard model={{ ...model, warning }} onAction={() => {}} />));
+        try {
+            await render(1);
+            expect(animate).not.toHaveBeenCalled();
+            await render(2);
+            expect(animate).toHaveBeenCalledTimes(1);
+            await render(2);
+            expect(animate).toHaveBeenCalledTimes(1);
+        } finally {
+            await act(() => root.unmount());
+            animate.mockRestore();
+            media.mockRestore();
+            div.remove();
+        }
+    });
+
     it('saves on Enter, leaves Shift+Enter and composition alone, and disables empty saves', async () => {
         const div = document.createElement('div');
         document.body.append(div);

@@ -19,11 +19,15 @@ export function AnnotationComposerCard({
     const form = useRef<HTMLDivElement>(null);
     const measure = useRef<HTMLSpanElement>(null);
     const [wrapped, setWrapped] = useState(false);
+    const previousWarning = useRef(model.warning);
     const multiline = model.editing || model.text.includes('\n') || wrapped;
     const canSave = !model.pending && !!model.text.trim() && model.canSave;
 
     useLayoutEffect(() => {
-        if (!model.warning || !form.current || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const changed = previousWarning.current !== model.warning;
+        previousWarning.current = model.warning;
+        if (!changed || !model.warning || !form.current || matchMedia('(prefers-reduced-motion: reduce)').matches)
+            return;
         const animation = form.current.animate(
             [
                 { transform: 'translateX(0)' },
