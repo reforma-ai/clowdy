@@ -3,7 +3,7 @@ import { chmod, lstat, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { GITHUB_APP_ID, GitHubAppAuth } from '../src/github/appAuth';
+import { GITHUB_APP_ID, GITHUB_INSTALL_URL, GitHubAppAuth } from '../src/github/appAuth';
 import { PrivateFileAppTokenStore } from '../src/github/appStore';
 
 import type { AppToken, AppTokenStore } from '../src/github/appStore';
@@ -148,6 +148,32 @@ describe('GitHub App authorization', () => {
         expect(await revoked.auth.checkRepository('team', 'project')).toMatchObject({ state: 'login_required' });
         expect(revoked.token()).toBeNull();
     });
+    test('preselects the public repository and its account on a new installation without sending a token', async () => {
+        const f = fixture([{ installations: [] }, { ...repository, private: false, owner: { login: 'team', id: 42 } }]);
+        const access = await f.auth.checkRepository('team', 'project');
+        expect(access.state).toBe('grant_required');
+        if (access.state !== 'grant_required') throw new Error('Expected grant');
+        const url = new URL(access.installUrl);
+        expect(url.pathname).toBe('/apps/clowdy-app/installations/new/permissions');
+        expect(url.searchParams.get('suggested_target_id')).toBe('42');
+        expect(url.searchParams.getAll('repository_ids[]')).toEqual(['4']);
+        expect(new Headers(f.calls[1]?.init?.headers).has('Authorization')).toBe(false);
+    });
+
+    test('keeps the generic picker for an existing installation or inaccessible metadata', async () => {
+        const existing = fixture([{ installations: [installation] }, { repositories: [] }]);
+        expect(await existing.auth.checkRepository('team', 'project')).toEqual({
+            state: 'grant_required',
+            installUrl: GITHUB_INSTALL_URL,
+        });
+        expect(existing.calls).toHaveLength(2);
+        const inaccessible = fixture([{ installations: [] }, new Response(null, { status: 404 })]);
+        expect(await inaccessible.auth.checkRepository('team', 'project')).toEqual({
+            state: 'grant_required',
+            installUrl: GITHUB_INSTALL_URL,
+        });
+    });
+
     test('checks installed repository identity before releasing a credential', async () => {
         const f = fixture([{ installations: [installation] }, { repositories: [repository] }]);
         expect(await f.auth.withRepositoryToken('TEAM', 'project', async token => token === 'test-access')).toBe(true);

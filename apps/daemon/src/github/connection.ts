@@ -111,6 +111,11 @@ export class GitHubConnection {
 
         const access = await this.#options.auth.checkRepository(route.owner, route.name);
 
-        return { state: access.state, owner: route.owner, name: route.name, installUrl: GITHUB_INSTALL_URL };
+        return {
+            state: access.state,
+            owner: route.owner,
+            name: route.name,
+            installUrl: access.state === 'granted' ? GITHUB_INSTALL_URL : access.installUrl,
+        };
     }
 }

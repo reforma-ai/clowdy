@@ -228,14 +228,18 @@ export class GitHubAppAuth {
         });
     }
 
-    private async installations(token: string) {
+    private async installations(token: string, includeSuspended = false) {
         const all: AppInstallation[] = [];
         for (let page = 1; page <= 100; page++) {
             const parsed = z
                 .object({ installations: z.array(installationSchema).max(100) })
                 .safeParse(await this.api(`/user/installations?per_page=100&page=${page}`, token));
             if (!parsed.success) throw new GitHubAppError('unavailable');
-            all.push(...parsed.data.installations.filter(item => item.app_id === GITHUB_APP_ID && !item.suspended_at));
+            all.push(
+                ...parsed.data.installations.filter(
+                    item => item.app_id === GITHUB_APP_ID && (includeSuspended || !item.suspended_at)
+                )
+            );
             if (parsed.data.installations.length < 100) return all;
         }
         throw new GitHubAppError('unavailable');
@@ -267,7 +271,37 @@ export class GitHubAppAuth {
         });
     }
 
-    private async check(owner: string, repo: string, token: string): Promise<RepositoryAccess> {
+    private async installUrl(owner: string, repo: string): Promise<string> {
+        try {
+            // Public metadata only: never broaden the user's token to discover an ungranted private repository.
+            const data = await this.json(`https://api.github.com/repos/${owner}/${repo}`, {
+                headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+                signal: AbortSignal.timeout(3000),
+            });
+            const parsed = z
+                .object({
+                    id: z.number().int().positive(),
+                    full_name: z.string(),
+                    private: z.literal(false),
+                    owner: z.object({ id: z.number().int().positive(), login: z.string() }),
+                })
+                .safeParse(data);
+            if (
+                !parsed.success ||
+                parsed.data.full_name.toLowerCase() !== `${owner}/${repo}`.toLowerCase() ||
+                parsed.data.owner.login.toLowerCase() !== owner.toLowerCase()
+            )
+                return GITHUB_INSTALL_URL;
+            const url = new URL(`${GITHUB_INSTALL_URL}/permissions`);
+            url.searchParams.set('suggested_target_id', String(parsed.data.owner.id));
+            url.searchParams.append('repository_ids[]', String(parsed.data.id));
+            return url.toString();
+        } catch {
+            return GITHUB_INSTALL_URL;
+        }
+    }
+
+    private async check(owner: string, repo: string, token: string, suggestInstall = false): Promise<RepositoryAccess> {
         if (
             !/^[a-z\d](?:[a-z\d-]{0,38})$/i.test(owner) ||
             !/^[a-z\d_.-]{1,100}$/i.test(repo) ||
@@ -276,7 +310,9 @@ export class GitHubAppAuth {
         ) {
             throw new GitHubAppError('denied');
         }
-        for (const installation of await this.installations(token)) {
+        const installations = await this.installations(token, suggestInstall);
+        for (const installation of installations) {
+            if (installation.suspended_at) continue;
             for (const repository of await this.repositories(installation.id, token)) {
                 if (
                     repository.owner.login.toLowerCase() === owner.toLowerCase() &&
@@ -287,13 +323,18 @@ export class GitHubAppAuth {
                 }
             }
         }
-        return { state: 'grant_required', installUrl: GITHUB_INSTALL_URL };
+        // Do not change the selection of an existing installation: GitHub's picker preserves its current grants.
+        const installUrl =
+            suggestInstall && !installations.some(item => item.account.login.toLowerCase() === owner.toLowerCase())
+                ? await this.installUrl(owner, repo)
+                : GITHUB_INSTALL_URL;
+        return { state: 'grant_required', installUrl };
     }
 
     checkRepository(owner: string, repo: string): Promise<RepositoryAccess> {
         return this.exclusive(async () => {
             try {
-                return await this.check(owner, repo, await this.accessToken());
+                return await this.check(owner, repo, await this.accessToken(), true);
             } catch (error) {
                 return {
                     state:
