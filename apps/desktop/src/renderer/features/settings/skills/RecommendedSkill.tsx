@@ -228,11 +228,7 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                             <Text color="danger" variant="sm" role="alert">
                                 After active work finishes, restart Clowdy to use Briefback installation
                             </Text>
-                        ) : installing ? (
-                            <Text variant="sm" color="secondary" role="status">
-                                Installing Briefback…
-                            </Text>
-                        ) : state.kind === 'failed' || (state.kind === 'ready' && state.error) ? (
+                        ) : !installing && (state.kind === 'failed' || (state.kind === 'ready' && state.error)) ? (
                             <Text color="danger" variant="sm" role="alert">
                                 {state.kind === 'failed' ? state.message : state.error}
                             </Text>
