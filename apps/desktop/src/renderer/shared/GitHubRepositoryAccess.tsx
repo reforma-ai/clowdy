@@ -68,14 +68,9 @@ export function GitHubRepositoryAccess({
     }, [transport, projectId, folderId, workspaceId, attempt]);
     const recheck = () => setAttempt(value => value + 1);
 
-    if (!error && (access?.state === 'not_github' || access?.state === 'granted')) return null;
+    if (!error && (!access || access.state === 'not_github' || access.state === 'granted')) return null;
     const content = (
         <Box gap="sm" align="start" role="group" aria-label="GitHub repository access">
-            {loading && !access && !error && (
-                <Text variant="xs" role="status">
-                    Checking GitHub access…
-                </Text>
-            )}
             {error && (
                 <Text variant="xs" color="danger" role="alert">
                     {error}
