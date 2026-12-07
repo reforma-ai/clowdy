@@ -478,7 +478,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             canSignIn: true,
             canCompact: true,
             promptCacheTtlMs: 60 * MINUTE,
-            roleContext: { skillCatalog: true, mcpServers: 'none' },
+            roleContext: { skillCatalog: true, mcpServers: true },
             envExample: 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key',
             signIn: { status: 'signed-in', account: { ...account, plan: 'Max' }, checkedAt: now },
             usage: {
@@ -569,9 +569,8 @@ function fixtureAgents(now: number): AgentInfo[] {
             promptCacheTtlMs: 30 * MINUTE,
             roleContext: {
                 skillCatalog: true,
-                mcpServers: 'select',
-                servers: ['docs', 'search'],
-                note: 'Only servers in your user config.toml with names using letters, numbers, hyphens or underscores can be selected. Other names and servers from CODEX_CONFIG, plugins or project configuration stay unchanged.',
+                mcpServers: true,
+                note: 'Codex leaves out only the servers in your user config.toml. Servers from plugins, project configuration or CODEX_CONFIG still load.',
             },
             signIn: { status: 'signed-in', account: { ...account, plan: 'Plus' }, checkedAt: now },
             usage: {
@@ -2068,7 +2067,10 @@ export function withFixtureBrowser(data: FixtureData, now = Date.now()): Fixture
                 input: { path: '/Users/dev/car-rental/design/slider.png' },
             },
         ],
-        [11.52, { kind: 'reasoning', done: true, durationMs: 2000, text: 'The design has the slider below the price.' }],
+        [
+            11.52,
+            { kind: 'reasoning', done: true, durationMs: 2000, text: 'The design has the slider below the price.' },
+        ],
         [
             11.5,
             call(

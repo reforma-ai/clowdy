@@ -95,19 +95,18 @@ export interface AgentInfo {
     permissions?: AgentPermissions;
     /** What the person changed about how the agent starts: a program they chose, variables they added. Absent when nothing was changed. */
     overrides?: AgentOverrides;
-    /** The context choices a delegation role can make for this agent's sessions (`DelegationAgentContext`). Absent when the agent has none Clowdy can apply. */
+    /** The parts of a delegation role's context policy this agent applies (`DelegationContextPolicy`). Absent when it applies none. */
     roleContext?: AgentRoleContextSupport;
 }
 
 /**
- * What a delegation role can change about an agent's session, each part only where its adapter was checked to apply it. `skillCatalog`: the list of the
- * agent's skills can be left out. `mcpServers`: `select` keeps any of the person's own servers by name (`servers` lists the ones it can turn off, read
- * from the agent's configuration, and `note` says what stays outside the selection); `none` can only leave all of them out.
+ * What a delegation role's context policy changes on this agent, each part only where its adapter was checked to apply it. `skillCatalog`: the list of
+ * the agent's skills can be left out. `mcpServers`: its optional MCP servers can be left out; `note` says what stays when they are, for an agent that
+ * cannot leave out all of them.
  */
 export interface AgentRoleContextSupport {
     skillCatalog?: boolean;
-    mcpServers?: 'select' | 'none';
-    servers?: string[];
+    mcpServers?: boolean;
     note?: string;
 }
 

@@ -155,9 +155,9 @@ export type DelegationToolDeny = z.infer<typeof delegationToolDenySchema>;
 /** A name an agent's MCP server can have in a selection: the characters Codex accepts in a `mcp_servers.<name>` key, so a name is never a path. */
 export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /**
- * What one agent loads into a delegated chat's session beyond its own prompt, when the role chooses. Each field that is absent leaves the agent's own
- * configuration as it is. Only the agent's declared support (`AgentInfo.roleContext`) is applied; a selection it cannot apply refuses the turn.
- * `skillCatalog: false` leaves the list of the agent's skills out of the session. `mcpServers` names the person's own MCP servers that stay on; the
+ * Legacy: what one agent loaded into a delegated chat's session, as roles saved it per agent before `contextPolicy`. Still read and applied, so a
+ * restriction saved that way stays until the person changes that part in the role; new choices go into `contextPolicy`. A part the agent cannot apply
+ * refuses the turn. `skillCatalog: false` leaves the list of the agent's skills out. `mcpServers` names the person's own MCP servers that stay on; the
  * rest of them are off. Clowdy's own server is not among them and always stays.
  */
 export const delegationAgentContextSchema = z
@@ -167,11 +167,23 @@ export const delegationAgentContextSchema = z
     })
     .strict();
 export type DelegationAgentContext = z.infer<typeof delegationAgentContextSchema>;
-/** Context choices by agent id (`claude`, `codex`); an agent not named keeps its own configuration. */
+/** Legacy context choices by agent id (`claude`, `codex`); an agent not named keeps its own configuration. */
 export const delegationContextSchema = z
     .record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/), delegationAgentContextSchema)
     .refine(context => Object.keys(context).length <= 64, 'Too many agents');
 export type DelegationContext = z.infer<typeof delegationContextSchema>;
+/**
+ * What a role leaves out of its sessions, whichever agent runs them: `skillCatalog: false` leaves out the agent's list of its own skills,
+ * `mcpServers: false` the optional MCP servers the agent would load. Clowdy's own server always stays. Each part applies on every agent that declares
+ * it (`AgentInfo.roleContext`) and is skipped on the others, which keep their usual context; an absent part keeps it too.
+ */
+export const delegationContextPolicySchema = z
+    .object({
+        skillCatalog: z.literal(false).optional(),
+        mcpServers: z.literal(false).optional(),
+    })
+    .strict();
+export type DelegationContextPolicy = z.infer<typeof delegationContextPolicySchema>;
 export const delegationRoleProfileSchema = z
     .object({
         id: delegationRoleIdSchema,
@@ -181,6 +193,7 @@ export const delegationRoleProfileSchema = z
         models: delegationPoolSchema.optional(),
         deny: delegationToolDenySchema.optional(),
         context: delegationContextSchema.optional(),
+        contextPolicy: delegationContextPolicySchema.optional(),
     })
     .strict();
 export type DelegationRoleProfile = z.infer<typeof delegationRoleProfileSchema>;
@@ -320,6 +333,20 @@ export function mergeContext(...contexts: (ContextRecord | undefined)[]): Contex
         };
         if (Object.keys(entry).length) merged[agent] = entry;
     }
+    return Object.keys(merged).length ? merged : undefined;
+}
+
+/** A role's context policy as a delegated chat's snapshot keeps it: plain values, so a snapshot written by another version still reads. */
+export type ContextPolicyRecord = { skillCatalog?: boolean; mcpServers?: boolean };
+
+/** The policy of a delegated chat below one that has its own: a part any of them leaves out stays out. Absent when nothing is left out. */
+export function mergeContextPolicy(
+    ...policies: (ContextPolicyRecord | undefined)[]
+): DelegationContextPolicy | undefined {
+    const merged: DelegationContextPolicy = {
+        ...(policies.some(policy => policy?.skillCatalog === false) && { skillCatalog: false }),
+        ...(policies.some(policy => policy?.mcpServers === false) && { mcpServers: false }),
+    };
     return Object.keys(merged).length ? merged : undefined;
 }
 

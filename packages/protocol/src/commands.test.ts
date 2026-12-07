@@ -8,6 +8,7 @@ import {
     deniedClaudeTools,
     deniedToolNames,
     mergeContext,
+    mergeContextPolicy,
     mergeToolDeny,
     removeDelegationRole,
 } from './commands';
@@ -707,6 +708,27 @@ describe('delegation model pools', () => {
         ).toEqual({ claude: { skillCatalog: false }, codex: { skillCatalog: false, mcpServers: ['b'] } });
         // A selection that keeps nothing stays a selection: an empty list is not the same as none.
         expect(mergeContext({ claude: { mcpServers: [] } }, undefined)).toEqual({ claude: { mcpServers: [] } });
+    });
+    test('a role context policy accepts only parts left out, beside legacy choices, and narrows down the tree', () => {
+        const profile = { id: 'lean', label: 'Lean', description: '' };
+        for (const contextPolicy of [{}, { skillCatalog: false }, { skillCatalog: false, mcpServers: false }]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, contextPolicy }] }).success).toBe(
+                true
+            );
+        }
+        const both = { ...profile, contextPolicy: { mcpServers: false }, context: { codex: { mcpServers: ['docs'] } } };
+        expect(delegationSettingsSchema.safeParse({ profiles: [both] }).success).toBe(true);
+        for (const contextPolicy of [{ skillCatalog: true }, { mcpServers: [] }, { tools: false }]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, contextPolicy }] }).success).toBe(
+                false
+            );
+        }
+        expect(mergeContextPolicy(undefined, {})).toBeUndefined();
+        expect(mergeContextPolicy({ skillCatalog: true, mcpServers: true })).toBeUndefined();
+        expect(mergeContextPolicy({ mcpServers: false }, { skillCatalog: false, mcpServers: true })).toEqual({
+            skillCatalog: false,
+            mcpServers: false,
+        });
     });
     test('validates threshold order and bounds', () => {
         for (const settings of [

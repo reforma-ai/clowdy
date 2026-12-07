@@ -772,6 +772,7 @@ describe('a failed worker', () => {
             id: 'reader',
             deny: { categories: ['tasks'], claude: ['web'] },
             context: { codex: { mcpServers: ['a', 'b'] } },
+            contextPolicy: { mcpServers: false },
         });
         on('Denied worker', says('Done'));
         await attempt(
@@ -785,6 +786,7 @@ describe('a failed worker', () => {
                             id: 'docs',
                             deny: { tools: ['chat_tell'], claude: ['shell'] },
                             context: { codex: { skillCatalog: false, mcpServers: ['b', 'c'] } },
+                            contextPolicy: { skillCatalog: false },
                         },
                     },
                 },
@@ -805,10 +807,12 @@ describe('a failed worker', () => {
             expect.objectContaining({
                 deny: expect.objectContaining({ claude: ['shell', 'web'] }),
                 context: { codex: { skillCatalog: false, mcpServers: ['b'] } },
+                contextPolicy: { skillCatalog: false, mcpServers: false },
             }),
         ]);
         expect(turn?.nativeToolDeny).toBeUndefined();
-        expect(turn?.roleContext).toBeUndefined();
+        // The policy goes to every agent; the legacy choice for Codex does not reach this one.
+        expect(turn?.roleContext).toEqual({ agent: 'fake', policy: { skillCatalog: false, mcpServers: false } });
     });
 
     test('the stored options of a call keep its role profile and label for a rerun', () => {

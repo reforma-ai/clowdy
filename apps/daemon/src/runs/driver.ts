@@ -1,6 +1,12 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { deniedClaudeTools, deniedToolNames, isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
+import {
+    deniedClaudeTools,
+    deniedToolNames,
+    isTerminalRunStatus,
+    mergeContextPolicy,
+    STOPPED_TOOL,
+} from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
 import {
@@ -58,6 +64,7 @@ import type {
     Chat,
     ChatMode,
     ChatWorkspace,
+    ContextPolicyRecord,
     ContextRecord,
     EngineId,
     Project,
@@ -765,7 +772,7 @@ export class RunDriver {
         // Claude Code's own tools the role denies (`CLAUDE_NATIVE_TOOL_CATEGORIES`), for a run on Claude Code only: another agent's tools stay as they
         // are, as the role's settings say. The engine refuses a session it cannot remove them from.
         const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
-        const roleContext = roleContextFor(run.engine, snapshot?.context);
+        const roleContext = roleContextFor(run.engine, snapshot?.context, snapshot?.contextPolicy);
         const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
@@ -2027,16 +2034,25 @@ export class RunDriver {
 }
 
 /**
- * The context choice of a delegated chat's snapshot for the agent its run is on (`EngineStartOptions.roleContext`): what the role, and the roles above
- * it, chose for that agent. A choice for another agent does not apply to this one. Absent when nothing is left out.
+ * The context choice of a delegated chat's snapshot for the agent its run is on (`EngineStartOptions.roleContext`): the role's policy, which the
+ * engine applies wherever the agent supports it, and the legacy choice the role, or a role above it, saved for that agent. A legacy choice for another
+ * agent does not apply to this one. Absent when nothing is left out.
  */
-export function roleContextFor(engine: string, context: ContextRecord | undefined): RoleContextChoice | undefined {
+export function roleContextFor(
+    engine: string,
+    context: ContextRecord | undefined,
+    policy: ContextPolicyRecord | undefined
+): RoleContextChoice | undefined {
     const own = context && Object.hasOwn(context, engine) ? context[engine] : undefined;
     const leavesSkills = own?.skillCatalog === false;
     const servers = Array.isArray(own?.mcpServers) ? own.mcpServers : undefined;
-    if (!leavesSkills && !servers) return undefined;
+    const common = mergeContextPolicy(policy);
+    if (!leavesSkills && !servers && !common) return undefined;
     return {
         agent: engine,
-        context: { ...(leavesSkills && { skillCatalog: false }), ...(servers && { mcpServers: [...servers] }) },
+        ...((leavesSkills || servers) && {
+            context: { ...(leavesSkills && { skillCatalog: false }), ...(servers && { mcpServers: [...servers] }) },
+        }),
+        ...(common && { policy: common }),
     };
 }

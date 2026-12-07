@@ -61,13 +61,14 @@ export interface NativeToolDeny {
 }
 
 /**
- * What a delegated role leaves out of the session of one agent (`DelegationAgentContext`): its skill catalog, and the person's own MCP servers other
- * than those named. `agent` is the agent the choice is for: a session of another agent, or of one that cannot apply a part
- * (`AgentSpec.roleContext`), is refused rather than started with what it was to leave out.
+ * What a delegated role leaves out of a session. `policy` (`DelegationContextPolicy`) applies on any agent that declares the part
+ * (`AgentSpec.roleContext`) and is skipped on the others. `context` is a legacy choice saved for the agent `agent` (`DelegationAgentContext`): a
+ * session of another agent, or of one that cannot apply a part it names, is refused rather than started with what it was to leave out.
  */
 export interface RoleContextChoice {
     agent: string;
-    context: { skillCatalog?: false; mcpServers?: string[] };
+    context?: { skillCatalog?: false; mcpServers?: string[] };
+    policy?: { skillCatalog?: false; mcpServers?: false };
 }
 
 export interface EngineFork {

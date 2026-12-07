@@ -170,18 +170,19 @@ export interface RoleContextStart {
 }
 
 /**
- * How a delegation role's context choice (`DelegationAgentContext`) reaches an agent, declared by its provider module for the parts its adapter was
+ * How a delegation role's context policy (`DelegationContextPolicy`, and legacy `DelegationAgentContext`) reaches an agent, declared by its provider module for the parts its adapter was
  * checked to apply (`AgentRoleContextSupport` tells clients). Each part only takes away from what the agent loads: permissions, hooks, policy and the
  * runtime's own MCP server stay as they are.
  */
 export interface RoleContextAdapter {
     /** The list of the agent's skills can be left out of a session. */
     skillCatalog?: boolean;
-    /** `select`: any of the person's own MCP servers can be kept by name; `none`: only all of them can be left out. */
+    /**
+     * The optional MCP servers can be left out. `select`: a legacy selection can also keep some of the person's own servers by name; `none`: only all of
+     * them can be left out.
+     */
     mcpServers?: 'select' | 'none';
-    /** For `select`: the person's own servers a selection can turn off, as the agent's configuration names them now. `env` is what the agent would start with. */
-    servers?: (env: Readonly<Record<string, string | undefined>>) => string[];
-    /** For a person: what a server selection leaves alone. */
+    /** For a person: what stays loaded when the optional servers are left out, for an agent that cannot leave out all of them. */
     note?: string;
     /**
      * The start with `context` applied; only parts declared above are ever passed. `env` is the whole environment the process would get (the daemon's

@@ -235,151 +235,96 @@ function RoleToolDeny({
     );
 }
 
-type AgentContext = NonNullable<DelegationRoleProfile['context']>[string];
+type ContextPart = 'skillCatalog' | 'mcpServers';
 
-/** The context choices as they are saved: an agent with nothing chosen is left out, and the whole is absent when no agent has a choice. */
-function contextOf(context: Record<string, AgentContext>): DelegationRoleProfile['context'] {
-    const entries = Object.entries(context).flatMap(([agent, choice]) => {
-        const kept: AgentContext = {
-            ...(choice.skillCatalog === false && { skillCatalog: false }),
-            ...(choice.mcpServers && { mcpServers: [...new Set(choice.mcpServers)].sort() }),
-        };
-        return Object.keys(kept).length ? [[agent, kept] as const] : [];
+const CONTEXT_PARTS: readonly { id: ContextPart; label: string; left: string }[] = [
+    { id: 'skillCatalog', label: 'Include skill list', left: 'The skill list is left out' },
+    { id: 'mcpServers', label: 'Load optional MCP servers', left: 'Optional MCP servers are limited' },
+];
+
+const names = (agents: readonly AgentInfo[]) =>
+    new Intl.ListFormat('en', { type: 'conjunction' }).format(agents.map(agent => agent.name));
+
+/**
+ * The role with one part of its context chosen for every agent: the policy leaves it out or keeps it, and the choices older versions saved for that part
+ * by agent are cleared, since the switch now decides it. The other part keeps what was saved.
+ */
+function withContextPart(
+    role: DelegationRoleProfile,
+    part: ContextPart,
+    included: boolean
+): Pick<DelegationRoleProfile, 'context' | 'contextPolicy'> {
+    const { [part]: _policy, ...policy } = role.contextPolicy ?? {};
+    const nextPolicy = { ...policy, ...(!included && { [part]: false }) };
+    const context = Object.entries(role.context ?? {}).flatMap(([agent, choice]) => {
+        const { [part]: _legacy, ...rest } = choice;
+        return Object.keys(rest).length ? [[agent, rest] as const] : [];
     });
-    return entries.length ? Object.fromEntries(entries) : undefined;
-}
-
-function AgentContextChoices({
-    agent,
-    choice,
-    onChange,
-}: {
-    agent: AgentInfo;
-    choice: AgentContext;
-    onChange: (choice: AgentContext) => void;
-}) {
-    const support = agent.roleContext!;
-    const kept = choice.mcpServers;
-    const servers = [...new Set([...(support.servers ?? []), ...(kept ?? [])])].sort();
-    const withServers = (mcpServers: string[] | undefined) => {
-        const { mcpServers: _previous, ...rest } = choice;
-        onChange({ ...rest, ...(mcpServers && { mcpServers }) });
+    return {
+        ...(context.length && { context: Object.fromEntries(context) }),
+        ...(Object.keys(nextPolicy).length && { contextPolicy: nextPolicy }),
     };
-    return (
-        <Box gap="sm" role="group" aria-label={`${agent.name} context`}>
-            <Text variant="sm" weight="medium">
-                {agent.name}
-            </Text>
-            {support.skillCatalog && (
-                <Switch
-                    size="sm"
-                    isSelected={choice.skillCatalog !== false}
-                    onChange={included => {
-                        const { skillCatalog: _previous, ...rest } = choice;
-                        onChange({ ...rest, ...(!included && { skillCatalog: false }) });
-                    }}
-                >
-                    <Text variant="sm">Include skill list</Text>
-                </Switch>
-            )}
-            {support.mcpServers && (
-                <Switch size="sm" isSelected={!kept} onChange={all => withServers(all ? undefined : [])}>
-                    <Text variant="sm">
-                        {support.mcpServers === 'select' ? 'Load all selectable MCP servers' : 'Load your MCP servers'}
-                    </Text>
-                </Switch>
-            )}
-            {support.mcpServers === 'select' && kept && (
-                <Box gap="xs" role="group" aria-label={`${agent.name} MCP servers`} className={styles.partialNote}>
-                    <Text variant="xs" color="secondary">
-                        {servers.length
-                            ? 'Choose which listed servers to keep. Clowdy’s own server stays on.'
-                            : 'No selectable servers found. Clowdy’s own server stays on.'}
-                    </Text>
-                    {servers.map(name => (
-                        <Switch
-                            key={name}
-                            size="sm"
-                            isSelected={kept.includes(name)}
-                            onChange={on => withServers(on ? [...kept, name] : kept.filter(server => server !== name))}
-                        >
-                            <Text variant="sm">
-                                {name}
-                                {!support.servers?.includes(name) && ' (not found in your configuration)'}
-                            </Text>
-                        </Switch>
-                    ))}
-                    {support.note && (
-                        <Text variant="xs" color="secondary">
-                            {support.note}
-                        </Text>
-                    )}
-                </Box>
-            )}
-            {support.mcpServers === 'none' && kept && (
-                <Text variant="xs" color="secondary" className={styles.partialNote}>
-                    Only Clowdy’s own server is loaded
-                </Text>
-            )}
-        </Box>
-    );
 }
 
 function RoleContext({
-    context,
+    role,
     agents,
-    ready,
     onChange,
 }: {
-    context: DelegationRoleProfile['context'];
+    role: DelegationRoleProfile;
     agents: readonly AgentInfo[];
-    /** The agents were read: before that no saved choice can be told to be stale. */
-    ready: boolean;
-    onChange: (context: DelegationRoleProfile['context']) => void;
+    onChange: (context: Pick<DelegationRoleProfile, 'context' | 'contextPolicy'>) => void;
 }) {
-    const supported = agents.filter(agent => agent.roleContext?.skillCatalog || agent.roleContext?.mcpServers);
-    const others = agents.filter(agent => agent.enabled && !supported.includes(agent));
-    // A choice saved for an agent that no longer offers it would stop that agent's turns: keep it visible so it can be cleared.
-    const stale = ready ? Object.keys(context ?? {}).filter(id => !supported.some(agent => agent.id === id)) : [];
     return (
         <Box gap="md" role="group" aria-label="Agent context">
             <Box gap="xxs">
                 <Text variant="heading-5">Agent context</Text>
                 <Text variant="sm" color="secondary">
-                    Leave optional context out of this role’s sessions. Each choice applies only when the role runs on
-                    that agent, and child agents keep it.
+                    Leave optional context out of this role’s sessions. Each switch applies to every agent that supports
+                    it, and child agents keep it. Other agents load their usual context.
                 </Text>
             </Box>
-            {supported.map(agent => (
-                <AgentContextChoices
-                    key={agent.id}
-                    agent={agent}
-                    choice={context?.[agent.id] ?? {}}
-                    onChange={choice => onChange(contextOf({ ...context, [agent.id]: choice }))}
-                />
-            ))}
-            {stale.map(id => (
-                <Box key={id} direction="row" align="center" gap="sm">
-                    <Text variant="xs" color="secondary">
-                        {`${agents.find(agent => agent.id === id)?.name ?? id} no longer supports these choices, so its turns in this role will not start`}
-                    </Text>
-                    <Button
-                        size="xs"
-                        variant="ghost"
-                        onPress={() => {
-                            const { [id]: _gone, ...rest } = context ?? {};
-                            onChange(contextOf(rest));
-                        }}
-                    >
-                        Clear
-                    </Button>
-                </Box>
-            ))}
-            {others.length > 0 && (
-                <Text variant="xs" color="secondary">
-                    {`${others.map(agent => agent.name).join(', ')} load their usual context`}
-                </Text>
-            )}
+            {CONTEXT_PARTS.map(part => {
+                const supported = agents.filter(agent => agent.roleContext?.[part.id]);
+                // Choices saved per agent by an older version still apply until this switch is used.
+                const legacy = Object.entries(role.context ?? {})
+                    .filter(([, choice]) => choice[part.id] !== undefined)
+                    .map(([id]) => agents.find(agent => agent.id === id) ?? ({ id, name: id } as AgentInfo));
+                const notes = part.id === 'mcpServers' ? supported.filter(agent => agent.roleContext?.note) : [];
+                return (
+                    <Box key={part.id} gap="xs">
+                        <Switch
+                            size="sm"
+                            isSelected={role.contextPolicy?.[part.id] !== false && !legacy.length}
+                            onChange={included => onChange(withContextPart(role, part.id, included))}
+                        >
+                            <Text variant="sm">{part.label}</Text>
+                        </Switch>
+                        <Box gap="xxs" className={styles.partialNote}>
+                            <Text variant="xs" color="secondary">
+                                {supported.length
+                                    ? `Supported by ${names(supported)}`
+                                    : 'No agent supports this yet, so agents load their usual context'}
+                            </Text>
+                            {part.id === 'mcpServers' && (
+                                <Text variant="xs" color="secondary">
+                                    Clowdy’s own server always stays
+                                </Text>
+                            )}
+                            {notes.map(agent => (
+                                <Text key={agent.id} variant="xs" color="secondary">
+                                    {agent.roleContext?.note}
+                                </Text>
+                            ))}
+                            {role.contextPolicy?.[part.id] !== false && legacy.length > 0 && (
+                                <Text variant="xs" color="secondary">
+                                    {`${part.left} for ${names(legacy)} by an earlier setting. Toggle to choose for every agent.`}
+                                </Text>
+                            )}
+                        </Box>
+                    </Box>
+                );
+            })}
         </Box>
     );
 }
@@ -726,7 +671,12 @@ export const DelegationPage = observer(function DelegationPage() {
                                                 profiles: existing
                                                     ? previous.profiles?.map(item => {
                                                           if (item.id !== fields.id) return item;
-                                                          const { deny: _deny, context: _context, ...kept } = item;
+                                                          const {
+                                                              deny: _deny,
+                                                              context: _context,
+                                                              contextPolicy: _policy,
+                                                              ...kept
+                                                          } = item;
                                                           return {
                                                               ...kept,
                                                               ...savedFields,
@@ -819,12 +769,11 @@ export const DelegationPage = observer(function DelegationPage() {
                             }}
                         />
                         <RoleContext
-                            context={editing.context}
+                            role={editing}
                             agents={agents}
-                            ready={status === 'ready'}
                             onChange={context => {
-                                const { context: _previous, ...rest } = editing;
-                                setEditing({ ...rest, ...(context && { context }) });
+                                const { context: _context, contextPolicy: _policy, ...rest } = editing;
+                                setEditing({ ...rest, ...context });
                             }}
                         />
                     </DialogLayout>

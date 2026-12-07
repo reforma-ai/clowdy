@@ -71,8 +71,7 @@ function folded(config: Json, table: string): { rest: Json; value: Json } {
 export const codexRoleContext: RoleContextAdapter = {
     skillCatalog: true,
     mcpServers: 'select',
-    servers: codexConfigServers,
-    note: 'Only servers in your user config.toml with names using letters, numbers, hyphens or underscores can be selected. Other names and servers from CODEX_CONFIG, plugins or project configuration stay unchanged.',
+    note: 'Codex leaves out only the servers in your user config.toml. Servers from plugins, project configuration or CODEX_CONFIG still load.',
     apply(start, context, env) {
         const raw = env.CODEX_CONFIG;
         let config: unknown = {};

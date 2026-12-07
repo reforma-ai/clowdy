@@ -7,6 +7,7 @@
 **Decisions**
 - Normal chats and threads receive skill descriptions and exact file paths, not entire skill bodies; retain mandatory bootstrap and role rules.
 - Provider skill catalog inclusion, MCP connections, and native tool exposure are separate role settings, with inherited provider defaults unless explicitly configured.
+- Correction (2026-12-07): a role has exactly two provider-independent switches, skill list and optional MCP servers, saved as `contextPolicy` (false-only flags). Each applies on every agent that declares the part (Claude Code and Codex today) and is skipped elsewhere without refusing the turn. Per-agent `context` from earlier saves stays readable and applied until the role's matching switch is used, which clears that part. Nested roles merge both and only narrow.
 - Support only provider/session controls whose behavior can be validated. Preserve permissions, hooks, managed policy and required Clowdy tools. Unsupported controls must be clearly identified.
 - Do not force Codex MCP deferral by default: the controlled experiment did not show a saving.
 
@@ -39,3 +40,4 @@
 **Verify:** Focused protocol, daemon and desktop checks; isolated representative provider runs.
 **Checks:** Independent review: daemon 318, protocol 61, desktop 21 passed. Coordinator fixed ambiguous Codex selection disclosure; desktop 21 passed again. Live probes confirmed Codex and Claude skill catalog reductions and supported MCP controls, including resume. Codex only selects supported names in user config.toml; other sources are outside selection. Claude MCP only supports all-or-nothing. No full suite or full live UI/fork check.
 **Commits:** b810e338 — per-role provider context controls and explicit limits.
+**Correction:** two common switches replace per-agent controls (`contextPolicy`); legacy per-agent choices kept until changed. Independent review passed; coordinator daemon rerun 321 passed (exit 0), protocol 62 and desktop 22 targeted tests passed, daemon and protocol typechecks passed. No new live provider run or actual settings window check; Codex partial MCP scope remains disclosed. Task CLO-636.

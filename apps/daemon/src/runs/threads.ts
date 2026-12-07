@@ -5,6 +5,7 @@ import {
     isTerminalRunStatus,
     mainFolder,
     mergeContext,
+    mergeContextPolicy,
     mergeToolDeny,
     shownRunReason,
     shownRunStatus,
@@ -503,6 +504,9 @@ export class ThreadService {
                     ...(profile.instructions && { instructions: profile.instructions }),
                     ...(mergeToolDeny(profile.deny) && { deny: mergeToolDeny(profile.deny) }),
                     ...(mergeContext(profile.context) && { context: mergeContext(profile.context) }),
+                    ...(mergeContextPolicy(profile.contextPolicy) && {
+                        contextPolicy: mergeContextPolicy(profile.contextPolicy),
+                    }),
                 },
             }),
             strictModel: configured !== undefined && input.engine === undefined && input.model === undefined,

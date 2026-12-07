@@ -1514,22 +1514,17 @@ describe('AgentRegistry', () => {
         expect(await byId(reg, 'claude')).toMatchObject({ status: 'missing' });
     });
 
-    test('an agent reports the context choices a role can make for it, with the Codex servers its config file names', async () => {
+    test('an agent reports the parts of a role context policy it applies', async () => {
         program('codex', 'codex-cli 0.174.0');
         program('claude', '2.1.335 (Claude Code)');
-        const home = join(root, 'codex-home');
-        mkdirSync(home, { recursive: true });
-        writeFileSync(join(home, 'config.toml'), '[mcp_servers.docs]\ncommand = "d"\n[mcp_servers.web]\nurl = "u"\n');
         const reg = registry();
-        reg.update('codex', { env: { CODEX_HOME: home } });
 
         expect((await byId(reg, 'codex'))?.roleContext).toEqual({
             skillCatalog: true,
-            mcpServers: 'select',
-            servers: ['docs', 'web'],
-            note: expect.any(String),
+            mcpServers: true,
+            note: expect.stringContaining('config.toml'),
         });
-        expect((await byId(reg, 'claude'))?.roleContext).toEqual({ skillCatalog: true, mcpServers: 'none' });
+        expect((await byId(reg, 'claude'))?.roleContext).toEqual({ skillCatalog: true, mcpServers: true });
         expect(await byId(reg, 'cursor')).not.toHaveProperty('roleContext');
     });
 

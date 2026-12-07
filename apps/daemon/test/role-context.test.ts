@@ -165,15 +165,68 @@ describe('role context choices', () => {
         expect(withRoleContext(agent, { agent: 'codex', context: {} }, {})).toEqual({ agent });
     });
 
-    test("a run takes the choice of its own agent from the chat's snapshot", () => {
+    test("a run takes the role's policy and the legacy choice of its own agent from the chat's snapshot", () => {
         const context = { codex: { skillCatalog: false, mcpServers: ['a'] }, claude: { mcpServers: [] } };
-        expect(roleContextFor('codex', context)).toEqual({
+        expect(roleContextFor('codex', context, undefined)).toEqual({
             agent: 'codex',
             context: { skillCatalog: false, mcpServers: ['a'] },
         });
-        expect(roleContextFor('claude', context)).toEqual({ agent: 'claude', context: { mcpServers: [] } });
-        expect(roleContextFor('fake', context)).toBeUndefined();
-        expect(roleContextFor('codex', { codex: { skillCatalog: true } })).toBeUndefined();
-        expect(roleContextFor('codex', undefined)).toBeUndefined();
+        expect(roleContextFor('claude', context, undefined)).toEqual({ agent: 'claude', context: { mcpServers: [] } });
+        expect(roleContextFor('fake', context, undefined)).toBeUndefined();
+        expect(roleContextFor('codex', { codex: { skillCatalog: true } }, undefined)).toBeUndefined();
+        expect(roleContextFor('codex', undefined, undefined)).toBeUndefined();
+        expect(roleContextFor('codex', undefined, { skillCatalog: true, mcpServers: true })).toBeUndefined();
+        // The policy reaches every agent, whichever the run is on, beside that agent's legacy choice.
+        expect(roleContextFor('fake', context, { mcpServers: false })).toEqual({
+            agent: 'fake',
+            policy: { mcpServers: false },
+        });
+        expect(roleContextFor('codex', context, { skillCatalog: false })).toEqual({
+            agent: 'codex',
+            context: { skillCatalog: false, mcpServers: ['a'] },
+            policy: { skillCatalog: false },
+        });
+    });
+
+    test('the policy applies on every agent that supports it and leaves the others as they are', () => {
+        const policy = { skillCatalog: false, mcpServers: false } as const;
+        const home = codexHome(CONFIG);
+        const codexResult = withRoleContext(agentOf('codex'), { agent: 'codex', policy }, { CODEX_HOME: home });
+        if (!('agent' in codexResult)) throw new Error(codexResult.refused);
+        expect(JSON.parse(codexResult.agent.env.CODEX_CONFIG!)).toEqual({
+            skills: { include_instructions: false },
+            mcp_servers: { docs: { enabled: false }, search: { enabled: false } },
+        });
+
+        const claudeResult = withRoleContext(agentOf('claude'), { agent: 'claude', policy }, {});
+        if (!('agent' in claudeResult)) throw new Error(claudeResult.refused);
+        expect(claudeResult.agent.sessionMeta).toMatchObject({
+            claudeCode: { options: { skills: [], strictMcpConfig: true } },
+        });
+
+        // An agent without support keeps its usual context and its turn starts.
+        const { roleContext: _none, ...plain } = agentOf('claude');
+        expect(withRoleContext(plain, { agent: 'claude', policy }, {})).toEqual({ agent: plain });
+        // An agent that supports only one part gets that part.
+        const skillsOnly = {
+            ...agentOf('claude'),
+            roleContext: { ...claude.spec.roleContext!, mcpServers: undefined },
+        };
+        const partial = withRoleContext(skillsOnly, { agent: 'claude', policy }, {});
+        if (!('agent' in partial)) throw new Error(partial.refused);
+        expect(partial.agent.sessionMeta).toMatchObject({ claudeCode: { options: { skills: [] } } });
+        expect(JSON.stringify(partial.agent.sessionMeta)).not.toContain('strictMcpConfig');
+    });
+
+    test('leaving the optional servers out overrides a legacy selection that kept some', () => {
+        const result = withRoleContext(
+            agentOf('codex'),
+            { agent: 'codex', context: { mcpServers: ['docs'] }, policy: { mcpServers: false } },
+            { CODEX_HOME: codexHome(CONFIG) }
+        );
+        if (!('agent' in result)) throw new Error(result.refused);
+        expect(JSON.parse(result.agent.env.CODEX_CONFIG!)).toEqual({
+            mcp_servers: { docs: { enabled: false }, search: { enabled: false } },
+        });
     });
 });

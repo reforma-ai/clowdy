@@ -796,9 +796,7 @@ export class AgentRegistry {
             ...(spec?.compact && { canCompact: true }),
             ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
             ...(spec?.envExample && { envExample: spec.envExample }),
-            ...(spec?.roleContext && {
-                roleContext: roleContextInfo(spec.roleContext, resolution.ok ? resolution.agent.env : undefined),
-            }),
+            ...(spec?.roleContext && { roleContext: roleContextInfo(spec.roleContext) }),
             settings: settingsOf(spec, override),
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
@@ -1109,26 +1107,11 @@ type Entry =
     | { id: string; name: string; custom: false; spec: AgentSpec }
     | { id: string; name: string; custom: true; agent: CustomAgent };
 
-/**
- * What a client may offer a role for the agent (`AgentInfo.roleContext`): the declared parts, and for a server selection the servers the agent's
- * configuration names now, read with the environment a run would have. A configuration that cannot be read offers no names.
- */
-function roleContextInfo(
-    adapter: NonNullable<AgentSpec['roleContext']>,
-    env: Record<string, string> | undefined
-): AgentRoleContextSupport {
-    let servers: string[] | undefined;
-    if (adapter.mcpServers === 'select' && adapter.servers && env) {
-        try {
-            servers = adapter.servers({ ...process.env, ...env });
-        } catch {
-            servers = [];
-        }
-    }
+/** What a role's context policy changes on the agent (`AgentInfo.roleContext`): the parts its adapter declares. */
+function roleContextInfo(adapter: NonNullable<AgentSpec['roleContext']>): AgentRoleContextSupport {
     return {
         ...(adapter.skillCatalog && { skillCatalog: true }),
-        ...(adapter.mcpServers && { mcpServers: adapter.mcpServers }),
-        ...(servers && { servers }),
+        ...(adapter.mcpServers && { mcpServers: true }),
         ...(adapter.note && { note: adapter.note }),
     };
 }

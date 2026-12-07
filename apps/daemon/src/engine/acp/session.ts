@@ -90,30 +90,37 @@ const launchKey = (agent: ResolvedAgent): string => [agent.program, agent.comman
 
 /**
  * The agent as this session opens it with a delegated role's context choice (`EngineStartOptions.roleContext`) applied to its environment and session
- * options, or the reason the session cannot start: the choice is for another agent, or names a part the agent cannot apply (`AgentSpec.roleContext`).
- * `daemonEnv` is the environment the agent's own is laid over, for what the agent reads from both. Never started without what the role leaves out.
+ * options, or the reason the session cannot start. The role's policy applies each part the agent declares (`AgentSpec.roleContext`) and skips the
+ * others, so an agent without them keeps its usual context. A legacy choice saved for one agent is refused on another agent, or on one that cannot
+ * apply a part it names. `daemonEnv` is the environment the agent's own is laid over, for what the agent reads from both.
  */
 export function withRoleContext(
     agent: ResolvedAgent,
     choice: RoleContextChoice | undefined,
     daemonEnv: Readonly<Record<string, string | undefined>>
 ): { agent: ResolvedAgent } | { refused: string } {
-    const context = choice?.context;
-    const leavesSkills = context?.skillCatalog === false;
-    const selectsServers = Array.isArray(context?.mcpServers);
-    if (!choice || (!leavesSkills && !selectsServers)) return { agent };
-    const adapter = choice.agent === agent.id ? agent.roleContext : undefined;
-    const refused = (what: string) => ({
-        refused: `${agent.name} cannot ${what} as this chat's role sets, so the turn was not started`,
-    });
-    if (!adapter) return refused('apply the context choices');
-    if (leavesSkills && !adapter.skillCatalog) return refused('leave its skill list out');
-    if (selectsServers && !adapter.mcpServers) return refused('choose its MCP servers');
-    if (selectsServers && adapter.mcpServers === 'none' && context?.mcpServers?.length)
-        return refused('keep only some of its MCP servers');
+    if (!choice) return { agent };
+    const legacy = choice.context;
+    const legacySkills = legacy?.skillCatalog === false;
+    const legacyServers = Array.isArray(legacy?.mcpServers) ? legacy.mcpServers : undefined;
+    const adapter = agent.roleContext;
+    if (legacySkills || legacyServers) {
+        const refused = (what: string) => ({
+            refused: `${agent.name} cannot ${what} as this chat's role sets, so the turn was not started`,
+        });
+        if (choice.agent !== agent.id || !adapter) return refused('apply the context choices');
+        if (legacySkills && !adapter.skillCatalog) return refused('leave its skill list out');
+        if (legacyServers && !adapter.mcpServers) return refused('choose its MCP servers');
+        if (legacyServers?.length && adapter.mcpServers === 'none') return refused('keep only some of its MCP servers');
+    }
+    if (!adapter) return { agent };
+    const leavesSkills = legacySkills || (choice.policy?.skillCatalog === false && !!adapter.skillCatalog);
+    // Leaving the optional servers out keeps none of them, whatever a legacy selection kept.
+    const mcpServers = choice.policy?.mcpServers === false && adapter.mcpServers ? [] : legacyServers;
+    if (!leavesSkills && !mcpServers) return { agent };
     const applied = adapter.apply(
         { env: agent.env, ...(agent.sessionMeta && { sessionMeta: agent.sessionMeta }) },
-        { ...(leavesSkills && { skillCatalog: false }), ...(selectsServers && { mcpServers: context?.mcpServers }) },
+        { ...(leavesSkills && { skillCatalog: false }), ...(mcpServers && { mcpServers }) },
         { ...inheritedEnv(daemonEnv), ...agent.env }
     );
     if ('refused' in applied) return { refused: applied.refused };

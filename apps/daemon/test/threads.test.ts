@@ -810,6 +810,52 @@ describe('thread_spawn', () => {
         expect(turnOf('Context followup')?.roleContext).toEqual({ agent: 'claude', context: { mcpServers: [] } });
     });
 
+    test("a role's context policy reaches sessions of every agent, keeps legacy choices and only narrows down the tree", async () => {
+        const { h, root, spawn, turnOf, store } = await setup();
+        const parent = await root('Policy parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'lean',
+                        label: 'Lean',
+                        description: 'No optional servers',
+                        contextPolicy: { mcpServers: false },
+                        context: { claude: { skillCatalog: false } },
+                    },
+                    {
+                        id: 'skills',
+                        label: 'Skills',
+                        description: 'No skill list',
+                        contextPolicy: { skillCatalog: false },
+                    },
+                    { id: 'open', label: 'Open', description: 'Usual context' },
+                ],
+            },
+        });
+        const thread = await spawn(parent.run, 'Policy claude task', held(latch()), { role: 'lean', engine: 'claude' });
+        expect(turnOf('Policy claude task')?.roleContext).toEqual({
+            agent: 'claude',
+            context: { skillCatalog: false },
+            policy: { mcpServers: false },
+        });
+        // Any agent gets the policy: the engine applies what that agent supports and leaves the rest.
+        await spawn(parent.run, 'Policy fake task', held(latch()), { role: 'lean' });
+        expect(turnOf('Policy fake task')?.roleContext).toEqual({ agent: 'fake', policy: { mcpServers: false } });
+
+        const nested = await spawn(thread.run(), 'Policy nested task', held(latch()), {
+            role: 'skills',
+            engine: 'claude',
+        });
+        expect(getDelegationSnapshot(store.db, nested.threadId)).toMatchObject({
+            context: { claude: { skillCatalog: false } },
+            contextPolicy: { skillCatalog: false, mcpServers: false },
+        });
+        // A role with no policy below one that has it does not widen what the chat above left out.
+        const open = await spawn(thread.run(), 'Policy open task', held(latch()), { role: 'open', engine: 'claude' });
+        expect(getDelegationSnapshot(store.db, open.threadId)?.contextPolicy).toEqual({ mcpServers: false });
+    });
+
     test('a Claude Code tool group a snapshot names but this version does not know fails the turn instead of denying nothing', async () => {
         const { root, exec, store, runOf, turnOf } = await setup();
         const parent = await root('Unknown group parent', latch());
