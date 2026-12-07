@@ -262,6 +262,7 @@ export const StreamView = observer(function StreamView({
     const lastItem = items.at(-1);
     const last = lastItem?.body;
     const lastBlock = blocks.at(-1);
+    const endsWithCompaction = last?.kind === 'tool' && last.name === COMPACT_TOOL && last.state === 'done';
     const liveToolGroup = working === true && lastBlock?.kind === 'tools' ? lastBlock : undefined;
     // A message or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
     const live =
@@ -378,7 +379,7 @@ export const StreamView = observer(function StreamView({
                                 }
                             })}
                             {showWorking && <WorkingLine text={typeof working === 'string' ? working : undefined} />}
-                            {idleNoticeAfter !== undefined && !active && lastItem && (
+                            {idleNoticeAfter !== undefined && !active && lastItem && !endsWithCompaction && (
                                 <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
                             )}
                             {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}

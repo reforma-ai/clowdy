@@ -126,6 +126,36 @@ describe('IdleNotice in a stream', () => {
         );
     });
 
+    it('omits the cache notice after successful compaction until the conversation continues', async () => {
+        const compact: StreamItem = {
+            id: 'i-2',
+            runId: 'r',
+            seq: 2,
+            at: NOW - 80 * MINUTE,
+            body: { kind: 'tool', toolCallId: 'compact-1', name: 'compact', input: {}, state: 'done' },
+        };
+        await drawStream({ idleNoticeAfter: HALF_HOUR, active: false, items: [...items, compact] });
+        expect(container.textContent).toContain('Context compacted');
+        expect(notice()).toBeNull();
+
+        await drawStream({
+            idleNoticeAfter: HALF_HOUR,
+            active: false,
+            items: [
+                ...items,
+                compact,
+                {
+                    id: 'i-3',
+                    runId: 'r',
+                    seq: 3,
+                    at: NOW - 60 * MINUTE,
+                    body: { kind: 'assistant', text: 'Continued work', done: true },
+                },
+            ],
+        });
+        expect(notice()).not.toBeNull();
+    });
+
     it('stays out of a page that did not ask for it', async () => {
         await drawStream({ active: false });
 
