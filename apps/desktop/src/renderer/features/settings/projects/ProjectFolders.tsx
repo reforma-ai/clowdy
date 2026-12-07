@@ -6,6 +6,7 @@ import { ArrowUpRight, Settings } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useMemo, useState } from 'react';
 
+import { GitHubRepositoryAccess } from '../../../shared/GitHubRepositoryAccess';
 import { FolderList } from '../../../shell/FolderList';
 import { useRootStore } from '../../../stores';
 import { remoteEnvironments } from '../../remote/remoteStore';
@@ -84,7 +85,18 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
                 getKey={view => view.folder.id}
                 getPath={view => view.folder.path}
                 getName={view => view.name}
-                renderDetails={view => <FolderState project={project} view={view} />}
+                renderDetails={view => (
+                    <>
+                        <FolderState project={project} view={view} />
+                        {!view.missing && view.remote?.href && new URL(view.remote.href).hostname === 'github.com' && (
+                            <GitHubRepositoryAccess
+                                transport={root.transport}
+                                projectId={project.id}
+                                place={{ folderId: view.folder.id }}
+                            />
+                        )}
+                    </>
+                )}
                 renderActions={view => (
                     <>
                         <LocateButton project={project} view={view} isDisabled={view.isMain && working} />

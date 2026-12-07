@@ -970,7 +970,6 @@ export type FixturePullRequestScript =
     | 'draft'
     | 'merged'
     | 'closed'
-    | 'no_gh'
     | 'not_signed_in'
     | 'unsupported'
     | 'unknown_host'
@@ -1013,7 +1012,7 @@ export function fixtureGitPullRequest(
 
     if (script === 'no_remote' || !repo) return { isRepository: true, access: 'no_remote' };
 
-    if (script === 'no_gh' || script === 'not_signed_in' || script === 'unsupported' || script === 'unknown_host')
+    if (script === 'not_signed_in' || script === 'unsupported' || script === 'unknown_host')
         return { isRepository: true, access: script, repo };
 
     const pullRequest = (
@@ -1033,7 +1032,7 @@ export function fixtureGitPullRequest(
     const found: Record<
         Exclude<
             FixturePullRequestScript,
-            'none' | 'no_gh' | 'not_signed_in' | 'unsupported' | 'unknown_host' | 'no_remote' | 'unavailable'
+            'none' | 'not_signed_in' | 'unsupported' | 'unknown_host' | 'no_remote' | 'unavailable'
         >,
         GitPullRequest
     > = {

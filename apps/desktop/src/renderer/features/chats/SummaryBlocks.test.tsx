@@ -610,7 +610,7 @@ describe('the pull requests block', () => {
             '[role="row"][aria-label^="Open pull request"]'
         ) ?? []),
     ];
-    const noPullRequest = (worktree: 'none' | 'no_gh' | 'not_signed_in' | 'unavailable') => (data: FixtureData) => {
+    const noPullRequest = (worktree: 'none' | 'not_signed_in' | 'unavailable') => (data: FixtureData) => {
         data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree };
     };
 
@@ -784,11 +784,11 @@ describe('the pull requests block', () => {
     it('says what the Changes tab says when gh is missing or signed out, for a branch with commits only', async () => {
         await start({ tweak: noPullRequest('not_signed_in') });
         await open();
-        expect(text('Pull requests')).toContain('Sign in with gh');
+        expect(text('Pull requests')).toContain('Connect GitHub for this repository');
 
-        await start({ tweak: noPullRequest('no_gh') });
+        await start({ tweak: noPullRequest('not_signed_in') });
         await open();
-        expect(text('Pull requests')).toContain('Install gh to see pull requests');
+        expect(text('Pull requests')).toContain('Connect GitHub for this repository');
 
         // The folder's own checkout on its default branch has nothing to make a pull request of: its group is not there, hint or not.
         await start({
@@ -799,23 +799,6 @@ describe('the pull requests block', () => {
         });
         await open();
         expect(rows()).toHaveLength(0);
-    });
-
-    it.each([
-        ['no_gh', 'Opens Settings to install GitHub CLI'],
-        ['not_signed_in', 'Opens Settings to sign in to GitHub'],
-    ] as const)('opens Settings > Source control from the hint when gh is %s', async (access, title) => {
-        await start({ tweak: noPullRequest(access) });
-        await open();
-
-        const row = block('Pull requests').querySelector<HTMLElement>('[role="row"]')!;
-
-        expect(row.getAttribute('aria-label')).toBe(title);
-
-        await press(row);
-
-        expect(store.ui.settingsOpen).toBe(true);
-        expect(store.ui.settingsPage).toBe('source-control');
     });
 
     it('says when nothing could be read, and has no group where the place has no repository or no worktree yet', async () => {

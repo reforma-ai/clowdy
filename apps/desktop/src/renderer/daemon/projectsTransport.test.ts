@@ -1257,9 +1257,9 @@ describe('FixtureTransport pull request reads', () => {
     });
 
     it('says what a machine without gh, one not signed in, and a folder with no remote look like, and that a folder that is no repository is none', async () => {
-        expect(await scripted('no_gh').getGitPullRequest(FIXTURE_PROJECT_ID, place)).toEqual({
+        expect(await scripted('not_signed_in').getGitPullRequest(FIXTURE_PROJECT_ID, place)).toEqual({
             isRepository: true,
-            access: 'no_gh',
+            access: 'not_signed_in',
             repo,
         });
         expect(await scripted('not_signed_in').getGitPullRequest(FIXTURE_PROJECT_ID, place)).toEqual({
@@ -1775,7 +1775,7 @@ describe('HttpTransport git writes', () => {
         ]);
         expect(sent[0]!.headers).toMatchObject({ authorization: 'Bearer t' });
 
-        for (const state of ['no_gh', 'not_signed_in']) {
+        for (const state of ['not_signed_in', 'not_signed_in']) {
             expect(await transportFor({ state }).transport.getGitHubAccount()).toEqual({ state });
         }
 
@@ -1806,14 +1806,10 @@ describe('HttpTransport git writes', () => {
 
         const install = transportFor({});
 
-        await install.transport.installGitHubTool('gh');
-        await install.transport.startGitHubSignIn();
-        await install.transport.cancelGitHubSignIn();
+        await install.transport.installGitHubTool('git');
 
         expect(install.sent.map(request => [request.url, request.method, request.body])).toEqual([
-            ['http://127.0.0.1:4310/v1/github/install', 'POST', { tool: 'gh' }],
-            ['http://127.0.0.1:4310/v1/github/sign-in', 'POST', {}],
-            ['http://127.0.0.1:4310/v1/github/sign-in/cancel', 'POST', {}],
+            ['http://127.0.0.1:4310/v1/github/install', 'POST', { tool: 'git' }],
         ]);
     });
 
@@ -1823,7 +1819,7 @@ describe('HttpTransport git writes', () => {
             409
         );
 
-        await expect(refused.transport.installGitHubTool('gh')).rejects.toMatchObject({
+        await expect(refused.transport.installGitHubTool('git')).rejects.toMatchObject({
             message: 'GitHub CLI is being installed already',
             status: 409,
         });
@@ -1833,7 +1829,7 @@ describe('HttpTransport git writes', () => {
             400
         );
 
-        await expect(invalid.transport.startGitHubSignIn()).rejects.toMatchObject({
+        await expect(invalid.transport.startGitHubAppAuthorization()).rejects.toMatchObject({
             message: 'GitHub CLI is not installed',
             status: 400,
         });
@@ -2161,9 +2157,9 @@ describe('FixtureTransport git writes', () => {
 
     describe('the GitHub block', () => {
         it('is what the page asks for with `&github=`, `&install=` and `&signin=`, and nothing else', () => {
-            expect(fixtureOptions('?fixtures=static&github=no_gh&install=failed&signin=running')).toEqual({
+            expect(fixtureOptions('?fixtures=static&github=not_signed_in&install=failed&signin=running')).toEqual({
                 timeline: false,
-                github: 'no_gh',
+                github: 'not_signed_in',
                 install: 'failed',
                 signin: 'running',
             });
@@ -2190,7 +2186,7 @@ describe('FixtureTransport git writes', () => {
                 login: 'dev',
                 organizations: ['acme', 'reforma'],
             });
-            expect(await worktree({ github: 'no_gh' }).getGitHubAccount()).toEqual({ state: 'no_gh' });
+            expect(await worktree({ github: 'not_signed_in' }).getGitHubAccount()).toEqual({ state: 'not_signed_in' });
             expect(await worktree({ github: 'not_signed_in' }).getGitHubAccount()).toEqual({ state: 'not_signed_in' });
             await expect(worktree({ github: 'failed' }).getGitHubAccount()).rejects.toMatchObject({
                 status: 503,
@@ -2300,12 +2296,12 @@ describe('FixtureTransport git writes', () => {
         });
 
         it('refuses with no gh or no login, as the daemon does: install it and sign in', async () => {
-            for (const github of ['no_gh', 'not_signed_in'] as const) {
+            for (const github of ['not_signed_in', 'not_signed_in'] as const) {
                 const transport = noOrigin({ github });
 
                 await expect(transport.publishGit(FIXTURE_PROJECT_ID, place, request)).rejects.toMatchObject({
                     status: 503,
-                    message: 'Install GitHub CLI and sign in',
+                    message: 'Connect GitHub to publish this repository',
                 });
                 expect(await statusOf(transport)).toMatchObject({ origin: false });
             }
@@ -2329,9 +2325,7 @@ describe('FixtureTransport git writes', () => {
 
             await expect(transport.publishGit(FIXTURE_PROJECT_ID, place, request)).rejects.toMatchObject({
                 status: 409,
-                message: expect.stringMatching(
-                    /^Created dev\/car-rental on GitHub, but publishing the branch failed: /
-                ),
+                message: expect.stringMatching(/^Connected dev\/car-rental, but publishing the branch failed: /),
             });
 
             const status = await statusOf(transport);
@@ -2381,12 +2375,12 @@ describe('FixtureTransport git writes', () => {
             }
         });
 
-        it('is what the page asks for with `&publish=slow|failed|taken` and `&github=slow|no_gh|not_signed_in|failed`, and nothing else', () => {
+        it('is what the page asks for with `&publish=slow|failed|taken` and `&github=slow|not_signed_in|not_signed_in|failed`, and nothing else', () => {
             for (const publish of ['slow', 'failed', 'taken']) {
                 expect(fixtureOptions(`?fixtures=static&publish=${publish}`)).toEqual({ timeline: false, publish });
             }
 
-            for (const github of ['slow', 'no_gh', 'not_signed_in', 'failed']) {
+            for (const github of ['slow', 'not_signed_in', 'not_signed_in', 'failed']) {
                 expect(fixtureOptions(`?fixtures=static&github=${github}`)).toEqual({ timeline: false, github });
             }
 

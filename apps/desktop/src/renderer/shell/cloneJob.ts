@@ -1,14 +1,18 @@
 import { toast } from '@clowdy/components/Toast';
 
 import { type Transport, TransportError } from '../daemon/transport';
+import { showGitFailure } from '../features/changes/GitFailureDialog';
+import { gitHubAccessDetails } from '../features/changes/GitHubAccessActions';
 
 /** What a clone that stopped says: git's line, and the hint the daemon added to it. */
 export interface CloneFailure {
     message: string;
     hint?: string;
+    details?: unknown;
 }
 
 export const reasonOf = (error: unknown): CloneFailure => ({
+    details: error instanceof TransportError ? error.details : undefined,
     message: error instanceof Error && error.message ? error.message : "Couldn't clone the repository",
     ...(error instanceof TransportError && error.hint && { hint: error.hint }),
 });
@@ -95,11 +99,15 @@ export class CloneJob {
             if (!controller.signal.aborted && !isAbort(error)) {
                 const failure = reasonOf(error);
 
-                toast.error({
-                    title: "Couldn't clone the repository",
-                    message: [failure.message, failure.hint].filter(Boolean).join(' — '),
-                    timeout: 10000,
-                });
+                if (gitHubAccessDetails(failure.details)) {
+                    showGitFailure("Couldn't clone the repository", failure, undefined, transport);
+                } else {
+                    toast.error({
+                        title: "Couldn't clone the repository",
+                        message: [failure.message, failure.hint].filter(Boolean).join(' — '),
+                        timeout: 10000,
+                    });
+                }
             }
 
             return undefined;

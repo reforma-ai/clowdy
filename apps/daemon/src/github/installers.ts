@@ -22,13 +22,12 @@ export interface Machine {
     which: (name: string) => string | undefined;
 }
 
-/** The names a tool has in a package manager, where they are not `gh` and `git`. */
 const PACKAGES: Record<string, Record<GitHubToolId, string>> = {
-    'apt-get': { gh: 'gh', git: 'git' },
-    dnf: { gh: 'gh', git: 'git' },
-    pacman: { gh: 'github-cli', git: 'git' },
-    zypper: { gh: 'gh', git: 'git' },
-    apk: { gh: 'github-cli', git: 'git' },
+    'apt-get': { git: 'git' },
+    dnf: { git: 'git' },
+    pacman: { git: 'git' },
+    zypper: { git: 'git' },
+    apk: { git: 'git' },
 };
 
 /** The package manager's install line without the `sudo`, as each documents it for a script: no question asked. */
@@ -40,18 +39,11 @@ const LINUX_INSTALL: Record<string, (name: string) => string> = {
     apk: name => `apk add ${name}`,
 };
 
-/** winget's ids of the two programs (`winget search GitHub.cli`, `Git.Git`). */
-const WINGET: Record<GitHubToolId, string> = { gh: 'GitHub.cli', git: 'Git.Git' };
+const WINGET: Record<GitHubToolId, string> = { git: 'Git.Git' };
 
 /** Homebrew's formulae: both have one of the same name. */
-const BREW: Record<GitHubToolId, string> = { gh: 'gh', git: 'git' };
+const BREW: Record<GitHubToolId, string> = { git: 'git' };
 
-/**
- * How `tool` is installed on this machine, with what the machine has: Homebrew on macOS (and the command line tools of the system for `git` where there is no Homebrew), winget on
- * Windows, the distribution's package manager on Linux. Nothing where there is none, which is a person's job with the tool's guide: no script from the internet is run, and no
- * package source is added. A package manager that the distribution's repositories do not serve the package from (an old release without `gh`) fails in the terminal the person
- * watches, with its own words.
- */
 export function installPlan(tool: GitHubToolId, machine: Machine): InstallPlan | undefined {
     const { platform, root, which } = machine;
 

@@ -31,7 +31,7 @@ describe('a changed file', () => {
 });
 
 describe('a repository on an unidentified host', () => {
-    it.each(['no_gh', 'not_signed_in', 'unknown_host', 'unsupported'] as const)(
+    it.each(['not_signed_in', 'not_signed_in', 'unknown_host', 'unsupported'] as const)(
         'shows no hint when access is %s',
         access => {
             const repo = { host: 'git.example.com', owner: 'team', name: 'project' };

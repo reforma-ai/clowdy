@@ -20,10 +20,8 @@ export const PUBLISH_DIALOG_TEXT = {
     organization: 'Organization',
     noOrganization: 'None',
     loading: 'Loading your GitHub account…',
-    noGh: 'GitHub CLI is not installed',
-    noGhHint: 'Install it in Settings, then publish',
-    notSignedIn: 'GitHub CLI is not signed in',
-    notSignedInHint: 'Sign in in Settings, then publish',
+    notSignedIn: 'Connect GitHub to publish',
+    notSignedInHint: 'Authorize Clowdy, then grant repository access',
     openSettings: 'Open Settings',
     accountFailed: "Couldn't read your GitHub account",
     retry: 'Try again',
@@ -62,7 +60,8 @@ export function repositoryNameProblem(name: string): string | undefined {
 }
 
 /** Whether a failure of the publish is one that came after the repository was made: the daemon says so (`Created <owner>/<name> on GitHub, but …`) and never deletes it. */
-export const isAfterCreation = (message: string): boolean => message.startsWith('Created ');
+export const isAfterCreation = (message: string): boolean =>
+    message.startsWith('Connected ') || message.startsWith('Created ');
 
 /**
  * Whether a failure after the repository was made left it as `origin`, so the sidebar offers Publish branch: the push failed (`…, but publishing the branch failed: …`). One that failed to add the

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { TransportError } from '../daemon/transport';
+import { showGitFailure } from '../features/changes/GitFailureDialog';
 import { CloneJob } from './cloneJob';
 
 import type { Transport } from '../daemon/transport';
@@ -11,6 +12,7 @@ const toasts = vi.hoisted(() => {
     return { handle, progress: vi.fn(() => handle), success: vi.fn(), error: vi.fn() };
 });
 
+vi.mock('../features/changes/GitFailureDialog', () => ({ showGitFailure: vi.fn() }));
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
 afterEach(() => {
@@ -122,4 +124,24 @@ describe('a clone job', () => {
             })
         );
     });
+});
+
+it('offers contextual authorization recovery for a clone refused before a folder exists', async () => {
+    const { transport, control } = daemon();
+    const job = new CloneJob(transport, REQUEST);
+    const details = {
+        github: 'grant_required',
+        owner: 'acme',
+        name: 'booking-api',
+        installUrl: 'https://github.com/apps/clowdy-app/installations/new',
+    };
+    control.reject!(new TransportError('Grant repository access', 409, undefined, details));
+    expect(await job.result).toBeUndefined();
+    expect(showGitFailure).toHaveBeenCalledWith(
+        "Couldn't clone the repository",
+        expect.objectContaining({ details }),
+        undefined,
+        transport
+    );
+    expect(toasts.error).not.toHaveBeenCalled();
 });

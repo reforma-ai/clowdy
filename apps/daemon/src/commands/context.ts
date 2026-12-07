@@ -16,6 +16,8 @@ import type { GitPublish } from '../git/publish';
 import type { PullRequests } from '../git/pullRequest';
 import type { GitRemote } from '../git/remote';
 import type { GitSwitch } from '../git/switch';
+import type { GitHubAppAuth } from '../github/appAuth';
+import type { GitHubConnection } from '../github/connection';
 import type { GitHubSetupService } from '../github/setup';
 import type { PowerService } from '../power';
 import type { ModelCatalog } from '../providers/models';
@@ -35,6 +37,10 @@ import type { WorkflowService } from '../workflows/service';
 /** What a command handler may use. */
 export interface Services {
     browser: BrowserBroker;
+    /** The GitHub App connection: device authorization, the repositories granted to Clowdy, and the token that only trusted daemon code receives. */
+    githubApp: GitHubAppAuth;
+    /** What the app shows of that connection: the device authorization, the disconnect, and whether a place's origin is granted. */
+    githubConnection: GitHubConnection;
     config: Config;
     store: Store;
     runs: RunService;

@@ -9,6 +9,7 @@ import { parseRemote } from '../src/git/githubRemote';
 import { PullRequests } from '../src/git/pullRequest';
 import { rollupChecks } from '../src/git/pullRequestRollup';
 import { Store } from '../src/store';
+import { FAKE_TOKEN, FakeGitHub } from './githubFake';
 import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
 
 import type {
@@ -20,6 +21,7 @@ import type {
     GitStatus,
 } from '@clowdy/protocol';
 import type { Place } from '../src/domain/places';
+import type { FakeReply } from './githubFake';
 import type { Harness } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -192,125 +194,38 @@ describe('rollupChecks', () => {
     });
 });
 
-/** What a stand-in `gh` answers to one branch: the JSON GitHub would send, what `gh` would say on its error stream, and its exit code. */
-interface Reply {
-    body?: unknown;
-    stderr?: string;
-    code?: number;
-}
-
-/** A shell word for `text`, which no character of it can end. */
-const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-
 /**
- * A `gh` that is a shell script: it answers by its arguments, with nothing of GitHub behind it, using nothing but the shell's own commands (so a `PATH` that has only its
- * folder is enough), and writes each call it gets (its arguments, one to a line, a `---` after them) to a log. `gh --version` works, `gh auth status` works unless the folder
- * holds `signed-out` (and, as `gh` does, fails without `--active` when it holds `stale-second`, and does not know `--active` when it holds `old-gh`), and `gh api graphql`
- * answers with what `reply` set for the branch in `-f head=<branch>`.
+ * GitHub's API and the App connection, with nothing of GitHub behind them: the GraphQL read of a branch answers what `reply` set for that branch (and page cursor), and an
+ * empty answer for any other.
  */
-class StandIn {
-    readonly root = tempDir('gh-stand-in');
-    readonly bin = join(this.root, 'bin');
-    readonly log = join(this.root, 'calls.log');
-    readonly #replies = new Map<string, Reply>();
+class StandIn extends FakeGitHub {
+    readonly #replies = new Map<string, FakeReply>();
 
     constructor() {
-        mkdirSync(this.bin);
-
-        const script = `#!/bin/sh
-state=\${0%/*}/..
-{ for arg in "$@"; do printf '%s\\n' "$arg"; done; echo '---'; } >> "$state/calls.log"
-case "$1" in
-    --version) echo 'gh version 0.0.0 (stand-in)'; exit 0 ;;
-    auth)
-        active=''
-        for arg in "$@"; do if [ "$arg" = '--active' ]; then active=yes; fi; done
-        if [ -f "$state/old-gh" ] && [ -n "$active" ]; then echo 'unknown flag: --active' >&2; exit 1; fi
-        if [ -f "$state/stale-second" ] && [ -z "$active" ]; then echo 'X Failed to log in to github.com account second (keyring)' >&2; exit 1; fi
-        if [ -f "$state/signed-out" ]; then echo 'You are not logged into any GitHub hosts. To log in, run: gh auth login' >&2; exit 1; fi
-        echo 'Logged in (stand-in)'; exit 0 ;;
-    api)
-        head=''
-        cursor=''
-        for arg in "$@"; do case "$arg" in head=*) head=\${arg#head=} ;; cursor=*) cursor=\${arg#cursor=} ;; esac; done
-        case "$*" in
-            *mergeStateStatus*) if [ -f "$state/old-server" ]; then printf '%s' '{"errors":[{"type":"undefinedField","message":"Field '"'"'mergeStateStatus'"'"' doesn'"'"'t exist on type '"'"'PullRequest'"'"'","extensions":{"code":"undefinedField","typeName":"PullRequest","fieldName":"mergeStateStatus"}}]}'; exit 1; fi ;;
-        esac
-        . "$state/answers.sh"
-        exit 0 ;;
-esac
-exit 64
-`;
-
-        writeFileSync(join(this.bin, 'gh'), script);
-        chmodSync(join(this.bin, 'gh'), 0o755);
-        this.#writeAnswers();
-    }
-
-    /** The environment that finds this `gh`, and nothing else. */
-    env = (): Record<string, string> => ({ PATH: this.bin });
-
-    /** What the stand-in answers when asked for `branch`. */
-    reply(branch: string, reply: Reply, cursor = ''): void {
-        this.#replies.set(`${branch}:${cursor}`, reply);
-        this.#writeAnswers();
-    }
-
-    /** `answers.sh`: a `case` over the branch that prints what `reply` set, and exits with its code. */
-    #writeAnswers(): void {
-        const cases = [...this.#replies].map(([branch, { body, stderr, code }]) => {
-            const say = stderr ? `printf '%s\\n' ${quoted(stderr)} >&2; ` : '';
-            const print = body === undefined ? '' : `printf '%s' ${quoted(JSON.stringify(body))}; `;
-
-            return `    ${quoted(branch)}) ${say}${print}exit ${code ?? 0} ;;`;
+        super();
+        this.on(request => {
+            if (request.path !== '/graphql') return undefined;
+            const variables = (request.body as { variables: { head: string; cursor?: string } }).variables;
+            return this.#replies.get(`${variables.head}:${variables.cursor ?? ''}`) ?? { body: {} };
         });
+    }
 
-        writeFileSync(join(this.root, 'answers.sh'), `case "$head:$cursor" in\n${cases.join('\n')}\nesac\n`);
+    /** What the API answers when asked for `branch`. */
+    reply(branch: string, reply: FakeReply, cursor = ''): void {
+        this.#replies.set(`${branch}:${cursor}`, reply);
     }
 
     signOut(): void {
-        writeFileSync(join(this.root, 'signed-out'), '');
+        this.signedIn = false;
     }
 
     signIn(): void {
-        rmSync(join(this.root, 'signed-out'), { force: true });
+        this.signedIn = true;
     }
 
-    /** A second account of the host whose token is bad, which fails `gh auth status` for the host unless it is asked of the active account alone. */
-    staleSecondAccount(): void {
-        writeFileSync(join(this.root, 'stale-second'), '');
-    }
-
-    /** A `gh` too old to have `auth status --active`. */
-    oldGh(): void {
-        writeFileSync(join(this.root, 'old-gh'), '');
-    }
-
-    /** A server of an older version, which does not have `mergeStateStatus`. */
-    oldServer(): void {
-        writeFileSync(join(this.root, 'old-server'), '');
-    }
-
-    /** The calls so far: the arguments of each. */
-    calls(): string[][] {
-        if (!existsSync(this.log)) return [];
-
-        return readFileSync(this.log, 'utf8')
-            .split('---\n')
-            .filter(call => call !== '')
-            .map(call => call.replace(/\n$/, '').split('\n'));
-    }
-
-    /** The calls that read pull requests, as the branch each asked for. */
+    /** The reads of pull requests, as the branch each asked for. */
     reads(): string[] {
-        return this.calls()
-            .filter(call => call[0] === 'api' && call[1] === 'graphql')
-            .map(call => call.find(arg => arg.startsWith('head='))!.slice('head='.length));
-    }
-
-    /** The whole log, for a test that looks for what must not be in it. */
-    text(): string {
-        return existsSync(this.log) ? readFileSync(this.log, 'utf8') : '';
+        return this.graphqlVariables().map(variables => String(variables.head));
     }
 }
 
@@ -454,7 +369,7 @@ withStandIn('PullRequests', () => {
     beforeEach(() => {
         gh = new StandIn();
         now = 1_000_000;
-        pullRequests = new PullRequests({ env: gh.env, fallbackPaths: [], now: () => now });
+        pullRequests = new PullRequests({ github: gh.tokens, fetch: gh.fetch, now: () => now });
     });
 
     afterEach(() => {
@@ -467,95 +382,124 @@ withStandIn('PullRequests', () => {
     }
 
     describe('access', () => {
-        test('says gh is not installed when no gh is on the path or in the usual places, and asks nothing', async () => {
+        test('reads a granted repository with the app token, on the API origin only, refusing redirects', async () => {
             const { place } = repoOn();
-            const none = new PullRequests({
-                env: () => ({ PATH: tempDir('empty-path') }),
-                fallbackPaths: [],
-                now: () => now,
-            });
 
-            expect(await none.read(place)).toEqual({
-                isRepository: true,
-                access: 'no_gh',
-                repo: { host: 'github.com', owner: 'acme', name: 'app' },
-                gitHubCreate: true,
-            });
-            expect(gh.calls()).toEqual([]);
+            gh.reply('feature', { body: graphql([node()]) });
+
+            expect((await pullRequestOf(place))?.number).toBe(7);
+            expect(gh.requests).toHaveLength(1);
+            const [request] = gh.requests;
+            expect(request).toMatchObject({ method: 'POST', url: 'https://api.github.com/graphql', redirect: 'error' });
+            expect(request!.headers.authorization).toBe(`Bearer ${FAKE_TOKEN}`);
+            expect(request!.headers['x-github-api-version']).toBe('2022-11-28');
         });
 
-        test('looks in the usual places after the path, and finds a gh there', async () => {
+        test('says not_signed_in when no account is connected, without a request', async () => {
             const { place } = repoOn();
-            const elsewhere = new PullRequests({
-                env: () => ({ PATH: tempDir('empty-path') }),
-                fallbackPaths: [join(tempDir('missing'), 'gh'), join(gh.bin, 'gh')],
-                now: () => now,
-            });
-
-            gh.reply('feature', { body: graphql([]) });
-
-            expect(await elsewhere.read(place)).toMatchObject({ isRepository: true, access: 'ready' });
-        });
-
-        test('says a gh that cannot be run is not installed', async () => {
-            const { place } = repoOn();
-            const broken = join(tempDir('broken-gh'), 'gh');
-
-            writeFileSync(broken, '#!/bin/sh\nexit 3\n');
-            chmodSync(broken, 0o755);
-
-            const none = new PullRequests({ env: () => ({ PATH: '' }), fallbackPaths: [broken], now: () => now });
-
-            expect(ready(await none.read(place)).access).toBe('no_gh');
-        });
-
-        test('says gh is not signed in for the host by the exit code of auth status, and names the host', async () => {
-            const { place } = repoOn('git@ghe.example.com:team/app.git');
 
             gh.signOut();
 
             expect(await pullRequests.read(place)).toEqual({
                 isRepository: true,
                 access: 'not_signed_in',
+                repo: { host: 'github.com', owner: 'acme', name: 'app' },
+                gitHubCreate: true,
+            });
+            expect(gh.requests).toEqual([]);
+        });
+
+        test('says grant_required for a repository not granted to the app, and reads it once it is', async () => {
+            const { place } = repoOn('https://github.com/acme/private.git');
+
+            expect(await pullRequests.read(place)).toEqual({
+                isRepository: true,
+                access: 'grant_required',
+                repo: { host: 'github.com', owner: 'acme', name: 'private' },
+                gitHubCreate: true,
+            });
+            expect(gh.requests).toEqual([]);
+
+            // Not kept: a grant shows at the next read.
+            gh.grant('acme/private');
+            gh.reply('feature', { body: graphql([]) });
+            expect(await pullRequests.read(place)).toMatchObject({ access: 'ready' });
+        });
+
+        test('says grant_required for a detached HEAD on a repository not granted, ready for a granted one, and reads no pull request', async () => {
+            const granted = repoOn();
+            const denied = repoOn('https://github.com/acme/private.git');
+            git(granted.path, 'checkout', '-q', '--detach');
+            git(denied.path, 'checkout', '-q', '--detach');
+
+            expect(ready(await pullRequests.read(granted.place)).access).toBe('ready');
+            expect(ready(await pullRequests.read(denied.place)).access).toBe('grant_required');
+            gh.signOut();
+            now += 6000;
+            expect(ready(await pullRequests.read(denied.place)).access).toBe('not_signed_in');
+            expect(gh.requests).toEqual([]);
+        });
+
+        test('is unavailable when GitHub cannot be asked, and keeps no failure', async () => {
+            const { place } = repoOn();
+
+            gh.unreachable = true;
+            await expect(pullRequests.read(place)).rejects.toMatchObject({ code: 'unavailable' });
+
+            gh.unreachable = false;
+            gh.reply('feature', 'network');
+            await expect(pullRequests.read(place)).rejects.toMatchObject({
+                code: 'unavailable',
+                message: "GitHub didn't answer",
+            });
+
+            gh.reply('feature', { body: graphql([node()]) });
+            expect((await pullRequestOf(place))?.number).toBe(7);
+        });
+
+        test('says a rate limit in our words, whether GitHub answers 403 with no remaining requests, 429 or a GraphQL error', async () => {
+            const { place } = repoOn();
+
+            gh.reply('feature', {
+                status: 403,
+                body: { message: 'API rate limit exceeded for user' },
+                headers: { 'x-ratelimit-remaining': '0' },
+            });
+            await expect(pullRequests.read(place)).rejects.toMatchObject({ message: "GitHub's rate limit is reached" });
+
+            gh.reply('feature', { status: 429, body: {} });
+            await expect(pullRequests.read(place)).rejects.toMatchObject({ message: "GitHub's rate limit is reached" });
+
+            gh.reply('feature', { body: { data: { repository: null }, errors: [{ type: 'RATE_LIMITED' }] } });
+            await expect(pullRequests.read(place)).rejects.toMatchObject({ message: "GitHub's rate limit is reached" });
+        });
+
+        test('takes a token GitHub rejects (HTTP 401) as no connected account, and does not keep it', async () => {
+            const { place } = repoOn();
+
+            gh.reply('feature', { status: 401, body: { message: 'Bad credentials' } });
+            expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
+
+            gh.reply('feature', { body: graphql([node()]) });
+            expect((await pullRequestOf(place))?.number).toBe(7);
+        });
+
+        test('says unsupported for a GitHub Enterprise host, and asks nothing', async () => {
+            const ssh = repoOn('git@ghe.example.com:team/app.git');
+            const web = repoOn('https://ghe.example.com/team/app.git');
+            const port = repoOn('https://github.com:8443/acme/app.git');
+
+            expect(await pullRequests.read(ssh.place)).toEqual({
+                isRepository: true,
+                access: 'unsupported',
                 repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
             });
-            expect(gh.calls()).toEqual([
-                ['--version'],
-                ['auth', 'status', '--hostname', 'ghe.example.com', '--active'],
-            ]);
+            expect(ready(await pullRequests.read(web.place)).access).toBe('unsupported');
+            expect(ready(await pullRequests.read(port.place)).access).toBe('unsupported');
+            expect(gh.requests).toEqual([]);
         });
 
-        test('asks about the active account alone, so a second account of the host with a bad token does not sign the person out', async () => {
-            const { place } = repoOn();
-
-            gh.staleSecondAccount();
-            gh.reply('feature', { body: graphql([node()]) });
-
-            expect((await pullRequestOf(place))?.number).toBe(7);
-        });
-
-        test('asks again without the flag of a gh that does not have it, and keeps the answer of that', async () => {
-            const { place } = repoOn();
-
-            gh.oldGh();
-            gh.reply('feature', { body: graphql([node()]) });
-
-            expect((await pullRequestOf(place))?.number).toBe(7);
-            expect(gh.calls().filter(call => call[0] === 'auth')).toEqual([
-                ['auth', 'status', '--hostname', 'github.com', '--active'],
-                ['auth', 'status', '--hostname', 'github.com'],
-            ]);
-
-            gh.signOut();
-            now += 20_000;
-            expect(ready(await pullRequests.read(place)).access).toBe('ready');
-            expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(2);
-
-            now += 60_000;
-            expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
-        });
-
-        test('identifies GitLab and nested unknown hosts without invoking gh', async () => {
+        test('identifies GitLab and nested unknown hosts without a request', async () => {
             const gitlab = repoOn('https://user:secret@gitlab.com/group/subgroup/app.git');
             const unknown = repoOn('git@git.example.com:group/subgroup/app.git');
             const standardPort = repoOn('https://gitlab.com:443/group/app.git');
@@ -577,7 +521,7 @@ withStandIn('PullRequests', () => {
                 access: 'unknown_host',
                 repo: { host: 'git.example.com', owner: 'group/subgroup', name: 'app' },
             });
-            expect(gh.calls()).toEqual([]);
+            expect(gh.requests).toEqual([]);
         });
 
         test('offers GitLab creation only when every effective push URL names the fetch project', async () => {
@@ -640,114 +584,11 @@ withStandIn('PullRequests', () => {
             });
         });
 
-        test('reads an authenticated enterprise host through gh', async () => {
-            const { place } = repoOn('git@ghe.example.com:team/app.git');
-            gh.reply('feature', { body: graphql([node({ headRepositoryOwner: { login: 'team' } })]) });
-            expect(await pullRequests.read(place)).toMatchObject({
-                isRepository: true,
-                access: 'ready',
-                repo: { host: 'ghe.example.com', owner: 'team', name: 'app' },
-                gitHubCreate: true,
-                pullRequest: { number: 7 },
-            });
-            expect(gh.calls().some(call => call.includes('ghe.example.com') && call.includes('graphql'))).toBe(true);
-        });
-
-        test('rechecks every enterprise push address after a successful read, including rewrites and ports', async () => {
-            const { path, place } = repoOn('ssh://git@ghe.example.com:2222/team/app.git');
-            gh.reply('feature', { body: graphql([]) });
-            expect(await pullRequests.read(place)).toMatchObject({ access: 'ready', gitHubCreate: true });
-
-            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'ssh://git@ghe.example.com:2222/team/app.git');
-            git(path, 'remote', 'set-url', '--add', '--push', 'origin', 'ssh://git@ghe.example.com:3333/team/app.git');
-            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
-
-            git(
-                path,
-                'remote',
-                'set-url',
-                '--delete',
-                '--push',
-                'origin',
-                'ssh://git@ghe.example.com:3333/team/app.git'
-            );
-            expect(await pullRequests.read(place)).toMatchObject({ gitHubCreate: true });
-            git(
-                path,
-                'config',
-                'url.ssh://git@other.example.com:2222/.pushInsteadOf',
-                'ssh://git@ghe.example.com:2222/'
-            );
-            git(
-                path,
-                'remote',
-                'set-url',
-                '--delete',
-                '--push',
-                'origin',
-                'ssh://git@ghe.example.com:2222/team/app.git'
-            );
-            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
-        });
-
-        test('rejects ambiguous enterprise push schemes and does not disclose credentials', async () => {
-            const { path, place } = repoOn('https://user:secret@ghe.example.com/team/app.git');
-            gh.reply('feature', { body: graphql([]) });
-            const answer = await pullRequests.read(place);
-            expect(answer).toMatchObject({ access: 'ready', gitHubCreate: true });
-            expect(JSON.stringify(answer)).not.toContain('secret');
-            expect(gh.text()).not.toContain('secret');
-            git(path, 'remote', 'set-url', '--push', 'origin', 'git@ghe.example.com:team/app.git');
-            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
-        });
-
-        test('verifies an insteadOf rewrite at the host it reaches, without the credential it replaced', async () => {
-            const { path, place } = repoOn('https://user:secret@ghe.example.com/team/app.git');
-            git(path, 'config', 'url.https://other.example.com/.insteadOf', 'https://user:secret@ghe.example.com/');
-            gh.reply('feature', { body: graphql([]) });
-
-            const answer = await pullRequests.read(place);
-
-            expect(answer).toMatchObject({
-                access: 'ready',
-                repo: { host: 'other.example.com', owner: 'team', name: 'app' },
-                gitHubCreate: true,
-            });
-            expect(JSON.stringify(answer)).not.toContain('secret');
-            expect(gh.text()).not.toContain('secret');
-            expect(gh.text()).not.toContain('ghe.example.com');
-            expect(gh.calls().some(call => call.includes('--hostname') && call.includes('other.example.com'))).toBe(
-                true
-            );
-        });
-
-        test('does not claim an unverified host when gh is unavailable, signed out or its read fails', async () => {
-            const { place } = repoOn('git@ghe.example.com:team/app.git');
-            const noGh = new PullRequests({ env: () => ({ PATH: '' }), fallbackPaths: [], now: () => now });
-            expect(await noGh.read(place)).not.toHaveProperty('gitHubCreate');
-            gh.signOut();
-            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
-            gh.signIn();
-            now += 60_000;
-            gh.reply('feature', { stderr: 'gh: Bad gateway (HTTP 502)', code: 1 });
-            await expect(pullRequests.read(place)).rejects.toThrow();
-        });
-
-        test('does not retain enterprise verification after a later gh failure', async () => {
-            const { place } = repoOn('git@ghe.example.com:team/app.git');
-            gh.reply('feature', { body: graphql([]) });
-            expect(await pullRequests.read(place)).toMatchObject({ access: 'ready', gitHubCreate: true });
-            now += 60_000;
-            gh.signOut();
-            expect(await pullRequests.read(place)).toMatchObject({ access: 'not_signed_in' });
-            expect(await pullRequests.read(place)).not.toHaveProperty('gitHubCreate');
-        });
-
-        test('says there is no remote for a repository with no origin, and runs no gh', async () => {
+        test('says there is no remote for a repository with no origin, and asks nothing', async () => {
             const { place } = repoOn(null);
 
             expect(await pullRequests.read(place)).toEqual({ isRepository: true, access: 'no_remote' });
-            expect(gh.calls()).toEqual([]);
+            expect(gh.requests).toEqual([]);
         });
 
         test('says there is no remote for an origin that is not host/owner/repo, a remote of another name does not count', async () => {
@@ -758,134 +599,55 @@ withStandIn('PullRequests', () => {
 
             expect(await pullRequests.read(local.place)).toEqual({ isRepository: true, access: 'no_remote' });
             expect(await pullRequests.read(other.place)).toEqual({ isRepository: true, access: 'no_remote' });
-            expect(gh.calls()).toEqual([]);
+            expect(gh.requests).toEqual([]);
         });
 
         test('says a folder that is not a repository is none', async () => {
             expect(await pullRequests.read(placeAt(tempDir('plain')))).toEqual({ isRepository: false });
-            expect(gh.calls()).toEqual([]);
+            expect(gh.requests).toEqual([]);
         });
 
-        test('keeps what it found of gh and of the login for a minute, a no for a few seconds, and asks again after', async () => {
+        test('never runs gh, even when one is first on the PATH', async () => {
             const { place } = repoOn();
-
-            gh.reply('feature', { body: graphql([]) });
-            gh.signOut();
-
-            expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
-            gh.signIn();
-            now += 3000;
-            expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
-            expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(1);
-
-            now += 3000;
-            expect(ready(await pullRequests.read(place)).access).toBe('ready');
-            expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(2);
-
-            // A yes holds for a minute: another branch of the repository, which has no answer of its own yet, does not ask again.
-            git(place.path, 'checkout', '-q', '-b', 'second');
-            gh.reply('second', { body: graphql([]) });
-            now += 30_000;
-            expect(ready(await pullRequests.read(place)).access).toBe('ready');
-            expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(2);
-            expect(gh.calls().filter(call => call[0] === '--version')).toHaveLength(1);
-
-            now += 31_000;
-            git(place.path, 'checkout', '-q', 'feature');
-            expect(ready(await pullRequests.read(place)).access).toBe('ready');
-            expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(3);
-            expect(gh.calls().filter(call => call[0] === '--version')).toHaveLength(2);
-        });
-
-        test('asks again for the login after a read that says it is no good, and says so at once', async () => {
-            const { place } = repoOn();
-
-            gh.reply('feature', { stderr: 'To get started with GitHub CLI, please run:  gh auth login', code: 4 });
-
-            expect(await pullRequests.read(place)).toEqual({
-                isRepository: true,
-                access: 'not_signed_in',
-                repo: { host: 'github.com', owner: 'acme', name: 'app' },
-                gitHubCreate: true,
-            });
-            expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(1);
-
-            // The answer was not kept, and neither was the login: both are asked for again.
-            gh.reply('feature', { body: graphql([node()]) });
-            expect((await pullRequestOf(place))?.number).toBe(7);
-            expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(2);
-        });
-
-        test('takes a rejected token from the server (HTTP 401) as a login that is no good', async () => {
-            const { place } = repoOn();
-
-            gh.reply('feature', {
-                body: { message: 'Bad credentials', status: '401' },
-                stderr: 'gh: Bad credentials (HTTP 401)',
-                code: 1,
-            });
-
-            expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
-        });
-
-        test("passes the daemon's environment to gh and adds nothing to it", async () => {
-            const { place } = repoOn();
-            const seen = join(gh.root, 'env.txt');
-            const real = join(gh.bin, 'gh');
-
-            writeFileSync(real, `#!/bin/sh\nenv > '${seen}'\nexit 0\n`);
-
-            const own = new PullRequests({
-                env: () => ({ PATH: `${gh.bin}:/usr/bin:/bin`, GH_TOKEN: 'tok-from-the-daemon', MARKER: 'yes' }),
-                fallbackPaths: [],
-                now: () => now,
-            });
-
-            // The stand-in prints nothing of a pull request this time: the read fails, which is not what is looked at.
-            await own.read(place).catch(() => undefined);
-
-            const environment = readFileSync(seen, 'utf8');
-
-            expect(environment).toContain('MARKER=yes');
-            expect(environment).toContain('GH_TOKEN=tok-from-the-daemon');
-            expect(environment).not.toContain('GH_HOST');
-            expect(environment).not.toContain('GH_REPO');
-            expect(environment).not.toContain('GITHUB_TOKEN');
+            const bin = tempDir('trap-gh');
+            const ran = join(bin, 'ran');
+            writeFileSync(join(bin, 'gh'), `#!/bin/sh\ntouch '${ran}'\nexit 0\n`);
+            chmodSync(join(bin, 'gh'), 0o755);
+            const path = process.env.PATH;
+            process.env.PATH = `${bin}:${path}`;
+            try {
+                gh.reply('feature', { body: graphql([node()]) });
+                expect((await pullRequestOf(place))?.number).toBe(7);
+                gh.signOut();
+                now += 60_000;
+                expect(ready(await pullRequests.read(place)).access).toBe('not_signed_in');
+            } finally {
+                process.env.PATH = path;
+            }
+            expect(existsSync(ran)).toBe(false);
         });
     });
 
     describe('the read', () => {
-        test('asks gh once for the branch with the repository and the branch as variables, nothing in a shell', async () => {
+        test('asks GitHub once for the branch with the repository and the branch as variables', async () => {
             const { place } = repoOn('https://github.com/acme/app.git');
 
             gh.reply('feature', { body: graphql([]) });
             await pullRequests.read(place);
 
-            const [call] = gh.calls().filter(args => args[0] === 'api');
+            expect(gh.requests).toHaveLength(1);
+            const body = gh.requests[0]!.body as { query: string; variables: unknown };
 
-            expect(call).toEqual([
-                'api',
-                'graphql',
-                '--hostname',
-                'github.com',
-                '--method',
-                'POST',
-                '-f',
-                expect.stringMatching(
-                    /^query=query\(\$owner: String!, \$name: String!, \$head: String!\) \{ repository\(owner: \$owner, name: \$name\)/
-                ),
-                '-f',
-                'owner=acme',
-                '-f',
-                'name=app',
-                '-f',
-                'head=feature',
-            ]);
-            expect(call![7]).toContain(
+            expect(body.variables).toEqual({ owner: 'acme', name: 'app', head: 'feature' });
+            expect(body.query).toMatch(
+                /^query\(\$owner: String!, \$name: String!, \$head: String!\) \{ repository\(owner: \$owner, name: \$name\)/
+            );
+            expect(body.query).toContain(
                 'pullRequests(headRefName: $head, first: 20, orderBy: { field: CREATED_AT, direction: DESC })'
             );
-            expect(call![7]).toContain('statusCheckRollup { state contexts(first: 100)');
-            expect(call![7]).not.toMatch(/detailsUrl|targetUrl/);
+            expect(body.query).toContain('statusCheckRollup { state contexts(first: 100)');
+            expect(body.query).toContain('reviewDecision mergeStateStatus mergeable');
+            expect(body.query).not.toMatch(/detailsUrl|targetUrl/);
         });
 
         test('answers an open pull request with the CI summary', async () => {
@@ -1200,33 +962,11 @@ withStandIn('PullRequests', () => {
             expect(gh.reads()).toEqual(['user/fix-it']);
         });
 
-        test('asks again without a field that an older server does not have, and remembers for the next read', async () => {
-            const { place, path } = repoOn();
-
-            gh.oldServer();
-            gh.reply('feature', { body: graphql([node({ mergeStateStatus: undefined, mergeable: 'MERGEABLE' })]) });
-
-            expect(await pullRequestOf(place)).toMatchObject({ number: 7, mergeability: 'mergeable' });
-            expect(gh.reads()).toEqual(['feature', 'feature']);
-            expect(
-                gh
-                    .calls()
-                    .filter(call => call[0] === 'api')
-                    .map(call => call[7]!.includes('mergeStateStatus'))
-            ).toEqual([true, false]);
-
-            git(path, 'checkout', '-q', '-b', 'second');
-            gh.reply('second', { body: graphql([]) });
-            await pullRequests.read(place);
-            expect(gh.reads()).toEqual(['feature', 'feature', 'second']);
-        });
-
         test('keeps what a read answers when GitHub adds errors to it', async () => {
             const { place } = repoOn();
 
             gh.reply('feature', {
                 body: { ...graphql([node()]), errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible' }] },
-                code: 1,
             });
 
             expect(await pullRequestOf(place)).toMatchObject({ number: 7 });
@@ -1264,7 +1004,7 @@ withStandIn('PullRequests', () => {
         });
     });
 
-    describe('a gh that fails', () => {
+    describe('a read that fails', () => {
         const expectUnavailable = async (read: Promise<unknown>, message: string) => {
             const error = await read.then(
                 () => undefined,
@@ -1278,19 +1018,15 @@ withStandIn('PullRequests', () => {
         test('is unavailable with a short reason, never an answer that says there is none', async () => {
             const { place } = repoOn();
 
-            gh.reply('feature', { stderr: 'gh: Bad gateway (HTTP 502)', code: 1 });
+            gh.reply('feature', { status: 502, body: { message: 'Bad gateway' } });
+            await expectUnavailable(pullRequests.read(place), "GitHub didn't answer");
+
+            gh.reply('feature', 'network');
             await expectUnavailable(pullRequests.read(place), "GitHub didn't answer");
 
             gh.reply('feature', {
-                stderr: 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host',
-                code: 1,
-            });
-            await expectUnavailable(pullRequests.read(place), "GitHub didn't answer");
-
-            gh.reply('feature', {
-                body: { message: 'API rate limit exceeded for user ID 1', status: '403' },
-                stderr: 'gh: API rate limit exceeded (HTTP 403)',
-                code: 1,
+                status: 403,
+                body: { message: 'API rate limit exceeded for user ID 1' },
             });
             await expectUnavailable(pullRequests.read(place), "GitHub's rate limit is reached");
 
@@ -1299,15 +1035,14 @@ withStandIn('PullRequests', () => {
                     data: { repository: null },
                     errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }],
                 },
-                code: 1,
             });
             await expectUnavailable(pullRequests.read(place), "GitHub's rate limit is reached");
 
-            gh.reply('feature', { stderr: 'gh: Forbidden (HTTP 403)', code: 1 });
+            gh.reply('feature', { status: 403, body: { message: 'Resource not accessible by integration' } });
             await expectUnavailable(pullRequests.read(place), 'GitHub refused the request');
 
-            gh.reply('feature', { stderr: 'gh: something nobody expected', code: 1 });
-            await expectUnavailable(pullRequests.read(place), "Couldn't read the pull request");
+            gh.reply('feature', { status: 418, body: { message: 'something nobody expected' } });
+            await expectUnavailable(pullRequests.read(place), "GitHub's answer couldn't be read");
         });
 
         test('is unavailable for a repository the account cannot see, and for an answer that cannot be read', async () => {
@@ -1324,30 +1059,29 @@ withStandIn('PullRequests', () => {
                         },
                     ],
                 },
-                code: 1,
             });
             await expectUnavailable(
                 pullRequests.read(place),
-                "GitHub doesn't show this repository to the signed-in account"
+                "GitHub doesn't show this repository to the connected account"
             );
 
-            gh.reply('feature', { stderr: 'gh: Not Found (HTTP 404)', code: 1 });
+            gh.reply('feature', { status: 404, body: { message: 'Not Found' } });
             await expectUnavailable(
                 pullRequests.read(place),
-                "GitHub doesn't show this repository to the signed-in account"
+                "GitHub doesn't show this repository to the connected account"
             );
 
-            gh.reply('feature', { body: undefined, code: 0 });
+            gh.reply('feature', { body: undefined });
             await expectUnavailable(pullRequests.read(place), "GitHub's answer couldn't be read");
 
-            gh.reply('feature', { body: { data: { repository: { pullRequests: {} } } }, code: 0 });
+            gh.reply('feature', { body: { data: { repository: { pullRequests: {} } } } });
             await expectUnavailable(pullRequests.read(place), "GitHub's answer couldn't be read");
         });
 
         test('keeps no failure: the next read asks again, and a read that succeeds is kept', async () => {
             const { place } = repoOn();
 
-            gh.reply('feature', { stderr: 'gh: Bad gateway (HTTP 502)', code: 1 });
+            gh.reply('feature', { status: 502, body: {} });
             await expectUnavailable(pullRequests.read(place), "GitHub didn't answer");
             await expectUnavailable(pullRequests.read(place), "GitHub didn't answer");
             expect(gh.reads()).toHaveLength(2);
@@ -1368,7 +1102,7 @@ withStandIn('PullRequests', () => {
     });
 
     describe('what is not asked', () => {
-        test('runs no gh for a detached HEAD, and says there is no pull request', async () => {
+        test('reads no pull request for a detached HEAD, only whether the repository is granted', async () => {
             const { place, path } = repoOn();
 
             git(path, 'checkout', '-q', '--detach');
@@ -1379,10 +1113,10 @@ withStandIn('PullRequests', () => {
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
                 gitHubCreate: true,
             });
-            expect(gh.calls()).toEqual([]);
+            expect(gh.requests).toEqual([]);
         });
 
-        test('runs no gh for a branch with no commit yet', async () => {
+        test('reads no pull request for a branch with no commit yet', async () => {
             const path = join(tempDir('git-pull-request'), 'fresh');
 
             mkdirSync(path);
@@ -1395,12 +1129,12 @@ withStandIn('PullRequests', () => {
                 repo: { host: 'github.com', owner: 'acme', name: 'app' },
                 gitHubCreate: true,
             });
-            expect(gh.calls()).toEqual([]);
+            expect(gh.requests).toEqual([]);
         });
     });
 
     describe('the cache', () => {
-        test('shares one gh call among the windows that ask at once, and keeps its answer for fifteen seconds', async () => {
+        test('shares one read among the windows that ask at once, and keeps its answer for fifteen seconds', async () => {
             const { place } = repoOn();
 
             gh.reply('feature', { body: graphql([node()]) });
@@ -1414,8 +1148,6 @@ withStandIn('PullRequests', () => {
             expect(answers[1]).toEqual(answers[0]);
             expect(answers[2]).toEqual(answers[0]);
             expect(gh.reads()).toEqual(['feature']);
-            expect(gh.calls().filter(call => call[0] === 'auth')).toHaveLength(1);
-            expect(gh.calls().filter(call => call[0] === '--version')).toHaveLength(1);
 
             now += 14_000;
             await pullRequests.read(place);
@@ -1474,6 +1206,7 @@ withStandIn('PullRequests', () => {
         test('keeps the answer of a repository apart from another that has a branch of the same name', async () => {
             const first = repoOn('https://github.com/acme/app.git');
             const second = repoOn('https://github.com/acme/other.git');
+            gh.grant('acme/other');
 
             gh.reply('feature', { body: graphql([node()]) });
             await pullRequests.read(first.place);
@@ -1484,7 +1217,8 @@ withStandIn('PullRequests', () => {
         test('shares a failure among those who were waiting for it, and keeps it for none', async () => {
             const { place } = repoOn();
 
-            gh.reply('feature', { stderr: 'gh: Bad gateway (HTTP 502)', code: 1 });
+            gh.reply('feature', { status: 502, body: {} });
+            gh.delayMs = 200;
 
             const outcomes = await Promise.allSettled([pullRequests.read(place), pullRequests.read(place)]);
 
@@ -1494,7 +1228,7 @@ withStandIn('PullRequests', () => {
 
         test('holds as many answers as it is told to, the oldest going first', async () => {
             const { place, path } = repoOn();
-            const small = new PullRequests({ env: gh.env, fallbackPaths: [], now: () => now, keep: 3 });
+            const small = new PullRequests({ github: gh.tokens, fetch: gh.fetch, now: () => now, keep: 3 });
 
             for (const name of ['one', 'two', 'three', 'four']) {
                 git(path, 'checkout', '-q', '-B', name);
@@ -1601,7 +1335,7 @@ withStandIn('PullRequests', () => {
             pullRequests.stop();
 
             // Another daemon of the same machine's kind: a new service, with the cache of the first not shared.
-            pullRequests = new PullRequests({ env: gh.env, fallbackPaths: [], now: () => now });
+            pullRequests = new PullRequests({ github: gh.tokens, fetch: gh.fetch, now: () => now });
             await pullRequests.read(first.place);
             await pullRequests.read(first.place);
             expect(await pullRequests.baseHint(first.place)).toBe('dev');
@@ -1625,10 +1359,7 @@ withStandIn('PullRequests', () => {
             expect(gh.text()).not.toContain('octocat');
 
             now += 20_000;
-            gh.reply('feature', {
-                stderr: `gh: Post "https://octocat:${token}@api.github.com/graphql": no such host`,
-                code: 1,
-            });
+            gh.reply('feature', 'network');
 
             const failure = await pullRequests.read(place).then(
                 () => undefined,
@@ -1647,7 +1378,7 @@ withStandIn('PullRequests', () => {
 
             expect(info).toEqual({ isRepository: true, access: 'no_remote' });
             expect(JSON.stringify(info)).not.toContain(token);
-            expect(gh.calls()).toEqual([]);
+            expect(gh.requests).toEqual([]);
         });
     });
 });
@@ -1662,7 +1393,7 @@ withStandIn('Branch pull request history', () => {
     beforeEach(() => {
         gh = new StandIn();
         now = 1_000_000;
-        pullRequests = new PullRequests({ env: gh.env, fallbackPaths: [], now: () => now });
+        pullRequests = new PullRequests({ github: gh.tokens, fetch: gh.fetch, now: () => now });
         databasePath = join(tempDir('pull-request-history'), 'clowdy.db');
         store = new Store(openDatabase(databasePath));
     });
@@ -1751,12 +1482,7 @@ withStandIn('Branch pull request history', () => {
             ],
         });
         expect(gh.reads()).toEqual(['feature', 'feature']);
-        expect(
-            gh
-                .calls()
-                .filter(call => call[0] === 'api')
-                .at(1)
-        ).toContain('cursor=next-page');
+        expect(gh.graphqlVariables().at(1)).toMatchObject({ cursor: 'next-page' });
         expect(gh.text()).not.toContain('statusCheckRollup');
     });
 
@@ -1926,7 +1652,7 @@ withStandIn('Branch pull request history', () => {
             stale: true,
             pullRequests: [{ number: 1, archived: true }],
         });
-        expect(gh.calls()).toEqual([]);
+        expect(gh.requests).toEqual([]);
     });
 
     test('keeps the complete stored history and archive across restarts, partial failures, offline reads and restores', async () => {
@@ -1941,7 +1667,7 @@ withStandIn('Branch pull request history', () => {
 
         // A failure on page two must not leave a partial list as the last good answer.
         gh.reply('feature', { body: historyPage([historyNode(4)], 'missing-page') });
-        gh.reply('feature', { stderr: 'gh: Bad gateway (HTTP 502)', code: 1 }, 'missing-page');
+        gh.reply('feature', { status: 502, body: {} }, 'missing-page');
         now += 31_000;
         expect(await read(place)).toMatchObject({
             access: 'ready',
@@ -1952,14 +1678,39 @@ withStandIn('Branch pull request history', () => {
         pullRequests.stop();
         store.db.close();
         store = new Store(openDatabase(databasePath));
-        pullRequests = new PullRequests({ env: () => ({ PATH: '' }), fallbackPaths: [], now: () => now });
+        gh.signOut();
+        pullRequests = new PullRequests({ github: gh.tokens, fetch: gh.fetch, now: () => now });
         expect(await read(place)).toMatchObject({
-            access: 'no_gh',
+            access: 'not_signed_in',
             stale: true,
             pullRequests: [{ number: 3 }, { number: 2, archived: true }, { number: 1 }],
         });
         expect((await archive(place, 2, false)).pullRequests.find(pr => pr.number === 2)?.archived).toBeUndefined();
         expect((await read(place)).pullRequests.find(pr => pr.number === 2)?.archived).toBeUndefined();
+    });
+
+    test('keeps the saved history, marked stale, for a repository not granted or without an account', async () => {
+        const { place } = repoOn();
+        gh.reply('feature', { body: historyPage([historyNode(3, 'MERGED')]) });
+        expect((await read(place)).pullRequests).toHaveLength(1);
+
+        gh.revoke('acme/app');
+        now += 31_000;
+        expect(await read(place)).toMatchObject({
+            access: 'grant_required',
+            stale: true,
+            pullRequests: [{ number: 3 }],
+        });
+
+        gh.grant('acme/app');
+        gh.signOut();
+        now += 31_000;
+        expect(await read(place)).toMatchObject({
+            access: 'not_signed_in',
+            stale: true,
+            pullRequests: [{ number: 3 }],
+        });
+        expect(gh.reads()).toEqual(['feature']);
     });
 
     test('a reopened PR loses its archive and stays visible if it closes again', async () => {
@@ -1996,7 +1747,7 @@ withStandIn('Branch pull request history', () => {
 
     test('distinguishes a successful empty history from a read that has never succeeded', async () => {
         const { place } = repoOn();
-        gh.reply('feature', { stderr: 'gh: Bad gateway (HTTP 502)', code: 1 });
+        gh.reply('feature', { status: 502, body: {} });
         expect(await read(place)).toMatchObject({ stale: true, pullRequests: [] });
         gh.reply('feature', { body: historyPage([]) });
         now += 6000;
@@ -2035,7 +1786,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         now = 1_000_000;
         h = await startHarness(
             {},
-            { pullRequests: new PullRequests({ env: gh.env, fallbackPaths: [], now: () => now }) }
+            { pullRequests: new PullRequests({ github: gh.tokens, fetch: gh.fetch, now: () => now }) }
         );
     });
 
@@ -2272,7 +2023,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         expect((await h.fetch(`${base}?folderId=${folderId}&workspaceId=${workspaceId}`)).status).toBe(503);
     });
 
-    test('says a folder that is no repository is none, a machine without gh is no_gh, and a gh that fails is unavailable with its reason', async () => {
+    test('says a folder that is no repository is none, a repository not granted is grant_required, and a failed read is unavailable with its reason', async () => {
         const plain = tempDir('git-pull-request');
         const { path } = repoOn();
         const { project } = h.ok('project.add', { folders: [plain, path] });
@@ -2283,7 +2034,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             isRepository: false,
         });
 
-        gh.reply('feature', { stderr: 'gh: Bad gateway (HTTP 502)', code: 1 });
+        gh.reply('feature', { status: 502, body: {} });
 
         const failed = await h.fetch(`${base}?folderId=${repoId}`);
 
@@ -2297,13 +2048,10 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         h = await startHarness(
             {},
             {
-                pullRequests: new PullRequests({
-                    env: () => ({ PATH: tempDir('empty-path') }),
-                    fallbackPaths: [],
-                    now: () => now,
-                }),
+                pullRequests: new PullRequests({ github: gh.tokens, fetch: gh.fetch, now: () => now }),
             }
         );
+        gh.revoke('acme/app');
 
         const second = h.ok('project.add', { folders: [path] }).project;
 
@@ -2313,7 +2061,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             )
         ).toEqual({
             isRepository: true,
-            access: 'no_gh',
+            access: 'grant_required',
             repo: { host: 'github.com', owner: 'acme', name: 'app' },
             gitHubCreate: true,
         });
@@ -2324,7 +2072,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         );
     });
 
-    test('gives the status, the changes and the file reads the base of the pull request that was found, and never asks gh itself', async () => {
+    test('gives the status, the changes and the file reads the base of the pull request that was found, and never asks GitHub itself', async () => {
         const path = makeRepo(tempDir('git-pull-request'), 'app');
 
         git(path, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
@@ -2360,7 +2108,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             pullRequest: { number: 7, base: 'dev' },
         });
 
-        const reads = gh.calls().length;
+        const reads = gh.requests.length;
 
         expect(await baseOf()).toMatchObject({ state: 'ready', name: 'dev', ahead: 1 });
         expect(await changed()).toEqual(['feature.txt']);
@@ -2377,7 +2125,7 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             modified: 'feature\n',
         });
         expect((await h.fetch(`${base}/file${query}&scope=all&path=dev.txt`)).status).toBe(404);
-        expect(gh.calls()).toHaveLength(reads);
+        expect(gh.requests).toHaveLength(reads);
 
         // The pull request merged and the branch went on: no pull request, and the folder's own base again.
         gh.reply('feature', {

@@ -2376,7 +2376,7 @@ describe('Create PR in the sidebar', () => {
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = {
                     checkout: 'none',
-                    worktree: host === 'gitlab' ? 'unsupported' : 'no_gh',
+                    worktree: host === 'gitlab' ? 'unsupported' : 'not_signed_in',
                 };
                 if (host === 'gitlab')
                     data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: 'git@gitlab.com:acme/app.git' };
@@ -2392,7 +2392,7 @@ describe('Create PR in the sidebar', () => {
                   }
                 : {
                       isRepository: true as const,
-                      access: 'no_gh' as const,
+                      access: 'not_signed_in' as const,
                       repo: { host: 'github.com', owner: 'acme', name: 'app' },
                       gitHubCreate: true as const,
                   };
@@ -2416,12 +2416,12 @@ describe('Create PR in the sidebar', () => {
     it('does not open the browser after a push failure', async () => {
         await start({
             tweak: data => {
-                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'not_signed_in' };
             },
         });
         const info = {
             isRepository: true as const,
-            access: 'no_gh' as const,
+            access: 'not_signed_in' as const,
             repo: { host: 'github.com', owner: 'acme', name: 'app' },
             gitHubCreate: true as const,
         };
@@ -2636,45 +2636,25 @@ describe('Create PR in the sidebar', () => {
         expect(opened).toEqual([]);
     });
 
-    it.each(['no_gh', 'not_signed_in'] as const)('offers setup on GitHub when access is %s', async access => {
+    it.each(['not_signed_in'] as const)('offers setup on GitHub when access is %s', async access => {
         await start({
+            gitWrites: { github: 'not_signed_in' },
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: access };
             },
         });
-        expect(buttonOf('Set up GitHub')).toBeDefined();
-        expect(buttonOf('Recheck GitHub')).toBeDefined();
-    });
-
-    it('opens Settings > Source control for the setup, and leaves an unfinished new-chat draft and the chats alone', async () => {
-        await start({
-            tweak: data => {
-                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
-            },
-        });
-        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
-        const doc = plainTextToDoc('An unfinished message');
-        act(() => {
-            ui.openDraft();
-            ui.newChatDrafts.updateDoc(ui.draftId!, doc);
-        });
-        const draftId = ui.draftId!;
-        const command = vi.spyOn(store, 'command');
-        await press(buttonOf('Set up GitHub')!);
-        expect(store.ui.settingsOpen).toBe(true);
-        expect(store.ui.settingsPage).toBe('source-control');
-        expect(command).not.toHaveBeenCalled();
-        expect(ui.newChatDrafts.get(draftId)?.doc).toEqual(doc);
+        expect(buttonOf('Connect GitHub')).toBeDefined();
+        expect(buttonOf('Refresh access')).toBeDefined();
     });
 
     it.each(['gitlab.com', 'git.example.com'] as const)('does not offer GitHub setup for %s', async host => {
         await start({
             tweak: data => {
-                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'not_signed_in' };
                 data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: `git@${host}:acme/app.git` };
             },
         });
-        expect(buttonOf('Set up GitHub')).toBeUndefined();
+        expect(buttonOf('Connect GitHub')).toBeUndefined();
     });
 
     it('opens GitLab creation for the published branch without starting GitHub creation', async () => {
@@ -2710,12 +2690,12 @@ describe('Create PR in the sidebar', () => {
         expect(syncButton()).toBeDefined();
     });
 
-    it.each(['no_gh', 'not_signed_in', 'ready'] as const)(
+    it.each(['not_signed_in', 'not_signed_in', 'ready'] as const)(
         'opens GitHub creation without an agent when access is %s',
         async access => {
             await start({
                 tweak: data => {
-                    data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                    data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'not_signed_in' };
                 },
                 gitWrites: { remote: 'behind' },
             });
@@ -2779,7 +2759,7 @@ describe('Create PR in the sidebar', () => {
     it('does not offer GitHub creation without a verified push destination', async () => {
         await start({
             tweak: data => {
-                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'not_signed_in' };
             },
             gitWrites: { remote: 'behind' },
         });
@@ -2814,7 +2794,7 @@ describe('Create PR in the sidebar', () => {
     it('does not offer creation when gh is missing', async () => {
         await start({
             tweak: data => {
-                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'no_gh' };
+                data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree: 'not_signed_in' };
             },
             gitWrites: { clean: true, remote: 'level' },
         });
@@ -3080,8 +3060,7 @@ describe('publishing a repository from the sync button', () => {
         await settle();
 
         expect(dialog()).not.toBeNull();
-        expect(failure()?.textContent).toContain('Created dev/car-rental on GitHub, but publishing the branch failed');
-        expect(failure()?.textContent).toContain('Use Publish branch in the sidebar to send this branch to it');
+        expect(failure()?.textContent).toContain('Connected dev/car-rental, but publishing the branch failed');
         // `origin` is set, so another Publish Repository could only be refused: it is held, and the sidebar read the facts again.
         expect(publish().disabled).toBe(true);
         expect(cancel().disabled).toBe(false);
@@ -3090,7 +3069,7 @@ describe('publishing a repository from the sync button', () => {
 
         // A new name does not undo the repository that was made.
         await fill(input('Name'), 'car-rental-site');
-        expect(failure()?.textContent).toContain('Created dev/car-rental on GitHub');
+        expect(failure()?.textContent).toContain('Connected dev/car-rental');
         expect(publish().disabled).toBe(true);
 
         await press(cancel());
@@ -3150,34 +3129,10 @@ describe('publishing a repository from the sync button', () => {
     });
 
     it('says GitHub CLI is not installed, leaving Cancel and a held button', async () => {
-        await open({ github: 'no_gh' });
-
-        expect(dialog()!.textContent).toContain('GitHub CLI is not installed');
-        expect(dialog()!.textContent).toContain('Install it in Settings, then publish');
-        expect(dialog()!.querySelector('input')).toBeNull();
-        expect(publish().disabled).toBe(true);
-        expect(cancel().disabled).toBe(false);
-    });
-
-    it('opens Settings > Source control from the dialog, closing it first so Settings is not under it', async () => {
-        await open({ github: 'no_gh' });
-        const settings = [...dialog()!.querySelectorAll('button')].find(
-            candidate => candidate.textContent === 'Open Settings'
-        )!;
-
-        await press(settings);
-        await settle();
-
-        expect(dialog()).toBeNull();
-        expect(store.ui.settingsOpen).toBe(true);
-        expect(store.ui.settingsPage).toBe('source-control');
-    });
-
-    it('says GitHub CLI is not signed in, leaving Cancel and a held button', async () => {
         await open({ github: 'not_signed_in' });
 
-        expect(dialog()!.textContent).toContain('GitHub CLI is not signed in');
-        expect(dialog()!.textContent).toContain('Sign in in Settings, then publish');
+        expect(dialog()!.querySelectorAll('button').length).toBeGreaterThan(1);
+        expect([...dialog()!.querySelectorAll('button')].some(b => b.textContent === 'Connect GitHub')).toBe(true);
         expect(dialog()!.querySelector('input')).toBeNull();
         expect(publish().disabled).toBe(true);
         expect(cancel().disabled).toBe(false);
@@ -3187,7 +3142,7 @@ describe('publishing a repository from the sync button', () => {
         await open({ github: 'failed' });
 
         expect(dialog()!.textContent).toContain("Couldn't read your GitHub account");
-        expect(dialog()!.textContent).toContain('GitHub CLI did not answer in time');
+        expect(dialog()!.textContent).toContain('GitHub did not answer in time');
         expect(publish().disabled).toBe(true);
         const read = vi.spyOn(transport, 'getGitHubAccount').mockResolvedValue({
             state: 'ready',

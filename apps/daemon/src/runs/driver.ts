@@ -83,6 +83,7 @@ import type {
     RoleContextChoice,
     ToolDefinition,
 } from '../engine/types';
+import type { GitNetwork } from '../github/gitTransport';
 import type { Store } from '../store';
 import type { LimitSignal } from './limits';
 import type { PromptChat, PromptWorkspace } from './prompts';
@@ -93,6 +94,8 @@ const MAX_TRANSIENT_FAILURES = 4;
 
 export interface DriverDeps {
     store: Store;
+    /** The transport of the base's fetch when a worktree is made (`prepareWorkspace`); without it a GitHub.com remote is not fetched. */
+    gitNetwork?: GitNetwork;
     config: Config;
     runs: RunService;
     engines: EngineRegistry;
@@ -1195,6 +1198,7 @@ export class RunDriver {
                 runId,
                 signal: stopped,
                 setupTimeoutMs: config.timings.setupMs,
+                ...(this.deps.gitNetwork && { network: this.deps.gitNetwork }),
             });
             // A Stop that came while nothing was running git (the wait for another chat, the reads) must not start a session.
             stopped.throwIfAborted();

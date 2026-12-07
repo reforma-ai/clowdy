@@ -102,7 +102,7 @@ describe('resolveDaemonConfig', () => {
             'draft',
             'merged',
             'closed',
-            'no_gh',
+            'not_signed_in',
             'not_signed_in',
             'no_remote',
             'unavailable',

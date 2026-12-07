@@ -64,7 +64,7 @@ describe('accountWords and isAfterCreation', () => {
     });
 
     it('knows the daemon’s line for a push that failed after the repository was made', () => {
-        expect(isAfterCreation('Created dev/app on GitHub, but publishing the branch failed: no network')).toBe(true);
+        expect(isAfterCreation('Connected dev/app, but publishing the branch failed: no network')).toBe(true);
         expect(isAfterCreation('A repository named app already exists')).toBe(false);
     });
 

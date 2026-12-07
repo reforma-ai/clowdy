@@ -27,25 +27,27 @@
 ## Stage 2 — API and Git transport
 
 **Depends on:** Stage 1.
-- [ ] Complete
-  - [ ] Replace gh calls for PRs, checks and publish; handle repository creation as a separate explicit grant.
-  - [ ] Use repository-aware HTTPS credentials for GitHub read/write operations; prevent fallback or credential disclosure; preserve non-GitHub behavior.
-  - [ ] Focused regression tests, including denied repositories and effective remote URL validation.
+- [x] Complete
+  - [x] Replace gh calls for PRs, checks and publish; handle repository creation as a separate explicit grant.
+  - [x] Use repository-aware HTTPS credentials for GitHub read/write operations; prevent fallback or credential disclosure; preserve non-GitHub behavior.
+  - [x] Focused regression tests, including denied repositories and effective remote URL validation.
 
 **Read:** apps/daemon/src/git/{pullRequest,createPullRequest,publish,remote,clone,branchMerge,writeEnv,githubRemote}.ts.
 **Done when:** all built-in GitHub source control operations use authorized credentials, fail closed when missing and never invoke gh.
-**Commits:** None yet.
+**Checks:** Independent transport re-review passed; parent reran 73 focused daemon tests (320 assertions, exit 0). See research/stage2-contract.md. Live GitHub, Windows transport, custom refspec and submodule behavior remain limitations.
+**Commit:** Integrated GitHub App migration (this commit).
 
 ## Stage 3 — Contextual desktop access
 
 **Depends on:** Stage 1 and Stage 2.
 - [ ] Complete
-  - [ ] Detect repository access and show Grant GitHub access at relevant context, including adding another folder.
-  - [ ] Device authorization and installation/manage access flow, recheck after return; settings management, disconnect and denied states.
-  - [ ] Remove GitHub CLI installation/sign-in UI, routes and fixtures; preserve Git installation and non-GitHub UX.
+  - [x] Detect repository access and show Grant GitHub access at relevant context, including adding another folder.
+  - [x] Device authorization and installation/manage access flow, recheck after return; settings management, disconnect and denied states.
+  - [x] Remove GitHub CLI installation/sign-in UI, routes and fixtures; preserve Git installation and non-GitHub UX.
 
 **Done when:** a second repository can be authorized independently without losing the first and the UI reflects pending or denied permissions.
-**Commits:** None yet.
+**Checks:** See research/stage3-cleanup-checks.md. Focused desktop tests have one branch-history failure and desktop typecheck has two unrelated errors; live UI verification remains open.
+**Commit:** Integrated GitHub App migration (this commit).
 
 ## Stage 4 — Integrated verification
 

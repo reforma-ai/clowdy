@@ -172,7 +172,7 @@ export function RemoteMenu({
                       retryGitSync(remote, branch);
                   }
                 : undefined;
-        showGitFailure('Git operation failed', failure, retry);
+        showGitFailure('Git operation failed', failure, retry, transport);
         remote.dismiss();
     }, [facts, failure, remote]);
 

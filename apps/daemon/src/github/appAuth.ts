@@ -173,6 +173,17 @@ export class GitHubAppAuth {
         }
     }
 
+    /** Whether a connection is stored. No network and no refresh: an expired one still counts until an operation finds it refused */
+    connected(): Promise<boolean> {
+        return this.exclusive(async () => {
+            try {
+                return (await this.options.store.read()) !== null;
+            } catch {
+                return false;
+            }
+        });
+    }
+
     /** Removes local credentials immediately. GitHub-side revocation requires the returned browser URL */
     async disconnect() {
         this.cancelAuthorization();
@@ -295,13 +306,24 @@ export class GitHubAppAuth {
         });
     }
 
+    /**
+     * The connected account's token for account-level reads (`GET /user`, `/user/orgs`, `/user/installations`). Never for a repository
+     * operation: those go through `withRepositoryToken`. Trusted daemon consumers only, as below
+     */
+    async withAccountToken<T>(operation: (token: string) => Promise<T>): Promise<T> {
+        // The queue covers reading and refreshing the token, not the operation: a slow call must not hold every other GitHub operation
+        return operation(await this.exclusive(() => this.accessToken()));
+    }
+
     /** Trusted daemon consumers only; never return this token from an HTTP route or export it to a shell */
-    withRepositoryToken<T>(owner: string, repo: string, operation: (token: string) => Promise<T>): Promise<T> {
-        return this.exclusive(async () => {
+    async withRepositoryToken<T>(owner: string, repo: string, operation: (token: string) => Promise<T>): Promise<T> {
+        // The grant is checked on the queue; the operation (a clone may take minutes) runs after it, so it does not hold the other GitHub operations
+        const token = await this.exclusive(async () => {
             const token = await this.accessToken();
             const result = await this.check(owner, repo, token);
             if (result.state !== 'granted') throw new GitHubAppError('denied');
-            return operation(token);
+            return token;
         });
+        return operation(token);
     }
 }

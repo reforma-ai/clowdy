@@ -194,10 +194,16 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         } catch (error) {
             if (!request?.signal.aborted)
                 runInAction(() => {
-                    showGitFailure('Could not create pull request', {
-                        message: errorMessage(error),
-                        ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
-                    });
+                    showGitFailure(
+                        'Could not create pull request',
+                        {
+                            message: errorMessage(error),
+                            details: error instanceof TransportError ? error.details : undefined,
+                            ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
+                        },
+                        undefined,
+                        transport
+                    );
                 });
         } finally {
             progress?.close();

@@ -317,7 +317,8 @@ export function CommitBox({ model, place }: { model: PlaceChanges; place: Place 
                   ? 'Could not generate message'
                   : 'Commit failed',
             failure,
-            retry
+            retry,
+            root.transport
         );
         draft.dismissFailure();
     }, [draft, failure, remote]);

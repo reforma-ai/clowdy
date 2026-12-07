@@ -33,6 +33,9 @@ import type {
     GitDiscardResult,
     GitFileSides,
     GitHubAccountResult,
+    GitHubAppDisconnectResult,
+    GitHubAppStatus,
+    GitHubRepositoryAccess,
     GitHubSetup,
     GitHubToolId,
     GitInitResult,
@@ -253,32 +256,18 @@ export interface Transport {
      * worktree, 400 for a path that is not a folder, 503 for a folder gone from the disk or for a git that failed (the repository may be there, with no commit, when it was the commit). Not retried.
      */
     initGit: (projectId: ProjectId, place: PlaceRef) => Promise<GitInitResult>;
-    /**
-     * Who is signed in to github.com through the person's own `gh` (`GET git/github/account`), and the organizations that account belongs to, for the dialog that publishes a repository. `no_gh` and
-     * `not_signed_in` are answers, not failures: the dialog says what to do. Rejects with a `TransportError` when `gh` cannot be asked in time (503). Asked each time the dialog opens.
-     */
+
     getGitHubAccount: () => Promise<GitHubAccountResult>;
-    /**
-     * What Settings > Source control > GitHub shows (`GET /v1/github`): whether `git` and `gh` are on the machine the daemon runs on, how to install them, who `gh` is signed in as, and the install and the
-     * sign-in the daemon runs. Read again on each ask (the page asks when it opens, when the window gets the focus and when `github.changed` arrives). Rejects with a `TransportError` when the daemon cannot say.
-     */
+
+    getGitHubAppStatus: () => Promise<GitHubAppStatus>;
+    startGitHubAppAuthorization: () => Promise<void>;
+    cancelGitHubAppAuthorization: () => Promise<void>;
+    disconnectGitHubApp: () => Promise<GitHubAppDisconnectResult>;
+    getGitHubRepositoryAccess: (projectId: ProjectId, place: PlaceRef) => Promise<GitHubRepositoryAccess>;
     getGitHubSetup: () => Promise<GitHubSetup>;
-    /**
-     * Runs the installer of the machine for `git` or `gh` in a terminal (`POST /v1/github/install`) and answers at once; the progress is `GitHubTool.maintenance`. Rejects with a `TransportError` carrying the daemon's
-     * reason: 409 while one runs, 400 when the tool is there already or this machine has no installer for it. Not retried.
-     */
+
     installGitHubTool: (tool: GitHubToolId) => Promise<void>;
-    /** Starts `gh auth login --web --hostname github.com` (`POST /v1/github/sign-in`) and answers at once; its link and one-time code are `GitHubSetup.signInSession`. 409 while one runs, 400 without `gh`. Not retried. */
-    startGitHubSignIn: () => Promise<void>;
-    /** Stops the sign-in in progress (`POST /v1/github/sign-in/cancel`). */
-    cancelGitHubSignIn: () => Promise<void>;
-    /**
-     * Publishes the repository of a place that has no `origin` to github.com (`POST git/publish`): creates the repository for the signed-in account, or in `organization`, adds it as `origin` and
-     * publishes the checked-out branch. Answers the repository's page, the address `origin` was given and the branch. Rejects with a `TransportError` carrying the daemon's reason: 409 for a place that
-     * has an `origin`, a HEAD that is no branch or has no commit, a merge or rebase in progress and a name the owner already has; 400 for a name or description GitHub would not take; 503 for `gh` missing, not
-     * signed in or GitHub not answering. A push that fails after the repository was made leaves `origin` set and says so (`Created <owner>/<name> on GitHub, but publishing the branch failed: <reason>`).
-     * Not retried: the repository may be half made.
-     */
+
     publishGit: (
         projectId: ProjectId,
         place: PlaceRef,
@@ -381,12 +370,7 @@ export interface Transport {
      * `TransportError` of status 404 for a project the daemon does not have.
      */
     getProjectWorktrees: (projectId: ProjectId, options?: { fresh?: boolean }) => Promise<FolderWorktrees[]>;
-    /**
-     * Whether GitHub can be asked about a place (the person's `gh` found and signed in for the host of the place's `origin`: `access`) and the pull request of its branch with the
-     * state of its checks, or none. Read when asked, never pushed: the daemon asks `gh` once per branch and keeps the answer for a few seconds, so several windows cost one call.
-     * Rejects as `getGitStatus` does, and with 503 and the daemon's reason when `gh` could not read it (it timed out, GitHub is out of reach, the rate limit is reached): that
-     * is no answer, and never "no pull request".
-     */
+
     getGitPullRequest: (projectId: ProjectId, place: PlaceRef) => Promise<GitPullRequestInfo>;
     /** The pull requests of a named source branch, whether or not the local branch or its checkout exists. */
     getGitBranchPullRequests: (

@@ -6,36 +6,21 @@ import { parseVersion } from '../engine/acp/discovery';
 import { conflict, errorMessage, invalid } from '../errors';
 import { inheritedEnv } from '../process/env';
 import { runProgram } from '../process/run';
-import { LoginSessions, SignInError } from '../providers/login';
 import { outputLog, outputTail, SECRET_NAMES } from '../providers/updater';
 import { installPlan } from './installers';
 
-import type {
-    AgentMaintenance,
-    GitHubSetup,
-    GitHubSignIn,
-    GitHubTool,
-    GitHubToolId,
-    TerminalInfo,
-} from '@clowdy/protocol';
-import type { GitPublish } from '../git/publish';
-import type { PullRequests } from '../git/pullRequest';
+import type { AgentMaintenance, GitHubSetup, GitHubTool, GitHubToolId, TerminalInfo } from '@clowdy/protocol';
 import type { RunResult } from '../process/run';
 import type { OperationRunner } from '../providers/maintenance';
 import type { InstallPlan } from './installers';
 
 /** The only host: GitHub Enterprise is not reached. */
-const HOST = 'github.com';
 
-/** The name `LoginSessions` keeps the one sign-in under. */
-const SIGN_IN_ID = 'gh';
-
-const NAMES: Record<GitHubToolId, string> = { git: 'Git', gh: 'GitHub CLI' };
+const NAMES: Record<GitHubToolId, string> = { git: 'Git' };
 
 /** The tools' own instructions: the way out where the machine has no installer, and after one that failed. */
 const GUIDES: Record<GitHubToolId, string> = {
     git: 'https://git-scm.com/downloads',
-    gh: 'https://github.com/cli/cli#installation',
 };
 
 /** What a finished install says under the row stays this long, then the row is quiet again. */
@@ -46,17 +31,12 @@ const INSTALL_TIMEOUT_MS = 20 * 60_000;
 const DIALOG_POLL_MS = 4000;
 const DIALOG_GIVE_UP_MS = 30 * 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
-const CONFIG_TIMEOUT_MS = 15_000;
 /** How often what a running install printed is announced: a chatty installer does not flood the clients. */
 const PROGRESS_EVERY_MS = 1000;
 
 type Env = Record<string, string | undefined>;
 
 export interface GitHubSetupOptions {
-    /** The one `gh` of the daemon: where it is, and what it believes of it, which an install and a sign-in make it forget. */
-    pullRequests: Pick<PullRequests, 'findGh' | 'forgetGh'>;
-    /** The account read the Publish dialog uses, so the person is the one it shows. */
-    publish: Pick<GitPublish, 'account' | 'forgetAccount'>;
     /** Runs a program in a terminal the person watches; without it nothing is installed from here. */
     operationRunner?: OperationRunner;
     /** Tells the clients that the setup changed. */
@@ -68,9 +48,9 @@ export interface GitHubSetupOptions {
     root?: boolean;
     /** Where `git` is looked for after the `PATH`: the usual places of the platform. */
     gitFallbackPaths?: readonly string[];
+
     now?: () => number;
-    /** How long a sign-in may take before it is given up. */
-    loginTimeoutMs?: number;
+
     pollMs?: number;
 }
 
@@ -102,76 +82,39 @@ function usualGitPaths(platform: NodeJS.Platform, env: Env): string[] {
     return ['/opt/homebrew/bin/git', '/usr/local/bin/git'];
 }
 
-/**
- * What Settings > Source control > GitHub shows and does, on the machine the daemon runs on: whether `git` and `gh` are there, who `gh` is signed in as (the read the Publish
- * dialog's account makes), an install of either in a terminal the person watches, and the sign-in with `gh auth login --web`. The login stays `gh`'s: no token is read, kept or
- * asked for, and only github.com and the active account are meant. The shapes are the Providers page's (`AgentMaintenance`, `AgentSignInSession`) and so is the sign-in's code, which
- * is `LoginSessions`; what the daemon believed of `gh` (`PullRequests`, the account) is forgotten when an install or a sign-in ends, so the next read finds what is there.
- */
 export class GitHubSetupService {
-    readonly #pullRequests: GitHubSetupOptions['pullRequests'];
-    readonly #publish: GitHubSetupOptions['publish'];
     readonly #operationRunner: OperationRunner | undefined;
     readonly #announce: () => void;
     readonly #env: () => Env;
     readonly #platform: NodeJS.Platform;
     readonly #root: boolean;
     readonly #gitFallbacks: readonly string[];
+
     readonly #now: () => number;
     readonly #pollMs: number;
-    readonly #logins: LoginSessions;
+
     readonly #jobs = new Map<GitHubToolId, Job>();
     readonly #stopper = new AbortController();
 
     constructor(options: GitHubSetupOptions) {
-        this.#pullRequests = options.pullRequests;
-        this.#publish = options.publish;
         this.#operationRunner = options.operationRunner;
         this.#announce = options.announce;
         this.#env = options.env ?? (() => process.env);
         this.#platform = options.platform ?? process.platform;
         this.#root = options.root ?? (typeof process.getuid === 'function' && process.getuid() === 0);
         this.#gitFallbacks = options.gitFallbackPaths ?? usualGitPaths(this.#platform, this.#env());
+
         this.#now = options.now ?? Date.now;
         this.#pollMs = options.pollMs ?? DIALOG_POLL_MS;
-        this.#logins = new LoginSessions({
-            // `gh` answers for the two things a sign-in asks of the registry of agents: its name, and the program with its environment.
-            registry: {
-                nameOf: () => NAMES.gh,
-                probeTarget: async () => {
-                    const program = await this.#pullRequests.findGh();
-
-                    return program === undefined ? undefined : { program, env: inheritedEnv(this.#env()) };
-                },
-            },
-            // The browser flow: no terminal is there, so `gh` prints its one-time code and the page to enter it on, and waits for the answer.
-            providers: new Map([[SIGN_IN_ID, { login: { args: ['auth', 'login', '--web', '--hostname', HOST] } }]]),
-            announce: () => this.#announce(),
-            onSignedIn: () => void this.#signedIn(),
-            now: this.#now,
-            cwd: tmpdir(),
-            timeoutMs: options.loginTimeoutMs,
-        });
     }
 
     /** Ends the installs and the sign-in that run, and refuses new ones. */
     stop(): void {
         this.#stopper.abort();
-        this.#logins.stop();
     }
 
-    /** `GET /v1/github`: the two programs as found now, who `gh` is signed in as, and what the daemon is running. */
     async read(): Promise<GitHubSetup> {
-        const [git, gh] = await Promise.all([this.#tool('git'), this.#tool('gh')]);
-        const signIn = gh.installed ? await this.#signInOf() : undefined;
-        const session = this.#logins.get(SIGN_IN_ID);
-
-        return {
-            git: this.#decorate(git),
-            gh: this.#decorate(gh),
-            ...(signIn && { signIn }),
-            ...(session && { signInSession: session }),
-        };
+        return { git: this.#decorate(await this.#tool('git')) };
     }
 
     /**
@@ -199,26 +142,6 @@ export class GitHubSetupService {
         void this.#run(tool, plan, job).catch(error => this.#fail(tool, job, errorMessage(error)));
     }
 
-    /** `POST /v1/github/sign-in`: starts `gh auth login --web --hostname github.com`; the link and one-time code are `signInSession`. */
-    async signIn(): Promise<void> {
-        if ((await this.#pullRequests.findGh()) === undefined) throw invalid(`${NAMES.gh} is not installed`);
-
-        try {
-            this.#logins.start(SIGN_IN_ID);
-        } catch (error) {
-            if (error instanceof SignInError) {
-                throw error.kind === 'conflict' ? conflict(error.message) : invalid(error.message);
-            }
-
-            throw error;
-        }
-    }
-
-    /** `POST /v1/github/sign-in/cancel`. */
-    cancelSignIn(): void {
-        this.#logins.cancel(SIGN_IN_ID);
-    }
-
     /** The installer this machine has for `tool`, nothing when it has none (or no terminal to run it in). */
     #plan(tool: GitHubToolId): InstallPlan | undefined {
         if (!this.#operationRunner) return undefined;
@@ -244,7 +167,7 @@ export class GitHubSetupService {
 
     /** The tool as it is on the machine now: its version and, where it is not, how it could be installed. */
     async #tool(id: GitHubToolId): Promise<GitHubTool> {
-        const found = id === 'gh' ? await this.#pullRequests.findGh() : await this.#findGit();
+        const found = await this.#findGit();
         const version = found === undefined ? undefined : await this.#versionOf(found);
         const plan = found === undefined ? this.#plan(id) : undefined;
 
@@ -286,22 +209,6 @@ export class GitHubSetupService {
         const xcode = Bun.which('xcode-select', { PATH: this.#env().PATH ?? '' }) ?? '/usr/bin/xcode-select';
 
         return (await this.#exec(xcode, ['-p'])).code === 0;
-    }
-
-    /** Who `gh` is signed in as, by the read the Publish dialog's account makes. A read that did not answer is `unknown`, with its reason. */
-    async #signInOf(): Promise<GitHubSignIn | undefined> {
-        const checkedAt = this.#now();
-
-        try {
-            const account = await this.#publish.account();
-
-            if (account.state === 'ready') return { status: 'signed-in', login: account.login, checkedAt };
-
-            // The `gh` that was there is gone: the next read says so.
-            return account.state === 'not_signed_in' ? { status: 'signed-out', checkedAt } : undefined;
-        } catch (error) {
-            return { status: 'unknown', checkedAt, detail: errorMessage(error) };
-        }
     }
 
     /** The tool with the install the daemon runs or ran: what it printed last and the terminal it runs in, as a provider's card has them. */
@@ -421,10 +328,8 @@ export class GitHubSetupService {
         this.#fail(tool, job, `${NAMES[tool]} was not installed: the window of macOS was not finished`);
     }
 
-    /** The installer is over: what was believed is forgotten, and the tool must be where the installer says it put it, whatever its exit code was. */
+    /** The installer is over: the tool must be where the installer says it put it, whatever its exit code was. */
     async #verify(tool: GitHubToolId, job: Job): Promise<void> {
-        this.#forget();
-
         const after = await this.#tool(tool);
 
         if (this.#stopper.signal.aborted || this.#jobs.get(tool) !== job) return;
@@ -435,51 +340,5 @@ export class GitHubSetupService {
         job.message = after.version ? `Installed ${after.version}` : 'Installed';
         job.doneAt = this.#now();
         this.#announce();
-    }
-
-    /** `gh` signed in: what was believed of it is forgotten, git is told to ask `gh` for the password of github.com where nobody else is, and the clients read again. */
-    async #signedIn(): Promise<void> {
-        this.#forget();
-
-        try {
-            await this.#credentialHelper();
-        } catch {
-            // The sign-in is done whatever came of this: the person's pushes over https are what would ask again.
-        }
-
-        this.#forget();
-        this.#announce();
-    }
-
-    /**
-     * `gh auth login` with no terminal does not set up git's credentials for https, which `gh` does as the default answer of its own prompt. Without them a push over https stops at
-     * `terminal prompts disabled` (the daemon's git never asks). So `gh auth setup-git --hostname github.com` runs, as the prompt would have, but only where the person uses https and
-     * nobody has configured a helper for github.com (it would replace theirs), so a person who set git up already is left as they have it.
-     */
-    async #credentialHelper(): Promise<void> {
-        const gh = await this.#pullRequests.findGh();
-        const git = await this.#findGit();
-
-        if (gh === undefined || git === undefined) return;
-
-        const protocol = await this.#exec(gh, ['config', 'get', 'git_protocol', '--host', HOST], CONFIG_TIMEOUT_MS);
-
-        if (protocol.code === 0 && protocol.stdout.trim() === 'ssh') return;
-
-        const helper = await this.#exec(
-            git,
-            ['config', '--get-all', `credential.https://${HOST}.helper`],
-            CONFIG_TIMEOUT_MS
-        );
-
-        if (helper.code === 0 && helper.stdout.trim() !== '') return;
-
-        await this.#exec(gh, ['auth', 'setup-git', '--hostname', HOST], CONFIG_TIMEOUT_MS);
-    }
-
-    /** `gh` was installed or signed in: the answers kept for a minute (that it is there, that it is signed in, the account) are no longer true. */
-    #forget(): void {
-        this.#pullRequests.forgetGh(HOST);
-        this.#publish.forgetAccount();
     }
 }

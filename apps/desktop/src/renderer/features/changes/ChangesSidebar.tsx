@@ -162,7 +162,7 @@ export function ChangesSidebar({
                         )}
                         {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
-                        {hint && !git?.gone && <GitHubSetup facts={facts} />}
+                        {!git?.gone && provider === 'GitHub' && <GitHubSetup facts={facts} />}
                     </div>
                 )}
 

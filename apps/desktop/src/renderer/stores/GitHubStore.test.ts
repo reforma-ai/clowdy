@@ -8,17 +8,13 @@ import type { GitHubSetup } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
 const setupOf = (login: string): GitHubSetup => ({
-    git: { id: 'git', name: 'Git', installed: true, installGuide: 'https://git-scm.com/downloads' },
-    gh: { id: 'gh', name: 'GitHub CLI', installed: true, installGuide: 'https://github.com/cli/cli#installation' },
-    signIn: { status: 'signed-in', login, checkedAt: 1 },
+    git: { id: 'git', name: login, installed: true, installGuide: 'https://git-scm.com/downloads' },
 });
 
 function storeOf(read: () => Promise<GitHubSetup>) {
     const transport = {
         getGitHubSetup: vi.fn(read),
         installGitHubTool: vi.fn(async () => undefined),
-        startGitHubSignIn: vi.fn(async () => undefined),
-        cancelGitHubSignIn: vi.fn(async () => undefined),
     };
 
     return { transport, store: new GitHubStore(transport as unknown as Transport) };
@@ -38,7 +34,7 @@ describe('GitHubStore', () => {
         await reading;
 
         expect(store.status).toBe('ready');
-        expect(store.setup?.signIn?.login).toBe('dev');
+        expect(store.setup?.git.name).toBe('dev');
     });
 
     it('keeps the last answer when a later read fails, and says so', async () => {
@@ -55,7 +51,7 @@ describe('GitHubStore', () => {
 
         expect(store.status).toBe('failed');
         expect(store.error).toBe('The daemon did not answer');
-        expect(store.setup?.signIn?.login).toBe('dev');
+        expect(store.setup?.git.name).toBe('dev');
 
         fail = false;
         await store.refresh();
@@ -75,7 +71,7 @@ describe('GitHubStore', () => {
         answers[0]!(setupOf('old'));
         await first;
 
-        expect(store.setup?.signIn?.login).toBe('new');
+        expect(store.setup?.git.name).toBe('new');
     });
 
     it('reads again once for any number of daemon events, and not at all before the page asked', async () => {
@@ -95,18 +91,6 @@ describe('GitHubStore', () => {
         await Promise.resolve();
 
         expect(transport.getGitHubSetup).toHaveBeenCalledTimes(1);
-    });
-
-    it('sends the install and the sign-in to the daemon', async () => {
-        const { transport, store } = storeOf(async () => setupOf('dev'));
-
-        await store.install('gh');
-        await store.signIn();
-        await store.cancelSignIn();
-
-        expect(transport.installGitHubTool).toHaveBeenCalledWith('gh');
-        expect(transport.startGitHubSignIn).toHaveBeenCalledTimes(1);
-        expect(transport.cancelGitHubSignIn).toHaveBeenCalledTimes(1);
     });
 });
 

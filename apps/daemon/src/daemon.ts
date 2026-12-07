@@ -27,6 +27,10 @@ import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
 import { announceGitHubChanged } from './github/announce';
+import { GitHubAppAuth } from './github/appAuth';
+import { createAppTokenStore } from './github/appWindowsStore';
+import { GitHubConnection } from './github/connection';
+import { GitHubGitTransport } from './github/gitTransport';
 import { GitHubSetupService } from './github/setup';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
@@ -95,6 +99,8 @@ export interface DaemonOptions {
     pullRequests?: PullRequests;
     /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
     github?: GitHubSetupService;
+    /** Replaces the GitHub App connection; tests use it to put a mocked GitHub and a store of their own in the place of the real ones. */
+    githubApp?: GitHubAppAuth;
     /** Replaces the environment of the git writes and its search for the signing agent; tests use it to put an `ssh` and a shell of their own in the place of the person's. */
     gitEnvironment?: WriteEnvironment;
     /** Replaces the runner of the agents' no-tools runs (commit messages); tests use it to give a run a limit of its own. */
@@ -164,8 +170,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const chatTitles = new ChatTitles({ store, agents, generation: textGeneration });
         const eventLog = new EventLogPruner(store, options.eventLog);
         // A turn asks for its tools when it starts, by which time the thread service below exists.
+        // The one GitHub App connection: the only holder of the user's GitHub token, which reaches built-in source control operations through a callback and nothing else.
+        const githubApp =
+            options.githubApp ?? new GitHubAppAuth({ store: createAppTokenStore(join(config.dataDir, 'github-app')) });
+        // Every built-in fetch, pull, push and clone: a GitHub.com remote runs with the App's access to that repository only, any other as before.
+        const gitNetwork = new GitHubGitTransport({ tokens: githubApp, directory: join(config.dataDir, 'github-git') });
         const driver = new RunDriver({
             store,
+            gitNetwork,
             config,
             runs,
             engines,
@@ -238,16 +250,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const files = new FilesService();
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
-        // The one `gh` of the daemon: the pull request reads and the publishing of a repository find it and ask for its login once, and the first-publish push is the sidebar's own.
-        const pullRequests = options.pullRequests ?? new PullRequests();
-        const gitRemote = new GitRemote({ store, environment: gitEnvironment });
-        const gitPublish = new GitPublish({ store, pullRequests, remote: gitRemote });
-        // The install of `git` and `gh` and the sign-in of Settings > Source control, which reach `gh` through the same object, and so make its kept answers forget.
+        // Pull request reads and publishing reach GitHub's API with the App's token only; the first-publish push is the sidebar's own.
+        const pullRequests = options.pullRequests ?? new PullRequests({ github: githubApp });
+        const gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
+        const gitPublish = new GitPublish({ store, github: githubApp, remote: gitRemote });
+        // The install of `git` and `gh` and the sign-in of `gh` in Settings > Source control; built-in source control no longer uses `gh`.
         const github =
             options.github ??
             new GitHubSetupService({
-                pullRequests,
-                publish: gitPublish,
                 operationRunner,
                 announce: () => announceGitHubChanged(store),
             });
@@ -258,6 +268,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         );
         const services: Services = {
             browser,
+            githubApp,
+            githubConnection: new GitHubConnection({
+                auth: githubApp,
+                network: gitNetwork,
+                announce: () => announceGitHubChanged(store),
+            }),
             config,
             store,
             runs,
@@ -284,17 +300,23 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 new PullRequestDescriptions({
                     target: id => agents.probeTarget(id),
                     providers: agents.providerDeclarations(),
-                })
+                }),
+                githubApp
             ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote,
-            gitClone: new GitClone({ projectsDir: config.projectsDir, environment: gitEnvironment }),
+            gitClone: new GitClone({
+                projectsDir: config.projectsDir,
+                environment: gitEnvironment,
+                network: gitNetwork,
+            }),
             gitBranchMerge: new GitBranchMerge({
                 store,
                 environment: gitEnvironment,
                 workspacesDir: config.workspacesDir,
+                network: gitNetwork,
             }),
-            gitSwitch: new GitSwitch({ store, environment: gitEnvironment }),
+            gitSwitch: new GitSwitch({ store, environment: gitEnvironment, network: gitNetwork }),
             gitDiscard: new GitDiscard({ store, environment: gitEnvironment }),
             gitInit: new GitInit({ store }),
             gitPublish,

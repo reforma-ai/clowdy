@@ -1,64 +1,23 @@
-import { Box } from '@clowdy/components/Box';
-import { Button } from '@clowdy/components/Button';
-import { Text } from '@clowdy/components/Text';
-import { reaction } from 'mobx';
-import { useEffect, useId } from 'react';
+import { useCallback } from 'react';
 
+import { GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useRootStore } from '../../stores';
-import styles from './GitHubSetup.module.css';
-import { gitFactsOf } from './gitFacts';
+import { gitFactsOf, placeRef } from './gitFacts';
 
-import type { GitHubSetup as GitHubSetupState } from '@clowdy/protocol';
 import type { PlaceFacts } from './gitFacts';
 
-/** What the setup of GitHub says that the pull request read depends on: whether `gh` is there and who it is signed in as. Nothing until Settings has read it. */
-const readiness = (setup: GitHubSetupState | undefined): string | undefined =>
-    setup && `${setup.gh.installed}:${setup.signIn?.status}:${setup.signIn?.login}`;
-
-/**
- * The sidebar's note that GitHub cannot be asked (`gh` is missing or not signed in): what is missing and the way to Settings > Source control, where it is set up on the machine the daemon
- * runs on. The pull request is read again when that page changes what `gh` is, and on Recheck GitHub for a setup made some other way.
- */
+/** Contextual access to the repository, without requiring a visit to Settings. */
 export function GitHubSetup({ facts }: { facts: PlaceFacts }) {
-    const root = useRootStore();
-    const statusId = useId();
-    const status = facts.access === 'no_gh' ? 'GitHub CLI is not installed' : 'GitHub CLI is not signed in';
+    const { transport } = useRootStore();
     const { key } = facts;
-
-    useEffect(
-        () =>
-            reaction(
-                () => readiness(root.github.setup),
-                (_, before) => {
-                    if (before !== undefined) gitFactsOf(root.transport).refresh(key);
-                }
-            ),
-        [root, key]
-    );
-
+    const refresh = useCallback(() => gitFactsOf(transport).refresh(key), [transport, key]);
     return (
-        <Box className={styles.group} gap="md" align="start" role="group" aria-label="GitHub CLI setup">
-            <Text id={statusId} variant="xs" color="secondary" role="status">
-                {status}
-            </Text>
-            <Button
-                size="sm"
-                variant="bordered"
-                color="secondary"
-                aria-describedby={statusId}
-                onPress={() => root.ui.openSettings('source-control')}
-            >
-                Set up GitHub
-            </Button>
-            <Button
-                size="sm"
-                variant="bordered"
-                color="secondary"
-                isDisabled={facts.pullRequest.loading}
-                onPress={() => gitFactsOf(root.transport).refresh(key)}
-            >
-                Recheck GitHub
-            </Button>
-        </Box>
+        <GitHubRepositoryAccess
+            key={`${key.projectId}/${key.folderId}/${key.workspaceId ?? ''}`}
+            transport={transport}
+            projectId={key.projectId}
+            place={placeRef(key)}
+            onGranted={refresh}
+        />
     );
 }

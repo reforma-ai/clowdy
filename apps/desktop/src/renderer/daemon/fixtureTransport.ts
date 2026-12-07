@@ -112,6 +112,9 @@ import type {
     GitDiscardResult,
     GitFileSides,
     GitHubAccountResult,
+    GitHubAppDisconnectResult,
+    GitHubAppStatus,
+    GitHubRepositoryAccess,
     GitHubSetup,
     GitHubToolId,
     GitInitResult,
@@ -1165,20 +1168,45 @@ export class FixtureTransport implements Transport {
         return structuredClone(await this.#gitPublish.account());
     }
 
+    getGitHubAppStatus(): Promise<GitHubAppStatus> {
+        return this.#gitHub.readApp();
+    }
+
+    async startGitHubAppAuthorization(): Promise<void> {
+        this.#gitHub.authorizeApp();
+    }
+
+    async cancelGitHubAppAuthorization(): Promise<void> {
+        this.#gitHub.cancelApp();
+    }
+
+    async disconnectGitHubApp(): Promise<GitHubAppDisconnectResult> {
+        this.#gitHub.disconnectApp();
+        return { revokeUrl: 'https://github.com/settings/apps/authorizations' };
+    }
+
+    async getGitHubRepositoryAccess(projectId: ProjectId, place: PlaceRef): Promise<GitHubRepositoryAccess> {
+        const status = await this.getGitStatus(projectId, place);
+        if (!status.isRepository || !status.origin) return { state: 'not_github' };
+        const { head } = this.#gitPlace(projectId, place);
+        const found =
+            head?.remoteUrl &&
+            /^(?:git@github\.com:|https:\/\/github\.com\/)([^/]+)\/([^/]+?)(?:\.git)?$/.exec(head.remoteUrl);
+        if (!found) return { state: 'not_github' };
+        return this.#gitHub.repositoryAccess(found[1]!, found[2]!);
+    }
+
+    /** Simulates returning from GitHub after granting a repository, without live account access */
+    grantFixtureGitHubRepository(owner: string, name: string): void {
+        this.#gitHub.grantRepository(owner, name);
+    }
+
     getGitHubSetup(): Promise<GitHubSetup> {
         return this.#gitHub.read();
     }
 
     async installGitHubTool(tool: GitHubToolId): Promise<void> {
         this.#gitHub.install(tool);
-    }
-
-    async startGitHubSignIn(): Promise<void> {
-        this.#gitHub.signIn();
-    }
-
-    async cancelGitHubSignIn(): Promise<void> {
-        this.#gitHub.cancelSignIn();
     }
 
     async publishGit(
@@ -1255,7 +1283,10 @@ export class FixtureTransport implements Transport {
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
         const info = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
         if (!info || !info.isRepository || info.access !== 'ready')
-            throw new TransportError('Sign in to GitHub with gh and try again', 503);
+            throw new TransportError('Connect GitHub to create a pull request', 409, undefined, {
+                github: 'login_required',
+                installUrl: 'https://github.com/apps/clowdy-app/installations/new',
+            });
         if (info.pullRequest?.state === 'open' || info.pullRequest?.state === 'draft')
             throw new TransportError('A pull request already exists for this branch', 409);
         const scripts = this.#data.pullRequests[folder.path] ?? {};

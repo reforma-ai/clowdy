@@ -52,7 +52,10 @@ import type {
     GitErrorDetails,
     GitFileSides,
     GitHubAccountResult,
+    GitHubAppDisconnectResult,
+    GitHubAppStatus,
     GitHubInstallRequest,
+    GitHubRepositoryAccess,
     GitHubSetup,
     GitHubToolId,
     GitInitRequest,
@@ -554,20 +557,32 @@ export class HttpTransport implements Transport {
         return this.#read(ROUTES.gitHubAccount);
     }
 
+    getGitHubAppStatus(): Promise<GitHubAppStatus> {
+        return this.#read(ROUTES.githubApp);
+    }
+
+    async startGitHubAppAuthorization(): Promise<void> {
+        await this.#write(ROUTES.githubAppAuthorize, {});
+    }
+
+    async cancelGitHubAppAuthorization(): Promise<void> {
+        await this.#write(ROUTES.githubAppAuthorizeCancel, {});
+    }
+
+    disconnectGitHubApp(): Promise<GitHubAppDisconnectResult> {
+        return this.#write(ROUTES.githubAppDisconnect, {});
+    }
+
+    getGitHubRepositoryAccess(projectId: ProjectId, place: PlaceRef): Promise<GitHubRepositoryAccess> {
+        return this.#read(`${ROUTES.projectGitGitHubAccess(projectId)}?${placeQuery(place)}`);
+    }
+
     getGitHubSetup(): Promise<GitHubSetup> {
         return this.#read(ROUTES.github);
     }
 
     async installGitHubTool(tool: GitHubToolId): Promise<void> {
         await this.#write(ROUTES.githubInstall, { tool } satisfies GitHubInstallRequest);
-    }
-
-    async startGitHubSignIn(): Promise<void> {
-        await this.#write(ROUTES.githubSignIn, {});
-    }
-
-    async cancelGitHubSignIn(): Promise<void> {
-        await this.#write(ROUTES.githubSignInCancel, {});
     }
 
     publishGit(

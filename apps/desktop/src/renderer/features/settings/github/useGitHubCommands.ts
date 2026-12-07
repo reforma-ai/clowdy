@@ -56,7 +56,6 @@ export function useGitHubCommands() {
     return {
         pending,
         install: (tool: GitHubToolId) => send(`install:${tool}`, () => github.install(tool)),
-        signIn: () => send('signIn', () => github.signIn()),
         /** Reads the programs and the login again. */
         check: () => send('check'),
     };

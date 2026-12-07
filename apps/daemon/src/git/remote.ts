@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { gitAnswer, gitRead } from '../domain/git';
 import { exclusive } from '../domain/workspaces';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
+import { disconnectedTransport, isStandIn } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { isHookProblem, isHookProgress, printedLines, shownLine, writeLine } from './commit';
 import { rememberFetch } from './lastFetch';
@@ -22,6 +23,7 @@ import type {
     GitUpstream,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
+import type { GitNetwork, GitNetworkKind } from '../github/gitTransport';
 import type { RunOptions, RunResult } from '../process/run';
 import type { Store } from '../store';
 import type { GitWritesOptions } from './commit';
@@ -174,12 +176,19 @@ export class GitRemote {
     readonly environment: WriteEnvironment;
     readonly #store: Store;
     readonly #timeoutMs: number;
+    readonly #network: GitNetwork;
     readonly #stopper = new AbortController();
 
-    constructor({ store, environment = new WriteEnvironment(), timeoutMs = REMOTE_TIMEOUT_MS }: GitWritesOptions) {
+    constructor({
+        store,
+        environment = new WriteEnvironment(),
+        timeoutMs = REMOTE_TIMEOUT_MS,
+        network = disconnectedTransport(),
+    }: GitWritesOptions & { network?: GitNetwork }) {
         this.#store = store;
         this.environment = environment;
         this.#timeoutMs = timeoutMs;
+        this.#network = network;
     }
 
     /** Ends the git that is running, and refuses new actions. */
@@ -191,7 +200,7 @@ export class GitRemote {
     fetch(place: Place): Promise<GitRemoteResult> {
         return this.#alone(place, async () => {
             await this.#inspect(place);
-            await this.#run(place, 'fetch', ['fetch', ...NO_SUBMODULES, ORIGIN]);
+            await this.#runRemote(place, 'fetch', 'read', ['fetch', ...NO_SUBMODULES, ORIGIN]);
             await rememberFetch(place.path);
 
             const upstream = await this.#upstream(place);
@@ -212,7 +221,7 @@ export class GitRemote {
                     `${branch} tracks ${ORIGIN}/${tracking.merge.slice(HEADS.length)}, not a branch of its own, publish it first`
                 );
 
-            await this.#run(place, 'pull', ['fetch', ...NO_SUBMODULES, ORIGIN]);
+            await this.#runRemote(place, 'pull', 'read', ['fetch', ...NO_SUBMODULES, ORIGIN]);
             await rememberFetch(place.path);
 
             const underway = await this.#conflictCount(place);
@@ -260,7 +269,7 @@ export class GitRemote {
 
             const repo = await switchRepositoryKey(place.path);
             const before = await this.#syncHead(place, repo, branch);
-            await this.#run(place, 'update', ['fetch', ...NO_SUBMODULES, ORIGIN]);
+            await this.#runRemote(place, 'update', 'read', ['fetch', ...NO_SUBMODULES, ORIGIN]);
             await rememberFetch(place.path);
             await this.#syncHead(place, repo, branch, before);
 
@@ -352,7 +361,13 @@ export class GitRemote {
         const remoteRef = `refs/remotes/${ORIGIN}/${branch}`;
         const [local, remote] = await Promise.all([commitAt(place.path, localRef), commitAt(place.path, remoteRef)]);
         // A plain fetch keeps deleted tracking refs. Verify the actual remote before treating one as current.
-        const advertised = await this.#git(place, ['ls-remote', '--exit-code', '--refs', ORIGIN, localRef]);
+        const advertised = await this.#remoteGit(place, 'read', [
+            'ls-remote',
+            '--exit-code',
+            '--refs',
+            ORIGIN,
+            localRef,
+        ]);
         if (advertised.code === 2 && !advertised.timedOut && advertised.error === undefined)
             throw conflict(`${ORIGIN}/${branch} no longer exists`);
         this.#check(advertised, 'fetch');
@@ -439,7 +454,7 @@ export class GitRemote {
         )
             throw conflict(`${branch} changed after the commit`);
 
-        await this.#run(place, 'push', [
+        await this.#runRemote(place, 'push', 'write', [
             'push',
             '--no-follow-tags',
             '--no-recurse-submodules',
@@ -558,7 +573,7 @@ export class GitRemote {
                 const ref = `${HEADS}${branch}`;
                 progress({ phase: 'push', commit: tip });
                 // Use the checked commit even on first publish. A local ref can advance before Git starts.
-                await this.#run(place, 'push', [
+                await this.#runRemote(place, 'push', 'write', [
                     'push',
                     '--no-follow-tags',
                     '--no-recurse-submodules',
@@ -594,7 +609,7 @@ export class GitRemote {
             const ref = `${HEADS}${name}`;
 
             // No `+` and no `--update-head-ok`: git itself refuses a rewind and a branch that is checked out, and moves nothing then.
-            await this.#git(place, [
+            await this.#remoteGit(place, 'read', [
                 'fetch',
                 ...NO_SUBMODULES,
                 '--no-tags',
@@ -678,7 +693,7 @@ export class GitRemote {
     /** Use a private ref for the fetched tip. Neither a stale tracking ref nor another fetch can supply it. */
     async #fetchSyncBranch(place: Place, branch: string, snapshot: string): Promise<string | undefined> {
         const ref = `${HEADS}${branch}`;
-        const run = await this.#git(place, [
+        const run = await this.#remoteGit(place, 'read', [
             'fetch',
             ...NO_SUBMODULES,
             '--no-tags',
@@ -836,6 +851,43 @@ export class GitRemote {
         const env = prepared ?? (await this.environment.of(place.path));
 
         return runGitWrite(place.path, args, env, this.#stopper.signal, this.#timeoutMs);
+    }
+
+    /**
+     * `git <args>` that talks to `origin`, through the network transport: a GitHub.com origin runs with the GitHub App's access to that repository only, and
+     * fails without it; any other origin runs as `#git` does.
+     */
+    async #remoteGit(place: Place, kind: GitNetworkKind, args: string[]): Promise<RunResult> {
+        const env = await this.environment.of(place.path);
+        let upstream: string | undefined;
+
+        const run = await this.#network.run(
+            { cwd: place.path, remote: ORIGIN },
+            kind,
+            env,
+            (config, scoped, remote) => {
+                // `origin` stands where the remote goes; the transport may name a remote of its own there (a GitHub.com origin), which `-u` must not record.
+                const standIn = isStandIn(remote);
+                const named = args
+                    .filter(arg => !(standIn && arg === '-u'))
+                    .map(arg => (arg === ORIGIN ? remote : arg));
+
+                if (standIn && args.includes('-u')) upstream = args.at(-1)?.split(':')[1];
+
+                return runGitWrite(place.path, [...config, ...named], scoped, this.#stopper.signal, this.#timeoutMs);
+            }
+        );
+
+        // The first publish over a stand-in remote: the upstream `-u` would have set, to `origin`, once the push went through.
+        if (upstream?.startsWith(HEADS) && run.code === 0 && run.error === undefined && !run.timedOut)
+            await this.#setSyncUpstream(place, upstream.slice(HEADS.length), upstream);
+
+        return run;
+    }
+
+    /** `#remoteGit`, throwing what a run that did not succeed came to. */
+    async #runRemote(place: Place, action: GitRemoteAction, kind: GitNetworkKind, args: string[]): Promise<void> {
+        this.#check(await this.#remoteGit(place, kind, args), action);
     }
 
     /** `git <args>` in the place; throws what a run that did not succeed came to. */

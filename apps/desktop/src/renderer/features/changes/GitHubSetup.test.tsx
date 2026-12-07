@@ -1,59 +1,50 @@
 // @vitest-environment happy-dom
-import { observable, runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GitHubSetup } from './GitHubSetup';
 
-import type { GitHubSetup as GitHubSetupState } from '@clowdy/protocol';
+import type { GitHubRepositoryAccess } from '@clowdy/protocol';
 import type { PlaceFacts } from './gitFacts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const mocks = vi.hoisted(() => ({
-    openSettings: vi.fn(),
     refresh: vi.fn(),
-    github: { setup: undefined } as { setup: unknown },
-    command: vi.fn(),
+    access: vi.fn(),
+    open: vi.fn(),
+    event: undefined as ((event: { data: { type: string } }) => void) | undefined,
 }));
 vi.mock('../../stores', () => ({
     useRootStore: () => ({
-        command: mocks.command,
-        transport: {},
-        github: mocks.github,
-        ui: { openSettings: mocks.openSettings },
+        transport: {
+            getGitHubRepositoryAccess: mocks.access,
+            subscribe: (_: number, callback: typeof mocks.event) => {
+                mocks.event = callback;
+                return () => {};
+            },
+        },
     }),
 }));
-vi.mock('./gitFacts', () => ({ gitFactsOf: () => ({ refresh: mocks.refresh }) }));
+vi.mock('../openWith', () => ({ openEffects: { openUrl: mocks.open } }));
+vi.mock('../settings/github/GitHubAppConnection', () => ({
+    GitHubAppConnection: () => <span>Connect GitHub for repository access</span>,
+}));
+vi.mock('./gitFacts', () => ({
+    gitFactsOf: () => ({ refresh: mocks.refresh }),
+    placeRef: ({ folderId, workspaceId }: { folderId: string; workspaceId: string }) => ({ folderId, workspaceId }),
+}));
 
 let container: HTMLDivElement;
 let root: Root;
-const facts = {
-    key: { projectId: 'remote-space', folderId: 'remote-folder', workspaceId: 'worktree' },
-    access: 'no_gh',
-    pullRequest: { loading: false },
-} as PlaceFacts;
-const render = async (value = facts) => act(async () => root.render(<GitHubSetup facts={value} />));
-const button = (text: string) =>
-    [...container.querySelectorAll('button')].find(item => item.textContent?.includes(text))!;
-const press = async (text: string) =>
-    act(async () => {
-        button(text).click();
-    });
-const setupOf = (installed: boolean, signedIn?: boolean) =>
-    ({
-        git: { id: 'git', name: 'Git', installed: true, installGuide: 'https://git-scm.com/downloads' },
-        gh: { id: 'gh', name: 'GitHub CLI', installed, installGuide: 'https://github.com/cli/cli#installation' },
-        ...(signedIn !== undefined && {
-            signIn: { status: signedIn ? 'signed-in' : 'signed-out', checkedAt: 1, ...(signedIn && { login: 'dev' }) },
-        }),
-    }) as GitHubSetupState;
-
+const facts = { key: { projectId: 'space', folderId: 'folder', workspaceId: 'worktree' } } as PlaceFacts;
+const repo = { owner: 'team', name: 'second', installUrl: 'https://github.com/apps/clowdy-app/installations/new' };
+const render = async (state: GitHubRepositoryAccess) => {
+    mocks.access.mockResolvedValue(state);
+    await act(async () => root.render(<GitHubSetup facts={facts} />));
+};
 beforeEach(() => {
-    mocks.github = observable({ setup: undefined as unknown });
-    mocks.openSettings.mockReset();
-    mocks.refresh.mockReset();
-    mocks.command.mockReset();
+    vi.clearAllMocks();
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -63,63 +54,44 @@ afterEach(async () => {
     container.remove();
 });
 
-describe('GitHub setup in the Changes sidebar', () => {
-    it('says GitHub CLI is not installed, and sends the person to Settings > Source control to set it up', async () => {
-        await render();
-
-        expect(container.textContent).toContain('GitHub CLI is not installed');
-
-        await press('Set up GitHub');
-
-        expect(mocks.openSettings).toHaveBeenCalledWith('source-control');
+describe('Contextual GitHub repository access', () => {
+    it('names the repository and opens its additive installation grant', async () => {
+        await render({ state: 'grant_required', ...repo });
+        expect(container.textContent).toContain('team/second');
+        expect(container.textContent).toContain('keeping your existing repository access');
+        const button = [...container.querySelectorAll('button')].find(
+            item => item.textContent === 'Grant GitHub access'
+        )!;
+        await act(async () => button.click());
+        expect(mocks.open).toHaveBeenCalledWith(repo.installUrl);
+        expect(mocks.access).toHaveBeenCalledWith('space', { folderId: 'folder', workspaceId: 'worktree' });
     });
 
-    it('says GitHub CLI is not signed in, and offers the same way', async () => {
-        await render({ ...facts, access: 'not_signed_in' } as PlaceFacts);
-
-        expect(container.textContent).toContain('GitHub CLI is not signed in');
-
-        await press('Set up GitHub');
-
-        expect(mocks.openSettings).toHaveBeenCalledWith('source-control');
+    it('offers connection in context without Settings', async () => {
+        await render({ state: 'login_required', ...repo });
+        expect(container.textContent).toContain('Connect GitHub for repository access');
+        expect(container.textContent).not.toContain('Settings');
     });
 
-    it('starts no chat and sends no command: the setup is made in Settings, not by an agent', async () => {
-        await render();
-        await press('Set up GitHub');
-
-        expect(mocks.command).not.toHaveBeenCalled();
-        expect(container.textContent).not.toContain('Ask an agent');
-    });
-
-    it('offers recheck for a setup made some other way, and keeps the place', async () => {
-        await render({ ...facts, access: 'not_signed_in' } as PlaceFacts);
-        await press('Recheck GitHub');
-
+    it('rechecks on return and refreshes repository facts once granted', async () => {
+        await render({ state: 'grant_required', ...repo });
+        mocks.access.mockResolvedValue({ state: 'granted', ...repo });
+        await act(async () => window.dispatchEvent(new Event('focus')));
         expect(mocks.refresh).toHaveBeenCalledWith(facts.key);
+        expect(container.textContent).toBe('');
     });
 
-    it('holds the recheck while the pull request is being read', async () => {
-        await render({ ...facts, pullRequest: { loading: true } } as PlaceFacts);
-
-        expect(button('Recheck GitHub').disabled).toBe(true);
+    it('rechecks connection events and hides the prompt for other hosts', async () => {
+        await render({ state: 'grant_required', ...repo });
+        mocks.access.mockResolvedValue({ state: 'not_github' });
+        await act(async () => mocks.event?.({ data: { type: 'github.changed' } }));
+        expect(container.textContent).toBe('');
     });
 
-    it('reads the pull request again when Settings changes what gh is, and not when it first reads it', async () => {
-        await render();
-
-        act(() => runInAction(() => (mocks.github.setup = setupOf(false))));
-        expect(mocks.refresh).not.toHaveBeenCalled();
-
-        act(() => runInAction(() => (mocks.github.setup = setupOf(true, false))));
-        expect(mocks.refresh).toHaveBeenCalledTimes(1);
-        expect(mocks.refresh).toHaveBeenCalledWith(facts.key);
-
-        act(() => runInAction(() => (mocks.github.setup = setupOf(true, true))));
-        expect(mocks.refresh).toHaveBeenCalledTimes(2);
-
-        // The same answer read again says nothing new.
-        act(() => runInAction(() => (mocks.github.setup = setupOf(true, true))));
-        expect(mocks.refresh).toHaveBeenCalledTimes(2);
+    it('retains an actionable recheck after an unavailable response', async () => {
+        await render({ state: 'unavailable', ...repo });
+        expect(container.textContent).toContain('GitHub access could not be checked');
+        expect(container.textContent).toContain('Recheck GitHub access');
+        expect(container.textContent).not.toContain('Grant GitHub access');
     });
 });

@@ -1,0 +1,116 @@
+import { CommandError } from '../errors';
+import { inheritedEnv } from '../process/env';
+import { GITHUB_INSTALL_URL, GitHubAppError } from './appAuth';
+
+import type {
+    GitHubAppAuthorization,
+    GitHubAppDisconnectResult,
+    GitHubAppStatus,
+    GitHubRepositoryAccess,
+} from '@clowdy/protocol';
+import type { Place } from '../domain/places';
+import type { GitHubAppAuth } from './appAuth';
+import type { GitHubGitTransport } from './gitTransport';
+
+export interface GitHubConnectionOptions {
+    auth: Pick<GitHubAppAuth, 'authorize' | 'cancelAuthorization' | 'disconnect' | 'connected' | 'checkRepository'>;
+    network: Pick<GitHubGitTransport, 'route'>;
+    /** Tells the clients that `GET /v1/github/app` changed (`github.changed`). */
+    announce: () => void;
+    /** The environment the origin's addresses are read in: the daemon's own. */
+    env?: () => Record<string, string>;
+}
+
+/**
+ * The Clowdy GitHub App connection as the app shows it: the device authorization (one at a time, its code in `read`, every change announced), the disconnect, and
+ * whether a place's origin is a GitHub.com repository granted to the app. It never returns a token: it only learns whether one is stored.
+ */
+export class GitHubConnection {
+    readonly #options: GitHubConnectionOptions;
+    #authorization?: GitHubAppAuthorization;
+    #failure?: GitHubAppStatus['failure'];
+    #flow = 0;
+
+    constructor(options: GitHubConnectionOptions) {
+        this.#options = options;
+    }
+
+    async read(): Promise<GitHubAppStatus> {
+        return {
+            connected: await this.#options.auth.connected(),
+            ...(this.#authorization && { authorization: this.#authorization }),
+            ...(this.#failure && { failure: this.#failure }),
+            installUrl: GITHUB_INSTALL_URL,
+        };
+    }
+
+    /** Starts a device authorization, replacing one in progress, and answers at once: its code reaches `read` when GitHub gives it. */
+    authorize(): void {
+        const flow = ++this.#flow;
+
+        this.#authorization = undefined;
+        this.#failure = undefined;
+        this.#options.announce();
+
+        this.#options.auth
+            .authorize(code => {
+                if (flow !== this.#flow) return;
+                this.#authorization = code;
+                this.#options.announce();
+            })
+            .then(
+                () => undefined,
+                error => {
+                    if (flow !== this.#flow) return;
+                    const code = error instanceof GitHubAppError ? error.code : 'unavailable';
+                    if (code === 'expired' || code === 'denied' || code === 'unavailable') this.#failure = code;
+                }
+            )
+            .finally(() => {
+                if (flow !== this.#flow) return;
+                this.#authorization = undefined;
+                this.#options.announce();
+            });
+    }
+
+    cancel(): void {
+        this.#flow++;
+        this.#options.auth.cancelAuthorization();
+        this.#authorization = undefined;
+        this.#failure = undefined;
+        this.#options.announce();
+    }
+
+    async disconnect(): Promise<GitHubAppDisconnectResult> {
+        this.#flow++;
+        this.#authorization = undefined;
+        this.#failure = undefined;
+        try {
+            return await this.#options.auth.disconnect();
+        } finally {
+            this.#options.announce();
+        }
+    }
+
+    /** Whether built-in GitHub operations can use the place's origin. Reads the origin's addresses, then asks GitHub for the grants; no fetch, no push. */
+    async access(place: Place): Promise<GitHubRepositoryAccess> {
+        let route: Awaited<ReturnType<GitHubConnectionOptions['network']['route']>>;
+
+        try {
+            route = await this.#options.network.route(
+                { cwd: place.path, remote: 'origin' },
+                (this.#options.env ?? (() => inheritedEnv()))()
+            );
+        } catch (error) {
+            if (error instanceof CommandError && error.code === 'conflict')
+                return { state: 'invalid_remote', detail: error.message };
+            throw error;
+        }
+
+        if (!route) return { state: 'not_github' };
+
+        const access = await this.#options.auth.checkRepository(route.owner, route.name);
+
+        return { state: access.state, owner: route.owner, name: route.name, installUrl: GITHUB_INSTALL_URL };
+    }
+}

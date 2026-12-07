@@ -28,6 +28,7 @@ import {
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { isBelow } from '../fs/paths';
 import { baseOf, parseWorktrees, workingTreeRoot } from '../git/state';
+import { disconnectedTransport } from '../github/gitTransport';
 import { newId } from '../ids';
 import { inheritedEnv } from '../process/env';
 import { git, gitLine, gitOutput, gitRead } from './git';
@@ -47,6 +48,7 @@ import type {
 } from '@clowdy/protocol';
 import type { Config } from '../config';
 import type { ListedWorktree } from '../git/state';
+import type { GitNetwork } from '../github/gitTransport';
 import type { Store } from '../store';
 
 /** The name of the tool item `Prepare workspace` writes to the stream of the turn that makes (or checks) a chat's worktree. */
@@ -1140,6 +1142,8 @@ interface GitRun {
 interface Step {
     log(line: string): void;
     signal?: AbortSignal;
+    /** The transport of a fetch: a GitHub.com remote is fetched with the GitHub App's access to that repository only, and not at all without it. */
+    network?: GitNetwork;
 }
 
 /** The reason in what git printed, as a person reads it: its first `fatal:` or `error:` line (a later `hint:` or `use … to override` is advice for someone at a terminal), with no prefix and no closing period. */
@@ -1155,14 +1159,20 @@ function reasonOf(lines: readonly string[]): string {
         .replace(/\.+$/, '');
 }
 
-async function runGit(cwd: string, args: string[], step: Step, timeoutMs: number): Promise<GitRun> {
+async function runGit(
+    cwd: string,
+    args: string[],
+    step: Step,
+    timeoutMs: number,
+    // git does not stop to ask anything: a fetch that needs a password fails instead of waiting for it.
+    env: Record<string, string> = { ...inheritedEnv(), GIT_TERMINAL_PROMPT: '0' }
+): Promise<GitRun> {
     const lines: string[] = [];
 
     try {
         const result = await runLines(['git', ...args], {
             cwd,
-            // git does not stop to ask anything: a fetch that needs a password fails instead of waiting for it.
-            env: { ...inheritedEnv(), GIT_TERMINAL_PROMPT: '0' },
+            env,
             signal: step.signal,
             timeoutMs,
             onLine(line) {
@@ -1179,6 +1189,22 @@ async function runGit(cwd: string, args: string[], step: Step, timeoutMs: number
         throw (error as { code?: unknown } | undefined)?.code === 'ENOENT'
             ? new WorkspaceError('git is not installed or not on the PATH')
             : error;
+    }
+}
+
+/** `git fetch -- <remote> <branch>` through the step's transport; a GitHub access that is missing is a failed fetch with its reason, as git's own would be. */
+async function fetchBase(folder: string, target: { remote: string; branch: string }, step: Step): Promise<GitRun> {
+    try {
+        return await (step.network ?? disconnectedTransport()).run(
+            { cwd: folder, remote: target.remote },
+            'read',
+            { ...inheritedEnv(), GIT_TERMINAL_PROMPT: '0' },
+            (config, env, remote) =>
+                runGit(folder, [...config, 'fetch', '--', remote, target.branch], step, FETCH_TIMEOUT_MS, env)
+        );
+    } catch (error) {
+        if (error instanceof WorkspaceError || !(error instanceof Error)) throw error;
+        return { ok: false, reason: error.message, aborted: false, timedOut: false };
     }
 }
 
@@ -1345,7 +1371,7 @@ async function baseCommit(folder: string, base: string | undefined, step: Step):
         if (target) {
             step.log(`Fetching ${base}`);
 
-            const fetched = await runGit(folder, ['fetch', '--', target.remote, target.branch], step, FETCH_TIMEOUT_MS);
+            const fetched = await fetchBase(folder, target, step);
 
             if (fetched.aborted) {
                 throw new WorkspaceError(STOPPED_TOOL);
@@ -1530,6 +1556,8 @@ export interface PrepareOptions {
     signal?: AbortSignal;
     /** How long the folder's setup command may run (`Timings.setupMs`); ten minutes when absent. */
     setupTimeoutMs?: number;
+    /** The transport of the base's fetch (`Step.network`). */
+    network?: GitNetwork;
 }
 
 /**
@@ -1585,6 +1613,7 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
                 log: line => item.log(line),
                 signal: options.signal,
                 serialize,
+                ...(options.network && { network: options.network }),
             });
 
             // The folder's setup, for a worktree Clowdy made that is not set up yet: a step that failed here comes back with the worktree there and `ready` still false, so

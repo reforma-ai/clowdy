@@ -1,19 +1,26 @@
 import { gitAnswer } from '../domain/git';
 import { exclusive } from '../domain/workspaces';
 import { CommandError, conflict, errorMessage, invalid, unavailable } from '../errors';
+import { accessProblemOf, LOGIN as GITHUB_LOGIN, GitHubApi, okBody, UNREADABLE } from '../github/api';
+import { GITHUB_INSTALL_URL, GitHubAppError } from '../github/appAuth';
 import { TtlCache } from '../lib/cache';
-import { printedLines, shownLine, writeLine } from './commit';
-import { failureOf, RATE_LIMITED, unanswered } from './pullRequest';
+import { shownLine, writeLine } from './commit';
 import { asObject, asString } from './pullRequestRollup';
 import { checkGitWrite, runGitWrite } from './remote';
 import { workingTreeRoot } from './state';
 import { operationUnderWay, switchRepositoryKey } from './switch';
 
-import type { GitErrorDetails, GitHubAccountResult, GitPublishRequest, GitPublishResult } from '@clowdy/protocol';
+import type {
+    GitErrorDetails,
+    GitHubAccountResult,
+    GitPublishDetails,
+    GitPublishRequest,
+    GitPublishResult,
+} from '@clowdy/protocol';
 import type { Place } from '../domain/places';
-import type { RunResult } from '../process/run';
+import type { GitHubTokens } from '../github/access';
+import type { GitHubCall } from '../github/api';
 import type { Store } from '../store';
-import type { PullRequests } from './pullRequest';
 import type { GitRemote } from './remote';
 
 /** The only host: GitHub Enterprise is not reached. */
@@ -22,22 +29,14 @@ const HOST = 'github.com';
 /** The remote every repository the app publishes is given. */
 const ORIGIN = 'origin';
 
-/** How long the answer about the account is kept: opening the dialog twice in a row asks GitHub once, and a sign-in that changed shows within it. */
+/** How long the answer about the account is kept: opening the dialog twice in a row asks GitHub once, and a connection that changed shows within it. */
 const ACCOUNT_TTL_MS = 5000;
 
-/** What `gh` is given to do: a read of GitHub, the creation of a repository (which can take a while), and one local read of its configuration. */
-const READ_TIMEOUT_MS = 30_000;
-const CREATE_TIMEOUT_MS = 60_000;
-const CONFIG_TIMEOUT_MS = 10_000;
-
-/** The most `gh` prints of a read: the organizations of an account are a short list, and a repository's answer is about 10 KB. */
-const READ_MAX_CHARS = 1024 * 1024;
+/** The most pages of organizations read (100 each). */
+const MAX_ORGANIZATION_PAGES = 10;
 
 /** How long `git remote add` may take: it writes one line of the repository's configuration. */
 const REMOTE_ADD_TIMEOUT_MS = 20_000;
-
-/** What the person is told when `gh` cannot be used: it is not on the machine, or it has no login for github.com. */
-const SIGN_IN = 'Install GitHub CLI and sign in';
 
 /** What GitHub takes as a name of a repository (`.` and `..` are no name), as the contract has it. */
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
@@ -45,15 +44,15 @@ const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 /** The longest description GitHub takes, in characters. */
 const MAX_DESCRIPTION = 350;
 
-/** A character that is no part of a line of text (a tab and a line break stay): a program's arguments cannot hold a NUL, and nothing else of these is in a description. */
+/** A character that is no part of a line of text (a tab and a line break stay). */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: this is the check for them
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
-/** A login of GitHub: letters, digits, `-` and `_`, as an account or an organization is named (the longest is 39). It is part of a path of the API, so nothing else may be in it. */
-const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+/** A login of GitHub: letters, digits and `-`, as an account or an organization is named (the longest is 39). It is part of a path of the API, so nothing else may be in it. */
+const LOGIN = GITHUB_LOGIN;
 
 /** `<owner>/<name>` as GitHub says a repository's full name. */
-const FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+const FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 
 /** What the request asks GitHub for, once it is judged. */
 interface Wanted {
@@ -63,8 +62,8 @@ interface Wanted {
     organization?: string;
 }
 
-/** The repository GitHub made: its full name, its page and the address `origin` is given. */
-interface Created {
+/** The repository published into: its full name as GitHub has it, its page and the address `origin` is given. */
+interface Target {
     fullName: string;
     url: string;
     remote: string;
@@ -95,86 +94,35 @@ function wantedOf(request: GitPublishRequest): Wanted {
     };
 }
 
-/** What `gh` printed as JSON, nothing when it is none. */
-function jsonOf(text: string): Record<string, unknown> | undefined {
-    if (!text.trimStart().startsWith('{')) return undefined;
-
-    try {
-        return asObject(JSON.parse(text));
-    } catch {
-        return undefined;
-    }
+/** The github.com/new address with the repository prefilled: where the user creates it, since the daemon never does. */
+function createUrlOf(owner: string, wanted: Wanted): string {
+    const url = new URL('https://github.com/new');
+    url.searchParams.set('name', wanted.name);
+    url.searchParams.set('owner', owner);
+    url.searchParams.set('visibility', wanted.private ? 'private' : 'public');
+    if (wanted.description !== undefined) url.searchParams.set('description', wanted.description);
+    return url.href;
 }
 
-/** The first thing GitHub says went wrong in its answer to a refused request, on one line, from what it sent (`errors[0].message`, else `message`). */
-function detailOf(stdout: string): string | undefined {
-    const body = jsonOf(stdout);
-    const errors = Array.isArray(body?.errors) ? body.errors : [];
-    const said = asString(asObject(errors[0])?.message) ?? asString(body?.message);
-
-    // One line, cut, without the full stop GitHub ends its sentences with: what the dialog shows has none.
-    return said === undefined ? undefined : shownLine(printedLines(said)[0] ?? '').replace(/\.$/, '') || undefined;
-}
-
-/** The status `gh` names at the end of its line on a failed request: `gh: Not Found (HTTP 404)`. */
-function statusOf(stderr: string): number | undefined {
-    const status = /\(HTTP (\d{3})\)/.exec(stderr)?.[1];
-
-    return status === undefined ? undefined : Number(status);
-}
-
-/** The repository GitHub made, read from its answer to the creation, with the address `origin` is given in the protocol `gh` uses. Nothing when the answer is not what GitHub sends. */
-function createdOf(stdout: string, protocol: 'ssh' | 'https'): Created | undefined {
-    const body = jsonOf(stdout);
-    const fullName = asString(body?.full_name);
-
-    if (!body || fullName === undefined || !FULL_NAME.test(fullName)) return undefined;
-
-    const remote = asString(body[protocol === 'ssh' ? 'ssh_url' : 'clone_url']);
-    const expected = protocol === 'ssh' ? `git@${HOST}:${fullName}.git` : `https://${HOST}/${fullName}.git`;
-
-    // The address goes into the repository's configuration: only the one GitHub's own pattern gives for this repository is taken.
-    if (remote === undefined || remote.toLowerCase() !== expected.toLowerCase()) return undefined;
-
-    return { fullName, url: `https://${HOST}/${fullName}`, remote };
-}
-
-/** What a request that GitHub did not take is said to be, in words of our own: `invalid` when the person can change it, `unavailable` when they cannot. */
-function refusal(run: RunResult, wanted: Wanted): CommandError {
-    const failure = failureOf(run, "GitHub didn't create the repository");
-    const status = statusOf(run.stderr);
-    const detail = detailOf(run.stdout);
-
-    if (!failure.signedIn) return unavailable(SIGN_IN);
-
-    if (status === 422) {
-        if (/already exists/i.test(detail ?? run.stderr))
-            return conflict(`A repository named ${wanted.name} already exists`);
-
-        return invalid(
-            detail === undefined
-                ? "GitHub doesn't take this repository"
-                : `GitHub doesn't take this repository: ${detail}`
-        );
-    }
-
-    // A message of ours is better than GitHub's for the two things a person can do about it: the organization is not theirs, or the login of `gh` lacks the right.
-    if (status === 404)
-        return wanted.organization === undefined
-            ? unavailable("The login of GitHub CLI can't create repositories")
-            : invalid(`${wanted.organization} isn't an organization you can create a repository in`);
-
-    if (status === 403 && wanted.organization !== undefined && !RATE_LIMITED.test(run.stderr))
-        return invalid(`You can't create a repository in ${wanted.organization}`);
-
-    return unavailable(failure.message);
+/** The refusal of a repository that is not there to publish into, with what the user does about it. */
+function createRequired(owner: string, wanted: Wanted): CommandError {
+    const details: GitPublishDetails = {
+        reason: 'create_required',
+        owner,
+        name: wanted.name,
+        createUrl: createUrlOf(owner, wanted),
+        installUrl: GITHUB_INSTALL_URL,
+    };
+    return conflict(`Create ${owner}/${wanted.name} on GitHub and grant Clowdy access to it`, details);
 }
 
 export interface GitPublishOptions {
     /** Where the one-at-a-time lines of each place and repository are kept (`exclusive`). */
     store: Store;
-    /** What finds `gh`, asks whether it is signed in and runs it: the one the pull request reads use, so `gh` is not looked for or asked twice. */
-    pullRequests: Pick<PullRequests, 'access' | 'forgetLogin' | 'runGh'>;
+    /** The GitHub App connection: the account, and the repository's grant, are read with it and nothing else. */
+    github: GitHubTokens;
+    /** The HTTP client of the API: the global `fetch` unless a test gives one. */
+    fetch?: typeof fetch;
     /** The first-publish push of a branch, and the environment of its git: what the sidebar's own Publish branch runs. */
     remote: Pick<GitRemote, 'environment' | 'pushOnLine'>;
     /** The clock, in milliseconds. */
@@ -182,37 +130,37 @@ export interface GitPublishOptions {
 }
 
 /**
- * Publishes a repository that has no `origin` to github.com, as GitHub Desktop's Publish repository does, through the person's own `gh` and nothing else: no token is read, kept,
- * logged or asked for, the account of `gh` that is active for github.com is the only one used, and `gh`'s own state is never changed (no `gh auth switch`).
+ * Publishes a repository that has no `origin` to an existing, empty github.com repository granted to the Clowdy GitHub App, as GitHub Desktop's Publish repository does
+ * once a repository exists. The daemon never creates a repository: it has no Administration permission. No `gh`, SSH key or other credential of the machine is used.
  *
- * - `account` is who `gh` is signed in as and the organizations of that account (kept for a few seconds). An organizations read that fails is no organizations, not a failure.
- * - `publish` runs on the place's line of git writes (`writeLine`) and then on the repository's, so two places of one repository (a checkout and its worktree) never make two. The
- *   place is judged first (a repository, no `origin`, a HEAD on a branch with a commit, nothing under way, a branch that is free to be sent to `origin`), then the repository is made on
- *   GitHub (`POST user/repos` or `POST orgs/<organization>/repos`, no `auto_init`), then `origin` is looked at again before it is added (the address in the protocol `gh` is set to use),
- *   then the branch goes with the first-publish push of `GitRemote`, which is the one the sidebar's Publish branch runs, on the line this holds.
- * - A failure after the repository was made is never undone, and says so: `Created <owner>/<name> on GitHub, but publishing the branch failed: <reason>`. `origin` stays set, and the
- *   sidebar offers Publish branch.
+ * - `account` is the connected account and its organizations (kept for a few seconds). An organizations read that fails is no organizations, not a failure.
+ * - `publish` runs on the place's line of git writes (`writeLine`) and then on the repository's, so two places of one repository never publish twice. The place is judged
+ *   first (a repository, no `origin`, a HEAD on a branch with a commit, nothing under way, a branch that is free to be sent to `origin`), then the owner (the organization or
+ *   the account), then the repository: granted (else `GitHubAccessDetails`, or `GitPublishDetails` when GitHub shows no such repository), existing and without branches. Then
+ *   `origin` is looked at again and set to `https://github.com/<owner>/<name>.git`, and the branch goes with the first-publish push of `GitRemote` on the line this holds.
+ * - A push that fails leaves `origin` set, and says so: `Connected <owner>/<name>, but publishing the branch failed: <reason>`. The sidebar offers Publish branch.
  */
 export class GitPublish {
     readonly #store: Store;
-    readonly #pullRequests: GitPublishOptions['pullRequests'];
+    readonly #api: GitHubApi;
     readonly #remote: GitPublishOptions['remote'];
     readonly #accounts: TtlCache<GitHubAccountResult>;
     readonly #stopper = new AbortController();
 
-    constructor({ store, pullRequests, remote, now = Date.now }: GitPublishOptions) {
+    constructor({ store, github, fetch, remote, now = Date.now }: GitPublishOptions) {
         this.#store = store;
-        this.#pullRequests = pullRequests;
+        this.#api = new GitHubApi({ tokens: github, ...(fetch && { fetch }) });
         this.#remote = remote;
         this.#accounts = new TtlCache({ limit: 4, now });
     }
 
-    /** Refuses new requests and ends the `gh` and the git that are running. */
+    /** Refuses new requests and ends the requests and the git that are running. */
     stop(): void {
         this.#stopper.abort();
+        this.#api.stop();
     }
 
-    /** Forgets the account that was read: `gh` was installed or somebody signed in (again), so what the next read finds is what counts. */
+    /** Forgets the account that was read: an account was connected or disconnected, so what the next read finds is what counts. */
     forgetAccount(): void {
         this.#accounts.delete(HOST);
     }
@@ -222,69 +170,28 @@ export class GitPublish {
         return this.#accounts.get(HOST, async () => {
             const value = await this.#readAccount();
 
-            // Only an account that was found is kept: what was found missing (no `gh`, no login) has its own short memory in `PullRequests`, and is asked again at once after.
+            // Only an account that was found is kept: a connection made a moment later shows at once.
             return { value, keepMs: value.state === 'ready' ? ACCOUNT_TTL_MS : 0 };
         });
     }
 
     async #readAccount(): Promise<GitHubAccountResult> {
-        const access = await this.#pullRequests.access(HOST);
-
-        if (access.kind === 'no_gh') return { state: 'no_gh' };
-
-        if (access.kind !== 'ready') return { state: 'not_signed_in' };
-
-        const user = await this.#pullRequests.runGh(
-            access.gh,
-            ['api', '--hostname', HOST, 'user'],
-            READ_TIMEOUT_MS,
-            READ_MAX_CHARS
-        );
-        const failed = unanswered(user, 'GitHub');
-
-        if (failed) throw failed;
-
-        if (user.code !== 0) {
-            const failure = failureOf(user, "Couldn't read the GitHub account");
-
-            // The login that was believed good a moment ago is not: ask again next time.
-            if (!failure.signedIn) {
-                this.#pullRequests.forgetLogin(HOST);
-
-                return { state: 'not_signed_in' };
-            }
-
-            throw unavailable(failure.message);
+        try {
+            return await this.#api.account(async call => {
+                const login = await loginOf(call);
+                return { state: 'ready', host: HOST, login, organizations: await organizationsOf(call) };
+            });
+        } catch (error) {
+            if (accessProblemOf(error) === 'login_required') return { state: 'not_signed_in' };
+            throw error;
         }
-
-        const login = asString(jsonOf(user.stdout)?.login);
-
-        if (login === undefined || !LOGIN.test(login)) throw unavailable("GitHub's answer couldn't be read");
-
-        return { state: 'ready', host: HOST, login, organizations: await this.#organizations(access.gh) };
-    }
-
-    /** The organizations of the active account, by login, in the order GitHub lists them. A read that fails (no `read:org` scope, no answer) is no organizations. */
-    async #organizations(gh: string): Promise<string[]> {
-        const run = await this.#pullRequests.runGh(
-            gh,
-            ['api', '--hostname', HOST, 'user/orgs', '--paginate', '--jq', '.[].login'],
-            READ_TIMEOUT_MS,
-            READ_MAX_CHARS
-        );
-
-        if (run.error === 'stopped') throw unavailable('The daemon is stopping');
-
-        if (run.code !== 0 || run.timedOut || run.error !== undefined) return [];
-
-        return [...new Set(printedLines(run.stdout).filter(line => LOGIN.test(line)))];
     }
 
     /** `POST /v1/projects/:id/git/publish`. */
     async publish(place: Place, request: GitPublishRequest): Promise<GitPublishResult> {
         const wanted = wantedOf(request);
 
-        // On the place's line, so it never overlaps a commit, a push or a second publish there; and on the repository's, so a worktree and its checkout never make two repositories.
+        // On the place's line, so it never overlaps a commit, a push or a second publish there; and on the repository's, so a worktree and its checkout never publish twice.
         return exclusive(this.#store, writeLine(place), this.#stopper.signal, async () => {
             if (!(await workingTreeRoot(place.path))) throw invalid('The folder is not the root of a git repository');
 
@@ -296,16 +203,11 @@ export class GitPublish {
 
     async #publishLocked(place: Place, wanted: Wanted): Promise<GitPublishResult> {
         const branch = await this.#judge(place);
-        const access = await this.#pullRequests.access(HOST);
+        const owner = wanted.organization ?? (await this.#api.account(loginOf));
+        const target = await this.#target(owner, wanted);
+        const made = `Connected ${target.fullName}`;
 
-        if (access.kind !== 'ready') throw unavailable(SIGN_IN);
-
-        const protocol = await this.#protocol(access.gh);
-        const created = await this.#create(access.gh, wanted, protocol);
-        const made = `Created ${created.fullName} on GitHub`;
-
-        // From here the repository is there, and whatever fails is said with that: it is never deleted.
-        await this.#connect(place, created, made);
+        await this.#connect(place, target, made);
 
         try {
             if ((await gitAnswer(place.path, ['symbolic-ref', '--quiet', 'HEAD'])) !== `refs/heads/${branch}`)
@@ -316,7 +218,44 @@ export class GitPublish {
             throw after(made, 'publishing the branch failed', error);
         }
 
-        return { url: created.url, remote: created.remote, branch };
+        return { url: target.url, remote: target.remote, branch };
+    }
+
+    /**
+     * The repository to publish into: granted to the app, existing, and with no branch, so the app never pushes into a project that has history by accident. A repository not
+     * granted is told apart from one GitHub shows nobody (missing, or private and not granted) by an anonymous read, which carries no credential.
+     */
+    async #target(owner: string, wanted: Wanted): Promise<Target> {
+        try {
+            return await this.#api.repository(owner, wanted.name, async call => {
+                const found = await call('GET', `/repos/${owner}/${wanted.name}`);
+                if (found.status === 404) throw createRequired(owner, wanted);
+                const fullName = asString(asObject(okBody(found))?.full_name);
+                if (
+                    !fullName ||
+                    !FULL_NAME.test(fullName) ||
+                    fullName.toLowerCase() !== `${owner}/${wanted.name}`.toLowerCase()
+                )
+                    throw unavailable(UNREADABLE);
+
+                const branches = await call('GET', `/repos/${owner}/${wanted.name}/branches?per_page=1`);
+                // GitHub answers an empty repository with no branch, or with 409 `Git Repository is empty`.
+                if (branches.status !== 409) {
+                    const list = okBody(branches);
+                    if (!Array.isArray(list)) throw unavailable(UNREADABLE);
+                    if (list.length > 0)
+                        throw conflict(`${fullName} already has commits, publish only into an empty repository`);
+                }
+
+                return { fullName, url: `https://${HOST}/${fullName}`, remote: `https://${HOST}/${fullName}.git` };
+            });
+        } catch (error) {
+            if (accessProblemOf(error) !== 'grant_required') throw error;
+            // GitHub shows a public repository to anybody: one it shows is there and only needs the grant; one it does not is missing or private.
+            const shown = await this.#api.anonymous(call => call('GET', `/repos/${owner}/${wanted.name}`));
+            if (shown.status === 404) throw createRequired(owner, wanted);
+            throw error;
+        }
     }
 
     /** That the place is a repository with no `origin`, on a branch that has a commit, with nothing under way, and the branch is one `origin` can have. Gives the branch. */
@@ -363,68 +302,8 @@ export class GitPublish {
         return branch;
     }
 
-    /** The protocol of the addresses of `gh` (`gh config get git_protocol`): `ssh` when it says so, `https` for anything else, which is also what `gh` uses when it is not set. */
-    async #protocol(gh: string): Promise<'ssh' | 'https'> {
-        const run = await this.#pullRequests.runGh(
-            gh,
-            ['config', 'get', 'git_protocol', '--host', HOST],
-            CONFIG_TIMEOUT_MS
-        );
-
-        return run.code === 0 && run.stdout.trim() === 'ssh' ? 'ssh' : 'https';
-    }
-
-    /** Makes the repository on GitHub, for the account or its organization, empty (no `auto_init`): the branch goes to it after. */
-    async #create(gh: string, wanted: Wanted, protocol: 'ssh' | 'https'): Promise<Created> {
-        const endpoint = wanted.organization === undefined ? 'user/repos' : `orgs/${wanted.organization}/repos`;
-        const run = await this.#pullRequests.runGh(
-            gh,
-            [
-                'api',
-                endpoint,
-                '--hostname',
-                HOST,
-                '--method',
-                'POST',
-                '-f',
-                `name=${wanted.name}`,
-                ...(wanted.description === undefined ? [] : ['-f', `description=${wanted.description}`]),
-                '-F',
-                `private=${wanted.private}`,
-            ],
-            CREATE_TIMEOUT_MS,
-            READ_MAX_CHARS
-        );
-
-        if (run.error === 'stopped') throw unavailable('The daemon is stopping');
-
-        if (run.error !== undefined) throw unavailable("Couldn't run gh");
-
-        // A creation that was not answered may have gone through: the person is told to look before they try again.
-        if (run.timedOut)
-            throw unavailable("GitHub didn't confirm the repository was created, check github.com before trying again");
-
-        if (run.code !== 0) {
-            const refused = refusal(run, wanted);
-
-            if (refused.message === SIGN_IN) {
-                // The login is no good: the account that was kept for the dialog is not the one `gh` has, so the next read asks again.
-                this.#pullRequests.forgetLogin(HOST);
-                this.#accounts.delete(HOST);
-            }
-
-            throw refused;
-        }
-
-        const created = createdOf(run.stdout, protocol);
-
-        if (!created) throw unavailable("GitHub's answer couldn't be read, the repository may have been created");
-
-        return created;
-    }
-
     /** Adds the repository as `origin`, once it is looked at again: it may have been added by somebody else since the check, and then it is theirs. */
-    async #connect(place: Place, created: Created, made: string): Promise<void> {
+    async #connect(place: Place, target: Target, made: string): Promise<void> {
         const cwd = place.path;
 
         try {
@@ -434,23 +313,58 @@ export class GitPublish {
             const environment = this.#remote.environment;
             const run = await runGitWrite(
                 cwd,
-                ['remote', 'add', ORIGIN, created.remote],
-                await environment.of(cwd, created.remote),
+                ['remote', 'add', ORIGIN, target.remote],
+                await environment.of(cwd, target.remote),
                 this.#stopper.signal,
                 REMOTE_ADD_TIMEOUT_MS
             );
 
             checkGitWrite(run, environment, 'adding of the remote', 'add the remote');
         } catch (error) {
-            throw after(`${made} (${created.remote})`, 'adding it as origin failed', error);
+            throw after(`${made} (${target.remote})`, 'adding it as origin failed', error);
         }
     }
 }
 
-/** What a step that failed after the repository was made says: that it was made, then what failed and why. The code of the failure stays, with its hint. */
+/** What a step that failed after `origin` was set says: that it was connected, then what failed and why. The code of the failure stays, with its hint. */
 function after(made: string, step: string, error: unknown): CommandError {
     if (error instanceof CommandError)
         return new CommandError(error.code, `${made}, but ${step}: ${error.message}`, error.details);
 
     return unavailable(`${made}, but ${step}: ${errorMessage(error)}`);
+}
+
+/** The connected account's login (`GET /user`). */
+async function loginOf(call: GitHubCall): Promise<string> {
+    const login = asString(asObject(okBody(await call('GET', '/user'), "Couldn't read the GitHub account"))?.login);
+
+    if (login === undefined || !LOGIN.test(login)) throw unavailable(UNREADABLE);
+
+    return login;
+}
+
+/** The organizations of the connected account, by login, in the order GitHub lists them. A read that fails (the app may not see them) is no organizations. */
+async function organizationsOf(call: GitHubCall): Promise<string[]> {
+    const logins: string[] = [];
+
+    for (let page = 1; page <= MAX_ORGANIZATION_PAGES; page++) {
+        let list: unknown;
+        try {
+            const response = await call('GET', `/user/orgs?per_page=100&page=${page}`);
+            list = response.status === 200 ? response.body : undefined;
+        } catch (error) {
+            // A token GitHub no longer takes is no account at all, and a stop is a stop; anything else is no organizations.
+            if (error instanceof GitHubAppError) throw error;
+            if (error instanceof CommandError && error.message === 'The daemon is stopping') throw error;
+            return [];
+        }
+        if (!Array.isArray(list)) return [];
+        for (const entry of list) {
+            const login = asString(asObject(entry)?.login);
+            if (login !== undefined && LOGIN.test(login)) logins.push(login);
+        }
+        if (list.length < 100) break;
+    }
+
+    return [...new Set(logins)];
 }

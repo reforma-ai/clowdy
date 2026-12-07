@@ -74,12 +74,4 @@ export class GitHubStore {
     install(tool: GitHubToolId): Promise<void> {
         return this.transport.installGitHubTool(tool);
     }
-
-    signIn(): Promise<void> {
-        return this.transport.startGitHubSignIn();
-    }
-
-    cancelSignIn(): Promise<void> {
-        return this.transport.cancelGitHubSignIn();
-    }
 }

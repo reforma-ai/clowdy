@@ -930,22 +930,37 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
+            method: 'GET',
+            pattern: /^\/v1\/github\/app$/,
+            handle: async () => json(await services.githubConnection.read()),
+        },
+        {
             method: 'POST',
-            pattern: /^\/v1\/github\/sign-in$/,
-            handle: async () => {
-                await services.github.signIn();
+            pattern: /^\/v1\/github\/app\/authorize$/,
+            handle: () => {
+                services.githubConnection.authorize();
 
                 return json({ ok: true });
             },
         },
         {
             method: 'POST',
-            pattern: /^\/v1\/github\/sign-in\/cancel$/,
+            pattern: /^\/v1\/github\/app\/authorize\/cancel$/,
             handle: () => {
-                services.github.cancelSignIn();
+                services.githubConnection.cancel();
 
                 return json({ ok: true });
             },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/app\/disconnect$/,
+            handle: async () => json(await services.githubConnection.disconnect()),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/github-access$/,
+            handle: async (_request, url, [id]) => json(await services.githubConnection.access(gitPlaceOf(id, url))),
         },
         {
             method: 'GET',

@@ -17,6 +17,7 @@ import { CommandError } from '../src/errors';
 import { PullRequests } from '../src/git/pullRequest';
 import { GitRemote, remoteFailureLine } from '../src/git/remote';
 import { WriteEnvironment } from '../src/git/writeEnv';
+import { FakeGitHub } from './githubFake';
 import { cleanTempDirs, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
 
 import type {
@@ -1232,10 +1233,7 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
                     return 'next';
                 }
             }
-            const pullRequests = new WithPullRequestBase({
-                env: () => ({ PATH: tempDir('empty-path') }),
-                fallbackPaths: [],
-            });
+            const pullRequests = new WithPullRequestBase({ github: new FakeGitHub().tokens });
             const h = await startHarness({}, { gitEnvironment: isolated(), pullRequests });
             harnesses.push(h);
             const { path, origin } = repository();
@@ -1287,10 +1285,7 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
                     return 'next';
                 }
             }
-            const pullRequests = new WithPullRequestBase({
-                env: () => ({ PATH: tempDir('empty-path') }),
-                fallbackPaths: [],
-            });
+            const pullRequests = new WithPullRequestBase({ github: new FakeGitHub().tokens });
             const h = await startHarness({}, { gitEnvironment: isolated(), pullRequests });
             harnesses.push(h);
             const { path, origin } = repository();
@@ -1912,7 +1907,7 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             }
         }
 
-        const pullRequests = new Watching({ env: () => ({ PATH: tempDir('empty-path') }), fallbackPaths: [] });
+        const pullRequests = new Watching({ github: new FakeGitHub().tokens });
         const h = await startHarness({}, { gitEnvironment: isolated(), pullRequests });
 
         harnesses.push(h);
@@ -2128,7 +2123,10 @@ withScripts('GitRemote', () => {
         expect(runs.filter(run => run.startsWith('push ') && run.includes('refs/heads/side')).join('\n')).not.toContain(
             ':refs/heads/main'
         );
-        expect(runs.join('\n')).not.toMatch(
+        // The transport's reads of origin's addresses (`config --get-all`, `remote get-url --all`) change nothing.
+        expect(
+            runs.filter(run => !/^(?:config --get-all -- remote\.origin\.|remote get-url )/.test(run)).join('\n')
+        ).not.toMatch(
             /--force|\s-f\s|--no-verify|--tags|--mirror|--all|--prune|\+refs|--delete|--rebase|reset|pull\b|\bHEAD\b/
         );
     });

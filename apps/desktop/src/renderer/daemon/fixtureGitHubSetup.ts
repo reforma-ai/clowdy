@@ -1,20 +1,17 @@
-import { FIXTURE_GITHUB_FAILED_LINE, FIXTURE_GITHUB_LOGIN } from './fixtureGitPublish';
 import { TransportError } from './transport';
 
 import type {
     AgentMaintenance,
-    AgentSignInSession,
+    GitHubAppStatus,
+    GitHubRepositoryAccess,
     GitHubSetup,
-    GitHubSignIn,
     GitHubTool,
     GitHubToolId,
 } from '@clowdy/protocol';
 import type { FixtureGitHubScript } from './fixtureGitPublish';
 
-/** How the next install of the fixture's `git` or `gh` ends (the page's `&install=`): it never ends (`running`), or it fails with the installer's words (`failed`). Without it, it ends well. */
 export type FixtureGitHubInstallScript = 'running' | 'failed';
 
-/** How the next sign-in of the fixture's `gh` ends (the page's `&signin=`): it waits for ever for the code to be entered (`running`), or it times out (`failed`). Without it, it ends well. */
 export type FixtureGitHubSignInScript = 'running' | 'failed';
 
 export const FIXTURE_GITHUB_INSTALL_SCRIPTS = [
@@ -38,18 +35,16 @@ export interface FixtureGitHubSetupOptions {
  */
 export interface FixtureMachine {
     git: boolean;
-    gh: boolean;
+
     signedIn: boolean;
     installers: boolean;
 }
 
 export function fixtureMachine(script: FixtureGitHubScript | undefined): FixtureMachine {
-    const gh = script !== 'no_gh' && script !== 'none' && script !== 'no_installer';
-
     return {
         git: script !== 'no_git' && script !== 'none',
-        gh,
-        signedIn: gh && script !== 'not_signed_in',
+
+        signedIn: script !== 'not_signed_in',
         installers: script !== 'no_installer',
     };
 }
@@ -58,11 +53,10 @@ export function fixtureMachine(script: FixtureGitHubScript | undefined): Fixture
 export const FIXTURE_GITHUB_STEP_MS = 800;
 const SLOW_MS = 2500;
 
-const VERSIONS: Record<GitHubToolId, string> = { git: '2.49.0', gh: '2.98.0' };
-const NAMES: Record<GitHubToolId, string> = { git: 'Git', gh: 'GitHub CLI' };
+const VERSIONS: Record<GitHubToolId, string> = { git: '2.49.0' };
+const NAMES: Record<GitHubToolId, string> = { git: 'Git' };
 const GUIDES: Record<GitHubToolId, string> = {
     git: 'https://git-scm.com/downloads',
-    gh: 'https://github.com/cli/cli#installation',
 };
 
 /** What the installer says while it works and what it says when it fails: the log of the window, and the line of the card. */
@@ -77,17 +71,11 @@ export const FIXTURE_GITHUB_SIGN_IN_FAILED_LINE = 'authentication timed out';
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-/**
- * What `GET /v1/github` and its commands do in the fixtures: the install of `git` and `gh` and the sign-in of `gh`, over the machine's state (`FixtureMachine`), the way the daemon does them
- * (the same refusals, the same states of the install and of the session). The timing is the fixture's: an install and a sign-in end after `FIXTURE_GITHUB_STEP_MS` unless the page's `&install=` and
- * `&signin=` say otherwise.
- */
 export class FixtureGitHubSetup {
     readonly #machine: FixtureMachine;
     readonly #script: FixtureGitHubSetupOptions;
     readonly #announce: () => void;
     readonly #jobs = new Map<GitHubToolId, AgentMaintenance & { log?: string }>();
-    #session: AgentSignInSession | undefined;
 
     constructor(machine: FixtureMachine, script: FixtureGitHubSetupOptions, announce: () => void) {
         this.#machine = machine;
@@ -95,16 +83,75 @@ export class FixtureGitHubSetup {
         this.#announce = announce;
     }
 
+    #authorization: GitHubAppStatus['authorization'];
+    #failure: GitHubAppStatus['failure'];
+    #generation = 0;
+    readonly #grants = new Set(['acme/car-rental', 'acme/clowdy', 'acme/car-rental-api']);
+
+    async readApp(): Promise<GitHubAppStatus> {
+        return structuredClone({
+            connected: this.#machine.signedIn,
+            authorization: this.#authorization,
+            failure: this.#failure,
+            installUrl: 'https://github.com/apps/clowdy-app/installations/new',
+        });
+    }
+
+    authorizeApp(): void {
+        const generation = ++this.#generation;
+        this.#failure = undefined;
+        this.#authorization = {
+            userCode: FIXTURE_GITHUB_CODE,
+            verificationUri: FIXTURE_GITHUB_SIGN_IN_URL,
+            expiresAt: Date.now() + 900000,
+        };
+        this.#announce();
+        if (this.#script.signin === 'running') return;
+        setTimeout(() => {
+            if (generation !== this.#generation) return;
+            this.#authorization = undefined;
+            if (this.#script.signin === 'failed') this.#failure = 'expired';
+            else this.#machine.signedIn = true;
+            this.#announce();
+        }, FIXTURE_GITHUB_STEP_MS);
+    }
+
+    cancelApp(): void {
+        ++this.#generation;
+        this.#authorization = undefined;
+        this.#failure = undefined;
+        this.#announce();
+    }
+
+    disconnectApp(): void {
+        this.cancelApp();
+        this.#machine.signedIn = false;
+        this.#announce();
+    }
+
+    grantRepository(owner: string, name: string): void {
+        this.#grants.add(`${owner}/${name}`.toLowerCase());
+        this.#announce();
+    }
+
+    async repositoryAccess(owner: string, name: string): Promise<GitHubRepositoryAccess> {
+        return {
+            state: !this.#machine.signedIn
+                ? 'login_required'
+                : this.#grants.has(`${owner}/${name}`.toLowerCase())
+                  ? 'granted'
+                  : 'grant_required',
+            owner,
+            name,
+            installUrl: 'https://github.com/apps/clowdy-app/installations/new',
+        };
+    }
+
     async read(): Promise<GitHubSetup> {
         if (this.#script.github === 'slow') await sleep(SLOW_MS);
 
-        const signIn = this.#signIn();
-
         return structuredClone({
             git: this.#tool('git'),
-            gh: this.#tool('gh'),
-            ...(signIn && { signIn }),
-            ...(this.#session && { signInSession: this.#session }),
         });
     }
 
@@ -148,40 +195,6 @@ export class FixtureGitHubSetup {
         }, FIXTURE_GITHUB_STEP_MS);
     }
 
-    signIn(): void {
-        if (!this.#machine.gh) throw new TransportError(`${NAMES.gh} is not installed`, 400);
-
-        if (this.#session?.step === 'starting' || this.#session?.step === 'waiting')
-            throw new TransportError('A sign-in to GitHub CLI is already running', 409);
-
-        const startedAt = Date.now();
-
-        this.#session = { step: 'waiting', url: FIXTURE_GITHUB_SIGN_IN_URL, code: FIXTURE_GITHUB_CODE, startedAt };
-        this.#announce();
-
-        if (this.#script.signin === 'running') return;
-
-        setTimeout(() => {
-            if (this.#session?.startedAt !== startedAt || this.#session.step !== 'waiting') return;
-
-            if (this.#script.signin === 'failed') {
-                this.#session = { step: 'failed', message: FIXTURE_GITHUB_SIGN_IN_FAILED_LINE, startedAt };
-            } else {
-                this.#machine.signedIn = true;
-                this.#session = { step: 'done', startedAt };
-            }
-
-            this.#announce();
-        }, FIXTURE_GITHUB_STEP_MS);
-    }
-
-    cancelSignIn(): void {
-        if (this.#session?.step !== 'starting' && this.#session?.step !== 'waiting') return;
-
-        this.#session = { step: 'cancelled', message: 'Sign-in cancelled', startedAt: this.#session.startedAt };
-        this.#announce();
-    }
-
     #tool(id: GitHubToolId): GitHubTool {
         const installed = this.#machine[id];
         const job = this.#jobs.get(id);
@@ -197,18 +210,5 @@ export class FixtureGitHubSetup {
             installGuide: GUIDES[id],
             ...(shown && { maintenance: shown }),
         };
-    }
-
-    #signIn(): GitHubSignIn | undefined {
-        if (!this.#machine.gh) return undefined;
-
-        const checkedAt = Date.now();
-
-        if (this.#script.github === 'failed')
-            return { status: 'unknown', checkedAt, detail: FIXTURE_GITHUB_FAILED_LINE };
-
-        return this.#machine.signedIn
-            ? { status: 'signed-in', login: FIXTURE_GITHUB_LOGIN, checkedAt }
-            : { status: 'signed-out', checkedAt };
     }
 }

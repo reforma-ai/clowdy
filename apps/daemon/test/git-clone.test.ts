@@ -653,7 +653,15 @@ withScripts('what git is run with', () => {
         mkdirSync(bin);
         writeFileSync(
             join(bin, 'git'),
-            ['#!/bin/sh', 'for dest; do :; done', `dir='${dir}'`, 'touch "$dir/started"', body].join('\n')
+            [
+                '#!/bin/sh',
+                'for dest; do :; done',
+                // The clone reads the address as git rewrites it first (`ls-remote --get-url`), which only prints it back.
+                'if [ "$1" = ls-remote ]; then printf \'%s\\n\' "$dest"; exit 0; fi',
+                `dir='${dir}'`,
+                'touch "$dir/started"',
+                body,
+            ].join('\n')
         );
         chmodSync(join(bin, 'git'), 0o755);
 
