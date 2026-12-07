@@ -1,0 +1,307 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { z } from 'zod';
+
+import { appTokenSchema } from './appStore';
+
+import type { AppToken, AppTokenStore } from './appStore';
+
+export const GITHUB_APP_ID = 6104719;
+export const GITHUB_CLIENT_ID = 'Iv23livgSfoXF0jxoELy';
+export const GITHUB_INSTALL_URL = 'https://github.com/apps/clowdy-app/installations/new';
+export const GITHUB_REVOKE_URL = `https://github.com/settings/connections/applications/${GITHUB_CLIENT_ID}`;
+
+export class GitHubAppError extends Error {
+    constructor(readonly code: 'login_required' | 'cancelled' | 'expired' | 'denied' | 'unavailable') {
+        super(`GitHub authorization ${code}`);
+    }
+}
+const seconds = z.number().int().positive().max(31536000);
+const deviceSchema = z.object({
+    device_code: z.string().min(1).max(4096),
+    user_code: z.string().min(1).max(128),
+    verification_uri: z.literal('https://github.com/login/device'),
+    expires_in: seconds,
+    interval: seconds,
+});
+const tokenSchema = z.object({
+    access_token: z.string().min(1).max(4096),
+    token_type: z.literal('bearer'),
+    expires_in: seconds,
+    refresh_token: z.string().min(1).max(4096),
+    refresh_token_expires_in: seconds,
+});
+const installationSchema = z.object({
+    id: z.number().int().positive(),
+    app_id: z.number().int().positive(),
+    account: z.object({ login: z.string().min(1) }),
+    suspended_at: z.string().nullable(),
+});
+const repositorySchema = z.object({
+    id: z.number().int().positive(),
+    name: z.string().min(1),
+    full_name: z.string().min(1),
+    owner: z.object({ login: z.string().min(1) }),
+});
+export type AppInstallation = z.infer<typeof installationSchema>;
+export type AppRepository = z.infer<typeof repositorySchema>;
+export type RepositoryAccess =
+    | { state: 'granted'; installationId: number; repositoryId: number }
+    | { state: 'login_required' | 'grant_required' | 'unavailable'; installUrl: string };
+
+interface Options {
+    store: AppTokenStore;
+    fetch?: typeof fetch;
+    now?: () => number;
+    sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+/** One instance per daemon. Only withRepositoryToken can deliver a credential to trusted daemon code */
+export class GitHubAppAuth {
+    private readonly request: typeof fetch;
+    private readonly now: () => number;
+    private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+    private queue: Promise<unknown> = Promise.resolve();
+    private flow?: AbortController;
+
+    constructor(private readonly options: Options) {
+        this.request = options.fetch ?? fetch;
+        this.now = options.now ?? Date.now;
+        this.sleep = options.sleep ?? ((ms, signal) => delay(ms, undefined, { signal }));
+    }
+
+    private exclusive<T>(run: () => Promise<T>): Promise<T> {
+        const result = this.queue.then(run);
+        this.queue = result.catch(() => {});
+        return result;
+    }
+
+    private async json(url: string, init: RequestInit = {}) {
+        try {
+            const response = await this.request(url, {
+                ...init,
+                redirect: 'error',
+                signal: init.signal ?? AbortSignal.timeout(30000),
+            });
+            if (!response.ok) {
+                if (response.status === 401) throw new GitHubAppError('login_required');
+                throw new GitHubAppError('unavailable');
+            }
+            return await response.json();
+        } catch (error) {
+            if (error instanceof GitHubAppError) throw error;
+            throw new GitHubAppError('unavailable');
+        }
+    }
+
+    private oauth(path: string, values: Record<string, string>, signal?: AbortSignal) {
+        return this.json(`https://github.com/login/${path}`, {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, ...values }).toString(),
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : undefined,
+        });
+    }
+
+    private token(data: unknown): AppToken {
+        const parsed = tokenSchema.safeParse(data);
+        if (!parsed.success) throw new GitHubAppError('unavailable');
+        return {
+            accessToken: parsed.data.access_token,
+            refreshToken: parsed.data.refresh_token,
+            expiresAt: this.now() + parsed.data.expires_in * 1000,
+            refreshExpiresAt: this.now() + parsed.data.refresh_token_expires_in * 1000,
+        };
+    }
+
+    cancelAuthorization() {
+        this.flow?.abort();
+        this.flow = undefined;
+    }
+
+    async authorize(onCode: (code: { userCode: string; verificationUri: string; expiresAt: number }) => void) {
+        this.cancelAuthorization();
+        const flow = new AbortController();
+        this.flow = flow;
+        try {
+            const parsed = deviceSchema.safeParse(await this.oauth('device/code', {}, flow.signal));
+            if (!parsed.success) throw new GitHubAppError('unavailable');
+            if (flow.signal.aborted) throw new GitHubAppError('cancelled');
+            const device = parsed.data;
+            const expiresAt = this.now() + device.expires_in * 1000;
+            onCode({ userCode: device.user_code, verificationUri: device.verification_uri, expiresAt });
+            let interval = device.interval * 1000;
+            while (!flow.signal.aborted) {
+                await this.sleep(Math.min(interval, Math.max(0, expiresAt - this.now())), flow.signal);
+                if (flow.signal.aborted) throw new GitHubAppError('cancelled');
+                if (this.now() >= expiresAt) throw new GitHubAppError('expired');
+                const data = await this.oauth(
+                    'oauth/access_token',
+                    {
+                        device_code: device.device_code,
+                        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+                    },
+                    flow.signal
+                );
+                if (flow.signal.aborted) throw new GitHubAppError('cancelled');
+                if (this.now() >= expiresAt) throw new GitHubAppError('expired');
+                const error = z.object({ error: z.string() }).safeParse(data);
+                if (error.success) {
+                    if (error.data.error === 'authorization_pending') continue;
+                    if (error.data.error === 'slow_down') {
+                        interval += 5000;
+                        continue;
+                    }
+                    throw new GitHubAppError(error.data.error === 'expired_token' ? 'expired' : 'denied');
+                }
+                const token = this.token(data);
+                await this.exclusive(async () => {
+                    if (flow.signal.aborted) throw new GitHubAppError('cancelled');
+                    await this.options.store.write(token);
+                    // A cancellation racing persistence must not resurrect a disconnected account
+                    if (flow.signal.aborted) await this.options.store.clear();
+                });
+                if (flow.signal.aborted) throw new GitHubAppError('cancelled');
+                return;
+            }
+            throw new GitHubAppError('cancelled');
+        } catch (error) {
+            if (flow.signal.aborted) throw new GitHubAppError('cancelled');
+            if (error instanceof GitHubAppError) throw error;
+            throw new GitHubAppError('unavailable');
+        } finally {
+            if (this.flow === flow) this.flow = undefined;
+        }
+    }
+
+    /** Removes local credentials immediately. GitHub-side revocation requires the returned browser URL */
+    async disconnect() {
+        this.cancelAuthorization();
+        await this.exclusive(() => this.options.store.clear());
+        return { revokeUrl: GITHUB_REVOKE_URL };
+    }
+
+    private async accessToken() {
+        const record = await this.options.store.read();
+        if (!record) throw new GitHubAppError('login_required');
+        const parsed = appTokenSchema.safeParse(record);
+        if (!parsed.success) throw new GitHubAppError('unavailable');
+        if (record.expiresAt > this.now() + 60000) return record.accessToken;
+        if (record.refreshExpiresAt <= this.now()) {
+            await this.options.store.clear();
+            throw new GitHubAppError('login_required');
+        }
+        const data = await this.oauth('oauth/access_token', {
+            grant_type: 'refresh_token',
+            refresh_token: record.refreshToken,
+        });
+        const failure = z.object({ error: z.string() }).safeParse(data);
+        if (failure.success) {
+            if (['bad_refresh_token', 'expired_token', 'invalid_grant'].includes(failure.data.error)) {
+                await this.options.store.clear();
+                throw new GitHubAppError('login_required');
+            }
+            throw new GitHubAppError('unavailable');
+        }
+        const next = this.token(data);
+        await this.options.store.write(next);
+        return next.accessToken;
+    }
+
+    private api(path: string, token: string) {
+        return this.json(`https://api.github.com${path}`, {
+            headers: {
+                Accept: 'application/vnd.github+json',
+                Authorization: `Bearer ${token}`,
+                'X-GitHub-Api-Version': '2022-11-28',
+            },
+        });
+    }
+
+    private async installations(token: string) {
+        const all: AppInstallation[] = [];
+        for (let page = 1; page <= 100; page++) {
+            const parsed = z
+                .object({ installations: z.array(installationSchema).max(100) })
+                .safeParse(await this.api(`/user/installations?per_page=100&page=${page}`, token));
+            if (!parsed.success) throw new GitHubAppError('unavailable');
+            all.push(...parsed.data.installations.filter(item => item.app_id === GITHUB_APP_ID && !item.suspended_at));
+            if (parsed.data.installations.length < 100) return all;
+        }
+        throw new GitHubAppError('unavailable');
+    }
+
+    private async repositories(id: number, token: string) {
+        const all: AppRepository[] = [];
+        for (let page = 1; page <= 100; page++) {
+            const parsed = z
+                .object({ repositories: z.array(repositorySchema).max(100) })
+                .safeParse(await this.api(`/user/installations/${id}/repositories?per_page=100&page=${page}`, token));
+            if (!parsed.success) throw new GitHubAppError('unavailable');
+            all.push(...parsed.data.repositories);
+            if (parsed.data.repositories.length < 100) return all;
+        }
+        throw new GitHubAppError('unavailable');
+    }
+
+    listInstallations() {
+        return this.exclusive(async () => this.installations(await this.accessToken()));
+    }
+
+    listRepositories(installationId: number) {
+        return this.exclusive(async () => {
+            const token = await this.accessToken();
+            if (!(await this.installations(token)).some(item => item.id === installationId))
+                throw new GitHubAppError('denied');
+            return this.repositories(installationId, token);
+        });
+    }
+
+    private async check(owner: string, repo: string, token: string): Promise<RepositoryAccess> {
+        if (
+            !/^[a-z\d](?:[a-z\d-]{0,38})$/i.test(owner) ||
+            !/^[a-z\d_.-]{1,100}$/i.test(repo) ||
+            repo === '.' ||
+            repo === '..'
+        ) {
+            throw new GitHubAppError('denied');
+        }
+        for (const installation of await this.installations(token)) {
+            for (const repository of await this.repositories(installation.id, token)) {
+                if (
+                    repository.owner.login.toLowerCase() === owner.toLowerCase() &&
+                    repository.name.toLowerCase() === repo.toLowerCase() &&
+                    repository.full_name.toLowerCase() === `${owner}/${repo}`.toLowerCase()
+                ) {
+                    return { state: 'granted', installationId: installation.id, repositoryId: repository.id };
+                }
+            }
+        }
+        return { state: 'grant_required', installUrl: GITHUB_INSTALL_URL };
+    }
+
+    checkRepository(owner: string, repo: string): Promise<RepositoryAccess> {
+        return this.exclusive(async () => {
+            try {
+                return await this.check(owner, repo, await this.accessToken());
+            } catch (error) {
+                return {
+                    state:
+                        error instanceof GitHubAppError && error.code === 'login_required'
+                            ? 'login_required'
+                            : 'unavailable',
+                    installUrl: GITHUB_INSTALL_URL,
+                };
+            }
+        });
+    }
+
+    /** Trusted daemon consumers only; never return this token from an HTTP route or export it to a shell */
+    withRepositoryToken<T>(owner: string, repo: string, operation: (token: string) => Promise<T>): Promise<T> {
+        return this.exclusive(async () => {
+            const token = await this.accessToken();
+            const result = await this.check(owner, repo, token);
+            if (result.state !== 'granted') throw new GitHubAppError('denied');
+            return operation(token);
+        });
+    }
+}

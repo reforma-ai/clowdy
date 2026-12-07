@@ -1,0 +1,58 @@
+# Repository-scoped GitHub access
+
+**Goal:** Replace Clowdy's built-in GitHub CLI integration with explicit, contextual repository access.
+**Task:** CLO-635
+
+## Decisions
+
+- GitHub App user tokens via device flow; no hosted token issuer or bot identity.
+- Public registration: https://github.com/apps/clowdy-app; App ID 6104719; Client ID Iv23livgSfoXF0jxoELy. No client secret or private key required.
+- Request access when a GitHub repository is encountered; previous grants remain available. GitHub controls installation selection and organization approvals.
+- No automatic fallback to gh, SSH credentials, or ambient authentication for built-in GitHub operations. Preserve native Git for non-GitHub hosts and local operations.
+- No agent-shell credential isolation in this scope.
+
+## Stage 1 — Authorization foundation
+
+- [x] Complete
+  - [x] Device authorization, refresh and revocation lifecycle with explicit daemon ownership; secure credential storage, no credentials in logs or agent environment.
+  - [x] Repository discovery and access checks through installation APIs; distinguish login, grant, and unavailable states; GitHub does not expose pending approval in this flow.
+  - [x] Tests for success, cancellation, expiration, refresh, denied repository and concurrent requests.
+
+**Read:** research/current.md and research/options.md.
+**Owns:** new daemon GitHub App authorization modules and their tests.
+**Done when:** mocked GitHub device flow and access check pass without gh; real registration smoke test remains for integration.
+**Checks:** 18 mocked tests, 72 assertions, daemon typecheck and scoped Biome passed; Windows runtime and live GitHub remain unverified.
+**Commit:** Authorization foundation (this commit).
+
+## Stage 2 — API and Git transport
+
+**Depends on:** Stage 1.
+- [ ] Complete
+  - [ ] Replace gh calls for PRs, checks and publish; handle repository creation as a separate explicit grant.
+  - [ ] Use repository-aware HTTPS credentials for GitHub read/write operations; prevent fallback or credential disclosure; preserve non-GitHub behavior.
+  - [ ] Focused regression tests, including denied repositories and effective remote URL validation.
+
+**Read:** apps/daemon/src/git/{pullRequest,createPullRequest,publish,remote,clone,branchMerge,writeEnv,githubRemote}.ts.
+**Done when:** all built-in GitHub source control operations use authorized credentials, fail closed when missing and never invoke gh.
+**Commits:** None yet.
+
+## Stage 3 — Contextual desktop access
+
+**Depends on:** Stage 1 and Stage 2.
+- [ ] Complete
+  - [ ] Detect repository access and show Grant GitHub access at relevant context, including adding another folder.
+  - [ ] Device authorization and installation/manage access flow, recheck after return; settings management, disconnect and denied states.
+  - [ ] Remove GitHub CLI installation/sign-in UI, routes and fixtures; preserve Git installation and non-GitHub UX.
+
+**Done when:** a second repository can be authorized independently without losing the first and the UI reflects pending or denied permissions.
+**Commits:** None yet.
+
+## Stage 4 — Integrated verification
+
+**Depends on:** Stage 3.
+- [ ] Complete
+  - [ ] Test on granted and ungranted GitHub test repositories with local and remote daemon; verify actual token refresh/revocation, PR and check reads, clone and push.
+  - [ ] Review credential boundaries and error behavior independently. Document unverified conditions and migration behavior.
+
+**Done when:** integrated user flow and focused checks pass; review and commit verified.
+**Commits:** None yet.

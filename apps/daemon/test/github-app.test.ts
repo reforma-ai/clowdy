@@ -1,0 +1,269 @@
+import { describe, expect, test } from 'bun:test';
+import { chmod, lstat, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { GITHUB_APP_ID, GitHubAppAuth } from '../src/github/appAuth';
+import { PrivateFileAppTokenStore } from '../src/github/appStore';
+
+import type { AppToken, AppTokenStore } from '../src/github/appStore';
+
+const initial: AppToken = {
+    accessToken: 'test-access',
+    refreshToken: 'test-refresh',
+    expiresAt: 9999999,
+    refreshExpiresAt: 99999999,
+};
+const responseToken = {
+    access_token: 'rotated-access',
+    refresh_token: 'rotated-refresh',
+    token_type: 'bearer',
+    expires_in: 28800,
+    refresh_token_expires_in: 15552000,
+};
+const device = {
+    device_code: 'private-device',
+    user_code: 'USER-CODE',
+    verification_uri: 'https://github.com/login/device',
+    expires_in: 900,
+    interval: 5,
+};
+const installation = { id: 3, app_id: GITHUB_APP_ID, account: { login: 'team' }, suspended_at: null };
+const repository = { id: 4, name: 'project', full_name: 'team/project', owner: { login: 'team' } };
+function fixture(responses: unknown[], record: AppToken | null = initial) {
+    let token = record;
+    let now = 1000;
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const store: AppTokenStore = {
+        read: async () => token,
+        write: async next => {
+            token = next;
+        },
+        clear: async () => {
+            token = null;
+        },
+    };
+    const request = (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        const next = responses.shift();
+        if (next instanceof Error) throw next;
+        return next instanceof Response ? next : Response.json(next);
+    }) as unknown as typeof fetch;
+    const auth = new GitHubAppAuth({
+        store,
+        fetch: request,
+        now: () => now,
+        sleep: async ms => {
+            now += ms;
+        },
+    });
+    return { auth, calls, store, token: () => token };
+}
+
+describe('GitHub App authorization', () => {
+    test('polls with slowdown, persists rotating credentials and exposes only the user code', async () => {
+        const f = fixture([device, { error: 'authorization_pending' }, { error: 'slow_down' }, responseToken], null);
+        let publicCode: unknown;
+        await f.auth.authorize(code => {
+            publicCode = code;
+        });
+        expect(publicCode).toEqual({
+            userCode: 'USER-CODE',
+            verificationUri: device.verification_uri,
+            expiresAt: 901000,
+        });
+        expect(f.token()?.accessToken).toBe('rotated-access');
+        expect(f.calls[3]?.init?.body).toContain('device_code=private-device');
+        expect(f.calls.every(call => call.init?.redirect === 'error')).toBe(true);
+    });
+    test('cancellation during token delivery does not persist credentials', async () => {
+        const f = fixture([device, responseToken], null);
+        await expect(f.auth.authorize(() => f.auth.cancelAuthorization())).rejects.toMatchObject({ code: 'cancelled' });
+        expect(f.token()).toBeNull();
+    });
+    test('expires pending flow and rejects denied authorization', async () => {
+        const expired = fixture([{ ...device, expires_in: 5 }], null);
+        await expect(expired.auth.authorize(() => {})).rejects.toMatchObject({ code: 'expired' });
+        expect(expired.calls).toHaveLength(1);
+        const denied = fixture([device, { error: 'access_denied' }], null);
+        await expect(denied.auth.authorize(() => {})).rejects.toMatchObject({ code: 'denied' });
+        expect(denied.token()).toBeNull();
+    });
+    test('cancellation before device response suppresses stale user codes', async () => {
+        let deliver!: (response: Response) => void;
+        const f = fixture([], null);
+        const auth = new GitHubAppAuth({
+            store: f.store,
+            fetch: (() =>
+                new Promise<Response>(resolve => {
+                    deliver = resolve;
+                })) as unknown as typeof fetch,
+        });
+        let shown = false;
+        const pending = auth.authorize(() => {
+            shown = true;
+        });
+        auth.cancelAuthorization();
+        deliver(Response.json(device));
+        await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
+        expect(shown).toBe(false);
+        expect(f.token()).toBeNull();
+    });
+    test('rejects a token response received after device expiry', async () => {
+        let now = 1000;
+        let calls = 0;
+        const f = fixture([], null);
+        const auth = new GitHubAppAuth({
+            store: f.store,
+            now: () => now,
+            sleep: async ms => {
+                now += ms;
+            },
+            fetch: (async () => {
+                if (++calls === 1) return Response.json({ ...device, expires_in: 10 });
+                now += 10000;
+                return Response.json(responseToken);
+            }) as unknown as typeof fetch,
+        });
+        await expect(auth.authorize(() => {})).rejects.toMatchObject({ code: 'expired' });
+        expect(f.token()).toBeNull();
+    });
+    test('transient refresh failures retain credentials for a later retry', async () => {
+        const f = fixture([{ error: 'server_error' }], { ...initial, expiresAt: 1 });
+        expect(await f.auth.checkRepository('team', 'project')).toMatchObject({ state: 'unavailable' });
+        expect(f.token()?.refreshToken).toBe(initial.refreshToken);
+    });
+    test('serializes concurrent refresh and rotates once', async () => {
+        const f = fixture([responseToken, { installations: [] }, { installations: [] }], { ...initial, expiresAt: 1 });
+        await Promise.all([f.auth.listInstallations(), f.auth.listInstallations()]);
+        expect(f.calls.filter(call => call.url.includes('oauth/access_token'))).toHaveLength(1);
+        expect(f.token()?.refreshToken).toBe('rotated-refresh');
+        expect(f.calls[1]?.init?.headers).toMatchObject({ Authorization: 'Bearer rotated-access' });
+    });
+    test('expired refresh or revoked refresh requires login without fallback', async () => {
+        const expired = fixture([], { ...initial, expiresAt: 1, refreshExpiresAt: 1 });
+        expect(await expired.auth.checkRepository('team', 'project')).toMatchObject({ state: 'login_required' });
+        expect(expired.calls).toHaveLength(0);
+        const revoked = fixture([{ error: 'bad_refresh_token' }], { ...initial, expiresAt: 1 });
+        expect(await revoked.auth.checkRepository('team', 'project')).toMatchObject({ state: 'login_required' });
+        expect(revoked.token()).toBeNull();
+    });
+    test('checks installed repository identity before releasing a credential', async () => {
+        const f = fixture([{ installations: [installation] }, { repositories: [repository] }]);
+        expect(await f.auth.withRepositoryToken('TEAM', 'project', async token => token === 'test-access')).toBe(true);
+        expect(f.calls[1]?.url).toContain('/user/installations/3/repositories');
+        const denied = fixture([{ installations: [installation] }, { repositories: [] }]);
+        let invoked = false;
+        await expect(
+            denied.auth.withRepositoryToken('team', 'private', async () => {
+                invoked = true;
+            })
+        ).rejects.toMatchObject({ code: 'denied' });
+        expect(invoked).toBe(false);
+    });
+    test('login, missing grant, suspended and unrelated apps fail closed', async () => {
+        expect(await fixture([], null).auth.checkRepository('team', 'project')).toMatchObject({
+            state: 'login_required',
+        });
+        const f = fixture([
+            {
+                installations: [
+                    { ...installation, app_id: 1 },
+                    { ...installation, suspended_at: 'today' },
+                ],
+            },
+        ]);
+        expect(await f.auth.checkRepository('team', 'project')).toMatchObject({ state: 'grant_required' });
+        expect(f.calls).toHaveLength(1);
+    });
+    test('malformed responses, redirects and dependency errors reveal no tokens', async () => {
+        for (const response of [
+            { installations: 'bad' },
+            new Response('', { status: 302 }),
+            new Error('test-access'),
+        ]) {
+            const f = fixture([response]);
+            expect(await f.auth.checkRepository('team', 'project')).toMatchObject({ state: 'unavailable' });
+        }
+        const f = fixture([]);
+        expect(await f.auth.checkRepository('team', '../escape')).toMatchObject({ state: 'unavailable' });
+        expect(f.calls).toHaveLength(0);
+    });
+    test('finds a granted repository on a later installation repository page', async () => {
+        const firstPage = Array.from({ length: 100 }, (_, index) => ({
+            ...repository,
+            id: index + 10,
+            name: `other-${index}`,
+            full_name: `team/other-${index}`,
+        }));
+        const f = fixture([
+            { installations: [installation] },
+            { repositories: firstPage },
+            { repositories: [repository] },
+        ]);
+        expect(await f.auth.checkRepository('team', 'project')).toEqual({
+            state: 'granted',
+            installationId: 3,
+            repositoryId: 4,
+        });
+        expect(f.calls[2]?.url).toEndWith('per_page=100&page=2');
+    });
+    test('disconnect prevents a late token response from restoring credentials', async () => {
+        let deliver!: (response: Response) => void;
+        let started!: () => void;
+        const tokenRequest = new Promise<void>(resolve => {
+            started = resolve;
+        });
+        let calls = 0;
+        const f = fixture([], null);
+        const auth = new GitHubAppAuth({
+            store: f.store,
+            sleep: async () => {},
+            fetch: (async () => {
+                if (++calls === 1) return Response.json(device);
+                started();
+                return new Promise<Response>(resolve => {
+                    deliver = resolve;
+                });
+            }) as unknown as typeof fetch,
+        });
+        const pending = auth.authorize(() => {});
+        await tokenRequest;
+        await auth.disconnect();
+        deliver(Response.json(responseToken));
+        await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
+        expect(f.token()).toBeNull();
+    });
+    test('disconnect clears daemon credentials and supplies browser revocation', async () => {
+        const f = fixture([]);
+        expect(await f.auth.disconnect()).toEqual({
+            revokeUrl: 'https://github.com/settings/connections/applications/Iv23livgSfoXF0jxoELy',
+        });
+        expect(f.token()).toBeNull();
+        expect(f.calls).toHaveLength(0);
+    });
+});
+
+test('private POSIX storage round trips, refuses insecure permissions and symlink files', async () => {
+    if (process.platform === 'win32') return;
+    const directory = await mkdtemp(join(tmpdir(), 'clowdy-github-test-'));
+    try {
+        const store = new PrivateFileAppTokenStore(join(directory, 'private'));
+        expect(await store.read()).toBeNull();
+        await store.write(initial);
+        expect(await store.read()).toEqual(initial);
+        expect((await lstat(join(directory, 'private/tokens.json'))).mode & 0o777).toBe(0o600);
+        await chmod(join(directory, 'private/tokens.json'), 0o644);
+        await expect(store.read()).rejects.toThrow();
+        await store.clear();
+        await symlink(join(directory, 'outside'), join(directory, 'private/tokens.json'));
+        await expect(store.read()).rejects.toThrow();
+        await store.clear();
+        expect(Bun.spawnSync(['mkfifo', join(directory, 'private/tokens.json')]).exitCode).toBe(0);
+        await expect(store.read()).rejects.toThrow();
+        await chmod(join(directory, 'private'), 0o755);
+        await expect(store.write(initial)).rejects.toThrow();
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
