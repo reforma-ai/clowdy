@@ -309,8 +309,10 @@ describe('runs on an ACP agent, through the real runtime', () => {
         const { systemPrompt } = JSON.parse(texts(runId)[1]) as { systemPrompt: string };
 
         expect(systemPrompt).toContain('Follow clowdy:orchestrate');
-        expect(systemPrompt).toContain('<skill name="clowdy:orchestrate">');
+        expect(systemPrompt).toContain('- clowdy:orchestrate: ');
         expect(systemPrompt).toContain('/skills/<name>/SKILL.md');
+        // Skills are read on demand: the body of the entry skill is not in the prompt.
+        expect(systemPrompt).not.toContain('# Orchestrate');
     });
 
     test('new ACP sessions receive the selected system skills after switches change', async () => {
@@ -326,7 +328,7 @@ describe('runs on an ACP agent, through the real runtime', () => {
         const second = h.ok('chat.send', { chatId: chat.id, text: 'info' }).runId;
         await waitFor(() => h.run(second).status === 'succeeded', 'enabled session', 15_000);
         const enabled = JSON.parse(texts(second).at(-1)!) as { systemPrompt: string };
-        expect(enabled.systemPrompt).toContain('<skill name="clowdy:orchestrate">');
+        expect(enabled.systemPrompt).toContain('- clowdy:orchestrate: ');
     });
 
     test("a sub-agent Claude's adapter stamps becomes a native child run under its call, ended by the call", async () => {

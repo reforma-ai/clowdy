@@ -243,8 +243,8 @@ test('a result arriving during the parent usage limit is delivered after recover
     );
     expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
 });
-/** A turn's system prompt before the system skills inlined after it, which name `ask_user` and the like themselves. */
-const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
+/** A turn’s system prompt before the system skill catalog, which names `ask_user` and the like themselves. */
+const framed = (prompt: string | undefined) => prompt?.split('System skills are plain files')[0];
 /** What a thread's agent is told of its parent for these facts (the daemon's wording is not under test), with the base of its own worktree when it has one. */
 const toldOf = (parent: Chat, worktreeBase?: string) =>
     threadIntro({ id: parent.id, title: parent.title, ...(worktreeBase !== undefined && { worktreeBase }) }, true);

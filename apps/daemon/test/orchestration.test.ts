@@ -37,8 +37,8 @@ afterAll(cleanTempDirs);
 
 const harnesses: Harness[] = [];
 
-/** A turn's system prompt before the system skills inlined after it, which name `ask_user` and `clowdy thread` themselves. */
-const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
+/** A turn's system prompt before the system skill catalog after it, whose descriptions may name commands themselves. */
+const framed = (prompt: string | undefined) => prompt?.split('System skills are plain files')[0];
 
 /** What the agent is told of the task its chat is bound to. */
 const bound = (key: string) => boundNote({ key } as Task);
@@ -82,7 +82,7 @@ describe('system skill delivery', () => {
         h.ok('skills.setEnabled', { name: 'clowdy:orchestrate', enabled: true });
         h.ok('task.start', { taskId: task('Second').id });
         await waitFor(() => engine.turns.length === 2, 'second run');
-        expect(engine.turns[1].systemPrompt).toContain('<skill name="clowdy:orchestrate">');
+        expect(engine.turns[1].systemPrompt).toContain('- clowdy:orchestrate: ');
         expect(engine.turns[1].prompt).toStartWith('<clowdy-instruction>Follow clowdy:orchestrate');
     });
 
@@ -93,7 +93,7 @@ describe('system skill delivery', () => {
         h.ok('task.start', { taskId: task('Inspect').id });
         await waitFor(() => engine.turns.length === 1, 'run');
         expect(engine.turns[0].systemPrompt).not.toContain('clowdy:thread');
-        expect(engine.turns[0].systemPrompt).toContain('<skill name="clowdy:orchestrate">');
+        expect(engine.turns[0].systemPrompt).toContain('- clowdy:orchestrate: ');
     });
 });
 
@@ -518,26 +518,39 @@ describe('the prompts of a run', () => {
         );
     });
 
-    test('the entry skill is inlined without its front matter, with where the other skills are; no folder, no skill text', () => {
+    test('the system skills are listed with their descriptions and paths, entry skill first, without their text', () => {
         const dir = tempDir();
         const empty = tempDir();
 
-        mkdirSync(join(dir, 'skills', 'orchestrate'), { recursive: true });
-        writeFileSync(
-            join(dir, 'skills', 'orchestrate', 'SKILL.md'),
-            '---\nname: orchestrate\ndescription: Run the chat\n---\n\n# Orchestrate\n\nRead the request first.\n'
-        );
+        for (const [name, description] of [
+            ['orchestrate', 'Run the chat'],
+            ['servers', 'Launch files'],
+            ['computer-use', 'Drive the browser'],
+            ['broken', ''],
+        ]) {
+            mkdirSync(join(dir, 'skills', name), { recursive: true });
+            writeFileSync(
+                join(dir, 'skills', name, 'SKILL.md'),
+                `---\nname: ${name}\n${description ? `description: ${description}\n` : ''}---\n\n# ${name}\n\nRead the request first.\n`
+            );
+        }
 
         const prompt = skillPrompt(dir);
 
         expect(prompt).toContain(`${join(dir, 'skills', '<name>', 'SKILL.md')}`);
-        expect(prompt).toContain(
-            '<skill name="clowdy:orchestrate">\n# Orchestrate\n\nRead the request first.\n</skill>'
-        );
-        expect(prompt).not.toContain('description: Run the chat');
-        // A folder without the skill: the pointer stays, the text does not.
-        expect(skillPrompt(empty)).not.toContain('<skill');
+        expect(prompt).toContain('read clowdy:orchestrate and follow it');
+        expect(prompt).toContain('- clowdy:orchestrate: Run the chat\n- clowdy:servers: Launch files');
+        // A skill without a description is not offered; no body is inlined.
+        expect(prompt).not.toContain('clowdy:broken');
+        // Routed by its own line only when the run has the computer CLI.
+        expect(prompt).not.toContain('clowdy:computer-use');
+        expect(prompt).not.toContain('Read the request first.');
+        expect(prompt).not.toContain('<skill');
+        expect(prompt.length).toBeLessThan(800);
+        // A folder without skills: the pointer stays, no entry instruction and no catalog.
         expect(skillPrompt(empty)).toContain(`${join(empty, 'skills', '<name>', 'SKILL.md')}`);
+        expect(skillPrompt(empty)).not.toContain('read clowdy:');
+        expect(skillPrompt(empty)).not.toContain('Available:');
         expect(skillPrompt(undefined)).toBe('');
     });
 
@@ -586,7 +599,7 @@ describe('the prompts of a run', () => {
         expect(thread.length).toBeLessThan(2650);
     });
 
-    test("a thread's run starts from the thread skill too", () => {
+    test("a thread's run is pointed to the thread skill too", () => {
         const dir = tempDir();
 
         for (const [name, body] of [
@@ -600,10 +613,11 @@ describe('the prompts of a run', () => {
             );
         }
 
-        expect(skillPrompt(dir)).not.toContain('clowdy:thread');
-        expect(skillPrompt(dir, true)).toContain(
-            '<skill name="clowdy:orchestrate">\nRead the request first.\n</skill>\n\n<skill name="clowdy:thread">\nReport to your parent.\n</skill>'
-        );
+        // Outside a thread the thread skill is only listed, not required.
+        expect(skillPrompt(dir)).toContain('read clowdy:orchestrate and follow it');
+        expect(skillPrompt(dir)).toContain('- clowdy:thread: The thread skill');
+        expect(skillPrompt(dir, true)).toContain('read clowdy:orchestrate and clowdy:thread and follow them');
+        expect(skillPrompt(dir, true)).not.toContain('Report to your parent.');
     });
 
     test('every turn of a thread is told whose thread it is, with the thread skill, and its parent only about threads', async () => {
@@ -624,12 +638,15 @@ describe('the prompts of a run', () => {
 
         expect(framed(engine.turns[0].systemPrompt)).toContain('`clowdy thread --help`');
         expect(framed(engine.turns[0].systemPrompt)).not.toContain('clowdy thread tell');
-        expect(engine.turns[0].systemPrompt).not.toContain('<skill name="clowdy:thread">');
+        expect(engine.turns[0].systemPrompt).not.toContain('read clowdy:orchestrate and clowdy:thread');
         expect(framed(engine.turns[1].systemPrompt)).toContain('"Plan the release"');
         expect(framed(engine.turns[1].systemPrompt)).toContain(chat.id);
         expect(framed(engine.turns[1].systemPrompt)).toContain(`clowdy thread tell ${chat.id}`);
-        expect(engine.turns[1].systemPrompt).toContain('<skill name="clowdy:orchestrate">');
-        expect(engine.turns[1].systemPrompt).toContain('<skill name="clowdy:thread">');
+        expect(engine.turns[1].systemPrompt).toContain('read clowdy:orchestrate and clowdy:thread');
+        expect(engine.turns[1].systemPrompt).toContain('- clowdy:thread: ');
+        // On demand: neither body is inlined.
+        expect(engine.turns[1].systemPrompt).not.toContain('# Orchestrate');
+        expect(engine.turns[1].systemPrompt).not.toContain('# Thread');
     });
 
     test('a task becomes the first message of its chat', () => {

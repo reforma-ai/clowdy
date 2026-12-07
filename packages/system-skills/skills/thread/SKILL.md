@@ -1,6 +1,6 @@
 ---
 name: thread
-description: "How to work as a Clowdy thread, a chat that another chat's agent started with clowdy thread spawn. Take the first message as the whole assignment, work within it, and end every turn with a report the parent can act on. Loaded into the system prompt of every thread."
+description: "How to work as a Clowdy thread, a chat that another chat's agent started with clowdy thread spawn. Take the first message as the whole assignment, work within it, and end every turn with a report the parent can act on. Read with orchestrate before a thread works on its assignment."
 ---
 
 # Thread

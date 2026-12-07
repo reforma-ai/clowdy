@@ -350,6 +350,9 @@ describe('a text call', () => {
         expect(turn?.systemPrompt).not.toContain('clowdy:orchestrate');
         expect(turn?.systemPrompt).not.toContain('clowdy:thread');
         expect(turn?.systemPrompt).not.toContain('<skill name');
+        expect(turn?.systemPrompt).not.toContain('System skills are plain files');
+        // Nor the system skills folder an orchestrator reads them from.
+        expect(turn?.additionalDirectories?.some(dir => dir.includes('system-skills'))).not.toBe(true);
         expect(turn?.systemPrompt).not.toContain('clowdy thread');
         expect(turn?.systemPrompt).not.toContain('clowdy task');
         expect(turn?.systemPrompt).not.toContain('clowdy chat');
@@ -1182,8 +1185,8 @@ describe('a worker is a thread of the origin that does not count as one', () => 
         expect(turn?.prompt.startsWith('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\n')).toBe(
             true
         );
-        // Before the skills inlined after it, which name these commands themselves.
-        const framed = turn?.systemPrompt?.split('<skill name=')[0];
+        // Before the skill catalog after it, whose descriptions may name these commands themselves.
+        const framed = turn?.systemPrompt?.split('System skills are plain files')[0];
 
         expect(framed).toContain('`clowdy thread`');
         expect(framed).toContain('`clowdy task`');

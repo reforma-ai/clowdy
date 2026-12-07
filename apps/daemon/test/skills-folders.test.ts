@@ -433,7 +433,7 @@ describe('materializing the system skills', () => {
         const { dir } = materializeSystemSkills(defaultSystemSkillsSource(), tempDir());
         const skills = readdirSync(join(dir, 'skills')).sort();
 
-        // `orchestrate` is in every run's system prompt, and `thread` in a thread's too (`skillPrompt`).
+        // Every run's system prompt points to `orchestrate`, and a thread's to `thread` too (`skillPrompt`).
         for (const skill of ['orchestrate', 'thread']) {
             expect(skills).toContain(skill);
         }
