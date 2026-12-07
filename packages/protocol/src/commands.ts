@@ -164,7 +164,11 @@ export const delegationRoleProfileSchema = z
     .strict();
 export type DelegationRoleProfile = z.infer<typeof delegationRoleProfileSchema>;
 export const BUILTIN_DELEGATION_ROLES = [
-    { id: 'default', label: 'Default', description: 'Threads without a role and roles that inherit Default' },
+    {
+        id: 'default',
+        label: 'Default',
+        description: 'Handle general tasks or work that does not fit a specialized role',
+    },
     { id: 'research', label: 'Research', description: 'Investigate questions, explore code and gather information' },
     { id: 'code', label: 'Code', description: 'Implement changes and fix issues' },
     { id: 'review', label: 'Review', description: 'Review changes and check results' },
@@ -196,11 +200,15 @@ export type DelegationSettings = z.infer<typeof delegationSettingsSchema>;
 export function delegationProfiles(settings: DelegationSettings): DelegationRoleProfile[] {
     const profiles = settings.profiles ?? [];
     return [
-        ...BUILTIN_DELEGATION_ROLES.map(builtin => ({
-            ...builtin,
-            ...profiles.find(profile => profile.id === builtin.id),
-            models: settings[builtin.id] ?? profiles.find(profile => profile.id === builtin.id)?.models,
-        })),
+        ...BUILTIN_DELEGATION_ROLES.map(builtin => {
+            const profile = profiles.find(profile => profile.id === builtin.id);
+            const description =
+                builtin.id === 'default' &&
+                profile?.description === 'Threads without a role and roles that inherit Default'
+                    ? builtin.description
+                    : (profile?.description ?? builtin.description);
+            return { ...builtin, ...profile, description, models: settings[builtin.id] ?? profile?.models };
+        }),
         ...profiles.filter(profile => !BUILTIN_DELEGATION_ROLES.some(builtin => builtin.id === profile.id)),
     ];
 }

@@ -547,6 +547,19 @@ describe('workflow concurrency setting', () => {
 
 describe('delegation model pools', () => {
     const choice = { kind: 'model', engine: 'claude', model: 'opus' };
+    test('updates the old default description without replacing user descriptions', () => {
+        const legacy = {
+            id: 'default',
+            label: 'Default',
+            description: 'Threads without a role and roles that inherit Default',
+        };
+        const description = 'Handle general tasks or work that does not fit a specialized role';
+        expect(delegationProfiles({})[0]?.description).toBe(description);
+        expect(delegationProfiles({ profiles: [legacy] })[0]?.description).toBe(description);
+        expect(delegationProfiles({ profiles: [{ ...legacy, description: 'Handle support' }] })[0]?.description).toBe(
+            'Handle support'
+        );
+    });
     test('rejects duplicate choices and allows distinct efforts', () => {
         expect(delegationSettingsSchema.safeParse({ code: [choice, choice] }).success).toBe(false);
         expect(delegationSettingsSchema.safeParse({ code: [choice, { ...choice, effort: 'high' }] }).success).toBe(
