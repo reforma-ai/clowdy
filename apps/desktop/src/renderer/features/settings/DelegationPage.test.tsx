@@ -48,7 +48,7 @@ beforeEach(async context => {
     await vi.waitFor(() =>
         expect(
             [...container.querySelectorAll('button')].find(
-                button => button.getAttribute('aria-label') === 'Edit Research'
+                button => button.getAttribute('aria-label') === 'Configure Research'
             )
         ).not.toBeNull()
     );
@@ -90,7 +90,7 @@ const button = (name: string) =>
     [...document.querySelectorAll('button')].find(
         element => element.getAttribute('aria-label') === name || element.textContent?.trim() === name
     )!;
-const openCode = () => press(button('Edit Code'));
+const openCode = () => press(button('Configure Code'));
 const saveRole = () => press(button('Save role'));
 const draftModels = () => document.querySelectorAll('[aria-label^="Remove Code model"]');
 
@@ -116,7 +116,7 @@ describe('delegation settings', () => {
             expect((await transport.getRootSnapshot()).delegation?.profiles?.[0]?.label).toBe('Documentation')
         );
         const id = (await transport.getRootSnapshot()).delegation?.profiles?.[0]?.id;
-        await press(button('Edit Documentation'));
+        await press(button('Configure Documentation'));
         name('Docs');
         await press(button('Save role'));
         await vi.waitFor(async () =>
@@ -156,7 +156,7 @@ describe('delegation settings', () => {
         expect(
             [...container.querySelectorAll('button')].some(button => button.textContent?.includes('Remove role'))
         ).toBe(false);
-        await press(button('Edit Docs'));
+        await press(button('Configure Docs'));
         const remove = [...document.querySelectorAll('button')].find(button =>
             button.textContent?.includes('Remove role')
         )!;
@@ -191,7 +191,7 @@ describe('delegation settings', () => {
                 .querySelector('input')!;
         const research = async () =>
             (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
-        await press(button('Edit Research'));
+        await press(button('Configure Research'));
         expect(box('Allow tasks').checked).toBe(true);
         await act(async () => box('Allow tasks').click());
         expect(document.body.textContent).not.toContain('task_get');
@@ -201,7 +201,7 @@ describe('delegation settings', () => {
         expect((await transport.getRootSnapshot()).delegation?.research).toEqual([
             { kind: 'model', engine: 'retired-provider', model: 'old-model' },
         ]);
-        await press(button('Edit Research'));
+        await press(button('Configure Research'));
         expect(box('Allow tasks').checked).toBe(false);
         await act(async () => box('Allow tasks').click());
         await press(button('Save role'));
@@ -210,7 +210,7 @@ describe('delegation settings', () => {
     });
 
     it('preserves legacy partial denials until their category is explicitly toggled', async () => {
-        await press(button('Edit Review'));
+        await press(button('Configure Review'));
         const tasks = () =>
             [...document.querySelectorAll('label')]
                 .find(label => label.textContent?.trim() === 'Allow tasks')!
@@ -220,7 +220,7 @@ describe('delegation settings', () => {
         expect(
             (await transport.getRootSnapshot()).delegation?.profiles?.find(role => role.id === 'review')?.deny
         ).toEqual({ tools: ['task_get', 'chat_tell'] });
-        await press(button('Edit Review'));
+        await press(button('Configure Review'));
         await act(async () => tasks().click());
         expect(tasks().checked).toBe(true);
         await saveRole();
@@ -240,7 +240,7 @@ describe('delegation settings', () => {
                 .querySelector('input')!;
         const research = async () =>
             (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
-        await press(button('Edit Research'));
+        await press(button('Configure Research'));
         expect(document.querySelectorAll('[role="dialog"] [role="switch"]')).toHaveLength(4);
         expect(box('Enable shell').checked).toBe(true);
         expect(document.body.textContent).toContain('Other providers keep their own tools');
@@ -252,12 +252,12 @@ describe('delegation settings', () => {
             expect((await research())?.deny).toEqual({ categories: ['tasks'], claude: ['shell'] })
         );
         // Clearing the Clowdy tools keeps the Claude Code denial, and clearing that too leaves the role unrestricted.
-        await press(button('Edit Research'));
+        await press(button('Configure Research'));
         expect(box('Enable shell').checked).toBe(false);
         await act(async () => box('Allow tasks').click());
         await press(button('Save role'));
         await vi.waitFor(async () => expect((await research())?.deny).toEqual({ claude: ['shell'] }));
-        await press(button('Edit Research'));
+        await press(button('Configure Research'));
         await act(async () => box('Enable shell').click());
         await press(button('Save role'));
         await vi.waitFor(async () => expect((await research())?.deny).toBeUndefined());
@@ -475,14 +475,15 @@ describe('delegation settings', () => {
         await vi.waitFor(() => expect(document.querySelector('[aria-label^="Remove Code model"]')).toBeNull());
     });
 
-    it('keeps pools and warnings in the editor and discards cancelled changes', async () => {
+    it('summarizes saved models and keeps editing and warnings in the dialog', async () => {
         expect(container.querySelector('[aria-label*="Add model"]')).toBeNull();
-        expect(container.textContent).not.toContain('old-model');
-        await press(button('Edit Research'));
+        expect(container.textContent).toContain('old-model');
+        expect(container.textContent).toContain('Inherited from default');
+        await press(button('Configure Research'));
         expect(document.body.textContent).toContain('A selected provider is unavailable or switched off');
         await press(document.querySelector('[aria-label^="Remove Research model"]')!);
         await press(button('Cancel'));
-        await press(button('Edit Research'));
+        await press(button('Configure Research'));
         expect(document.querySelector('[aria-label^="Remove Research model"]')).not.toBeNull();
         expect((await transport.getRootSnapshot()).delegation?.research).toEqual([
             { kind: 'model', engine: 'retired-provider', model: 'old-model' },

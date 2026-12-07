@@ -25,6 +25,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../stores';
 import { ModelPicker, type PickerProvider } from '../chats/ModelPicker';
+import { legalEffort, levelLabel, modelRow } from '../chats/modelSelection';
 import { useModelChoice } from '../chats/useModelChoice';
 import styles from './DelegationPage.module.css';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
@@ -56,6 +57,18 @@ const LIMITS = [
 type RoleModel = NonNullable<DelegationSettings['default']>[number];
 const sameModel = (a: ModelChoice, b: ModelChoice) =>
     a.engine === b.engine && a.model === b.model && a.effort === b.effort;
+
+function roleModelSummary(profile: DelegationRoleProfile, providers: readonly PickerProvider[]): string {
+    if (!profile.models?.length) return profile.id === 'default' ? 'Inherited from parent' : 'Inherited from default';
+    return profile.models
+        .map(choice => {
+            const models = providers.find(provider => provider.id === choice.engine)?.list.models;
+            const model = models && modelRow(models.models, choice.model);
+            const effort = model ? legalEffort(model, choice.effort) : choice.effort;
+            return [model?.name ?? choice.model, effort && levelLabel(effort)].filter(Boolean).join(' ');
+        })
+        .join(', ');
+}
 
 function RoleModels({
     role,
@@ -314,6 +327,16 @@ export const DelegationPage = observer(function DelegationPage() {
         };
     }, [root]);
 
+    useEffect(() => {
+        if (!settings) return;
+        const engines = new Set(
+            delegationProfiles(settings).flatMap(profile => profile.models?.map(model => model.engine) ?? [])
+        );
+        for (const provider of models.providers) {
+            if (engines.has(provider.id)) void provider.list.load();
+        }
+    }, [settings, models.providers]);
+
     function save(update: (previous: DelegationSettings) => DelegationSettings) {
         if (!current.current) return;
         const next = update(current.current);
@@ -443,10 +466,13 @@ export const DelegationPage = observer(function DelegationPage() {
 
                         return (
                             <SettingsLayout.Row key={role} title={profile.label} description={profile.description}>
+                                <Text variant="xs" color="secondary" className={styles.roleSummary} wrap="anywhere">
+                                    {roleModelSummary(profile, models.providers)}
+                                </Text>
                                 <Button
                                     size="sm"
                                     variant="ghost"
-                                    aria-label={`Edit ${profile.label}`}
+                                    aria-label={`Configure ${profile.label}`}
                                     isDisabled={!settings}
                                     onPress={() => {
                                         setModelsChanged(false);
@@ -454,7 +480,7 @@ export const DelegationPage = observer(function DelegationPage() {
                                     }}
                                 >
                                     <Sliders aria-hidden="true" />
-                                    Edit
+                                    Configure
                                 </Button>
                             </SettingsLayout.Row>
                         );
