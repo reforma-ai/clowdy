@@ -547,18 +547,30 @@ describe('workflow concurrency setting', () => {
 
 describe('delegation model pools', () => {
     const choice = { kind: 'model', engine: 'claude', model: 'opus' };
-    test('updates the old default description without replacing user descriptions', () => {
-        const legacy = {
-            id: 'default',
-            label: 'Default',
-            description: 'Threads without a role and roles that inherit Default',
-        };
-        const description = 'Handle general tasks or work that does not fit a specialized role';
-        expect(delegationProfiles({})[0]?.description).toBe(description);
-        expect(delegationProfiles({ profiles: [legacy] })[0]?.description).toBe(description);
-        expect(delegationProfiles({ profiles: [{ ...legacy, description: 'Handle support' }] })[0]?.description).toBe(
-            'Handle support'
-        );
+    test.each([
+        [
+            'default',
+            'Threads without a role and roles that inherit Default',
+            'Handle general tasks or work that does not fit a specialized role',
+        ],
+        [
+            'research',
+            'Investigate questions, explore code and gather information',
+            'Investigate questions, explore code, and gather evidence to guide decisions',
+        ],
+        ['code', 'Implement changes and fix issues', 'Implement features, fix bugs, and update tests'],
+        [
+            'review',
+            'Review changes and check results',
+            'Independently review changes, identify defects, and verify results',
+        ],
+    ])('updates the old %s description without replacing user descriptions', (id, old, description) => {
+        const legacy = { id, label: id, description: old };
+        const find = (settings: Parameters<typeof delegationProfiles>[0]) =>
+            delegationProfiles(settings).find(role => role.id === id)?.description;
+        expect(find({})).toBe(description);
+        expect(find({ profiles: [legacy] })).toBe(description);
+        expect(find({ profiles: [{ ...legacy, description: 'Handle support' }] })).toBe('Handle support');
     });
     test('rejects duplicate choices and allows distinct efforts', () => {
         expect(delegationSettingsSchema.safeParse({ code: [choice, choice] }).success).toBe(false);

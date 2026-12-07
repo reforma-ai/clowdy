@@ -169,10 +169,25 @@ export const BUILTIN_DELEGATION_ROLES = [
         label: 'Default',
         description: 'Handle general tasks or work that does not fit a specialized role',
     },
-    { id: 'research', label: 'Research', description: 'Investigate questions, explore code and gather information' },
-    { id: 'code', label: 'Code', description: 'Implement changes and fix issues' },
-    { id: 'review', label: 'Review', description: 'Review changes and check results' },
+    {
+        id: 'research',
+        label: 'Research',
+        description: 'Investigate questions, explore code, and gather evidence to guide decisions',
+    },
+    { id: 'code', label: 'Code', description: 'Implement features, fix bugs, and update tests' },
+    {
+        id: 'review',
+        label: 'Review',
+        description: 'Independently review changes, identify defects, and verify results',
+    },
 ] as const;
+/** Old built-in copy may have been saved when another field of the role was edited. */
+const LEGACY_ROLE_DESCRIPTIONS = {
+    default: 'Threads without a role and roles that inherit Default',
+    research: 'Investigate questions, explore code and gather information',
+    code: 'Implement changes and fix issues',
+    review: 'Review changes and check results',
+} as const;
 export const delegationSettingsSchema = z
     .object({
         clowdyWorkflows: z.boolean().optional(),
@@ -203,8 +218,7 @@ export function delegationProfiles(settings: DelegationSettings): DelegationRole
         ...BUILTIN_DELEGATION_ROLES.map(builtin => {
             const profile = profiles.find(profile => profile.id === builtin.id);
             const description =
-                builtin.id === 'default' &&
-                profile?.description === 'Threads without a role and roles that inherit Default'
+                profile?.description === LEGACY_ROLE_DESCRIPTIONS[builtin.id]
                     ? builtin.description
                     : (profile?.description ?? builtin.description);
             return { ...builtin, ...profile, description, models: settings[builtin.id] ?? profile?.models };
