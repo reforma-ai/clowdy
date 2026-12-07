@@ -11,8 +11,8 @@ export type AnnotationGuestSelection = {
     pin: { x: number; y: number; viewport: Viewport };
 };
 export type AnnotationGuestBind = { id: string; sequence: number };
-export type AnnotationGuestModifiers = { forceElement?: boolean };
-export type AnnotationGuestPointer = AnnotationGuestModifiers & {
+export type AnnotationGuestPoint = { x: number; y: number; visualScale: number };
+export type AnnotationGuestPointer = {
     phase: 'down' | 'move' | 'up';
     x: number;
     y: number;
@@ -58,12 +58,13 @@ type Controller = {
     poll(): AnnotationGuestPoll;
     markers(markers: AnnotationGuestMarker[]): void;
     verify(sequence: number): boolean;
-    pointer(input: AnnotationGuestPointer): void;
-    space(held: boolean): void;
+    pointer(
+        input: AnnotationGuestPointer
+    ): { id: string; position: { x: number; y: number; viewport: Viewport } } | null | undefined;
+    space(held: boolean, point?: AnnotationGuestPoint | null): void;
     position(id: string): { x: number; y: number; viewport: Viewport } | null | undefined;
-    modifiers(input: AnnotationGuestModifiers): void;
     bind(input: AnnotationGuestBind): boolean;
-    dismiss(): void;
+    dismiss(point?: AnnotationGuestPoint): void;
     editor(): void;
 };
 
@@ -77,15 +78,25 @@ function guestController(): Controller {
     let overlay: ShadowRoot | undefined;
     let style: HTMLStyleElement | undefined;
     let cursorNode: HTMLDivElement | undefined;
+    let draftPin: { anchor: Anchor; node: HTMLDivElement } | undefined;
+    const animatedPins = new WeakSet<Anchor>();
+    const savedPins = new Map<string, HTMLButtonElement>();
     let visualScale = 1;
     let pending: AnnotationGuestPoll = {};
-    let current: { selection: AnnotationGuestSelection; anchor: Anchor; scrollX: number; scrollY: number } | undefined;
+    let current:
+        | {
+              selection: AnnotationGuestSelection;
+              anchor: Anchor;
+              scrollX: number;
+              scrollY: number;
+              pinFromText: boolean;
+          }
+        | undefined;
     const selections = new Map<number, Anchor>();
     const markerAnchors = new Map<string, Anchor>();
     let visible: AnnotationGuestMarker[] = [];
     let hover: Element | undefined;
     let lastPointer: { x: number; y: number } | undefined;
-    let modifierState: AnnotationGuestModifiers = {};
     let gesture: { x: number; y: number; element: Element; text?: { node: Node; offset: number } } | undefined;
     let preview: Rect[] = [];
     let observer: MutationObserver | undefined;
@@ -103,6 +114,7 @@ function guestController(): Controller {
         x: number;
         y: number;
         size: number;
+        node: HTMLButtonElement;
         pin: { x: number; y: number; viewport: Viewport };
     }[] = [];
     const excluded =
@@ -284,33 +296,65 @@ function guestController(): Controller {
     }
     function paintPin(anchor: Anchor, marker?: AnnotationGuestMarker) {
         const pin = pinPosition(anchor);
-        if (!pin || !overlay) return;
+        if (!pin || !overlay) {
+            if (!marker && draftPin?.anchor === anchor) {
+                draftPin.node.remove();
+                draftPin = undefined;
+            }
+            return;
+        }
         const size = 24 * visualScale;
-        const node = document.createElement(marker ? 'button' : 'div');
+        const existing = marker ? savedPins.get(marker.id) : draftPin?.anchor === anchor ? draftPin.node : undefined;
+        const node = existing ?? document.createElement(marker ? 'button' : 'div');
         node.className = 'annotation-pin';
-        node.style.cssText = `left:${pin.x}px;top:${pin.y - size}px;width:${size}px;height:${size}px;font-size:${13 * visualScale}px;line-height:${size}px`;
+        node.style.cssText = `left:${pin.x}px;top:${pin.y - size}px;width:${size}px;height:${size}px;font-size:${13 * visualScale}px;line-height:${marker ? 'normal' : `${size}px`}`;
         if (marker && node instanceof HTMLButtonElement) {
             node.type = 'button';
             node.textContent = String(visible.indexOf(marker) + 1);
             node.setAttribute('aria-label', 'Edit browser comment ' + node.textContent);
-            markerHits.push({ id: marker.id, x: pin.x, y: pin.y - size, size, pin });
-            node.addEventListener('click', event => {
-                if (!running || suspended || !event.isTrusted) return;
-                suppress(event);
-                editingMarker = true;
-                pending.markerId = marker.id;
-                pending.markerAnchor = pin;
-                updateHover(true);
-            });
+            markerHits.push({ id: marker.id, x: pin.x, y: pin.y - size, size, pin, node });
+            savedPins.set(marker.id, node);
+            if (!existing)
+                node.addEventListener('click', event => {
+                    if (!running || suspended || !event.isTrusted) return;
+                    suppress(event);
+                    editingMarker = true;
+                    pending.markerId = marker.id;
+                    pending.markerAnchor = markerHits.find(item => item.id === marker.id)?.pin;
+                    updateHover(true);
+                });
         }
-        overlay.append(node);
+        if (!marker && node instanceof HTMLDivElement) {
+            if (!animatedPins.has(anchor)) {
+                animatedPins.add(anchor);
+                node.dataset.enter = current?.pinFromText ? 'text' : 'comment';
+            }
+            draftPin = { anchor, node };
+        }
+        if (!existing) overlay.append(node);
     }
     function paint() {
         if (!overlay || !root) return;
         root.style.display = suspended ? 'none' : 'block';
-        for (const node of Array.from(overlay.children)) if (node !== style && node !== cursorNode) node.remove();
+        if (draftPin && (suspended || current?.anchor !== draftPin.anchor || gesture)) {
+            draftPin.node.remove();
+            draftPin = undefined;
+        }
+        const retained = new Set(savedPins.values());
+        for (const node of Array.from(overlay.children))
+            if (
+                node !== style &&
+                node !== cursorNode &&
+                node !== draftPin?.node &&
+                !retained.has(node as HTMLButtonElement)
+            )
+                node.remove();
         markerHits = [];
-        if (suspended) return;
+        if (suspended) {
+            for (const node of savedPins.values()) node.remove();
+            savedPins.clear();
+            return;
+        }
         // A top-frame listener cannot intercept events dispatched inside nested documents.
         // Block their visible areas while annotating; they remain usable under Space suspension.
         for (const frame of Array.from(document.querySelectorAll('iframe, frame, object, embed'))) {
@@ -347,6 +391,13 @@ function guestController(): Controller {
             if (anchor.kind !== 'text') rs.forEach(r => box(r, 'saved'));
             paintPin(anchor, marker);
         }
+        for (const [id, node] of savedPins) {
+            if (!markerHits.some(marker => marker.id === id)) {
+                node.remove();
+                savedPins.delete(id);
+            }
+        }
+        syncMarkerHover();
         if (current) {
             const anchor = current.anchor;
             const rects = anchorRects(anchor);
@@ -436,7 +487,7 @@ function guestController(): Controller {
         width: Math.abs(e.clientX - start.x),
         height: Math.abs(e.clientY - start.y),
     });
-    function setCursor(cursor: 'comment' | 'text' | 'crosshair' | null) {
+    function setCursor(cursor: 'comment' | 'text' | 'pointer' | null) {
         if (cursorNode) {
             cursorNode.dataset.kind = cursor ?? '';
             if (lastPointer)
@@ -465,21 +516,40 @@ function guestController(): Controller {
         setCursor(null);
         paint();
     }
+    function markerAt(point: { x: number; y: number }) {
+        return markerHits.findLast(
+            marker =>
+                point.x >= marker.x &&
+                point.x <= marker.x + marker.size &&
+                point.y >= marker.y &&
+                point.y <= marker.y + marker.size
+        );
+    }
+    function syncMarkerHover() {
+        const marker = !current && !editingMarker && !gesture && lastPointer ? markerAt(lastPointer) : undefined;
+        for (const hit of markerHits) hit.node.toggleAttribute('data-hovered', hit === marker);
+        return marker;
+    }
     function updateHover(force = false) {
         if (suspended) return;
         const point = lastPointer;
-        const text = !!point && !modifierState.forceElement && !!position(point.x, point.y);
-        const nextHover = point && !text ? elementAt(point.x, point.y) : undefined;
-        const nextCursor = !point ? null : current || editingMarker ? null : text ? 'text' : 'comment';
+        const marker = syncMarkerHover();
+        const text = !!point && !marker && !!position(point.x, point.y);
+        const nextHover = point && !marker ? elementAt(point.x, point.y) : undefined;
+        const nextCursor = !point
+            ? null
+            : current || editingMarker
+              ? null
+              : marker
+                ? 'pointer'
+                : text
+                  ? 'text'
+                  : 'comment';
         const changed = hover !== nextHover || currentCursor !== (nextCursor ?? '');
         hover = nextHover;
         setCursor(nextCursor);
         // A move inside the same target changes only the cursor's transform, not its labels or markers.
         if (force || changed) paint();
-    }
-    function modifiers(input: AnnotationGuestModifiers) {
-        modifierState = input;
-        updateHover();
     }
     function begin(e: PointerEvent) {
         if (!e.isTrusted || suspended || ownTarget(e)) return;
@@ -491,7 +561,7 @@ function guestController(): Controller {
             x: e.clientX,
             y: e.clientY,
             element,
-            text: modifierState.forceElement ? undefined : position(e.clientX, e.clientY),
+            text: position(e.clientX, e.clientY),
         };
         preview = [];
         clearOwnedSelection();
@@ -639,14 +709,18 @@ function guestController(): Controller {
         const selection = { sequence: ++sequence, viewport: snapshot(), target, pin };
         selections.set(sequence, anchor);
         if (selections.size > 64) selections.delete(selections.keys().next().value!);
-        current = { selection, anchor, scrollX, scrollY };
+        current = { selection, anchor, scrollX, scrollY, pinFromText: !!start.text };
         pending.selection = selection;
         updateHover(true);
     }
     function stopActivating(e: Event) {
         if (running && !suspended && e.isTrusted && !ownTarget(e)) suppress(e);
     }
-    function space(held: boolean) {
+    function space(held: boolean, point?: AnnotationGuestPoint | null) {
+        if (point !== undefined) {
+            lastPointer = point ? { x: point.x, y: point.y } : undefined;
+            if (point) visualScale = point.visualScale;
+        }
         if (held) clearOwnedSelection();
         suspended = held;
         gesture = undefined;
@@ -677,17 +751,7 @@ function guestController(): Controller {
         if (suspended) return;
         // Track motion directly; only the two glyph parts animate, not this hotspot.
         if (cursorNode) cursorNode.style.transform = `translate(${input.x}px, ${input.y}px) scale(${visualScale})`;
-        if (!!modifierState.forceElement !== !!input.forceElement) {
-            modifiers(input);
-        }
-        const hit = () =>
-            markerHits.find(
-                marker =>
-                    input.x >= marker.x &&
-                    input.x <= marker.x + marker.size &&
-                    input.y >= marker.y &&
-                    input.y <= marker.y + marker.size
-            )?.id;
+        const hit = () => markerAt(input)?.id;
         if (input.phase === 'down') {
             markerPressed = hit();
             if (markerPressed) return;
@@ -717,13 +781,15 @@ function guestController(): Controller {
         if (input.phase === 'down') {
             updateHover();
             begin(event);
-        } else if (input.phase === 'move') move(event);
-        else if (input.phase === 'up') finish(event);
+        } else if (input.phase === 'move') {
+            move(event);
+            const marker = syncMarkerHover();
+            return marker ? { id: marker.id, position: marker.pin } : null;
+        } else if (input.phase === 'up') finish(event);
     }
     function reset() {
         if (gesture) clearOwnedSelection();
         suspended = false;
-        modifierState = {};
         lastPointer = undefined;
         markerPressed = undefined;
         gesture = undefined;
@@ -745,6 +811,7 @@ function guestController(): Controller {
     function layoutChanged(e: Event) {
         if (e.type === 'scroll' && e.target !== document && e.target !== window) regionEpoch++;
         paint();
+        updateHover();
     }
     function touchesElement(record: MutationRecord, element: Element): boolean {
         // Invalidate even a remove/reinsert of the same object; it may now name a different target.
@@ -806,7 +873,7 @@ function guestController(): Controller {
         overlay = root.attachShadow({ mode: 'closed' });
         style = document.createElement('style');
         style.textContent =
-            '.outline{box-sizing:border-box;position:absolute;pointer-events:none;border:2px solid var(--annotation-accent);border-radius:2px}.hover{border:1px solid color-mix(in srgb,var(--annotation-accent) 72%,transparent);background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected{background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected-element{border-width:2px;background:none}.saved{border-width:1px}.element-label{position:absolute;box-sizing:border-box;pointer-events:none;max-width:min(240px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;padding:2px 5px;background:var(--annotation-accent);color:white;font:11px/14px system-ui}button{all:initial;box-sizing:border-box;position:absolute;pointer-events:auto;width:24px;height:24px;border-radius:12px;background:var(--annotation-accent);color:white;border:1px solid white;box-shadow:0 1px 3px #0006;text-align:center;font:bold 13px/24px system-ui;cursor:inherit}button:focus-visible{outline:2px solid white}.annotation-pin{all:initial;box-sizing:border-box;position:absolute;pointer-events:none;background:var(--annotation-accent);border:1.5px solid white;border-radius:50% 50% 50% 3px;box-shadow:0 1px 4px #0005;text-align:center;color:white;font:bold 13px system-ui;z-index:2}button.annotation-pin{pointer-events:auto;cursor:inherit}';
+            '.outline{box-sizing:border-box;position:absolute;pointer-events:none;border:2px solid var(--annotation-accent);border-radius:2px}.hover{border:1px solid color-mix(in srgb,var(--annotation-accent) 72%,transparent);background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected{background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected-element{border-width:2px;background:none}.saved{border-width:1px}.element-label{position:absolute;box-sizing:border-box;pointer-events:none;max-width:min(240px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;padding:2px 5px;background:var(--annotation-accent);color:white;font:11px/14px system-ui}button{all:initial;box-sizing:border-box;position:absolute;pointer-events:auto;width:24px;height:24px;border-radius:12px;background:var(--annotation-accent);color:white;border:1px solid white;box-shadow:0 1px 3px #0006;text-align:center;font:bold 13px/24px system-ui;cursor:inherit}button:focus-visible{outline:2px solid white}.annotation-pin{all:initial;box-sizing:border-box;position:absolute;pointer-events:none;background:var(--annotation-accent);border:1.5px solid white;border-radius:50% 50% 50% 3px;box-shadow:0 1px 4px #0005;text-align:center;color:white;font:bold 13px system-ui;z-index:2}button.annotation-pin{pointer-events:auto;cursor:pointer;display:grid;place-items:center;transition:transform 140ms cubic-bezier(.2,0,0,1);transform-origin:50% 50%}button.annotation-pin[data-hovered]{transform:scale(1.1)}';
         style.textContent +=
             '.annotation-cursor{position:absolute;left:0;top:0;width:0;height:0;z-index:1;pointer-events:none;transform-origin:0 0}' +
             '.annotation-cursor:not([data-kind="comment"]):not([data-kind="text"]){visibility:hidden}' +
@@ -815,7 +882,10 @@ function guestController(): Controller {
             '.caret{width:15px;height:23px;left:-7px;top:-11.5px;opacity:0;transform:scale(.6);transform-origin:center;filter:drop-shadow(0 0 1.25px rgba(0,0,0,.32))}' +
             '.annotation-cursor[data-kind="text"] .bubble{transform:translate(5px,-8px) scale(.55)}' +
             '.annotation-cursor[data-kind="text"] .caret{opacity:1;transform:scale(1)}' +
-            '@media(prefers-reduced-motion:reduce){.bubble,.caret{transition:none}}';
+            '.annotation-pin[data-enter]{transform-origin:0 100%;animation:pin-enter 160ms cubic-bezier(.2,0,0,1);--pin-start-scale:.78;z-index:3}' +
+            '.annotation-pin[data-enter="text"]{--pin-start-scale:.46}' +
+            '@keyframes pin-enter{from{transform:scale(var(--pin-start-scale));opacity:.8}to{transform:scale(1);opacity:1}}' +
+            '@media(prefers-reduced-motion:reduce){.bubble,.caret,button.annotation-pin{transition:none}.annotation-pin[data-enter]{animation:none}}';
         cursorNode = document.createElement('div');
         cursorNode.className = 'annotation-cursor';
         const bubble = document.createElement('span');
@@ -890,8 +960,9 @@ function guestController(): Controller {
         root = undefined;
         overlay = undefined;
         cursorNode = undefined;
+        draftPin = undefined;
+        savedPins.clear();
         lastPointer = undefined;
-        modifierState = {};
         visualScale = 1;
         setCursor(null);
         clearOwnedSelection();
@@ -909,7 +980,6 @@ function guestController(): Controller {
         stop,
         pointer,
         space,
-        modifiers,
         position(id) {
             if (observer) checkMutations(observer.takeRecords());
             const anchor = markerAnchors.get(id);
@@ -929,7 +999,9 @@ function guestController(): Controller {
             editingMarker = true;
             updateHover(true);
         },
-        dismiss() {
+        dismiss(point) {
+            lastPointer = point ? { x: point.x, y: point.y } : undefined;
+            if (point) visualScale = point.visualScale;
             current = undefined;
             editingMarker = false;
             preview = [];
@@ -955,6 +1027,7 @@ function guestController(): Controller {
                 }
             }
             paint();
+            updateHover();
         },
         verify(seq) {
             if (observer) checkMutations(observer.takeRecords());
@@ -989,7 +1062,6 @@ export function annotationGuestScript(
         | 'verify'
         | 'pointer'
         | 'space'
-        | 'modifiers'
         | 'position'
         | 'theme'
         | 'bind'
@@ -1000,7 +1072,8 @@ export function annotationGuestScript(
         | string
         | number
         | AnnotationGuestPointer
-        | AnnotationGuestModifiers
+        | AnnotationGuestPoint
+        | { held: boolean; point: AnnotationGuestPoint | null }
         | boolean
         | AnnotationGuestBind
 ): string {
@@ -1019,17 +1092,17 @@ export function annotationGuestScript(
         case 'editor':
             return `${reference}?.editor()`;
         case 'dismiss':
-            return `${reference}?.dismiss()`;
+            return `${reference}?.dismiss(${JSON.stringify(data)})`;
         case 'pointer':
             return `${reference}?.pointer(${JSON.stringify(data)})`;
         case 'theme':
             return `${reference}?.theme(${JSON.stringify(data)})`;
         case 'position':
             return `${reference}?.position(${JSON.stringify(data)})`;
-        case 'modifiers':
-            return `${reference}?.modifiers(${JSON.stringify(data)})`;
         case 'space':
-            return `${reference}?.space(${JSON.stringify(data)})`;
+            return typeof data === 'object' && 'held' in data
+                ? `${reference}?.space(${JSON.stringify(data.held)},${JSON.stringify(data.point)})`
+                : `${reference}?.space(${JSON.stringify(data)})`;
         case 'verify':
             return `${reference}?.verify(${JSON.stringify(data)}) ?? false`;
     }

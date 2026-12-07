@@ -91,7 +91,7 @@ describe('UserBubble', () => {
         expect(other).not.toContain('data-chip');
     });
 
-    it('renders the saved comments independently of the references in the message', () => {
+    it('keeps referenced and unreferenced comments as chips in the message', () => {
         const document = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
         const annotation = {
             version: 1 as const,
@@ -122,6 +122,9 @@ describe('UserBubble', () => {
         expect(out).not.toContain('browser-comment:note');
         expect(out).toContain('Change the title');
         expect(out).toContain('Remove the extra space');
+        expect(out.match(/data-chip/g)).toHaveLength(2);
+        expect(out).not.toContain('<strong>Comment');
+        expect(out).not.toContain('<img');
     });
 
     it('shows the files of a message above its text, and no bubble for a message of files alone', () => {

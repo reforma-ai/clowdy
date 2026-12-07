@@ -33,7 +33,8 @@ function fixture() {
     } as unknown as WebContents;
     const notify = vi.fn();
     const controller = new BrowserAnnotationController(notify);
-    const target = { contents, valid: () => true, visible: () => true };
+    const pointerPosition = vi.fn(() => ({ x: 20, y: 25, visualScale: 0.5 }));
+    const target = { contents, valid: () => true, visible: () => true, pointerPosition };
     return { controller, contents, target, execute, notify };
 }
 
@@ -73,14 +74,15 @@ describe('browser annotation session boundary', () => {
         expect(controller.pointer(contents, { type: 'mouseMove', x: 30, y: 40 }, 0.5)).toBe(false);
         expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 0.5)).toBe(true);
         expect(controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 30, y: 40 }, 0.5)).toBe(true);
-        controller.modifiers(contents, true, false, false);
 
         controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 40, y: 50 }, 1);
         await controller.command({ type: 'poll', ...scope }, target);
         expect(notify.mock.calls.some(([event]) => event.result.outsideClick)).toBe(true);
         await controller.command({ type: 'dismiss', ...scope }, target);
-        controller.modifiers(contents, false, true);
-        controller.modifiers(contents, false, false);
+        expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
+            action: 'dismiss',
+            input: { x: 20, y: 25, visualScale: 0.5 },
+        });
         expect(controller.space(contents, true)).toBe(true);
         expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 0.5)).toBe(false);
         expect(controller.space(contents, false)).toBe(true);
@@ -89,10 +91,23 @@ describe('browser annotation session boundary', () => {
             action: 'pointer',
             input: { phase: 'down', x: 30, y: 40, button: 0, visualScale: 1 },
         });
+    });
+
+    it('suspends from the window while hovering and restores the current cursor on release', async () => {
+        const { controller, contents, target, execute, notify } = fixture();
+        await controller.command({ type: 'start', ...scope }, target);
+        expect(controller.spaceFromWindow(contents)).toBe(true);
+        expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 40, y: 50 }, 1)).toBe(false);
+        expect(controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 40, y: 50 }, 1)).toBe(false);
+        expect(controller.space(contents, false)).toBe(true);
+        await controller.command({ type: 'poll', ...scope }, target);
+        expect(notify.mock.calls.map(([event]) => event.result.suspended)).toEqual([true, false]);
         expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
-            action: 'modifiers',
-            input: { forceElement: true },
+            action: 'space',
+            input: { held: false, point: { x: 20, y: 25, visualScale: 0.5 } },
         });
+        await controller.command({ type: 'editor', ...scope }, target);
+        expect(controller.spaceFromWindow(contents)).toBe(false);
     });
 
     it('keeps a delayed capture bound to its originating draft when only the chat changes', async () => {

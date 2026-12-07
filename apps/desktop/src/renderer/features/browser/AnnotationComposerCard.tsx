@@ -19,11 +19,15 @@ export function AnnotationComposerCard({
     const form = useRef<HTMLDivElement>(null);
     const measure = useRef<HTMLSpanElement>(null);
     const [wrapped, setWrapped] = useState(false);
+    const previousWarning = useRef(model.warning);
     const multiline = model.editing || model.text.includes('\n') || wrapped;
     const canSave = !model.pending && !!model.text.trim() && model.canSave;
 
     useLayoutEffect(() => {
-        if (!model.warning || !form.current || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const changed = previousWarning.current !== model.warning;
+        previousWarning.current = model.warning;
+        if (!changed || !model.warning || !form.current || matchMedia('(prefers-reduced-motion: reduce)').matches)
+            return;
         const animation = form.current.animate(
             [
                 { transform: 'translateX(0)' },
@@ -46,7 +50,13 @@ export function AnnotationComposerCard({
             const reserve = parseFloat(getComputedStyle(container).columnGap) || 0;
             const button = container.querySelector('button');
             const buttonWidth = button?.getBoundingClientRect().width ?? 0;
-            const fieldInset = 6;
+            const field = container.querySelector('textarea')?.parentElement;
+            const fieldStyle = field && getComputedStyle(field);
+            const fieldInset = fieldStyle
+                ? (parseFloat(fieldStyle.marginInlineStart) || 0) +
+                  (parseFloat(fieldStyle.borderLeftWidth) || 0) +
+                  (parseFloat(fieldStyle.borderRightWidth) || 0)
+                : 0;
             if (container.clientWidth > 0) {
                 setWrapped(
                     text.getBoundingClientRect().width + buttonWidth + reserve + fieldInset > container.clientWidth
@@ -84,7 +94,7 @@ export function AnnotationComposerCard({
                             aria-label="Comment"
                             className={styles.field}
                             variant="inline"
-                            size="sm"
+                            size="md"
                             autoResize
                             autoFocus
                             placeholder="Add a comment…"
@@ -102,9 +112,9 @@ export function AnnotationComposerCard({
                         <div className={styles.actions}>
                             {model.editing && (
                                 <Button
-                                    size="sm"
+                                    size="xs"
                                     color="secondary"
-                                    variant="transparent"
+                                    variant="filling"
                                     iconOnly
                                     className={styles.delete}
                                     aria-label="Delete comment"
@@ -116,7 +126,7 @@ export function AnnotationComposerCard({
                             )}
                             {model.editing && (
                                 <Button
-                                    size="sm"
+                                    size="xs"
                                     rounded
                                     color="secondary"
                                     variant="filled"
@@ -127,7 +137,7 @@ export function AnnotationComposerCard({
                                 </Button>
                             )}
                             <Button
-                                size="sm"
+                                size={model.editing ? 'xs' : 'sm'}
                                 rounded
                                 variant="filled"
                                 color="accent"
@@ -143,6 +153,16 @@ export function AnnotationComposerCard({
                     </div>
                 </div>
                 {model.error && <div role="alert">{model.error}</div>}
+            </div>
+        </div>
+    );
+}
+
+export function AnnotationPreviewCard({ text, maxHeight }: Pick<AnnotationSurfaceModel, 'text' | 'maxHeight'>) {
+    return (
+        <div className={styles.surface}>
+            <div role="tooltip" className={styles.previewCard} style={{ maxHeight: Math.max(0, maxHeight - 8) }}>
+                {text}
             </div>
         </div>
     );

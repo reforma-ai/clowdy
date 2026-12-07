@@ -118,9 +118,6 @@ async function checkTrustedSurface() {
             nativeInputs.push(input);
             if (controller.pointer(contents, input, 1)) event.preventDefault();
         });
-        contents.on('before-input-event', (_event, input) => {
-            controller.modifiers(contents, input.shift, process.platform === 'darwin' ? input.meta : input.control);
-        });
         const wait = async predicate => {
             const until = Date.now() + 3000;
             while (!(await predicate()) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
@@ -228,28 +225,34 @@ async function checkRealComposer() {
     const contents = guest.webContents;
     let lastSelection;
     let darkTheme = false;
+    const suspension = [];
     const controller = new BrowserAnnotationController(
         event => {
             if (event.result.selection) lastSelection = event.result.selection;
+            if (event.result.suspended !== undefined) suspension.push(event.result.suspended);
             void parent.webContents.executeJavaScript(
                 `window.dispatchEvent(new CustomEvent('annotation-real',{detail:${JSON.stringify(event)}}))`
             );
         },
         () => darkTheme
     );
-    const target = { contents, valid: () => !contents.isDestroyed(), visible: () => true };
+    const target = {
+        contents,
+        valid: () => !contents.isDestroyed(),
+        visible: () => true,
+        pointerPosition: () => ({ x: 550, y: 300, visualScale: 1 }),
+    };
     ipcMain.handle('fixture:annotation', (_event, command) => controller.command(command, target));
-    attachAnnotationSurface(
-        parent,
-        (shift, force) => controller.modifiers(contents, shift, force, false),
-        () => controller.space(contents, false)
-    );
+    attachAnnotationSurface(parent, () => controller.space(contents, false));
     const keyEvents = [];
     parent.webContents.on('before-input-event', (event, input) => {
         if (input.code === 'Space' || input.key === ' ') {
             keyEvents.push({ source: 'parent', type: input.type, code: input.code });
             if (input.type === 'keyUp') controller.space(contents, false);
-            else if (contents.isFocused() && controller.space(contents, true)) event.preventDefault();
+            else if (controller.spaceFromWindow(contents)) {
+                if (!contents.isFocused()) contents.focus();
+                event.preventDefault();
+            }
         }
     });
     parent.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -259,7 +262,6 @@ async function checkRealComposer() {
     contents.on('before-input-event', (_event, input) => {
         if (input.code === 'Space' || input.key === ' ')
             keyEvents.push({ source: 'guest', type: input.type, code: input.code });
-        controller.modifiers(contents, input.shift, process.platform === 'darwin' ? input.meta : input.control);
         if (input.code === 'Space' || input.key === ' ') controller.space(contents, input.type === 'keyDown');
     });
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -465,6 +467,15 @@ async function checkRealComposer() {
             assert.equal(await run(`!!document.querySelector('#real-page [data-native-surface]')`), false);
             assert.equal(child(), undefined);
         }
+        // The key starts in the app renderer, then a native page click changes focus.
+        // Releasing in the page must restore annotation mode without a mouse move.
+        parent.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+        await wait(() => suspension.at(-1) === true);
+        click(550, 300);
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+        await wait(() => suspension.at(-1) === false);
+        assert.deepEqual(suspension.slice(-2), [true, false]);
+        assert.equal(child(), undefined);
         contents.sendInputEvent({ type: 'mouseUp', button: 'left', x: 80, y: 40, clickCount: 1 });
         await sleep(100);
         assert.equal(child(), undefined);
@@ -659,6 +670,21 @@ async function checkRealComposer() {
         );
         await wait(async () => await run(`!!document.querySelector('[aria-label="Browser comment drafts"]')`));
         await sleep(150);
+        contents.sendInputEvent({ type: 'mouseMove', x: 90, y: 30 });
+        await wait(
+            async () =>
+                child()?.getVisible() &&
+                (await child().webContents.executeJavaScript(
+                    'document.querySelector("[role=tooltip]")?.textContent === "Please adjust the spacing"'
+                ))
+        );
+        assert.equal(await child().webContents.executeJavaScript('!!document.querySelector("textarea")'), false);
+        const previewBounds = await snapshot('03-preview');
+        assert(previewBounds.width <= 320);
+        contents.sendInputEvent({ type: 'mouseMove', x: 550, y: 300 });
+        await wait(async () => !child());
+        contents.sendInputEvent({ type: 'mouseMove', x: 90, y: 30 });
+        await wait(async () => child()?.getVisible());
         click(90, 30);
         await wait(visibleEditor);
         await snapshot('03-saved');
@@ -826,15 +852,6 @@ app.whenReady().then(async () => {
         await command('dismiss');
         contents.sendInputEvent({ type: 'mouseMove', x: 30, y: 110 });
         await new Promise(resolve => setTimeout(resolve, 100));
-        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
-        controller.modifiers(contents, true, false);
-        await command('poll');
-        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
-        controller.modifiers(contents, false, true);
-        await command('poll');
-        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
-        controller.modifiers(contents, false, false);
-        await command('poll');
         assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
         nativeEvents = 0;
         contents.sendInputEvent({ type: 'mouseDown', x: 80, y: 40, button: 'left', clickCount: 1 });

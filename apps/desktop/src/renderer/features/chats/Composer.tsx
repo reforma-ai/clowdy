@@ -59,7 +59,7 @@ import {
     syncAnnotations,
     useAnnotations,
 } from './composerAnnotations';
-import { useRegisterComposer } from './composerBridge';
+import { useRegisterComposer, useRegisterDraftSender } from './composerBridge';
 import { createDocBox, shownDoc } from './composerDocBox';
 import {
     draftOf,
@@ -748,6 +748,13 @@ export function Composer({
             setCheckingRevision(current => current + 1);
         }
     };
+
+    useRegisterDraftSender(
+        !editMode && !simplified && !hidden && authoritativeKey ? key : undefined,
+        !blocked && !checking && !inFlight && !draftLocked && annotations.length > 0
+            ? () => void send(currentDoc())
+            : undefined
+    );
 
     /**
      * Checks the message with the daemon (its browser comments, and that the daemon still has its files), then sends it. Every way it stops short says why:

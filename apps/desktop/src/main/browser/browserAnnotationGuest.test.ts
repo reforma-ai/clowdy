@@ -40,7 +40,10 @@ describe('annotation guest isolated program', () => {
         const result = run('poll') as AnnotationGuestPoll;
         expect(result.selection?.target).toEqual({ kind: 'element', rect: { x: 20, y: 30, width: 80, height: 60 } });
         expect(result.selection?.pin).toMatchObject({ x: 35, y: 40 });
-        expect(shadow.querySelector('.annotation-pin')).not.toBeNull();
+        const pin = shadow.querySelector<HTMLElement>('.annotation-pin')!;
+        expect(pin.dataset.enter).toBe('comment');
+        window.dispatchEvent(new Event('scroll'));
+        expect(shadow.querySelector('.annotation-pin')).toBe(pin);
         expect(run('verify', result.selection!.sequence)).toBe(true);
         vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(21, 30, 80, 60));
         expect(run('verify', result.selection!.sequence)).toBe(false);
@@ -60,7 +63,6 @@ describe('annotation guest isolated program', () => {
         expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('regions');
         expect(shadow.querySelector('.selected')).toBeNull();
         expect(shadow.querySelector('.selected-element')).not.toBeNull();
-        run('modifiers', {});
         expect(shadow.querySelector<HTMLElement>('.annotation-cursor')?.dataset.kind).toBe('');
     });
 
@@ -82,6 +84,29 @@ describe('annotation guest isolated program', () => {
         run('space', false);
         run('dismiss');
         expect(run('verify', result.selection!.sequence)).toBe(false);
+    });
+
+    it('hides the flying cursor on Space and restores it without another mouse move', () => {
+        point('move', 35, 40);
+        const cursor = shadow.querySelector<HTMLElement>('.annotation-cursor')!;
+        expect(cursor.dataset.kind).toBe('comment');
+        run('space', true);
+        expect(cursor.dataset.kind).toBe('');
+        run('space', { held: false, point: { x: 120, y: 90, visualScale: 1 } });
+        expect(cursor.dataset.kind).toBe('comment');
+        expect(cursor.style.transform).toBe('translate(120px, 90px) scale(1)');
+    });
+
+    it('restores the cursor at the current pointer on dismissal and hides it outside the page', () => {
+        point('down', 35, 40);
+        point('up', 35, 40);
+        run('dismiss', { x: 120, y: 90, visualScale: 0.5 });
+        const cursor = shadow.querySelector<HTMLElement>('.annotation-cursor')!;
+        expect(cursor.style.transform).toBe('translate(120px, 90px) scale(0.5)');
+        expect(cursor.dataset.kind).toBe('comment');
+        run('editor');
+        run('dismiss');
+        expect(cursor.dataset.kind).toBe('');
     });
 
     it('refuses a visible password field and invalidates regions on viewport changes', () => {
@@ -111,6 +136,17 @@ describe('annotation guest isolated program', () => {
         expect(run('bind', { id: 'comment-a', sequence: selection.sequence })).toBe(true);
         run('dismiss');
         run('markers', [{ id: 'comment-a', target: selection.target }]);
+        const marker = shadow.querySelector<HTMLButtonElement>('button.annotation-pin')!;
+        expect(point('move', 50, 40)).toEqual({
+            id: 'comment-a',
+            position: { x: 40, y: 50, viewport: { width: innerWidth, height: innerHeight } },
+        });
+        expect(marker.hasAttribute('data-hovered')).toBe(true);
+        expect(shadow.querySelector<HTMLElement>('.annotation-cursor')?.dataset.kind).toBe('pointer');
+        expect(shadow.querySelector('button.annotation-pin')).toBe(marker);
+        expect(point('move', 100, 100)).toBeNull();
+        expect(marker.hasAttribute('data-hovered')).toBe(false);
+        expect(shadow.querySelector<HTMLElement>('.annotation-cursor')?.dataset.kind).toBe('comment');
         point('down', 50, 40);
         point('up', 50, 40);
         expect(run('poll')).toEqual({
@@ -205,24 +241,20 @@ describe('annotation guest isolated program', () => {
             run('theme', '#8c8afa');
             expect((shadow.host as HTMLElement).style.getPropertyValue('--annotation-accent')).toBe('#8c8afa');
             run('theme', '#6d6af8');
-            expect(shadow.querySelector('.hover')).toBeNull();
-            run('modifiers', {});
+            expect(shadow.querySelector('.hover')).not.toBeNull();
             expect(cursor.dataset.kind).toBe('text');
             expect(cursor.querySelector('.bubble')).toBe(bubble);
-            run('modifiers', { forceElement: true });
-            expect(cursor.dataset.kind).toBe('comment');
-            expect(shadow.querySelector('.hover')).not.toBeNull();
             expect(shadow.querySelector('.element-tag')?.textContent).toBe('div');
             expect(shadow.querySelector('.element-size')?.textContent).toBe('80 × 60');
-            run('pointer', { phase: 'down', x: 30, y: 40, forceElement: true, button: 0 });
-            run('pointer', { phase: 'up', x: 30, y: 40, forceElement: true, button: 0 });
+            point('down', 30, 40);
+            point('up', 30, 40);
             expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('element');
             expect(shadow.querySelector('.selected-element')).not.toBeNull();
-            run('dismiss');
-            run('modifiers', {});
+            expect(shadow.querySelector<HTMLElement>('.annotation-pin')?.dataset.enter).toBe('text');
+            run('dismiss', { x: 30, y: 40, visualScale: 1 });
             expect(cursor.dataset.kind).toBe('text');
             expect(cursor.querySelector('.bubble')).toBe(bubble);
-            expect(shadow.querySelector('.hover')).toBeNull();
+            expect(shadow.querySelector('.hover')).not.toBeNull();
             point('down', 30, 40);
             point('up', 50, 40);
             const selection = (run('poll') as AnnotationGuestPoll).selection!;

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { AnnotationComposerCard } from './AnnotationComposerCard';
+import { AnnotationComposerCard, AnnotationPreviewCard } from './AnnotationComposerCard';
 
 import type { AnnotationSurfaceAction, AnnotationSurfaceModel } from '../../../shared/annotationSurface';
 import type { BrowserBounds } from '../../../shared/browser';
@@ -42,7 +42,7 @@ export function AnnotationSurface({
         last.current = key;
         serial.current = serial.current
             .catch(() => undefined)
-            .then(() => (alive.current ? bridge.set(id, value, bounds) : undefined))
+            .then(() => (alive.current && last.current === key ? bridge.set(id, value, bounds) : undefined))
             .catch(() => {
                 void bridge.set(id, null, null).catch(() => undefined);
                 if (alive.current) setFailed(true);
@@ -112,6 +112,7 @@ export function AnnotationSurface({
         };
     }, [bridge, failed, id]);
     const fallback = !bridge || failed;
+    const showFallback = fallback && !hidden && !(model.preview && failed);
     useLayoutEffect(() => {
         if (!fallback || !anchor.current || hidden) return;
         const report = () => {
@@ -127,7 +128,7 @@ export function AnnotationSurface({
         <div
             ref={anchor}
             data-native-surface={fallback ? undefined : 'ready'}
-            data-browser-annotation-fallback={fallback && !hidden ? '' : undefined}
+            data-browser-annotation-fallback={showFallback ? '' : undefined}
             style={{
                 width,
                 height: fallback ? undefined : height,
@@ -135,7 +136,12 @@ export function AnnotationSurface({
                 visibility: hidden ? 'hidden' : undefined,
             }}
         >
-            {fallback && !hidden && <AnnotationComposerCard model={{ ...model, id }} onAction={onAction} />}
+            {showFallback &&
+                (model.preview ? (
+                    <AnnotationPreviewCard {...model} />
+                ) : (
+                    <AnnotationComposerCard model={{ ...model, id }} onAction={onAction} />
+                ))}
         </div>
     );
 }

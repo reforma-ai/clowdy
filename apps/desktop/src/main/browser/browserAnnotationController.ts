@@ -12,6 +12,7 @@ import type {
     BrowserAnnotationPosition,
     BrowserAnnotationResult,
 } from '../../shared/browserAnnotation';
+import type { AnnotationGuestPoint } from './browserAnnotationGuest';
 
 const WORLD_ID = 771;
 type Session = {
@@ -23,13 +24,15 @@ type Session = {
     document: BrowserDocument;
     valid: () => boolean;
     visible: () => boolean;
+    pointerPosition?: () => AnnotationGuestPoint | undefined;
     captured: Map<number, BrowserAnnotation['target']>;
     markers: Set<string>;
     suspended?: boolean;
     dragging?: boolean;
     moveQueued?: boolean;
+    markerHover?: NonNullable<BrowserAnnotationResult['markerHover']>;
+    hoverEpoch?: number;
     pendingId?: string;
-    modifiers?: { forceElement: boolean };
     editor?: boolean;
     capturing?: boolean;
     outsidePending?: boolean;
@@ -126,6 +129,7 @@ export class BrowserAnnotationController {
         if (
             !result.selection &&
             !result.markerId &&
+            result.markerHover === undefined &&
             !result.reason &&
             result.suspended === undefined &&
             !result.outsideClick
@@ -141,7 +145,24 @@ export class BrowserAnnotationController {
         else session.result = { ...session.result, ...result };
     }
 
-    #queue(session: Session, code: string, onSettled?: () => void, committed = false): void {
+    #setMarkerHover(session: Session, value: unknown): void {
+        if (this.#session !== session) return;
+        const candidate = value as BrowserAnnotationResult['markerHover'];
+        const marker =
+            !session.editor &&
+            !session.dragging &&
+            !session.suspended &&
+            candidate &&
+            session.markers.has(candidate.id) &&
+            validPosition(candidate.position)
+                ? candidate
+                : undefined;
+        if (JSON.stringify(marker) === JSON.stringify(session.markerHover)) return;
+        session.markerHover = marker;
+        this.#publish(session, { markerHover: marker ?? null });
+    }
+
+    #queue(session: Session, code: string, onSettled?: () => void, committed = false, hoverEpoch?: number): void {
         this.#tail = this.#tail
             .catch(() => undefined)
             .then(async () => {
@@ -151,7 +172,9 @@ export class BrowserAnnotationController {
                     if (committed) this.#publish(session, { active: true, reason: 'capture-changed' });
                     return;
                 }
-                await this.#run(session, code);
+                const result = await this.#run(session, code);
+                if (hoverEpoch !== undefined && hoverEpoch === (session.hoverEpoch ?? 0))
+                    this.#setMarkerHover(session, result);
                 if (committed) {
                     try {
                         const result = await this.#captureCommitted(session);
@@ -165,7 +188,7 @@ export class BrowserAnnotationController {
                         session.capturing = false;
                         session.outsidePending = false;
                         session.editor = false;
-                        await this.#run(session, annotationGuestScript('dismiss'));
+                        await this.#run(session, annotationGuestScript('dismiss', session.pointerPosition?.()));
                         const message = error instanceof Error ? error.message : '';
                         this.#publish(session, {
                             active: true,
@@ -189,6 +212,10 @@ export class BrowserAnnotationController {
     pointer(contents: WebContents, input: MouseInputEvent, fit: number): boolean {
         const session = this.#session;
         if (!session || session.contents !== contents || !session.valid()) return false;
+        if (input.type !== 'mouseMove') {
+            session.hoverEpoch = (session.hoverEpoch ?? 0) + 1;
+            this.#setMarkerHover(session, null);
+        }
         if (session.swallowUp && input.type === 'mouseUp') {
             session.swallowUp = false;
             return true;
@@ -212,15 +239,6 @@ export class BrowserAnnotationController {
                     : null;
         if (!phase) return !session.suspended && input.type === 'contextMenu';
         if (session.suspended && phase !== 'move') return false;
-        // Electron's native before-mouse-event can omit the optional modifiers payload.
-        // Preserve the actual keyboard state in that case instead of clearing held Cmd/Ctrl.
-        const modifiers = input.modifiers;
-        const forceElement = modifiers
-            ? process.platform === 'darwin'
-                ? modifiers.some(key => key === 'meta' || key === 'command' || key === 'cmd')
-                : modifiers.some(key => key === 'control' || key === 'ctrl')
-            : (session.modifiers?.forceElement ?? false);
-        this.modifiers(contents, false, forceElement);
         if (phase === 'down') session.dragging = input.button === 'left';
         const drag = session.dragging;
         if (phase === 'up') {
@@ -242,7 +260,6 @@ export class BrowserAnnotationController {
                 phase,
                 x: input.x / scale,
                 y: input.y / scale,
-                ...(forceElement ? { forceElement } : {}),
                 visualScale: 1 / scale,
                 button: input.button === 'right' ? 2 : input.button === 'middle' ? 1 : 0,
             }),
@@ -251,19 +268,24 @@ export class BrowserAnnotationController {
                       session.moveQueued = false;
                   }
                 : undefined,
-            phase === 'up' && !!drag && !session.suspended
+            phase === 'up' && !!drag && !session.suspended,
+            phase === 'move' ? (session.hoverEpoch ?? 0) : undefined
         );
         // Drag motion is withheld while the selection is in progress; ordinary hover is not.
         return !session.suspended && (phase !== 'move' || !!drag);
     }
 
-    modifiers(contents: WebContents, _shift: boolean, forceElement: boolean, _guestInput = true): void {
+    spaceFromWindow(contents: WebContents): boolean {
         const session = this.#session;
-        if (!session || session.contents !== contents || !session.valid()) return;
-        if (session.modifiers?.forceElement !== forceElement) {
-            session.modifiers = { forceElement };
-            this.#queue(session, annotationGuestScript('modifiers', session.modifiers));
-        }
+        if (
+            !session ||
+            session.contents !== contents ||
+            session.editor ||
+            !session.visible() ||
+            !session.pointerPosition?.()
+        )
+            return false;
+        return this.space(contents, true);
     }
 
     space(contents: WebContents, down: boolean): boolean {
@@ -272,8 +294,16 @@ export class BrowserAnnotationController {
         if (session.editor) return true;
         if (session.suspended !== down) {
             session.suspended = down;
+            session.hoverEpoch = (session.hoverEpoch ?? 0) + 1;
+            this.#setMarkerHover(session, null);
             session.dragging = false;
-            this.#queue(session, annotationGuestScript('space', down));
+            this.#queue(
+                session,
+                annotationGuestScript(
+                    'space',
+                    down ? true : { held: false, point: session.pointerPosition?.() ?? null }
+                )
+            );
             this.#publish(session, { suspended: down });
         }
         return true;
@@ -314,7 +344,12 @@ export class BrowserAnnotationController {
 
     command(
         command: BrowserAnnotationCommand,
-        target?: { contents: WebContents; valid: () => boolean; visible: () => boolean }
+        target?: {
+            contents: WebContents;
+            valid: () => boolean;
+            visible: () => boolean;
+            pointerPosition?: () => AnnotationGuestPoint | undefined;
+        }
     ): Promise<BrowserAnnotationResult> {
         const same =
             this.#requested?.tabId === command.tabId &&
@@ -391,6 +426,7 @@ export class BrowserAnnotationController {
                 }
                 if (command.type === 'editor') {
                     session.editor = true;
+                    this.#setMarkerHover(session, null);
                     session.suspended = false;
                     await this.#run(session, annotationGuestScript('editor'));
                     this.#publish(session, { suspended: false });
@@ -398,7 +434,7 @@ export class BrowserAnnotationController {
                 if (command.type === 'dismiss') {
                     session.editor = false;
                     session.pendingId = undefined;
-                    await this.#run(session, annotationGuestScript('dismiss'));
+                    await this.#run(session, annotationGuestScript('dismiss', session.pointerPosition?.()));
                 }
                 if (command.type === 'markers') {
                     const markers = command.markers
@@ -415,6 +451,8 @@ export class BrowserAnnotationController {
                     await this.#run(session, annotationGuestScript('markers', markers));
                     this.#check(session);
                     session.markers = new Set(markers.map(marker => marker.id));
+                    if (session.markerHover && !session.markers.has(session.markerHover.id))
+                        this.#setMarkerHover(session, null);
                 }
                 if (command.type !== 'poll') return { active: true };
                 // Poll is delivery-only compatibility for an isolated fixture without a notifier.

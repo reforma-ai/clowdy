@@ -31,6 +31,7 @@ export interface BrowserAnnotationResult {
     selection?: BrowserAnnotationSelection;
     markerId?: string;
     markerAnchor?: BrowserAnnotationPosition;
+    markerHover?: { id: string; position: BrowserAnnotationPosition } | null;
     position?: BrowserAnnotationPosition | null;
     outsideClick?: boolean;
     suspended?: boolean;

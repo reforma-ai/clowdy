@@ -123,3 +123,30 @@ export function useRegisterComposer(
         [takes, takesFiles, takesText, takesTasks]
     );
 }
+
+// Browser actions must target the visible draft, rather than the last registered box.
+const draftSenders = new Map<string, () => void>();
+
+export function useRegisterDraftSender(owner: string | undefined, send: (() => void) | undefined): void {
+    const latest = useRef(send);
+    useLayoutEffect(() => {
+        latest.current = send;
+    });
+    const enabled = send !== undefined;
+    useLayoutEffect(() => {
+        if (!owner || !enabled) return;
+        const submit = () => latest.current?.();
+        draftSenders.set(owner, submit);
+        changed();
+        return () => {
+            if (draftSenders.get(owner) === submit) {
+                draftSenders.delete(owner);
+                changed();
+            }
+        };
+    }, [owner, enabled]);
+}
+
+export function useDraftSender(owner: string): (() => void) | undefined {
+    return useSyncExternalStore(subscribe, () => draftSenders.get(owner));
+}

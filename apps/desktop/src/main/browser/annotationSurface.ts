@@ -21,7 +21,6 @@ type Entry = {
     ready: boolean;
     focused: boolean;
     offscreen?: boolean;
-    modifiers?: (shift: boolean, forceElement: boolean) => void;
     releaseSpace?: () => void;
 };
 const entries = new Map<number, Entry>();
@@ -67,18 +66,14 @@ function update(entry: Entry) {
     if (parent.contentView.children.at(-1) !== view) parent.contentView.addChildView(view);
     const visible = native.width > 0 && native.height > 0;
     if (view.getVisible() !== visible) view.setVisible(visible);
-    if (visible && !entry.focused && parent.isFocused()) {
+    if (visible && !model.preview && !entry.focused && parent.isFocused()) {
         entry.focused = true;
         view.webContents.focus();
     }
 }
 
-export function attachAnnotationSurface(
-    parent: BrowserWindow,
-    modifiers?: Entry['modifiers'],
-    releaseSpace?: Entry['releaseSpace']
-) {
-    const entry: Entry = { parent, ready: false, focused: false, modifiers, releaseSpace, pageVisible: true };
+export function attachAnnotationSurface(parent: BrowserWindow, releaseSpace?: Entry['releaseSpace']) {
+    const entry: Entry = { parent, ready: false, focused: false, releaseSpace, pageVisible: true };
     const contentsId = parent.webContents.id;
     entries.set(contentsId, entry);
     const refresh = () => update(entry);
@@ -137,7 +132,6 @@ async function create(entry: Entry, preload: string, offscreen = false) {
     view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     view.webContents.on('will-navigate', event => event.preventDefault());
     view.webContents.on('before-input-event', (_event, input) => {
-        entry.modifiers?.(input.shift, process.platform === 'darwin' ? input.meta : input.control);
         if ((input.code === 'Space' || input.key === ' ') && input.type === 'keyUp') entry.releaseSpace?.();
     });
     try {
@@ -157,6 +151,7 @@ function validModel(id: string, model: AnnotationSurfaceModel) {
     return (
         model &&
         model.id === id &&
+        (model.preview === undefined || typeof model.preview === 'boolean') &&
         typeof model.text === 'string' &&
         model.text.length <= 4000 &&
         ['editing', 'pending', 'canSave', 'dark'].every(
@@ -204,11 +199,12 @@ export function registerAnnotationSurfaceIpc(
             if (!validModel(id, model) || !validBounds(bounds, entry.parent))
                 throw new Error('Invalid annotation surface');
             if (entry.model && entry.model.id !== id) dispose(entry);
+            const modelChanged = JSON.stringify(entry.model) !== JSON.stringify(model);
             entry.model = model;
             entry.bounds = bounds;
             if (!entry.view) await create(entry, preload, offscreen);
             if (entry.model?.id !== id) return;
-            if (entry.ready) entry.view?.webContents.send(ANNOTATION_SURFACE.state, entry.model);
+            if (entry.ready && modelChanged) entry.view?.webContents.send(ANNOTATION_SURFACE.state, entry.model);
             update(entry);
         }
     );
@@ -222,6 +218,7 @@ export function registerAnnotationSurfaceIpc(
     ipc.on(ANNOTATION_SURFACE.action, (event, id: string, action: AnnotationSurfaceAction) => {
         const entry = children.get(event.sender.id);
         if (!entry || !trusted(event) || event.senderFrame?.url !== URL || entry.model?.id !== id || !action) return;
+        if (entry.model.preview && action.type !== 'size') return;
         if (
             action.type === 'text'
                 ? typeof action.text === 'string' && action.text.length <= 4000

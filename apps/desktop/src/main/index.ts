@@ -987,14 +987,11 @@ function openWindow(): BrowserWindow {
     );
 
     attachContextMenu(window);
-    const annotationModifiers = (shift: boolean, forceElement: boolean) =>
-        browsers.get(window.id)?.annotationModifiers(shift, forceElement);
     const releaseSpace = () => browsers.get(window.id)?.annotationSpaceReleased();
     attachAskOverlay(window);
-    attachAnnotationSurface(window, annotationModifiers, releaseSpace);
+    attachAnnotationSurface(window, releaseSpace);
     window.on('blur', releaseSpace);
     window.webContents.on('before-input-event', (event, input) => {
-        annotationModifiers(input.shift, process.platform === 'darwin' ? input.meta : input.control);
         if (input.code === 'Space' || input.key === ' ') {
             if (input.type === 'keyUp') releaseSpace();
             else if (

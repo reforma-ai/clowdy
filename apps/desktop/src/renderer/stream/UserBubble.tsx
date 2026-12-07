@@ -1,14 +1,21 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
+import { docMentions } from '@clowdy/components/RichInput';
 import { Show } from '@clowdy/components/Show';
-import { use, useEffect, useMemo, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 
-import { replyPrefix } from '../features/chats/composerDrafts';
+import { restoreAttachmentReferences } from '../features/chats/attachmentReferences';
+import { docOfMessage, replyPrefix } from '../features/chats/composerDrafts';
 import { ReplyCard } from '../features/chats/ReplyCard';
 import { isPicture } from '../shared/pictures';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { MessageActions, type MessageActionsConfig } from './MessageActions';
-import { AnnotationReferences, AttachmentReferences } from './markdown/AttachmentReferences';
+import {
+    AnnotationReference,
+    AnnotationReferences,
+    AttachmentReferences,
+    MessageImagePreviews,
+} from './markdown/AttachmentReferences';
 import { personMarkdown } from './personMarkdown';
 import { StreamLinksContext } from './StreamLinks';
 import { SwipeHint } from './SwipeHint';
@@ -58,17 +65,7 @@ export function UserBubble({
     useEffect(() => {
         if (animateEntry) setEntering(true);
     }, [animateEntry]);
-    const { taskOfKey, skillOfName, attachmentBlob, annotationBlob, hasChat, onOpenMessage, agentNameOfChat } =
-        use(StreamLinksContext);
-    const pictures = useMemo(
-        () =>
-            (annotations ?? []).map((item, index) => ({
-                id: item.screenshotId,
-                name: 'Comment ' + (index + 1),
-                mediaType: 'image/png',
-            })),
-        [annotations]
-    );
+    const { taskOfKey, skillOfName, attachmentBlob, hasChat, onOpenMessage, agentNameOfChat } = use(StreamLinksContext);
     const previews = useAttachmentPreviews(attachments, annotations);
     const gallery = (attachments ?? []).flatMap(attachment => {
         const src = previews.get(attachment.id);
@@ -77,13 +74,23 @@ export function UserBubble({
     const prefix = reply && replyPrefix(text, reply.text);
     const hasReply = Boolean(prefix);
     const message = hasReply && prefix ? text.slice(prefix.length).replace(/^\n\n/, '') : text;
-    const body = (
-        <AttachmentReferences value={attachments ?? []}>
-            <AnnotationReferences value={annotations ?? []}>
-                <Markdown text={personMarkdown(message, { taskOfKey, skillOfName })} fromPerson />
-            </AnnotationReferences>
-        </AttachmentReferences>
+    const commentGallery = (annotations ?? []).flatMap((annotation, index) => {
+        const src = previews.get(annotation.screenshotId);
+        const alt = annotation.comment || `Comment ${index + 1}`;
+        return src ? [{ src, alt }] : [];
+    });
+    // A removed inline chip does not remove the underlying comment. Keep a chip for it in the same message.
+    const linked = new Set(
+        annotations?.length
+            ? docMentions(restoreAttachmentReferences(docOfMessage(message), [], annotations)).map(
+                  mention => mention.id
+              )
+            : []
     );
+    const unreferenced = (annotations ?? []).flatMap((annotation, index) =>
+        linked.has('annotation:' + annotation.id) ? [] : [{ annotation, index }]
+    );
+    const body = <Markdown text={personMarkdown(message, { taskOfKey, skillOfName })} fromPerson />;
     // A swipe is the Reply button's other way in: it needs the same handler and words.
     const swipes = Boolean(actions?.onReply && actions.swipeToReply && text.trim() !== '');
     const row = useSwipeReply<HTMLDivElement>({ enabled: swipes, onReply: () => actions?.onReply?.(text) });
@@ -121,50 +128,48 @@ export function UserBubble({
                     ))}
                 </Attachments>
             </Show>
-            {annotations?.map((annotation, index) => {
-                const picture = pictures[index]!;
-                return (
-                    <div className={styles.bubble} key={annotation.id}>
-                        <strong>Comment {index + 1}</strong>
-                        <span className={styles.comment}>{annotation.comment}</span>
-                        <Attachments size="sm">
-                            <PreviewableAttachment
-                                gallery={pictures.flatMap(file => {
-                                    const src = previews.get(file.id);
-                                    return src ? [{ src, alt: file.name }] : [];
-                                })}
-                                data={{
-                                    id: picture.id,
-                                    filename: picture.name,
-                                    mediaType: picture.mediaType,
-                                    preview: previews.get(picture.id) ?? undefined,
-                                }}
-                                loading={Boolean(annotationBlob && !previews.has(picture.id))}
-                            />
-                        </Attachments>
-                        {previews.get(picture.id) === null && <span>Screenshot unavailable</span>}
-                    </div>
-                );
-            })}
-            <Show when={text.trim() !== ''}>
-                <div className={styles.bubble}>
-                    {hasReply && reply && (
-                        <ReplyCard
-                            message={reply}
-                            who={reply.role === 'user' ? 'You' : (agentNameOfChat?.(reply.chatId) ?? 'Assistant')}
-                            onOpen={
-                                hasChat?.(reply.chatId) && onOpenMessage
-                                    ? () => onOpenMessage(reply.chatId, reply.itemId)
-                                    : undefined
-                            }
-                        />
-                    )}
-                    <Show when={message.length > COLLAPSE_MIN_CHARS} fallback={body}>
-                        <Clamp lines={COLLAPSED_LINES} moreLabel="Show full message">
-                            {body}
-                        </Clamp>
-                    </Show>
-                </div>
+            <Show when={text.trim() !== '' || !!annotations?.length}>
+                <MessageImagePreviews value={{ previews, attachments: gallery, annotations: commentGallery }}>
+                    <AttachmentReferences value={attachments ?? []}>
+                        <AnnotationReferences value={annotations ?? []}>
+                            <div className={styles.bubble}>
+                                {hasReply && reply && (
+                                    <ReplyCard
+                                        message={reply}
+                                        who={
+                                            reply.role === 'user'
+                                                ? 'You'
+                                                : (agentNameOfChat?.(reply.chatId) ?? 'Assistant')
+                                        }
+                                        onOpen={
+                                            hasChat?.(reply.chatId) && onOpenMessage
+                                                ? () => onOpenMessage(reply.chatId, reply.itemId)
+                                                : undefined
+                                        }
+                                    />
+                                )}
+                                {!!unreferenced.length && (
+                                    <div className={styles.commentReferences}>
+                                        {unreferenced.map(({ annotation, index }) => (
+                                            <AnnotationReference
+                                                key={annotation.id}
+                                                annotation={annotation}
+                                                index={index}
+                                            />
+                                        ))}
+                                    </div>
+                                )}
+                                <Show when={message.trim() !== ''}>
+                                    <Show when={message.length > COLLAPSE_MIN_CHARS} fallback={body}>
+                                        <Clamp lines={COLLAPSED_LINES} moreLabel="Show full message">
+                                            {body}
+                                        </Clamp>
+                                    </Show>
+                                </Show>
+                            </div>
+                        </AnnotationReferences>
+                    </AttachmentReferences>
+                </MessageImagePreviews>
             </Show>
             <Show when={actions}>{config => <MessageActions text={text} at={at} align="end" actions={config} />}</Show>
         </div>

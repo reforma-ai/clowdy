@@ -5,10 +5,11 @@ import type { BrowserAnnotationPosition } from '../../../shared/browserAnnotatio
 export function annotationComposerDock(
     area: { x: number; y: number; width: number; height: number } | undefined,
     anchor: BrowserAnnotationPosition | undefined,
-    measuredHeight = 132
+    measuredHeight = 132,
+    preferredWidth = 320
 ) {
     const gap = 8;
-    const maxWidth = Math.min(320, Math.max(0, (area?.width ?? 336) - gap * 2));
+    const maxWidth = Math.min(preferredWidth, Math.max(0, (area?.width ?? 336) - gap * 2));
     let width = maxWidth;
     const maxHeight = Math.max(0, Math.min(132, (area?.height ?? 148) - gap * 2));
     const height = Math.min(maxHeight, measuredHeight);

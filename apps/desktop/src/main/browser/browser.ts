@@ -600,11 +600,6 @@ export class BrowserViews {
             this.#annotations.space(contents, false);
         });
         contents.on('before-input-event', (event, input) => {
-            this.#annotations.modifiers(
-                contents,
-                input.shift,
-                process.platform === 'darwin' ? input.meta : input.control
-            );
             if (
                 (input.code === 'Space' || input.key === ' ') &&
                 (input.type === 'keyUp' || (!input.meta && !input.control && !input.alt)) &&
@@ -891,20 +886,30 @@ export class BrowserViews {
                       contents: tab.view.webContents,
                       valid,
                       visible: () => valid() && this.controlVisible,
+                      pointerPosition: () => {
+                          if (!valid() || !tab.container.getVisible() || !this.#window.isFocused()) return;
+                          const cursor = screen.getCursorScreenPoint();
+                          const window = this.#window.getContentBounds();
+                          const page = tab.container.getBounds();
+                          const x = cursor.x - window.x - page.x;
+                          const y = cursor.y - window.y - page.y;
+                          if (x < 0 || y < 0 || x >= page.width || y >= page.height) return;
+                          const scale = tab.view.webContents.getZoomFactor() * this.agentInputScale(tab.id);
+                          if (!Number.isFinite(scale) || scale <= 0) return;
+                          return { x: x / scale, y: y / scale, visualScale: 1 / scale };
+                      },
                   }
                 : undefined
         );
     }
 
-    annotationModifiers(shift: boolean, forceElement: boolean): void {
-        const tab = this.#tabs.find(item => item.id === this.#selected);
-        if (tab) this.#annotations.modifiers(tab.view.webContents, shift, forceElement, false);
-    }
-
     annotationSpaceFromWindow(): boolean {
         const tab = this.#tabs.find(item => item.id === this.#selected);
         const contents = tab?.view.webContents;
-        return !!contents && contents.isFocused() && this.#annotations.space(contents, true);
+        if (!contents || !this.#annotations.spaceFromWindow(contents)) return false;
+        // Move keyboard focus before a page click can split the held key across two views.
+        if (!contents.isFocused()) contents.focus();
+        return true;
     }
 
     annotationSpaceReleased(): void {

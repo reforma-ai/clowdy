@@ -5,7 +5,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
-import { ArrowUp, Clip, Collapse, EditPen, Trash } from '@clowdy/icons/14';
+import { ArrowUp, Clip, Collapse, EditPen, Message, Trash } from '@clowdy/icons/14';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import { Unavailable } from '../../shared/Unavailable';
@@ -42,7 +42,9 @@ export function queuedLabel(item: QueuedMessage): string {
     const words =
         item.text.trim().replace(/`browser-comment:([a-zA-Z0-9_-]+)`/g, (reference, id) => {
             const index = comments.findIndex(comment => comment.id === id);
-            return index < 0 ? reference : 'Comment ' + (index + 1);
+            if (index < 0) return reference;
+            const text = comments[index]!.comment.trim().replace(/\s+/g, ' ');
+            return `Comment ${index + 1}${text ? `: ${text}` : ''}`;
         }) ||
         (comments.length
             ? comments.length === 1
@@ -266,6 +268,7 @@ function QueuedRow({
     const label = queuedLabel(item);
     const files = item.attachments?.length ?? 0;
     const hasText = item.text.trim() !== '';
+    const hasComments = !!item.annotations?.length;
 
     useEffect(() => {
         if (isDragging) draggedRef.current = true;
@@ -288,8 +291,12 @@ function QueuedRow({
                         draggedRef.current = false;
                     }}
                 >
-                    {files > 0 && <Clip className={styles.mark} aria-hidden />}
-                    {hasText && <span className={styles.text}>{item.text}</span>}
+                    {hasComments ? (
+                        <Message className={styles.mark} aria-hidden />
+                    ) : (
+                        files > 0 && <Clip className={styles.mark} aria-hidden />
+                    )}
+                    {(hasText || hasComments) && <span className={styles.text}>{label}</span>}
                 </div>
             </Pressable>
 
