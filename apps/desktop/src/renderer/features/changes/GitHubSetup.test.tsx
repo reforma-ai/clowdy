@@ -91,7 +91,7 @@ describe('Contextual GitHub repository access', () => {
     it('retains an actionable recheck after an unavailable response', async () => {
         await render({ state: 'unavailable', ...repo });
         expect(container.textContent).toContain('GitHub access could not be checked');
-        expect(container.textContent).toContain('Recheck GitHub access');
+        expect(container.textContent).toContain('Try again');
         expect(container.textContent).not.toContain('Grant GitHub access');
     });
 });

@@ -111,9 +111,11 @@ export function GitHubRepositoryAccess({
                     )}
                 </>
             )}
-            <Button size="sm" variant="bordered" isDisabled={loading} onPress={recheck}>
-                Recheck GitHub access
-            </Button>
+            {(error || access?.state === 'unavailable') && (
+                <Button size="sm" variant="bordered" isDisabled={loading} onPress={recheck}>
+                    Try again
+                </Button>
+            )}
         </Box>
     );
 }

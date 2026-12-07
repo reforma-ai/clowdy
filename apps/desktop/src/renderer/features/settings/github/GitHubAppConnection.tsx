@@ -146,9 +146,6 @@ export function GitHubAppConnection({ transport, onChanged }: { transport: Trans
                                     </Button>
                                 </>
                             )}
-                            <Button size="sm" variant="bordered" isDisabled={pending} onPress={() => void refresh()}>
-                                Refresh access
-                            </Button>
                         </Box>
                     )}
                 </>
@@ -163,8 +160,8 @@ export function GitHubAppConnection({ transport, onChanged }: { transport: Trans
                     </Button>
                 </Box>
             )}
-            {!status && error && (
-                <Button size="sm" variant="bordered" onPress={() => void refresh()}>
+            {error && (
+                <Button size="sm" variant="bordered" isDisabled={pending} onPress={() => void refresh()}>
                     Try again
                 </Button>
             )}

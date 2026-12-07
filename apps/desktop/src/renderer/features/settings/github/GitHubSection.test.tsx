@@ -63,7 +63,7 @@ it('refreshes after returning from GitHub and reports a failed status read with 
     read.mockRejectedValueOnce(new Error('GitHub is unavailable'));
     await act(async () => window.dispatchEvent(new Event('focus')));
     expect(container.textContent).toContain('GitHub is unavailable');
-    await press('Refresh access');
+    await press('Try again');
     expect(container.textContent).not.toContain('GitHub is unavailable');
     expect(read).toHaveBeenCalledTimes(3);
 });

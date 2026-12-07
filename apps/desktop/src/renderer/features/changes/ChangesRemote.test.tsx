@@ -2644,7 +2644,8 @@ describe('Create PR in the sidebar', () => {
             },
         });
         expect(buttonOf('Connect GitHub')).toBeDefined();
-        expect(buttonOf('Refresh access')).toBeDefined();
+        expect(buttonOf('Refresh access')).toBeUndefined();
+        expect(buttonOf('Recheck GitHub access')).toBeUndefined();
     });
 
     it.each(['gitlab.com', 'git.example.com'] as const)('does not offer GitHub setup for %s', async host => {
