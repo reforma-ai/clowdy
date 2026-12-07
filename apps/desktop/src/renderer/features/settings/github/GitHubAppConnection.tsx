@@ -1,6 +1,6 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { CopyButton } from '@clowdy/components/CopyButton';
+import { CopyButton, copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Text } from '@clowdy/components/Text';
 import { Github } from '@clowdy/icons/logo';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -124,6 +124,10 @@ export function GitHubAppConnection({
                                     size={compact ? 'xs' : 'sm'}
                                     color="contrast"
                                     href={status.authorization.verificationUri}
+                                    onPress={() => {
+                                        if (status.authorization)
+                                            copyWithFeedback(status.authorization.userCode, () => {});
+                                    }}
                                 >
                                     {compact ? 'Open GitHub' : 'Open GitHub authorization'}
                                 </Button>
