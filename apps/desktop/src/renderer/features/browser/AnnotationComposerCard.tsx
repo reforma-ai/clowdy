@@ -22,6 +22,20 @@ export function AnnotationComposerCard({
     const multiline = model.editing || model.text.includes('\n') || wrapped;
     const canSave = !model.pending && !!model.text.trim() && model.canSave;
 
+    useLayoutEffect(() => {
+        if (!model.warning || !form.current || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const animation = form.current.animate(
+            [
+                { transform: 'translateX(0)' },
+                { transform: 'translateX(-5px)' },
+                { transform: 'translateX(5px)' },
+                { transform: 'translateX(0)' },
+            ],
+            { duration: 220 }
+        );
+        return () => animation.cancel();
+    }, [model.warning]);
+
     // Measure against the compact layout even when the field is full width, so
     // expanding a wrapped line cannot immediately collapse it again.
     useLayoutEffect(() => {

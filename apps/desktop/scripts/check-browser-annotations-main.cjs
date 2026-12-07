@@ -103,11 +103,9 @@ async function checkTrustedSurface() {
         const results = [];
         const controller = new BrowserAnnotationController(event => {
             results.push({
-                shiftHeld: event.result.shiftHeld,
                 reason: event.result.reason,
                 selection: !!event.result.selection,
             });
-            if (event.result.shiftHeld !== undefined) void update(event.result);
             if (event.result.selection) captures.push(event.result.selection);
         });
         const contents = guest.webContents;
@@ -140,29 +138,16 @@ async function checkTrustedSurface() {
                 modifiers: ['shift'],
             });
         };
-        contents.sendInputEvent({ type: 'keyDown', keyCode: 'Shift', modifiers: ['shift'] });
-        await wait(() => results.some(result => result.shiftHeld === true));
-        sendDrag(245, 40, 270, 65);
-        await wait(() => captures.length === 1);
-        await wait(() =>
-            parent.webContents.executeJavaScript(
-                'document.querySelector("#composer > div").style.visibility === "hidden"'
-            )
-        );
         sendDrag(295, 100, 340, 140);
-        await wait(() => captures.length === 2);
-        assert.equal(captures[0].annotationId, captures[1].annotationId);
-        assert.equal(captures[1].target.rects.length, 2);
-        const id = captures[1].annotationId;
-        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' });
-        await wait(() =>
-            parent.webContents.executeJavaScript(
-                'document.querySelector("#composer > div").style.visibility !== "hidden"'
-            )
-        );
+        await wait(() => captures.length === 1);
+        sendDrag(245, 40, 270, 65);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.equal(captures.length, 1, 'open selection blocks another drag');
+        assert.equal(captures[0].target.rects.length, 1);
+        const id = captures[0].annotationId;
         const locate = async () => (await command('position', { annotationId: id })).position;
         const original = await locate();
-        assert.deepEqual(original, { x: 340, y: 140, viewport: captures[1].viewport });
+        assert.deepEqual(original, { x: 340, y: 140, viewport: captures[0].viewport });
         await update({ position: original });
         const startTop = await parent.webContents.executeJavaScript('document.querySelector("#composer").style.top');
         await contents.executeJavaScript('window.scrollTo(0,30)');
@@ -199,11 +184,9 @@ async function checkTrustedSurface() {
         );
         assert.equal(parent.getChildWindows()[0], child);
         assert.deepEqual(guest.getBounds(), { x: 0, y: 40, width: 600, height: 400 });
-        assert.equal(captures.length, 2, 'scroll must not recapture');
+        assert.equal(captures.length, 1, 'scroll must not recapture');
         await command('stop');
-        console.log(
-            'Verified two native Shift drags with an open trusted composer, scroll away and back without recapture or text loss'
-        );
+        console.log('Verified single region with modal composer, scroll away and back without recapture or text loss');
         console.log(
             'Verified trusted native surface portal accepts comment text without exposing it to guest or resizing the native page'
         );
@@ -497,6 +480,38 @@ async function checkRealComposer() {
             );
             await wait(async () => !(await run('!!document.querySelector("#real-page [data-native-surface]")')));
         };
+        click(80, 40);
+        await wait(visibleEditor);
+        click(550, 300);
+        await wait(async () => !child());
+        assert.equal(await contents.executeJavaScript('window.clicks||0'), 0);
+        click(80, 40);
+        await wait(visibleEditor);
+        const typeDraft = async text =>
+            child().webContents.executeJavaScript(`(() => {
+            const field = document.querySelector('textarea');
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,${JSON.stringify(text)});
+            field.dispatchEvent(new Event('input',{bubbles:true}));
+        })()`);
+        await typeDraft('Keep draft');
+        await sleep(100);
+        const originalCapture = lastSelection.image;
+        click(550, 300);
+        await sleep(150);
+        assert(await visibleEditor());
+        assert.equal(lastSelection.image, originalCapture);
+        await typeDraft('Keep edited draft');
+        await sleep(100);
+        click(550, 300);
+        await sleep(150);
+        assert(await visibleEditor());
+        assert.equal(
+            await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
+            'Keep edited draft'
+        );
+        click(550, 300);
+        await wait(async () => !child());
+        assert.equal(await contents.executeJavaScript('window.clicks||0'), 0);
         click(330, 120);
         await wait(visibleEditor);
         assert.equal(lastSelection.target.kind, 'element');
@@ -602,6 +617,14 @@ async function checkRealComposer() {
         await wait(footerBelowField);
         await snapshot('01-wrapped');
         await setText('Please adjust the spacing');
+        child().webContents.sendInputEvent({ type: 'char', keyCode: ' ' });
+        await wait(
+            async () =>
+                (await child().webContents.executeJavaScript('document.querySelector("textarea").value')).length ===
+                'Please adjust the spacing'.length + 1
+        );
+        assert(await visibleEditor(), 'typing Space keeps composer visible');
+        await setText('Please adjust the spacing');
         const shrunk = await snapshot('01-restored');
         assert.equal(shrunk.height, compact.height);
         assert.equal(
@@ -613,50 +636,13 @@ async function checkRealComposer() {
         const hidden = () =>
             run(`document.querySelector('#real-page [data-native-surface]').style.visibility === 'hidden'`);
         contents.sendInputEvent({ type: 'keyDown', keyCode: 'Shift', modifiers: ['shift'] });
-        await wait(hidden);
+        await sleep(80);
+        assert.equal(await hidden(), false);
         contents.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' });
-        await wait(async () => !(await hidden()));
-        if (physical && !directSpace) {
-            const origin = parent.getContentBounds();
-            // Focus the guest using a real pointer at a blank area; this must not create another comment.
-            execFileSync(helper, ['click', String(origin.x + 550), String(origin.y + 40 + 300)]);
-            await wait(() => contents.isFocused());
-            assert(parent.isFocused());
-            await sleep(100);
-            child().webContents.on('before-input-event', (_event, input) => {
-                if (input.code === 'Space' || input.key === ' ')
-                    keyEvents.push({ source: 'composer', type: input.type, code: input.code });
-            });
-            execFileSync(helper, ['key', '49', 'down']);
-            try {
-                await wait(hidden);
-            } catch (error) {
-                console.error('Physical Space routing', keyEvents, {
-                    guest: contents.isFocused(),
-                    parent: parent.webContents.isFocused(),
-                    composer: child()?.webContents.isFocused(),
-                });
-                throw error;
-            } finally {
-                execFileSync(helper, ['key', '49', 'up']);
-            }
-        } else {
-            if (physical) {
-                const origin = parent.getContentBounds();
-                execFileSync(helper, ['click', String(origin.x + 550), String(origin.y + 40 + 300)]);
-                await wait(() => contents.isFocused());
-                assert(parent.isFocused());
-            }
-            contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
-            await wait(hidden);
-            contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
-        }
-        await wait(async () => !(await hidden()));
-        if (physical) await snapshot('01-space-restored');
         contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
-        await wait(hidden);
-        parent.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
-        await wait(async () => !(await hidden()));
+        await sleep(80);
+        assert.equal(await hidden(), false);
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
         assert.equal(
             await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
             'Please adjust the spacing'
@@ -676,6 +662,28 @@ async function checkRealComposer() {
         click(90, 30);
         await wait(visibleEditor);
         await snapshot('03-saved');
+        click(550, 300);
+        await wait(async () => !child());
+        click(90, 30);
+        await wait(visibleEditor);
+        assert.equal(
+            await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
+            'Please adjust the spacing'
+        );
+        await typeDraft('Unsaved saved edit');
+        await sleep(100);
+        click(550, 300);
+        await sleep(150);
+        assert(await visibleEditor());
+        click(550, 300);
+        await wait(async () => !child());
+        click(90, 30);
+        await wait(visibleEditor);
+        assert.equal(
+            await child().webContents.executeJavaScript('document.querySelector("textarea").value'),
+            'Please adjust the spacing'
+        );
+
         assert(await footerBelowField(), 'editing always needs a separate footer');
         assert(
             await child().webContents.executeJavaScript(`(() => {
@@ -751,10 +759,8 @@ app.whenReady().then(async () => {
     try {
         await contents.loadFile(path.join(directory, 'page.html'));
         const delivered = [];
-        const shiftStates = [];
         const controller = new BrowserAnnotationController(event => {
-            if (event.result.shiftHeld !== undefined) shiftStates.push(event.result.shiftHeld);
-            else delivered.push(event);
+            delivered.push(event);
         });
         const target = { contents, valid: () => !contents.isDestroyed(), visible: () => true };
         const scope = { tabId: 'tab', owner: 'chat-a' };
@@ -811,7 +817,7 @@ app.whenReady().then(async () => {
         await new Promise(resolve => setTimeout(resolve, 100));
         assert.equal(
             await contents.executeJavaScript('getComputedStyle(document.querySelector("button")).color'),
-            'rgb(255, 0, 0)'
+            'rgb(0, 0, 0)'
         );
         assert.equal(
             await contents.executeJavaScript('getComputedStyle(document.querySelector("button")).cursor'),
@@ -823,10 +829,7 @@ app.whenReady().then(async () => {
         assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
         controller.modifiers(contents, true, false);
         await command('poll');
-        assert.equal(
-            await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'),
-            'crosshair'
-        );
+        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
         controller.modifiers(contents, false, true);
         await command('poll');
         assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
@@ -872,12 +875,12 @@ app.whenReady().then(async () => {
         drag(245, 40, 270, 65, true);
         const region = (await command('poll')).selection;
         assert.equal(region.target.kind, 'regions');
+        await command('dismiss');
         drag(300, 100, 340, 140, true);
         const regions = (await command('poll')).selection;
         assert.equal(regions.target.kind, 'regions');
-        assert.equal(regions.target.rects.length, 2);
-        assert.equal(region.annotationId, regions.annotationId);
-        assert(shiftStates.includes(true));
+        assert.equal(regions.target.rects.length, 1);
+        assert.notEqual(region.annotationId, regions.annotationId);
         const regionSaved = {
             ...saved,
             id: regions.annotationId,
@@ -891,10 +894,12 @@ app.whenReady().then(async () => {
         assert.equal((await command('poll')).markerId, regionSaved.id);
         window.setSize(640, 500);
         await new Promise(resolve => setTimeout(resolve, 100));
+        await command('dismiss');
         click(350, 130);
         assert.equal((await command('poll')).markerId, undefined);
         window.setSize(600, 500);
         await new Promise(resolve => setTimeout(resolve, 100));
+        await command('dismiss');
         click(350, 130);
         assert.equal((await command('poll')).markerId, regionSaved.id);
         await command('markers', { markers: [saved] });
@@ -913,6 +918,9 @@ app.whenReady().then(async () => {
         drag(25, 110, 110, 155);
         assert.equal((await command('poll')).selection.target.kind, 'text');
         assert.equal(controller.space(contents, true), true);
+        assert.equal((await command('poll')).suspended, undefined);
+        await command('dismiss');
+        controller.space(contents, true);
         assert.equal((await command('poll')).suspended, true);
         assert.equal(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 80, y: 40 }, 1), false);
         await command('dismiss');
@@ -937,6 +945,7 @@ app.whenReady().then(async () => {
         await contents.executeJavaScript(
             'document.querySelector("button").replaceWith(document.querySelector("button").cloneNode(true))'
         );
+        await command('dismiss');
         await command('markers', { markers: [saved] });
         click(90, 30);
         assert.equal((await command('poll')).markerId, undefined);
@@ -1018,7 +1027,7 @@ app.whenReady().then(async () => {
         controller.resetDocument(contents);
         assert.equal((await command('poll')).active, false);
         console.log(
-            'Verified native capture, element/text/multi-region selection, switch isolation, Space and stale marker invalidation in hidden Electron'
+            'Verified native capture, element/text/single-region selection, switch isolation, Space and stale marker invalidation in hidden Electron'
         );
         if (process.env.CLOWDY_ANNOTATION_CHECK_CAPTURE_FILE)
             writeFileSync(process.env.CLOWDY_ANNOTATION_CHECK_CAPTURE_FILE, JSON.stringify([element, text]), {

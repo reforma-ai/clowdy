@@ -395,25 +395,10 @@ describe('browser comment ownership', () => {
                     'Keep this text'
                 );
                 input.dispatchEvent(new Event('input', { bubbles: true }));
-                listener!({ ...freshEvent, result: { shiftHeld: true } });
                 await settle();
             });
-            expect(div.querySelector('textarea')).toBeNull();
             await act(async () => {
-                listener!({
-                    ...freshEvent,
-                    result: {
-                        selection: {
-                            ...selection,
-                            sequence: 3,
-                            target: {
-                                kind: 'regions',
-                                rects: [...selection.target.rects, { x: 90, y: 40, width: 20, height: 40 }],
-                            },
-                        },
-                    },
-                });
-                listener!({ ...freshEvent, result: { shiftHeld: false } });
+                listener!({ ...freshEvent, result: { outsideClick: true } });
                 await settle();
             });
             expect(div.querySelector('textarea')?.value).toBe('Keep this text');
