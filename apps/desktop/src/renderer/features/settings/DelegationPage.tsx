@@ -10,8 +10,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
-import { Tooltip } from '@clowdy/components/Tooltip';
-import { Close, Lock, Split, Undo } from '@clowdy/icons/12';
+import { Close } from '@clowdy/icons/12';
 import { Plus, Sliders } from '@clowdy/icons/14';
 import {
     BUILTIN_DELEGATION_ROLES,
@@ -70,14 +69,12 @@ function roleModelSummary(profile: DelegationRoleProfile, providers: readonly Pi
 }
 
 function RoleModels({
-    role,
     label,
     selected,
     providers,
     disabled,
     update,
 }: {
-    role: string;
     label: string;
     selected: RoleModel[];
     providers: readonly PickerProvider[];
@@ -87,15 +84,6 @@ function RoleModels({
     // Keep the add picker anchored to its button while the new model's effort is being adjusted.
     const [draft, setDraft] = useState<ModelChoice>();
     const added = useRef<RoleModel | undefined>(undefined);
-    const automatic = selected.length > 1;
-    const ModeIcon = automatic ? Split : selected.length ? Lock : Undo;
-    const modeLabel = automatic
-        ? 'Automatic selection'
-        : selected.length
-          ? 'Selected model'
-          : role === 'default'
-            ? 'Inherited from parent'
-            : 'Inherited from default';
     function pick(choice: ModelChoice, previous?: RoleModel, adding = false) {
         if (!choice.model) return;
         const next: RoleModel = { kind: 'model', ...choice, model: choice.model };
@@ -110,24 +98,6 @@ function RoleModels({
     }
     return (
         <div className={styles.modelPool}>
-            <div className={styles.modeHeader}>
-                <Tooltip
-                    content={
-                        automatic
-                            ? 'A model is chosen at random for each new thread. Models near their usage limit are chosen less often, and models at the stop threshold are excluded.'
-                            : undefined
-                    }
-                    isDisabled={!automatic}
-                    nonInteractiveTrigger
-                >
-                    <span className={styles.poolNote} tabIndex={automatic ? 0 : undefined}>
-                        <ModeIcon aria-hidden="true" />
-                        <Text variant="xs" color="secondary">
-                            {modeLabel}
-                        </Text>
-                    </span>
-                </Tooltip>
-            </div>
             {selected.map((model, index) => (
                 <div className={styles.modelChip} key={index}>
                     <ModelPicker
@@ -216,8 +186,7 @@ function RoleToolDeny({
                 <Box gap="xxs">
                     <Text variant="heading-5">Clowdy commands</Text>
                     <Text variant="sm" color="secondary">
-                        Applies to this role and the agents it starts, on every provider. Controls daemon-managed
-                        commands, not arbitrary shell access or a sandbox.
+                        Applies to this role and its child agents across all providers. Does not restrict shell access.
                     </Text>
                 </Box>
                 <Box gap="sm">
@@ -261,8 +230,7 @@ function RoleToolDeny({
                 <Box gap="xxs">
                     <Text variant="heading-5">Claude Code tools</Text>
                     <Text variant="sm" color="secondary">
-                        Applies only to Claude Code. Other providers keep their own tools. This is not a sandbox; shell
-                        access can still change files and reach the network. Blocking shell also blocks Clowdy commands.
+                        Claude Code only. Disabling shell also disables Clowdy commands. This is not a sandbox.
                     </Text>
                 </Box>
                 <Box gap="sm">
@@ -669,9 +637,14 @@ export const DelegationPage = observer(function DelegationPage() {
                         </FormField>
                         <FormField layout="vertical">
                             <FormField.Label>Model pool</FormField.Label>
+                            <FormField.Description>
+                                {editing.id === 'default'
+                                    ? 'Leave empty to inherit the parent agent’s model.'
+                                    : 'Leave empty to inherit the Default role’s model pool.'}{' '}
+                                With multiple models, selection adapts to provider usage limits.
+                            </FormField.Description>
                             <RoleModels
                                 key={editing.id}
-                                role={editing.id}
                                 label={editing.label}
                                 selected={editing.models ?? []}
                                 providers={models.providers}

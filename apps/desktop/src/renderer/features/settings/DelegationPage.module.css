@@ -9,6 +9,7 @@
     align-items: center;
     justify-content: flex-start;
     gap: var(--spacing-4);
+    margin-block-start: var(--spacing-xs);
 }
 
 .modelChip {
@@ -38,19 +39,6 @@
 .modelChip:is(:hover, :has(:focus-visible)) .removeModel {
     opacity: 1;
     pointer-events: auto;
-}
-
-.poolNote {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-4);
-    color: var(--color-secondary-muted-text);
-}
-
-.modeHeader {
-    flex-basis: 100%;
-    display: flex;
-    justify-content: flex-start;
 }
 
 .partialNote {

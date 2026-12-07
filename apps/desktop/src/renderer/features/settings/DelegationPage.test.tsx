@@ -247,7 +247,7 @@ describe('delegation settings', () => {
             7
         );
         expect(box('Enable shell').checked).toBe(true);
-        expect(document.body.textContent).toContain('Other providers keep their own tools');
+        expect(document.body.textContent).toContain('Claude Code only');
         expect(document.body.textContent).toContain('This is not a sandbox');
         await act(async () => box('Enable shell').click());
         await act(async () => box('Allow tasks').click());
