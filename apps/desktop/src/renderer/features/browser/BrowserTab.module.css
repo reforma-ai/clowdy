@@ -1,6 +1,7 @@
 @reference '@clowdy/styles/rulesets';
 
 .root {
+    anchor-name: --browser-toast-root;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -9,6 +10,7 @@
 }
 
 .page {
+    anchor-name: --browser-toast-page;
     position: relative;
     flex: 1;
     min-height: 0;

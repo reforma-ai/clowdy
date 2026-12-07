@@ -163,7 +163,7 @@ export function ToastRegion({
     wrapToast?: (node: ReactElement) => ReactElement;
 } = {}) {
     return (
-        <AriaToastRegion queue={queue} className={styles.region}>
+        <AriaToastRegion queue={queue} className={styles.region} data-toast-region="">
             {({ toast: t }) => {
                 const node = (
                     <Toast

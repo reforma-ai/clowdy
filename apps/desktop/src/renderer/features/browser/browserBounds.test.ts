@@ -234,6 +234,31 @@ describe('browser view bounds', () => {
         stop();
     });
 
+    it('does not resize or freeze the page for toasts clipped to the browser header', async () => {
+        const browser = document.createElement('div');
+        browser.setAttribute('data-browser-toast-anchor', '');
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(100, 180, 600, 500);
+        browser.append(host);
+        document.body.append(browser);
+        const states: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => states.push(bounds));
+        flushFrame();
+        const region = document.createElement('div');
+        region.setAttribute('data-toast-region', '');
+        const toast = document.createElement('div');
+        toast.setAttribute('data-toast', '');
+        toast.setAttribute('role', 'alertdialog');
+        // The element's unclipped rectangle extends below the header.
+        toast.getBoundingClientRect = () => rect(300, 120, 380, 100);
+        region.append(toast);
+        document.body.append(region);
+        await Promise.resolve();
+        flushFrame();
+        expect(states).toEqual([{ x: 100, y: 180, width: 600, height: 500 }]);
+        stop();
+    });
+
     it('keeps the page on show above a toast that lies over its lower part, and gives the room back when the toast goes', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(100, 100, 600, 600);

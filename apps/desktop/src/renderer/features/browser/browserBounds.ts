@@ -46,7 +46,9 @@ export function watchBrowserBounds(
         const overlays = [...document.querySelectorAll<HTMLElement>(OVERLAYS)];
         const covering = overlays.filter(overlay => {
             if (
-                (overlay.matches('[data-toast]') && overlay.closest('[data-native-surface]')) ||
+                (overlay.matches('[data-toast]') &&
+                    (overlay.closest('[data-native-surface]') ||
+                        (overlay.closest('[data-toast-region]') && host.closest('[data-browser-toast-anchor]')))) ||
                 (overlay.matches('[role="tooltip"]') && overlay.querySelector('[data-native-surface]'))
             )
                 return false;

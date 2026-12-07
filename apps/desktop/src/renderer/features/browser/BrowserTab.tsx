@@ -231,7 +231,7 @@ export default function BrowserTab() {
 
     if (!bridge) return <div className={styles.message}>Browser is available in the desktop app</div>;
     return (
-        <div className={styles.root}>
+        <div className={styles.root} data-browser-toast-anchor="">
             <TabStrip
                 aria-label="Browser tabs"
                 end={
