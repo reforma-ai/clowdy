@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,7 @@ let root: Root;
 let store: RootStore;
 let transport: FixtureTransport;
 
-beforeEach(async () => {
+beforeEach(async context => {
     const create = Modal.create.bind(Modal);
     vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
     transport = new FixtureTransport();
@@ -23,6 +23,11 @@ beforeEach(async () => {
         requestId: 'request-initial',
         settings: {
             research: [{ kind: 'model', engine: 'retired-provider', model: 'old-model' }],
+            ...(context.task.name.includes('legacy partial') && {
+                profiles: [
+                    { id: 'review', label: 'Review', description: '', deny: { tools: ['task_get', 'chat_tell'] } },
+                ],
+            }),
         },
     });
     store = new RootStore(transport, { storage: undefined });
@@ -33,12 +38,18 @@ beforeEach(async () => {
     await act(async () =>
         root.render(
             <RootStoreProvider value={store}>
-                <DelegationPage />
+                <StrictMode>
+                    <DelegationPage />
+                </StrictMode>
             </RootStoreProvider>
         )
     );
     await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
-    await vi.waitFor(() => expect(container.querySelector('[aria-label^="Research selection:"]')).not.toBeNull());
+    await vi.waitFor(() =>
+        expect(
+            [...container.querySelectorAll('button')].find(button => button.textContent === 'Edit Research')
+        ).not.toBeNull()
+    );
 });
 
 afterEach(async () => {
@@ -73,6 +84,12 @@ const press = async (element: Element) => {
     await pressEnd(element);
 };
 
+const button = (name: string) =>
+    [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
+const openCode = () => press(button('Edit Code'));
+const saveRole = () => press(button('Save role'));
+const draftModels = () => document.querySelectorAll('[aria-label^="Remove Code model"]');
+
 describe('delegation settings', () => {
     it('creates a custom role and keeps its ID when renamed', async () => {
         const button = (name: string) =>
@@ -103,6 +120,60 @@ describe('delegation settings', () => {
         );
     });
 
+    it('saves custom fields and its model pool atomically and confirms removal inside the editor', async () => {
+        await press(button('Add role'));
+        await act(async () => {
+            const input = document.querySelector<HTMLInputElement>('[aria-label="Role name"]')!;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Docs');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            const instructions = document.querySelector<HTMLTextAreaElement>('[aria-label="Role instructions"]')!;
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+                instructions,
+                'Read first'
+            );
+            instructions.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await press(document.querySelector('[aria-label="Docs: Add model"]')!);
+        const row = document.querySelector<HTMLElement>('[role="option"][data-model-id]')!;
+        const model = row.dataset.modelId;
+        await press(row);
+        await press(document.querySelector('[aria-label="Docs: Add model"]')!);
+        expect((await transport.getRootSnapshot()).delegation?.profiles).toBeUndefined();
+        await saveRole();
+        expect((await transport.getRootSnapshot()).delegation?.profiles).toEqual([
+            expect.objectContaining({
+                label: 'Docs',
+                instructions: 'Read first',
+                models: [expect.objectContaining({ model })],
+            }),
+        ]);
+        expect(
+            [...container.querySelectorAll('button')].some(button => button.textContent?.includes('Remove role'))
+        ).toBe(false);
+        await press(button('Edit Docs'));
+        const remove = [...document.querySelectorAll('button')].find(button =>
+            button.textContent?.includes('Remove role')
+        )!;
+        await press(remove);
+        expect((await transport.getRootSnapshot()).delegation?.profiles).toHaveLength(1);
+        await press(remove);
+        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.profiles).toEqual([]));
+    });
+
+    it('discards the model draft when the role dialog is closed', async () => {
+        await openCode();
+        const trigger = document.querySelector('[aria-label="Code: Add model"]')!;
+        await press(trigger);
+        await press(document.querySelector('[role="option"][data-model-id]')!);
+        await press(trigger);
+        await act(async () => {
+            await Modal.opened[0].close();
+        });
+        await openCode();
+        expect(draftModels()).toHaveLength(0);
+        expect((await transport.getRootSnapshot()).delegation?.code).toBeUndefined();
+    });
+
     it('denies Clowdy tools for a built-in role and clears the denial again', async () => {
         const button = (name: string) =>
             [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === name)!;
@@ -113,26 +184,41 @@ describe('delegation settings', () => {
         const research = async () =>
             (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
         await press(button('Edit Research'));
-        expect(box('Tasks').checked).toBe(false);
-        await act(async () => box('Tasks').click());
-        await act(async () => box('chat_tell').click());
-        expect(box('task_get').checked).toBe(true);
-        expect(box('task_get').disabled).toBe(true);
+        expect(box('Allow tasks').checked).toBe(true);
+        await act(async () => box('Allow tasks').click());
+        expect(document.body.textContent).not.toContain('task_get');
         await press(button('Save role'));
-        await vi.waitFor(async () =>
-            expect((await research())?.deny).toEqual({ categories: ['tasks'], tools: ['chat_tell'] })
-        );
+        await vi.waitFor(async () => expect((await research())?.deny).toEqual({ categories: ['tasks'] }));
         // The role's model pool stays where it was.
         expect((await transport.getRootSnapshot()).delegation?.research).toEqual([
             { kind: 'model', engine: 'retired-provider', model: 'old-model' },
         ]);
         await press(button('Edit Research'));
-        expect(box('Tasks').checked).toBe(true);
-        await act(async () => box('Tasks').click());
-        await act(async () => box('chat_tell').click());
+        expect(box('Allow tasks').checked).toBe(false);
+        await act(async () => box('Allow tasks').click());
         await press(button('Save role'));
         await vi.waitFor(async () => expect((await research())?.deny).toBeUndefined());
         expect((await research())?.label).toBe('Research');
+    });
+
+    it('preserves legacy partial denials until their category is explicitly toggled', async () => {
+        await press(button('Edit Review'));
+        const tasks = () =>
+            [...document.querySelectorAll('label')]
+                .find(label => label.textContent?.trim() === 'Allow tasks')!
+                .querySelector('input')!;
+        expect(tasks().indeterminate).toBe(true);
+        await saveRole();
+        expect(
+            (await transport.getRootSnapshot()).delegation?.profiles?.find(role => role.id === 'review')?.deny
+        ).toEqual({ tools: ['task_get', 'chat_tell'] });
+        await press(button('Edit Review'));
+        await act(async () => tasks().click());
+        expect(tasks().checked).toBe(true);
+        await saveRole();
+        expect(
+            (await transport.getRootSnapshot()).delegation?.profiles?.find(role => role.id === 'review')?.deny
+        ).toEqual({ tools: ['chat_tell'] });
     });
 
     it('denies Claude Code tools apart from Clowdy tools and says other agents are not restricted', async () => {
@@ -145,22 +231,24 @@ describe('delegation settings', () => {
         const research = async () =>
             (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
         await press(button('Edit Research'));
-        expect(document.body.textContent).toContain('Codex and other agents have no such setting');
+        expect(document.querySelectorAll('[role="dialog"] [role="switch"]')).toHaveLength(4);
+        expect(box('Enable shell').checked).toBe(true);
+        expect(document.body.textContent).toContain('Other providers keep their own tools');
         expect(document.body.textContent).toContain('This is not a sandbox');
-        await act(async () => box('Shell').click());
-        await act(async () => box('Tasks').click());
+        await act(async () => box('Enable shell').click());
+        await act(async () => box('Allow tasks').click());
         await press(button('Save role'));
         await vi.waitFor(async () =>
             expect((await research())?.deny).toEqual({ categories: ['tasks'], claude: ['shell'] })
         );
         // Clearing the Clowdy tools keeps the Claude Code denial, and clearing that too leaves the role unrestricted.
         await press(button('Edit Research'));
-        expect(box('Shell').checked).toBe(true);
-        await act(async () => box('Tasks').click());
+        expect(box('Enable shell').checked).toBe(false);
+        await act(async () => box('Allow tasks').click());
         await press(button('Save role'));
         await vi.waitFor(async () => expect((await research())?.deny).toEqual({ claude: ['shell'] }));
         await press(button('Edit Research'));
-        await act(async () => box('Shell').click());
+        await act(async () => box('Enable shell').click());
         await press(button('Save role'));
         await vi.waitFor(async () => expect((await research())?.deny).toBeUndefined());
     });
@@ -225,7 +313,8 @@ describe('delegation settings', () => {
     });
 
     it('opens the list directly, persists a model and effort, then inherits', async () => {
-        const trigger = container.querySelector('[aria-label^="Code: Add model"]')!;
+        await openCode();
+        const trigger = document.querySelector('[aria-label^="Code: Add model"]')!;
         await press(trigger);
         const dialog = document.querySelector('[role="dialog"][aria-label="Model and reasoning effort"]')!;
         const list = dialog.querySelector<HTMLElement>('[class*="listLayer"]')!;
@@ -240,33 +329,28 @@ describe('delegation settings', () => {
         expect((await transport.getRootSnapshot()).delegation?.code).toBeUndefined();
         expect(dialog.querySelector('[role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
         await pressEnd(first);
-        await vi.waitFor(async () =>
-            expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject([
-                { kind: 'model', model, engine },
-            ])
-        );
+        expect(draftModels()).toHaveLength(1);
+        expect((await transport.getRootSnapshot()).delegation?.code).toBeUndefined();
         expect(document.querySelector('[role="dialog"]')).not.toBeNull();
         const slider = dialog.querySelector<HTMLElement>('[role="slider"]')!;
         expect(slider).not.toBeNull();
         await act(async () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
         const effort = slider.getAttribute('aria-valuetext')!.toLowerCase();
-        await vi.waitFor(async () =>
-            expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject([
-                {
-                    kind: 'model',
-                    model,
-                    engine,
-                    effort,
-                },
-            ])
-        );
+        expect(draftModels()).toHaveLength(1);
         await press(trigger);
-        await press(container.querySelector('[aria-label^="Remove Code model"]')!);
+        await saveRole();
+        expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject([
+            { kind: 'model', model, engine, effort },
+        ]);
+        await openCode();
+        await press(document.querySelector('[aria-label^="Remove Code model"]')!);
+        await saveRole();
         await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.code).toEqual([]));
     });
 
     it('adds distinct models, does not duplicate an identical model, and replaces a chip', async () => {
-        const trigger = container.querySelector('[aria-label="Code: Add model"]')!;
+        await openCode();
+        const trigger = document.querySelector('[aria-label="Code: Add model"]')!;
         const rows = () => [
             ...document.querySelectorAll<HTMLElement>('[role="dialog"] [role="option"][data-model-id]'),
         ];
@@ -274,22 +358,24 @@ describe('delegation settings', () => {
         const first = rows()[0];
         const firstId = first.dataset.modelId;
         await press(first);
-        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.code).toHaveLength(1));
+        expect(draftModels()).toHaveLength(1);
         await press(trigger);
         await press(trigger);
         await press(rows().find(row => row.dataset.modelId === firstId)!);
-        expect((await transport.getRootSnapshot()).delegation?.code).toHaveLength(1);
+        expect(draftModels()).toHaveLength(1);
         const second = rows().find(row => row.dataset.modelId !== firstId)!;
         const secondId = second.dataset.modelId;
         await press(second);
-        await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.code).toHaveLength(2));
+        expect(draftModels()).toHaveLength(2);
         await press(trigger);
 
-        const chip = container.querySelector('[aria-label^="Code selection:"]')!;
+        const chip = document.querySelector('[aria-label^="Code selection:"]')!;
         await press(chip);
         const third = rows().find(row => row.dataset.modelId !== firstId && row.dataset.modelId !== secondId)!;
         const thirdId = third.dataset.modelId;
         await press(third);
+        await press(chip);
+        await saveRole();
         await vi.waitFor(async () =>
             expect((await transport.getRootSnapshot()).delegation?.code?.map(model => model.model)).toEqual([
                 thirdId,
@@ -298,7 +384,7 @@ describe('delegation settings', () => {
         );
     });
 
-    it('saves an effort change made while the model selection is still saving', async () => {
+    it('saves the final draft effort in one pending role save', async () => {
         const original = store.command.bind(store);
         let release!: () => void;
         const gate = new Promise<void>(resolve => {
@@ -312,12 +398,15 @@ describe('delegation settings', () => {
             }
             return original(command);
         });
-        await press(container.querySelector('[aria-label^="Code: Add model"]')!);
-        const dialog = document.querySelector('[role="dialog"]')!;
+        await openCode();
+        await press(document.querySelector('[aria-label^="Code: Add model"]')!);
+        const dialog = document.querySelector('[role="dialog"][aria-label="Model and reasoning effort"]')!;
         await press(dialog.querySelector('[role="option"][data-model-id]')!);
         const slider = dialog.querySelector<HTMLElement>('[role="slider"]')!;
         await act(async () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
         const effort = slider.getAttribute('aria-valuetext')!.toLowerCase();
+        await press(document.querySelector('[aria-label^="Code: Add model"]')!);
+        await saveRole();
         await act(async () => release());
         await vi.waitFor(async () =>
             expect((await transport.getRootSnapshot()).delegation?.code).toMatchObject([{ kind: 'model', effort }])
@@ -343,15 +432,20 @@ describe('delegation settings', () => {
             }
             return original(command);
         });
-        const trigger = container.querySelector('[aria-label^="Code: Add model"]')!;
+        await openCode();
+        const trigger = document.querySelector('[aria-label^="Code: Add model"]')!;
         await press(trigger);
         await press(document.querySelector('[role="dialog"] [role="option"][data-model-id]')!);
-        await vi.waitFor(() => expect(read).toHaveBeenCalled());
         await press(trigger);
-        await press(container.querySelector('[aria-label^="Remove Code model"]')!);
+        await saveRole();
+        await vi.waitFor(() => expect(read).toHaveBeenCalled());
+        await openCode();
+        await press(document.querySelector('[aria-label^="Remove Code model"]')!);
+        await saveRole();
         await act(async () => release());
         await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.code).toEqual([]));
-        expect(trigger.getAttribute('aria-label')).toBe('Code: Add model');
+        await openCode();
+        expect(document.querySelector('[aria-label="Code: Add model"]')).not.toBeNull();
     });
 
     it('restores the last saved choice when saving and reloading both fail', async () => {
@@ -361,20 +455,28 @@ describe('delegation settings', () => {
             error: { code: 'unavailable', message: 'Offline' },
         });
         vi.spyOn(transport, 'getRootSnapshot').mockRejectedValue(new Error('Offline'));
-        const trigger = container.querySelector('[aria-label^="Code: Add model"]')!;
+        await openCode();
+        const trigger = document.querySelector('[aria-label^="Code: Add model"]')!;
         await press(trigger);
         await press(document.querySelector('[role="dialog"] [role="option"][data-model-id]')!);
-        await vi.waitFor(() => expect(container.querySelector('[aria-label^="Remove Code model"]')).toBeNull());
+        await press(trigger);
+        await saveRole();
+        await openCode();
+        await vi.waitFor(() => expect(document.querySelector('[aria-label^="Remove Code model"]')).toBeNull());
     });
 
-    it('shows all roles and calls out a saved provider that is unavailable', () => {
-        expect(
-            ['Default', 'Research', 'Code', 'Review'].map(
-                role => !!container.querySelector(`[aria-label^="${role}: Add model"]`)
-            )
-        ).toEqual([true, true, true, true]);
-        expect(container.textContent).toContain('A selected provider is unavailable or switched off');
-        expect(container.textContent).toContain('old-model');
+    it('keeps pools and warnings in the editor and discards cancelled changes', async () => {
+        expect(container.querySelector('[aria-label*="Add model"]')).toBeNull();
+        expect(container.textContent).not.toContain('old-model');
+        await press(button('Edit Research'));
+        expect(document.body.textContent).toContain('A selected provider is unavailable or switched off');
+        await press(document.querySelector('[aria-label^="Remove Research model"]')!);
+        await press(button('Cancel'));
+        await press(button('Edit Research'));
+        expect(document.querySelector('[aria-label^="Remove Research model"]')).not.toBeNull();
+        expect((await transport.getRootSnapshot()).delegation?.research).toEqual([
+            { kind: 'model', engine: 'retired-provider', model: 'old-model' },
+        ]);
     });
 
     it('saves a usage threshold change alongside role pools', async () => {

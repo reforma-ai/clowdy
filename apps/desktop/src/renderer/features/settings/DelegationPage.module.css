@@ -3,16 +3,11 @@
     flex: none;
 }
 
-/* Keep controls at the right even when the settings row wraps. */
-:has(> .modelPool) {
-    margin-inline-start: auto;
-}
-
 .modelPool {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: flex-start;
     gap: var(--spacing-4);
 }
 
@@ -55,12 +50,20 @@
 .modeHeader {
     flex-basis: 100%;
     display: flex;
-    justify-content: flex-end;
+    justify-content: flex-start;
 }
 
-.denyTools {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-4) var(--spacing-12);
+.partialNote {
     padding-inline-start: var(--spacing-20);
+}
+
+/* DialogLayout's actions are the final row in the scrollable window. */
+.roleEditor > :last-child {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: 0 calc(-1 * var(--spacing-20)) calc(-1 * var(--spacing-20));
+    padding: var(--spacing-12) var(--spacing-20);
+    background: var(--modal-background, var(--color-surface));
+    border-top: 1px solid var(--color-secondary-muted-border);
 }

@@ -7,6 +7,7 @@ import { Input } from '@clowdy/components/Input';
 import { Dialog } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
@@ -68,7 +69,7 @@ function RoleModels({
     selected: RoleModel[];
     providers: readonly PickerProvider[];
     disabled: boolean;
-    update: (change: (pool: RoleModel[]) => RoleModel[]) => void;
+    update: (pool: RoleModel[]) => void;
 }) {
     // Keep the add picker anchored to its button while the new model's effort is being adjusted.
     const [draft, setDraft] = useState<ModelChoice>();
@@ -85,20 +86,14 @@ function RoleModels({
     function pick(choice: ModelChoice, previous?: RoleModel, adding = false) {
         if (!choice.model) return;
         const next: RoleModel = { kind: 'model', ...choice, model: choice.model };
-        update(pool => {
-            const index = previous ? pool.findIndex(model => sameModel(model, previous)) : -1;
-            if (pool.some((model, i) => i !== index && sameModel(model, next))) {
-                toast.info({ message: 'This model and effort are already in the pool' });
-                return pool;
-            }
-            if (index < 0) {
-                if (!adding) return pool;
-                added.current = next;
-                return [...pool, next];
-            }
-            if (adding) added.current = next;
-            return pool.map((model, i) => (i === index ? next : model));
-        });
+        const index = previous ? selected.findIndex(model => sameModel(model, previous)) : -1;
+        if (selected.some((model, i) => i !== index && sameModel(model, next))) {
+            toast.info({ message: 'This model and effort are already in the pool' });
+            return;
+        }
+        if (index < 0 && !adding) return;
+        if (adding) added.current = next;
+        update(index < 0 ? [...selected, next] : selected.map((model, i) => (i === index ? next : model)));
     }
     return (
         <div className={styles.modelPool}>
@@ -137,7 +132,7 @@ function RoleModels({
                         iconOnly
                         aria-label={`Remove ${label} model ${model.model}${model.effort ? `, ${model.effort}` : ''}`}
                         isDisabled={disabled}
-                        onPress={() => update(pool => pool.filter(choice => !sameModel(choice, model)))}
+                        onPress={() => update(selected.filter(choice => !sameModel(choice, model)))}
                     >
                         <Close aria-hidden="true" />
                     </Button>
@@ -193,89 +188,89 @@ function RoleToolDeny({
     const categories = deny?.categories ?? [];
     const tools = deny?.tools ?? [];
     const claude = deny?.claude ?? [];
+    const labels: Record<DelegationToolCategory, string> = {
+        tasks: 'Allow tasks',
+        threads: 'Allow threads',
+        workflows: 'Allow workflows',
+        chats: 'Allow other chats',
+        coordination: 'Allow board and locks',
+        browser: 'Allow browser and computer',
+        git: 'Allow worktree and Git',
+    };
     return (
-        <Box gap="sm">
-            <Text variant="sm">Clowdy tools this role cannot use</Text>
-            <Text variant="xs" color="secondary">
-                Applies to threads and workflow workers of this role and to everything they start, on every agent
-            </Text>
-            {DELEGATION_TOOL_CATEGORIES.map(category => {
-                const whole = categories.includes(category.id);
-                const some = !whole && category.tools.some(tool => tools.includes(tool));
-                return (
-                    <Box key={category.id} gap="xs">
-                        <Checkbox
-                            size="sm"
-                            isSelected={whole}
-                            isIndeterminate={some}
-                            onChange={on =>
-                                onChange(
-                                    denyOf({
-                                        ...deny,
-                                        categories: on
-                                            ? [...categories, category.id]
-                                            : categories.filter(item => item !== category.id),
-                                        // A whole category replaces its single tools.
-                                        tools: tools.filter(
-                                            tool => !(category.tools as readonly string[]).includes(tool)
-                                        ),
-                                    })
-                                )
-                            }
-                        >
-                            {category.label}
-                        </Checkbox>
-                        <div className={styles.denyTools}>
-                            {category.tools.map(tool => (
+        <Box gap="lg">
+            <FormField layout="vertical">
+                <FormField.Label>Clowdy commands</FormField.Label>
+                <Text variant="xs" color="secondary">
+                    Applies to this role and the agents it starts, on every provider. Controls daemon-managed commands,
+                    not arbitrary shell access or a sandbox.
+                </Text>
+                <Box gap="sm">
+                    {DELEGATION_TOOL_CATEGORIES.map(category => {
+                        const whole = categories.includes(category.id);
+                        const some = !whole && category.tools.some(tool => tools.includes(tool));
+                        return (
+                            <Box key={category.id} gap="xs">
                                 <Checkbox
-                                    key={tool}
                                     size="sm"
-                                    isSelected={whole || tools.includes(tool)}
-                                    isDisabled={whole}
-                                    onChange={on =>
+                                    isSelected={!whole && !some}
+                                    isIndeterminate={some}
+                                    onChange={allowed =>
                                         onChange(
                                             denyOf({
                                                 ...deny,
-                                                tools: on ? [...tools, tool] : tools.filter(item => item !== tool),
+                                                categories: allowed
+                                                    ? categories.filter(item => item !== category.id)
+                                                    : [...categories.filter(item => item !== category.id), category.id],
+                                                // An explicit category choice replaces legacy individual denials.
+                                                tools: tools.filter(
+                                                    tool => !(category.tools as readonly string[]).includes(tool)
+                                                ),
                                             })
                                         )
                                     }
                                 >
-                                    <code>{tool}</code>
+                                    <Text variant="sm">{labels[category.id]}</Text>
                                 </Checkbox>
-                            ))}
-                        </div>
-                    </Box>
-                );
-            })}
-            <Text variant="sm">Claude Code tools this role cannot use</Text>
-            <Text variant="xs" color="secondary">
-                Removed from threads and workflow workers of this role that run on Claude Code, and from everything they
-                start there. Codex and other agents have no such setting, so their own tools stay available. This is not
-                a sandbox: a shell that is left on can still change files and reach the network. Turning off the shell
-                also turns off the clowdy command, which Claude Code uses for tasks and threads.
-            </Text>
-            {CLAUDE_NATIVE_TOOL_CATEGORIES.map(category => (
-                <Box key={category.id} gap="xs">
-                    <Checkbox
-                        size="sm"
-                        isSelected={claude.includes(category.id)}
-                        onChange={on =>
-                            onChange(
-                                denyOf({
-                                    ...deny,
-                                    claude: on ? [...claude, category.id] : claude.filter(item => item !== category.id),
-                                })
-                            )
-                        }
-                    >
-                        {category.label}
-                    </Checkbox>
-                    <Text variant="xs" color="secondary" className={styles.denyTools}>
-                        {category.tools.join(', ')}
-                    </Text>
+                                {some && (
+                                    <Text variant="xs" color="secondary" className={styles.partialNote}>
+                                        Some commands are blocked by existing settings. Toggle to allow or block the
+                                        whole category.
+                                    </Text>
+                                )}
+                            </Box>
+                        );
+                    })}
                 </Box>
-            ))}
+            </FormField>
+            <FormField layout="vertical">
+                <FormField.Label>Claude Code tools</FormField.Label>
+                <Text variant="xs" color="secondary">
+                    Applies only to Claude Code. Other providers keep their own tools. This is not a sandbox; shell
+                    access can still change files and reach the network. Blocking shell also blocks Clowdy commands.
+                </Text>
+                <Box gap="sm">
+                    {CLAUDE_NATIVE_TOOL_CATEGORIES.map(category => (
+                        <Switch
+                            key={category.id}
+                            size="sm"
+                            isSelected={!claude.includes(category.id)}
+                            onChange={allowed =>
+                                onChange(
+                                    denyOf({
+                                        ...deny,
+                                        claude: allowed
+                                            ? claude.filter(item => item !== category.id)
+                                            : [...claude, category.id],
+                                    })
+                                )
+                            }
+                        >
+                            <Text variant="sm">Enable {category.label.toLowerCase()}</Text>
+                        </Switch>
+                    ))}
+                </Box>
+            </FormField>
         </Box>
     );
 }
@@ -286,6 +281,7 @@ export const DelegationPage = observer(function DelegationPage() {
     const models = useModelChoice({ chat: undefined, made: undefined, run: undefined });
     const [settings, setSettings] = useState<DelegationSettings>();
     const [editing, setEditing] = useState<DelegationRoleProfile>();
+    const [modelsChanged, setModelsChanged] = useState(false);
     const [limits, setLimits] = useState<RootSnapshot['threadLimits']>();
     const [workflowLimit, setWorkflowLimit] = useState<number>();
     const [savingWorkflowLimit, setSavingWorkflowLimit] = useState(false);
@@ -443,72 +439,20 @@ export const DelegationPage = observer(function DelegationPage() {
                 <SettingsLayout.Card divided>
                     {delegationProfiles(settings ?? {}).map(profile => {
                         const role = profile.id;
-                        const builtin = BUILTIN_DELEGATION_ROLES.find(item => item.id === role);
-                        const selected = profile.models ?? [];
+
                         return (
-                            <SettingsLayout.Row
-                                key={role}
-                                title={profile.label}
-                                description={profile.description}
-                                controlWidth="min(100%, max(15rem, 55%))"
-                                footer={
-                                    status === 'ready' &&
-                                    selected.some(
-                                        model => !models.providers.some(provider => provider.id === model.engine)
-                                    )
-                                        ? 'A selected provider is unavailable or switched off'
-                                        : undefined
-                                }
-                            >
-                                <Box gap="xs" align="end">
-                                    <RoleModels
-                                        role={role}
-                                        label={profile.label}
-                                        selected={selected}
-                                        providers={models.providers}
-                                        disabled={!settings}
-                                        update={change =>
-                                            save(previous => {
-                                                const pool =
-                                                    delegationProfiles(previous).find(item => item.id === role)
-                                                        ?.models ?? [];
-                                                const next = change(pool);
-                                                if (next === pool) return previous;
-                                                if (builtin) return { ...previous, [builtin.id]: next };
-                                                return {
-                                                    ...previous,
-                                                    profiles: previous.profiles?.map(item =>
-                                                        item.id === role ? { ...item, models: next } : item
-                                                    ),
-                                                };
-                                            })
-                                        }
-                                    />
-                                    <Box direction="row" gap="xs">
-                                        <Button
-                                            size="xs"
-                                            variant="ghost"
-                                            isDisabled={!settings}
-                                            onPress={() => setEditing(profile)}
-                                        >
-                                            Edit {profile.label}
-                                        </Button>
-                                        {!builtin && (
-                                            <ConfirmButton
-                                                size="xs"
-                                                onConfirm={() => {
-                                                    setEditing(undefined);
-                                                    save(previous => ({
-                                                        ...previous,
-                                                        profiles: previous.profiles?.filter(item => item.id !== role),
-                                                    }));
-                                                }}
-                                            >
-                                                Remove {profile.label}
-                                            </ConfirmButton>
-                                        )}
-                                    </Box>
-                                </Box>
+                            <SettingsLayout.Row key={role} title={profile.label} description={profile.description}>
+                                <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    isDisabled={!settings}
+                                    onPress={() => {
+                                        setModelsChanged(false);
+                                        setEditing(profile);
+                                    }}
+                                >
+                                    Edit {profile.label}
+                                </Button>
                             </SettingsLayout.Row>
                         );
                     })}
@@ -516,9 +460,10 @@ export const DelegationPage = observer(function DelegationPage() {
                         <Button
                             size="sm"
                             isDisabled={!settings}
-                            onPress={() =>
-                                setEditing({ id: `role-${crypto.randomUUID()}`, label: '', description: '' })
-                            }
+                            onPress={() => {
+                                setModelsChanged(false);
+                                setEditing({ id: `role-${crypto.randomUUID()}`, label: '', description: '' });
+                            }}
                         >
                             Add role
                         </Button>
@@ -579,7 +524,7 @@ export const DelegationPage = observer(function DelegationPage() {
             </SettingsLayout.Section>
             <Dialog
                 name="delegation-role"
-                width={640}
+                width={520}
                 isOpen={editing !== undefined}
                 onOpenChange={open => {
                     if (!open) setEditing(undefined);
@@ -590,6 +535,7 @@ export const DelegationPage = observer(function DelegationPage() {
             >
                 {editing && (
                     <DialogLayout
+                        className={styles.roleEditor}
                         title={
                             delegationProfiles(settings ?? {}).some(profile => profile.id === editing.id)
                                 ? 'Edit role'
@@ -597,6 +543,20 @@ export const DelegationPage = observer(function DelegationPage() {
                         }
                         actions={
                             <>
+                                {!BUILTIN_DELEGATION_ROLES.some(role => role.id === editing.id) &&
+                                    settings?.profiles?.some(role => role.id === editing.id) && (
+                                        <ConfirmButton
+                                            onConfirm={() => {
+                                                save(previous => ({
+                                                    ...previous,
+                                                    profiles: previous.profiles?.filter(role => role.id !== editing.id),
+                                                }));
+                                                setEditing(undefined);
+                                            }}
+                                        >
+                                            Remove role
+                                        </ConfirmButton>
+                                    )}
                                 <Button variant="bordered" onPress={() => setEditing(undefined)}>
                                     Cancel
                                 </Button>
@@ -604,20 +564,30 @@ export const DelegationPage = observer(function DelegationPage() {
                                     color="primary"
                                     isDisabled={!editing.label.trim()}
                                     onPress={() => {
-                                        const { models: _models, ...fields } = editing;
+                                        const builtin = BUILTIN_DELEGATION_ROLES.find(role => role.id === editing.id);
+                                        const { models: pool, ...fields } = editing;
+                                        const savedFields = {
+                                            ...fields,
+                                            ...(!builtin && modelsChanged && { models: pool ?? [] }),
+                                        };
                                         save(previous => {
                                             const existing = previous.profiles?.find(item => item.id === fields.id);
                                             return {
                                                 ...previous,
+                                                ...(builtin && modelsChanged && { [builtin.id]: pool ?? [] }),
                                                 profiles: existing
                                                     ? previous.profiles?.map(item => {
                                                           if (item.id !== fields.id) return item;
                                                           const { deny: _deny, ...kept } = item;
-                                                          return { ...kept, ...fields, label: fields.label.trim() };
+                                                          return {
+                                                              ...kept,
+                                                              ...savedFields,
+                                                              label: fields.label.trim(),
+                                                          };
                                                       })
                                                     : [
                                                           ...(previous.profiles ?? []),
-                                                          { ...fields, label: fields.label.trim() },
+                                                          { ...savedFields, label: fields.label.trim() },
                                                       ],
                                             };
                                         });
@@ -655,6 +625,29 @@ export const DelegationPage = observer(function DelegationPage() {
                                 rows={5}
                                 onChange={instructions => setEditing({ ...editing, instructions })}
                             />
+                        </FormField>
+                        <FormField layout="vertical">
+                            <FormField.Label>Model pool</FormField.Label>
+                            <RoleModels
+                                key={editing.id}
+                                role={editing.id}
+                                label={editing.label}
+                                selected={editing.models ?? []}
+                                providers={models.providers}
+                                disabled={!settings}
+                                update={pool => {
+                                    setModelsChanged(true);
+                                    setEditing({ ...editing, models: pool });
+                                }}
+                            />
+                            {status === 'ready' &&
+                                editing.models?.some(
+                                    model => !models.providers.some(provider => provider.id === model.engine)
+                                ) && (
+                                    <Text variant="xs" color="secondary">
+                                        A selected provider is unavailable or switched off
+                                    </Text>
+                                )}
                         </FormField>
                         <RoleToolDeny
                             deny={editing.deny}
