@@ -11,6 +11,7 @@ import { folderNames } from '@clowdy/protocol';
 import { reaction } from 'mobx';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { GitHubRepositoryAccess } from '../../../shared/GitHubRepositoryAccess';
 import { RootStoreProvider } from '../../../stores';
 import styles from './FolderWorkspaceDialog.module.css';
 import { setFolderSettings } from './projectActions';
@@ -234,6 +235,10 @@ function FolderWorkspaceForm({ root, projectId, folderId, name, draft }: FolderT
                             textareaClassName={styles.code}
                         />
                     </FormField>
+
+                    {git?.isRepository && (
+                        <GitHubRepositoryAccess transport={root.transport} projectId={projectId} place={{ folderId }} />
+                    )}
 
                     {git?.isRepository === false && (
                         <Alert color="warning" role="status">

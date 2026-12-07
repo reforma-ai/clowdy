@@ -1244,6 +1244,14 @@ describe('ProjectsPage workspace', () => {
         expect(container.querySelector('button[aria-label^="Folder settings:"]')).toBeNull();
     });
 
+    it('keeps the GitHub access mode in folder settings rather than the folder list', async () => {
+        await open(FIXTURE_PROJECT_ID, {}, folders());
+        expect(container.textContent).not.toContain('Use GitHub App');
+        await click(openButton('car-rental')!);
+        await flush();
+        expect(form()?.textContent).toContain('Use GitHub App');
+    });
+
     it("opens with what the folder has set, and with the repository's default branch as the placeholder of the base branch", async () => {
         await openDialog('car-rental-api', {}, folders(SETTINGS));
 
