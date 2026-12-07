@@ -407,60 +407,6 @@ export const DelegationPage = observer(function DelegationPage() {
 
     return (
         <SettingsLayout.Page description="Choose agents and limits for delegation">
-            <SettingsLayout.Section title="Native subagents">
-                <SettingsLayout.Card>
-                    <SharedAgentSwitch
-                        id="subagents"
-                        title="Enable native subagents"
-                        description="Allow supported agents to start subagents within a run"
-                    />
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="Thread limits">
-                <SettingsLayout.Card divided>
-                    {LIMITS.map(({ key, title, description }) => (
-                        <SettingsLayout.Row
-                            key={key}
-                            title={title}
-                            description={description}
-                            footer={savingLimits.has(key) ? 'Saving…' : undefined}
-                        >
-                            <Input
-                                type="number"
-                                size="sm"
-                                className={styles.limitInput}
-                                minValue={1}
-                                maxValue={Number.MAX_SAFE_INTEGER}
-                                aria-label={title}
-                                isDisabled={!limits || savingLimits.has(key)}
-                                value={limits?.[key] ?? Number.NaN}
-                                onChange={value => void saveLimit(key, value)}
-                            />
-                        </SettingsLayout.Row>
-                    ))}
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="Workflow limits">
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title="Concurrent workers"
-                        description="Workers each new workflow can run at once"
-                        footer={savingWorkflowLimit ? 'Saving…' : undefined}
-                    >
-                        <Input
-                            type="number"
-                            size="sm"
-                            className={styles.limitInput}
-                            minValue={1}
-                            maxValue={64}
-                            aria-label="Concurrent workers"
-                            isDisabled={workflowLimit === undefined || savingWorkflowLimit}
-                            value={workflowLimit ?? Number.NaN}
-                            onChange={value => void saveWorkflowLimit(value)}
-                        />
-                    </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
             <SettingsLayout.Section title="Thread roles">
                 <SettingsLayout.Card divided>
                     {delegationProfiles(settings ?? {}).map(profile => {
@@ -501,6 +447,47 @@ export const DelegationPage = observer(function DelegationPage() {
                         Add custom role
                     </Button>
                 </Box>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title="Delegation limits">
+                <SettingsLayout.Card divided>
+                    {LIMITS.map(({ key, title, description }) => (
+                        <SettingsLayout.Row
+                            key={key}
+                            title={title}
+                            description={description}
+                            footer={savingLimits.has(key) ? 'Saving…' : undefined}
+                        >
+                            <Input
+                                type="number"
+                                size="sm"
+                                className={styles.limitInput}
+                                minValue={1}
+                                maxValue={Number.MAX_SAFE_INTEGER}
+                                aria-label={title}
+                                isDisabled={!limits || savingLimits.has(key)}
+                                value={limits?.[key] ?? Number.NaN}
+                                onChange={value => void saveLimit(key, value)}
+                            />
+                        </SettingsLayout.Row>
+                    ))}
+                    <SettingsLayout.Row
+                        title="Concurrent workers"
+                        description="Workers each new workflow can run at once"
+                        footer={savingWorkflowLimit ? 'Saving…' : undefined}
+                    >
+                        <Input
+                            type="number"
+                            size="sm"
+                            className={styles.limitInput}
+                            minValue={1}
+                            maxValue={64}
+                            aria-label="Concurrent workers"
+                            isDisabled={workflowLimit === undefined || savingWorkflowLimit}
+                            value={workflowLimit ?? Number.NaN}
+                            onChange={value => void saveWorkflowLimit(value)}
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Model usage">
                 <SettingsLayout.Card divided>
@@ -552,6 +539,15 @@ export const DelegationPage = observer(function DelegationPage() {
                             }}
                         />
                     </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title="Native subagents">
+                <SettingsLayout.Card>
+                    <SharedAgentSwitch
+                        id="subagents"
+                        title="Enable native subagents"
+                        description="Allow supported agents to start subagents within a run"
+                    />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <Dialog
