@@ -182,8 +182,8 @@ export async function stopServer(context: ServerContext, server: ServerInfo): Pr
     }
 }
 
-/** Where an opened server goes: into the selected tab of the Browser panel (the surface is the panel's empty tab, which the address replaces), or into a new tab, showing the panel first, unless the person sends such links to the system browser. */
-export type OpenMode = 'navigate' | 'new-tab';
+/** Where an opened server goes: into the selected tab of the Browser panel (the surface is the panel's empty tab, which the address replaces), or into a new tab. Only 'new-tab' from outside the browser follows the link destination preference. */
+export type OpenMode = 'navigate' | 'browser-new-tab' | 'new-tab';
 
 /**
  * Why a server cannot be opened now, as one phrase for a tooltip, or nothing when it can: the window has no browser (the app's shell has one, a page in a plain browser does not), no project is
@@ -213,7 +213,7 @@ export function whyNotOpen(
 
 /**
  * Opens the server's own address, as the daemon gives it in `url`, in the Browser panel: the selected tab loads it (`navigate`, from inside the panel on an empty tab), or a new tab does after
- * the panel is shown (`new-tab`, from anywhere else). The window never builds a `localhost:port` address of its own. A no-op with the reason when `whyNotOpen` says so.
+ * the panel is shown (`browser-new-tab` from a draft, or `new-tab` from outside the browser, respecting preferences). The window never builds a `localhost:port` address of its own. A no-op with the reason when `whyNotOpen` says so.
  * With the built-in browser turned off in Settings the address opens in the system browser, the way the window opens any link (main sends it there while the browser is off).
  */
 export async function openServer(
@@ -238,11 +238,11 @@ export async function openServer(
 
     if (!browser) return refused('The browser is available in the desktop app');
 
-    if (mode === 'new-tab') root.ui.forProject(projectId).openSidePanelTab('browser');
+    if (mode !== 'navigate') root.ui.forProject(projectId).openSidePanelTab('browser');
 
     try {
         await browser.command(
-            mode === 'new-tab' ? { type: 'new', url: server.url } : { type: 'navigate', url: server.url }
+            mode === 'navigate' ? { type: 'navigate', url: server.url } : { type: 'new', url: server.url }
         );
 
         return done;

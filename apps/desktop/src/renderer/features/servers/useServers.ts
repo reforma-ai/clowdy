@@ -30,7 +30,7 @@ export interface ServerActions {
     start: (server: ServerInfo, options?: StartOptions) => Promise<ServerResult>;
     /** Stop. */
     stop: (server: ServerInfo) => Promise<ServerResult>;
-    /** Opens the server's own address: in the selected tab of the Browser panel (`navigate`, from the panel's empty tab) or in a new tab of it (`new-tab`, anywhere else). */
+    /** Opens the server's own address: in the selected tab of the Browser panel (`navigate`, from the panel's empty tab) or in a new tab of it (`browser-new-tab` from a browser draft, or `new-tab` from elsewhere respecting preferences). */
     open: (server: ServerInfo, mode: OpenMode) => Promise<ServerResult>;
     /** Why `open` would do nothing, as a phrase for a tooltip, or `undefined` when it would open. */
     whyNotOpen: (server: ServerInfo) => string | undefined;

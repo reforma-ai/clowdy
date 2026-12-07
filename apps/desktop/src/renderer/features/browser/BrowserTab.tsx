@@ -455,7 +455,7 @@ export default function BrowserTab() {
                     // A card of its own for each empty tab and each draft, so a start that was pressed in one never loads in another. A draft has no tab to load into: its server opens a new one.
                     <BrowserServersCard
                         key={drafting ? `draft-${draft?.key ?? 'first'}` : current?.id}
-                        mode={drafting ? 'new-tab' : 'navigate'}
+                        mode={drafting ? 'browser-new-tab' : 'navigate'}
                     />
                 )}
                 {comments.editor}

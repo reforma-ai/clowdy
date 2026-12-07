@@ -490,7 +490,7 @@ describe('the new tab page', () => {
 
     it('opens no tab of its own when the panel has none, and when [+] is pressed', async () => {
         await show({ selectedId: null, tabs: [] });
-        expect([card()?.dataset.mode, plus().getAttribute('aria-pressed')]).toEqual(['new-tab', 'true']);
+        expect([card()?.dataset.mode, plus().getAttribute('aria-pressed')]).toEqual(['browser-new-tab', 'true']);
 
         await show(two);
         await act(async () => plus().click());
@@ -507,7 +507,7 @@ describe('the new tab page', () => {
         expect([selectedTabs(), plus().getAttribute('aria-pressed'), card()?.dataset.mode]).toEqual([
             [false, false],
             'true',
-            'new-tab',
+            'browser-new-tab',
         ]);
         expect([address().value, document.activeElement === address()]).toEqual(['', true]);
         // The tab that is hidden behind the page is not the one these belong to.

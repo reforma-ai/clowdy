@@ -18,6 +18,7 @@ import {
     serversOf,
 } from '../servers/serversStore';
 import { BrowserServersCard } from './BrowserServers';
+import { browserPreference } from './browserPreference';
 import { siteIcons } from './siteIcons';
 
 import type { FixtureServersOptions } from '../../daemon/fixtureServers';
@@ -147,6 +148,33 @@ describe('the empty tab card', () => {
 
         expect(command).toHaveBeenCalledWith({ type: 'navigate', url: 'http://localhost:6006' });
     });
+
+    it.each(['navigate', 'browser-new-tab'] as const)(
+        'opens launch links inside the browser for %s despite system preferences',
+        async mode => {
+            await setup({ states: ['stopped', 'stopped'], links: true });
+            const destinations = browserPreference.destinations;
+            const open = vi.spyOn(window, 'open').mockReturnValue(null);
+            browserPreference.setWeb('system');
+            browserPreference.setLocal('system');
+
+            try {
+                await render(<Card mode={mode} />);
+                await advance(0);
+                await press(control('Jira board', 'open'));
+                await press(control('Storybook', 'open'));
+
+                expect(command.mock.calls).toEqual([
+                    [{ type: mode === 'navigate' ? 'navigate' : 'new', url: 'https://jira.example.com/boards/12' }],
+                    [{ type: mode === 'navigate' ? 'navigate' : 'new', url: 'http://localhost:6006' }],
+                ]);
+                expect(open).not.toHaveBeenCalled();
+            } finally {
+                browserPreference.setWeb(destinations.web);
+                browserPreference.setLocal(destinations.local);
+            }
+        }
+    );
 
     it('draws a link with the icon of its site once that site was opened, and the link mark for a site that was not', async () => {
         siteIcons.clear();
