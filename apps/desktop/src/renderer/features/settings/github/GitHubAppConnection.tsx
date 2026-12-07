@@ -94,36 +94,49 @@ export function GitHubAppConnection({
             )}
             {status && (
                 <>
-                    <Text variant={compact ? 'xs' : 'sm'} color={compact ? 'secondary' : undefined}>
-                        {status.connected
-                            ? 'GitHub connected'
-                            : compact
-                              ? 'Connect GitHub to access this repository'
-                              : 'Connect GitHub to access your repositories'}
-                    </Text>
+                    {(!compact || !status.authorization) && (
+                        <Text variant={compact ? 'xs' : 'sm'} color={compact ? 'secondary' : undefined}>
+                            {status.connected
+                                ? 'GitHub connected'
+                                : compact
+                                  ? 'Connect GitHub to access this repository'
+                                  : 'Connect GitHub to access your repositories'}
+                        </Text>
+                    )}
                     {status.authorization ? (
                         <Box gap="sm">
-                            <Text variant="sm">Enter this code on GitHub to authorize Clowdy</Text>
+                            <Text variant={compact ? 'xs' : 'sm'} color={compact ? 'secondary' : undefined}>
+                                Enter this code on GitHub
+                            </Text>
                             <Box direction="row" gap="sm" align="center">
                                 <Text variant="code" select="text">
                                     {status.authorization.userCode}
                                 </Text>
-                                <CopyButton value={status.authorization.userCode} />
+                                <CopyButton
+                                    value={status.authorization.userCode}
+                                    size="xs"
+                                    variant="ghost"
+                                    aria-label="Copy code"
+                                />
                             </Box>
                             <Text variant="xs" color="secondary">
                                 The code expires at {new Date(status.authorization.expiresAt).toLocaleTimeString()}
                             </Text>
                             <Box direction="row" gap="sm" wrap>
-                                <Button size="sm" href={status.authorization.verificationUri}>
-                                    Open GitHub authorization
+                                <Button
+                                    size={compact ? 'xs' : 'sm'}
+                                    color="contrast"
+                                    href={status.authorization.verificationUri}
+                                >
+                                    {compact ? 'Open GitHub' : 'Open GitHub authorization'}
                                 </Button>
                                 <Button
-                                    size="sm"
-                                    variant="bordered"
+                                    size={compact ? 'xs' : 'sm'}
+                                    variant={compact ? 'ghost' : 'bordered'}
                                     isPending={pending}
                                     onPress={() => void send(() => transport.cancelGitHubAppAuthorization())}
                                 >
-                                    Cancel authorization
+                                    {compact ? 'Cancel' : 'Cancel authorization'}
                                 </Button>
                             </Box>
                         </Box>
@@ -134,9 +147,10 @@ export function GitHubAppConnection({
                                     size={compact ? 'xs' : 'sm'}
                                     color="contrast"
                                     isPending={pending}
+                                    spinnerPlacement="start"
                                     onPress={() => void send(() => transport.startGitHubAppAuthorization())}
                                 >
-                                    <Github size={14} aria-hidden="true" />
+                                    {!pending && <Github size={14} aria-hidden="true" />}
                                     Connect GitHub
                                 </Button>
                             )}
