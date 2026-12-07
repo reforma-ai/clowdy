@@ -153,13 +153,11 @@ describe('delegation settings', () => {
                 models: [expect.objectContaining({ model })],
             }),
         ]);
-        expect(
-            [...container.querySelectorAll('button')].some(button => button.textContent?.includes('Remove role'))
-        ).toBe(false);
+        expect([...container.querySelectorAll('button')].some(button => button.textContent?.includes('Remove'))).toBe(
+            false
+        );
         await press(button('Configure Docs'));
-        const remove = [...document.querySelectorAll('button')].find(button =>
-            button.textContent?.includes('Remove role')
-        )!;
+        const remove = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Remove'))!;
         await press(remove);
         expect((await transport.getRootSnapshot()).delegation?.profiles).toHaveLength(1);
         await press(remove);

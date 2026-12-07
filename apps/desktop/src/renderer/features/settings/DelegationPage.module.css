@@ -78,3 +78,7 @@
     min-width: 0;
     text-align: end;
 }
+
+.removeRole {
+    margin-inline-end: auto;
+}

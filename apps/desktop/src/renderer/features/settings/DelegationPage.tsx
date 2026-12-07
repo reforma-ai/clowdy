@@ -575,6 +575,9 @@ export const DelegationPage = observer(function DelegationPage() {
                                 {!BUILTIN_DELEGATION_ROLES.some(role => role.id === editing.id) &&
                                     settings?.profiles?.some(role => role.id === editing.id) && (
                                         <ConfirmButton
+                                            className={styles.removeRole}
+                                            color="danger"
+                                            variant="ghost"
                                             onConfirm={() => {
                                                 save(previous => ({
                                                     ...previous,
@@ -583,7 +586,7 @@ export const DelegationPage = observer(function DelegationPage() {
                                                 setEditing(undefined);
                                             }}
                                         >
-                                            Remove role
+                                            Remove
                                         </ConfirmButton>
                                     )}
                                 <Button variant="bordered" onPress={() => setEditing(undefined)}>
