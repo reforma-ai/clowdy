@@ -2,8 +2,8 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
 import { FormField } from '@clowdy/components/FormField';
-import { Radio, RadioGroup } from '@clowdy/components/Radio';
 import { Text } from '@clowdy/components/Text';
+import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { Github } from '@clowdy/icons/logo';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -157,17 +157,19 @@ export function GitHubRepositoryAccess({
         <FormField layout="vertical">
             <FormField.Label>GitHub access</FormField.Label>
             <FormField.Description>Choose how Clowdy accesses this repository</FormField.Description>
-            <RadioGroup
+            <ToggleButtonGroup
                 aria-label="GitHub access"
-                value={switching ?? repository.mode}
+                fullWidth
+                selectedKeys={[switching ?? repository.mode]}
                 isDisabled={switching !== undefined}
-                onChange={mode => {
+                onSelectionChange={keys => {
+                    const mode = [...keys][0];
                     if (mode === 'native' || mode === 'app') void switchMode(repository, mode);
                 }}
             >
-                <Radio value="native">Git and GitHub CLI</Radio>
-                <Radio value="app">Clowdy GitHub App</Radio>
-            </RadioGroup>
+                <ToggleButtonGroupItem value="native">Git and GitHub CLI</ToggleButtonGroupItem>
+                <ToggleButtonGroupItem value="app">Clowdy GitHub App</ToggleButtonGroupItem>
+            </ToggleButtonGroup>
         </FormField>
     );
 

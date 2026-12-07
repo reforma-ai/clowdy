@@ -173,21 +173,23 @@ describe('GitHub access of a repository in the Changes tab', () => {
 });
 
 describe('GitHub access of a folder in Settings', () => {
-    const radio = (mode: string) => container.querySelector<HTMLInputElement>(`input[type="radio"][value="${mode}"]`)!;
+    const modeButton = (mode: 'native' | 'app') =>
+        button(mode === 'native' ? 'Git and GitHub CLI' : 'Clowdy GitHub App')!;
+    const selected = (mode: 'native' | 'app') => modeButton(mode).getAttribute('aria-checked') === 'true';
 
     it('shows both modes and switches the repository to the optional app on request', async () => {
         await renderSettings({ state: 'login_required', ...repo });
-        expect(radio('native').checked).toBe(true);
-        expect(radio('app').checked).toBe(false);
+        expect(selected('native')).toBe(true);
+        expect(selected('app')).toBe(false);
         mocks.setMode.mockResolvedValue({ state: 'login_required', ...app });
-        await act(async () => radio('app').click());
+        await act(async () => modeButton('app').click());
         expect(mocks.setMode).toHaveBeenCalledWith('space', place, 'app', { owner: 'team', name: 'second' });
-        expect(radio('app').checked).toBe(true);
+        expect(selected('app')).toBe(true);
     });
 
     it('keeps a granted app repository visible so it can go back', async () => {
         await renderSettings({ state: 'granted', ...app });
-        expect(radio('app').checked).toBe(true);
-        expect(radio('native').checked).toBe(false);
+        expect(selected('app')).toBe(true);
+        expect(selected('native')).toBe(false);
     });
 });
