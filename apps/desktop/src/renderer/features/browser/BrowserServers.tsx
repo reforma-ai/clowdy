@@ -66,7 +66,7 @@ function Hint({ children, action }: { children: ReactNode; action?: ReactNode })
 /**
  * What an empty browser tab shows in place of the blank page: a hint on what the tab is for, and under it the servers and links of the place the window works in, each with the control for its
  * state, in the middle of the page as one group. A command with no address is left out: Play on it shows a terminal, not a page, and Info and the Terminal tab are where it is run. A card drawn over the page (`data-browser-page-overlay` hides the native view under it, as the welcome does), so it is mounted only while the tab is empty. Playing a server waits until it answers
- * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`new-tab`).
+ * and then loads it in this tab (`mode` `navigate`), or in a new one when no tab is there to take it, as on the new tab page of a draft (`browser-new-tab`).
  */
 export function BrowserServersCard({ mode = 'navigate' }: { mode?: OpenMode }) {
     const { explanation, servers, actions, openFile, folder } = useBrowserServers();
