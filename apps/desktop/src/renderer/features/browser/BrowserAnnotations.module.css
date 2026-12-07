@@ -11,13 +11,19 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-6);
-    border: 1px solid transparent;
-    border-radius: var(--radius-xxl);
     box-shadow: var(--shadow-sm);
     box-sizing: border-box;
     max-height: 132px;
     overflow-y: auto;
     color: var(--color-text-secondary);
+}
+
+/* The shared ring sits at the card edge. Keep the compact annotation pill's
+ * round corners and avoid a real border that would inset the ring. */
+.surface > .editor {
+    border: none;
+    border-radius: var(--radius-xxl);
+    corner-shape: round;
 }
 
 .surface {
