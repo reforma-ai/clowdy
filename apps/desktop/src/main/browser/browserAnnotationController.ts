@@ -31,7 +31,6 @@ type Session = {
     dragging?: boolean;
     moveQueued?: boolean;
     pendingId?: string;
-    modifiers?: { forceElement: boolean };
     editor?: boolean;
     capturing?: boolean;
     outsidePending?: boolean;
@@ -214,15 +213,6 @@ export class BrowserAnnotationController {
                     : null;
         if (!phase) return !session.suspended && input.type === 'contextMenu';
         if (session.suspended && phase !== 'move') return false;
-        // Electron's native before-mouse-event can omit the optional modifiers payload.
-        // Preserve the actual keyboard state in that case instead of clearing held Cmd/Ctrl.
-        const modifiers = input.modifiers;
-        const forceElement = modifiers
-            ? process.platform === 'darwin'
-                ? modifiers.some(key => key === 'meta' || key === 'command' || key === 'cmd')
-                : modifiers.some(key => key === 'control' || key === 'ctrl')
-            : (session.modifiers?.forceElement ?? false);
-        this.modifiers(contents, false, forceElement);
         if (phase === 'down') session.dragging = input.button === 'left';
         const drag = session.dragging;
         if (phase === 'up') {
@@ -244,7 +234,6 @@ export class BrowserAnnotationController {
                 phase,
                 x: input.x / scale,
                 y: input.y / scale,
-                ...(forceElement ? { forceElement } : {}),
                 visualScale: 1 / scale,
                 button: input.button === 'right' ? 2 : input.button === 'middle' ? 1 : 0,
             }),
@@ -257,15 +246,6 @@ export class BrowserAnnotationController {
         );
         // Drag motion is withheld while the selection is in progress; ordinary hover is not.
         return !session.suspended && (phase !== 'move' || !!drag);
-    }
-
-    modifiers(contents: WebContents, _shift: boolean, forceElement: boolean, _guestInput = true): void {
-        const session = this.#session;
-        if (!session || session.contents !== contents || !session.valid()) return;
-        if (session.modifiers?.forceElement !== forceElement) {
-            session.modifiers = { forceElement };
-            this.#queue(session, annotationGuestScript('modifiers', session.modifiers));
-        }
     }
 
     spaceFromWindow(contents: WebContents): boolean {

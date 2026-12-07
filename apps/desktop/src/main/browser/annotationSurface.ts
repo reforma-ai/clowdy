@@ -21,7 +21,6 @@ type Entry = {
     ready: boolean;
     focused: boolean;
     offscreen?: boolean;
-    modifiers?: (shift: boolean, forceElement: boolean) => void;
     releaseSpace?: () => void;
 };
 const entries = new Map<number, Entry>();
@@ -73,12 +72,8 @@ function update(entry: Entry) {
     }
 }
 
-export function attachAnnotationSurface(
-    parent: BrowserWindow,
-    modifiers?: Entry['modifiers'],
-    releaseSpace?: Entry['releaseSpace']
-) {
-    const entry: Entry = { parent, ready: false, focused: false, modifiers, releaseSpace, pageVisible: true };
+export function attachAnnotationSurface(parent: BrowserWindow, releaseSpace?: Entry['releaseSpace']) {
+    const entry: Entry = { parent, ready: false, focused: false, releaseSpace, pageVisible: true };
     const contentsId = parent.webContents.id;
     entries.set(contentsId, entry);
     const refresh = () => update(entry);
@@ -137,7 +132,6 @@ async function create(entry: Entry, preload: string, offscreen = false) {
     view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     view.webContents.on('will-navigate', event => event.preventDefault());
     view.webContents.on('before-input-event', (_event, input) => {
-        entry.modifiers?.(input.shift, process.platform === 'darwin' ? input.meta : input.control);
         if ((input.code === 'Space' || input.key === ' ') && input.type === 'keyUp') entry.releaseSpace?.();
     });
     try {

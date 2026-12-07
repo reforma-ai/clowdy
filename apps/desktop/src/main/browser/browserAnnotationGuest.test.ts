@@ -60,7 +60,6 @@ describe('annotation guest isolated program', () => {
         expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('regions');
         expect(shadow.querySelector('.selected')).toBeNull();
         expect(shadow.querySelector('.selected-element')).not.toBeNull();
-        run('modifiers', {});
         expect(shadow.querySelector<HTMLElement>('.annotation-cursor')?.dataset.kind).toBe('');
     });
 
@@ -228,24 +227,19 @@ describe('annotation guest isolated program', () => {
             run('theme', '#8c8afa');
             expect((shadow.host as HTMLElement).style.getPropertyValue('--annotation-accent')).toBe('#8c8afa');
             run('theme', '#6d6af8');
-            expect(shadow.querySelector('.hover')).toBeNull();
-            run('modifiers', {});
+            expect(shadow.querySelector('.hover')).not.toBeNull();
             expect(cursor.dataset.kind).toBe('text');
             expect(cursor.querySelector('.bubble')).toBe(bubble);
-            run('modifiers', { forceElement: true });
-            expect(cursor.dataset.kind).toBe('comment');
-            expect(shadow.querySelector('.hover')).not.toBeNull();
             expect(shadow.querySelector('.element-tag')?.textContent).toBe('div');
             expect(shadow.querySelector('.element-size')?.textContent).toBe('80 × 60');
-            run('pointer', { phase: 'down', x: 30, y: 40, forceElement: true, button: 0 });
-            run('pointer', { phase: 'up', x: 30, y: 40, forceElement: true, button: 0 });
+            point('down', 30, 40);
+            point('up', 30, 40);
             expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('element');
             expect(shadow.querySelector('.selected-element')).not.toBeNull();
             run('dismiss', { x: 30, y: 40, visualScale: 1 });
-            run('modifiers', {});
             expect(cursor.dataset.kind).toBe('text');
             expect(cursor.querySelector('.bubble')).toBe(bubble);
-            expect(shadow.querySelector('.hover')).toBeNull();
+            expect(shadow.querySelector('.hover')).not.toBeNull();
             point('down', 30, 40);
             point('up', 50, 40);
             const selection = (run('poll') as AnnotationGuestPoll).selection!;

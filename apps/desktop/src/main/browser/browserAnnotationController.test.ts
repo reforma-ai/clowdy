@@ -74,7 +74,6 @@ describe('browser annotation session boundary', () => {
         expect(controller.pointer(contents, { type: 'mouseMove', x: 30, y: 40 }, 0.5)).toBe(false);
         expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 0.5)).toBe(true);
         expect(controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 30, y: 40 }, 0.5)).toBe(true);
-        controller.modifiers(contents, true, false, false);
 
         controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 40, y: 50 }, 1);
         await controller.command({ type: 'poll', ...scope }, target);
@@ -84,8 +83,6 @@ describe('browser annotation session boundary', () => {
             action: 'dismiss',
             input: { x: 20, y: 25, visualScale: 0.5 },
         });
-        controller.modifiers(contents, false, true);
-        controller.modifiers(contents, false, false);
         expect(controller.space(contents, true)).toBe(true);
         expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 0.5)).toBe(false);
         expect(controller.space(contents, false)).toBe(true);
@@ -93,10 +90,6 @@ describe('browser annotation session boundary', () => {
         expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
             action: 'pointer',
             input: { phase: 'down', x: 30, y: 40, button: 0, visualScale: 1 },
-        });
-        expect(execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code))).toContainEqual({
-            action: 'modifiers',
-            input: { forceElement: true },
         });
     });
 

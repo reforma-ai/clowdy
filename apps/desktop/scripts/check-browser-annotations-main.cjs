@@ -118,9 +118,6 @@ async function checkTrustedSurface() {
             nativeInputs.push(input);
             if (controller.pointer(contents, input, 1)) event.preventDefault();
         });
-        contents.on('before-input-event', (_event, input) => {
-            controller.modifiers(contents, input.shift, process.platform === 'darwin' ? input.meta : input.control);
-        });
         const wait = async predicate => {
             const until = Date.now() + 3000;
             while (!(await predicate()) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 20));
@@ -246,11 +243,7 @@ async function checkRealComposer() {
         pointerPosition: () => ({ x: 550, y: 300, visualScale: 1 }),
     };
     ipcMain.handle('fixture:annotation', (_event, command) => controller.command(command, target));
-    attachAnnotationSurface(
-        parent,
-        (shift, force) => controller.modifiers(contents, shift, force, false),
-        () => controller.space(contents, false)
-    );
+    attachAnnotationSurface(parent, () => controller.space(contents, false));
     const keyEvents = [];
     parent.webContents.on('before-input-event', (event, input) => {
         if (input.code === 'Space' || input.key === ' ') {
@@ -269,7 +262,6 @@ async function checkRealComposer() {
     contents.on('before-input-event', (_event, input) => {
         if (input.code === 'Space' || input.key === ' ')
             keyEvents.push({ source: 'guest', type: input.type, code: input.code });
-        controller.modifiers(contents, input.shift, process.platform === 'darwin' ? input.meta : input.control);
         if (input.code === 'Space' || input.key === ' ') controller.space(contents, input.type === 'keyDown');
     });
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -845,15 +837,6 @@ app.whenReady().then(async () => {
         await command('dismiss');
         contents.sendInputEvent({ type: 'mouseMove', x: 30, y: 110 });
         await new Promise(resolve => setTimeout(resolve, 100));
-        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
-        controller.modifiers(contents, true, false);
-        await command('poll');
-        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
-        controller.modifiers(contents, false, true);
-        await command('poll');
-        assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
-        controller.modifiers(contents, false, false);
-        await command('poll');
         assert.equal(await contents.executeJavaScript('getComputedStyle(document.querySelector("p")).cursor'), 'none');
         nativeEvents = 0;
         contents.sendInputEvent({ type: 'mouseDown', x: 80, y: 40, button: 'left', clickCount: 1 });

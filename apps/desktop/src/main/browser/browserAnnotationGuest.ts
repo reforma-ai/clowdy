@@ -11,9 +11,8 @@ export type AnnotationGuestSelection = {
     pin: { x: number; y: number; viewport: Viewport };
 };
 export type AnnotationGuestBind = { id: string; sequence: number };
-export type AnnotationGuestModifiers = { forceElement?: boolean };
 export type AnnotationGuestPoint = { x: number; y: number; visualScale: number };
-export type AnnotationGuestPointer = AnnotationGuestModifiers & {
+export type AnnotationGuestPointer = {
     phase: 'down' | 'move' | 'up';
     x: number;
     y: number;
@@ -62,7 +61,6 @@ type Controller = {
     pointer(input: AnnotationGuestPointer): void;
     space(held: boolean, point?: AnnotationGuestPoint | null): void;
     position(id: string): { x: number; y: number; viewport: Viewport } | null | undefined;
-    modifiers(input: AnnotationGuestModifiers): void;
     bind(input: AnnotationGuestBind): boolean;
     dismiss(point?: AnnotationGuestPoint): void;
     editor(): void;
@@ -86,7 +84,6 @@ function guestController(): Controller {
     let visible: AnnotationGuestMarker[] = [];
     let hover: Element | undefined;
     let lastPointer: { x: number; y: number } | undefined;
-    let modifierState: AnnotationGuestModifiers = {};
     let gesture: { x: number; y: number; element: Element; text?: { node: Node; offset: number } } | undefined;
     let preview: Rect[] = [];
     let observer: MutationObserver | undefined;
@@ -469,18 +466,14 @@ function guestController(): Controller {
     function updateHover(force = false) {
         if (suspended) return;
         const point = lastPointer;
-        const text = !!point && !modifierState.forceElement && !!position(point.x, point.y);
-        const nextHover = point && !text ? elementAt(point.x, point.y) : undefined;
+        const text = !!point && !!position(point.x, point.y);
+        const nextHover = point ? elementAt(point.x, point.y) : undefined;
         const nextCursor = !point ? null : current || editingMarker ? null : text ? 'text' : 'comment';
         const changed = hover !== nextHover || currentCursor !== (nextCursor ?? '');
         hover = nextHover;
         setCursor(nextCursor);
         // A move inside the same target changes only the cursor's transform, not its labels or markers.
         if (force || changed) paint();
-    }
-    function modifiers(input: AnnotationGuestModifiers) {
-        modifierState = input;
-        updateHover();
     }
     function begin(e: PointerEvent) {
         if (!e.isTrusted || suspended || ownTarget(e)) return;
@@ -492,7 +485,7 @@ function guestController(): Controller {
             x: e.clientX,
             y: e.clientY,
             element,
-            text: modifierState.forceElement ? undefined : position(e.clientX, e.clientY),
+            text: position(e.clientX, e.clientY),
         };
         preview = [];
         clearOwnedSelection();
@@ -682,9 +675,6 @@ function guestController(): Controller {
         if (suspended) return;
         // Track motion directly; only the two glyph parts animate, not this hotspot.
         if (cursorNode) cursorNode.style.transform = `translate(${input.x}px, ${input.y}px) scale(${visualScale})`;
-        if (!!modifierState.forceElement !== !!input.forceElement) {
-            modifiers(input);
-        }
         const hit = () =>
             markerHits.find(
                 marker =>
@@ -728,7 +718,6 @@ function guestController(): Controller {
     function reset() {
         if (gesture) clearOwnedSelection();
         suspended = false;
-        modifierState = {};
         lastPointer = undefined;
         markerPressed = undefined;
         gesture = undefined;
@@ -896,7 +885,6 @@ function guestController(): Controller {
         overlay = undefined;
         cursorNode = undefined;
         lastPointer = undefined;
-        modifierState = {};
         visualScale = 1;
         setCursor(null);
         clearOwnedSelection();
@@ -914,7 +902,6 @@ function guestController(): Controller {
         stop,
         pointer,
         space,
-        modifiers,
         position(id) {
             if (observer) checkMutations(observer.takeRecords());
             const anchor = markerAnchors.get(id);
@@ -996,7 +983,6 @@ export function annotationGuestScript(
         | 'verify'
         | 'pointer'
         | 'space'
-        | 'modifiers'
         | 'position'
         | 'theme'
         | 'bind'
@@ -1009,7 +995,6 @@ export function annotationGuestScript(
         | AnnotationGuestPointer
         | AnnotationGuestPoint
         | { held: boolean; point: AnnotationGuestPoint | null }
-        | AnnotationGuestModifiers
         | boolean
         | AnnotationGuestBind
 ): string {
@@ -1035,8 +1020,6 @@ export function annotationGuestScript(
             return `${reference}?.theme(${JSON.stringify(data)})`;
         case 'position':
             return `${reference}?.position(${JSON.stringify(data)})`;
-        case 'modifiers':
-            return `${reference}?.modifiers(${JSON.stringify(data)})`;
         case 'space':
             return typeof data === 'object' && 'held' in data
                 ? `${reference}?.space(${JSON.stringify(data.held)},${JSON.stringify(data.point)})`

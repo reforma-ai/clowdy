@@ -600,11 +600,6 @@ export class BrowserViews {
             this.#annotations.space(contents, false);
         });
         contents.on('before-input-event', (event, input) => {
-            this.#annotations.modifiers(
-                contents,
-                input.shift,
-                process.platform === 'darwin' ? input.meta : input.control
-            );
             if (
                 (input.code === 'Space' || input.key === ' ') &&
                 (input.type === 'keyUp' || (!input.meta && !input.control && !input.alt)) &&
@@ -906,11 +901,6 @@ export class BrowserViews {
                   }
                 : undefined
         );
-    }
-
-    annotationModifiers(shift: boolean, forceElement: boolean): void {
-        const tab = this.#tabs.find(item => item.id === this.#selected);
-        if (tab) this.#annotations.modifiers(tab.view.webContents, shift, forceElement, false);
     }
 
     annotationSpaceFromWindow(): boolean {

@@ -16,7 +16,6 @@ interface Surface {
     bounds: BrowserBounds | null;
     ignoreMouseEvents: boolean;
     focusHandled?: boolean;
-    forwardModifiers?: boolean;
     timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -106,10 +105,7 @@ function update(entry: Entry) {
     for (const surface of entry.surfaces.values()) updateSurface(entry, surface.child, surface.bounds);
 }
 
-export function attachAskOverlay(
-    parent: BrowserWindow,
-    annotationModifiers?: (shift: boolean, forceElement: boolean) => void
-): void {
+export function attachAskOverlay(parent: BrowserWindow): void {
     const contentsId = parent.webContents.id;
     const entry: Entry = { parent, bounds: null, opening: false, sheetOpen: false, surfaces: new Map() };
     entries.set(contentsId, entry);
@@ -122,10 +118,6 @@ export function attachAskOverlay(
             surface.timer = undefined;
             surface.child = child;
             child.setIgnoreMouseEvents(surface.ignoreMouseEvents, { forward: true });
-            child.webContents.on('before-input-event', (_event, input) => {
-                if (surface.forwardModifiers)
-                    annotationModifiers?.(input.shift, process.platform === 'darwin' ? input.meta : input.control);
-            });
         } else if (name === ASK_OVERLAY_NAME && entry.opening) {
             entry.opening = false;
             entry.child = child;
@@ -229,7 +221,6 @@ export function registerAskOverlayIpc(ipcMain: IpcMain): void {
         )
             throw new Error('Invalid overlay options');
         surface.bounds = validateBounds(entry, input);
-        if ((options as { focusOnShow?: boolean } | undefined)?.focusOnShow) surface.forwardModifiers = true;
         surface.ignoreMouseEvents =
             (options as { ignoreMouseEvents?: boolean } | undefined)?.ignoreMouseEvents ?? false;
         surface.child?.setIgnoreMouseEvents(surface.ignoreMouseEvents, { forward: true });
