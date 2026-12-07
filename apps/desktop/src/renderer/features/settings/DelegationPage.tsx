@@ -181,6 +181,16 @@ function RoleToolDeny({
         browser: 'Allow browser and computer',
         git: 'Allow worktree and Git',
     };
+    // Keep previously configured restrictions visible so they can be cleared.
+    const visibleClowdyCategories = DELEGATION_TOOL_CATEGORIES.filter(
+        category =>
+            (category.id !== 'coordination' && category.id !== 'git') ||
+            categories.includes(category.id) ||
+            category.tools.some(tool => tools.includes(tool))
+    );
+    const visibleClaudeCategories = CLAUDE_NATIVE_TOOL_CATEGORIES.filter(
+        category => category.id === 'subagents' || claude.includes(category.id)
+    );
     return (
         <Box gap="xxl">
             <Box gap="md" role="group" aria-label="Clowdy commands">
@@ -191,7 +201,7 @@ function RoleToolDeny({
                     </Text>
                 </Box>
                 <Box gap="sm">
-                    {DELEGATION_TOOL_CATEGORIES.map(category => {
+                    {visibleClowdyCategories.map(category => {
                         const whole = categories.includes(category.id);
                         const some = !whole && category.tools.some(tool => tools.includes(tool));
                         return (
@@ -231,11 +241,12 @@ function RoleToolDeny({
                 <Box gap="xxs">
                     <Text variant="heading-5">Claude Code tools</Text>
                     <Text variant="sm" color="secondary">
-                        Claude Code only. Disabling shell also disables Clowdy commands. This is not a sandbox.
+                        Claude Code only. This is not a sandbox.
+                        {claude.includes('shell') && ' Disabling shell also disables Clowdy commands.'}
                     </Text>
                 </Box>
                 <Box gap="sm">
-                    {CLAUDE_NATIVE_TOOL_CATEGORIES.map(category => (
+                    {visibleClaudeCategories.map(category => (
                         <Switch
                             key={category.id}
                             size="sm"

@@ -23,6 +23,16 @@ beforeEach(async context => {
         requestId: 'request-initial',
         settings: {
             research: [{ kind: 'model', engine: 'retired-provider', model: 'old-model' }],
+            ...(context.task.name.includes('legacy hidden') && {
+                profiles: [
+                    {
+                        id: 'review',
+                        label: 'Review',
+                        description: '',
+                        deny: { categories: ['git'], tools: ['lock_acquire'], claude: ['shell', 'edits', 'web'] },
+                    },
+                ],
+            }),
             ...(context.task.name.includes('legacy partial') && {
                 profiles: [
                     { id: 'review', label: 'Review', description: '', deny: { tools: ['task_get', 'chat_tell'] } },
@@ -293,29 +303,51 @@ describe('delegation settings', () => {
         await press(button('Configure Research'));
         expect(
             document.querySelectorAll('[role="group"][aria-label="Claude Code tools"] [role="switch"]')
-        ).toHaveLength(4);
+        ).toHaveLength(1);
         expect(document.querySelectorAll('[role="group"][aria-label="Clowdy commands"] [role="switch"]')).toHaveLength(
-            7
+            5
         );
-        expect(box('Enable shell').checked).toBe(true);
+        expect(box('Enable sub-agents').checked).toBe(true);
         expect(document.body.textContent).toContain('Claude Code only');
         expect(document.body.textContent).toContain('This is not a sandbox');
-        await act(async () => box('Enable shell').click());
+        await act(async () => box('Enable sub-agents').click());
         await act(async () => box('Allow tasks').click());
         await press(button('Save role'));
         await vi.waitFor(async () =>
-            expect((await research())?.deny).toEqual({ categories: ['tasks'], claude: ['shell'] })
+            expect((await research())?.deny).toEqual({ categories: ['tasks'], claude: ['subagents'] })
         );
         // Clearing the Clowdy tools keeps the Claude Code denial, and clearing that too leaves the role unrestricted.
         await press(button('Configure Research'));
-        expect(box('Enable shell').checked).toBe(false);
+        expect(box('Enable sub-agents').checked).toBe(false);
         await act(async () => box('Allow tasks').click());
         await press(button('Save role'));
-        await vi.waitFor(async () => expect((await research())?.deny).toEqual({ claude: ['shell'] }));
+        await vi.waitFor(async () => expect((await research())?.deny).toEqual({ claude: ['subagents'] }));
         await press(button('Configure Research'));
-        await act(async () => box('Enable shell').click());
+        await act(async () => box('Enable sub-agents').click());
         await press(button('Save role'));
         await vi.waitFor(async () => expect((await research())?.deny).toBeUndefined());
+    });
+
+    it('keeps legacy hidden restrictions visible until explicitly cleared', async () => {
+        await press(button('Configure Review'));
+        const toggle = (label: string) =>
+            [...document.querySelectorAll('label')]
+                .find(element => element.textContent?.trim() === label)!
+                .querySelector('input')!;
+        for (const label of [
+            'Allow worktree and Git',
+            'Allow board and locks',
+            'Enable shell',
+            'Enable file edits',
+            'Enable web fetch and search',
+        ]) {
+            expect(toggle(label).checked).toBe(false);
+            await act(async () => toggle(label).click());
+        }
+        await saveRole();
+        expect(
+            (await transport.getRootSnapshot()).delegation?.profiles?.find(role => role.id === 'review')?.deny
+        ).toBeUndefined();
     });
 
     it('saves the worker limit for new workflows', async () => {
