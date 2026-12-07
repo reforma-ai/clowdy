@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NewChatDrafts } from '../../stores/NewChatDrafts';
 import { addAnnotationReference, annotationDraftOf } from '../chats/composerAnnotations';
 import { draftOf } from '../chats/composerDrafts';
+import { AnnotationComposerCard } from './AnnotationComposerCard';
 import { annotationOwner, saveNewAnnotation, useBrowserAnnotations } from './BrowserAnnotations';
 import { annotationComposerDock } from './browserAnnotationDock';
 
@@ -428,11 +429,9 @@ describe('browser comment ownership', () => {
             expect(div.querySelector('textarea')?.value).toBe('Keep this text');
             expect(div.querySelector('img')).toBeNull();
             await act(async () => {
-                const cancel = [...div.querySelectorAll('button')].find(
-                    button => button.getAttribute('aria-label') === 'Cancel'
+                div.querySelector('textarea')!.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
                 );
-                expect(cancel).toBeDefined();
-                cancel!.click();
                 await settle();
             });
             expect(div.querySelector('textarea')).toBeNull();
@@ -548,6 +547,62 @@ describe('browser comment ownership', () => {
                 root.unmount();
                 await settle();
             });
+            div.remove();
+        }
+    });
+});
+
+describe('browser comment card', () => {
+    it('saves on Enter, leaves Shift+Enter and composition alone, and disables empty saves', async () => {
+        const div = document.createElement('div');
+        document.body.append(div);
+        const root = createRoot(div);
+        const onAction = vi.fn();
+        const model = {
+            id: 'comment',
+            text: 'Comment',
+            editing: false,
+            pending: false,
+            canSave: true,
+            dark: false,
+            maxHeight: 132,
+        };
+        const render = (overrides = {}) =>
+            act(() => root.render(<AnnotationComposerCard model={{ ...model, ...overrides }} onAction={onAction} />));
+        const key = async (options: KeyboardEventInit) => {
+            const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options });
+            await act(() => div.querySelector('textarea')!.dispatchEvent(event));
+            return event.defaultPrevented;
+        };
+        try {
+            await render();
+            expect(div.querySelector('[data-multiline]')).toBeNull();
+            expect(div.querySelectorAll('button')).toHaveLength(1);
+            expect(await key({ shiftKey: true })).toBe(false);
+            expect(await key({ isComposing: true })).toBe(false);
+            expect(onAction).not.toHaveBeenCalled();
+            expect(await key({})).toBe(true);
+            expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: 'save' });
+            onAction.mockClear();
+            await render({ text: '   ' });
+            expect(await key({})).toBe(true);
+            await render({ canSave: false });
+            expect(await key({})).toBe(true);
+            expect(onAction).not.toHaveBeenCalled();
+            await render({ text: 'First\nSecond' });
+            expect(div.querySelector('[data-multiline]')).not.toBeNull();
+            expect(div.querySelectorAll('button')).toHaveLength(1);
+            await render({ editing: true });
+            expect(div.querySelector('[data-multiline]')).not.toBeNull();
+            expect(
+                [...div.querySelectorAll('button')].map(
+                    button => button.getAttribute('aria-label') ?? button.textContent
+                )
+            ).toEqual(['Delete comment', 'Cancel', 'Save comment']);
+            await act(() => div.querySelectorAll('button')[1]!.click());
+            expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: 'cancel' });
+        } finally {
+            await act(() => root.unmount());
             div.remove();
         }
     });

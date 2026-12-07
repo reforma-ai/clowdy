@@ -591,6 +591,16 @@ async function checkRealComposer() {
         await setText('Please adjust the spacing\nKeep the heading aligned\nCheck the mobile size');
         const multiline = await snapshot('01-multiline');
         assert(multiline.height > compact.height, 'editor must grow for multiline comments');
+        const footerBelowField = () =>
+            child().webContents.executeJavaScript(`(() => {
+                const field = document.querySelector('textarea').getBoundingClientRect();
+                const save = document.querySelector('[aria-label="Save comment"]').getBoundingClientRect();
+                return save.top >= field.bottom;
+            })()`);
+        assert(await footerBelowField(), 'multiline comment needs a separate footer');
+        await setText('A long comment that wraps naturally across more than one line of the compact field.');
+        await wait(footerBelowField);
+        await snapshot('01-wrapped');
         await setText('Please adjust the spacing');
         const shrunk = await snapshot('01-restored');
         assert.equal(shrunk.height, compact.height);
@@ -659,13 +669,24 @@ async function checkRealComposer() {
         await run('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Short page").click()');
         await sleep(200);
         await child().webContents.executeJavaScript(
-            'Array.from(document.querySelectorAll("button")).find(b=>b.getAttribute("aria-label")==="Save comment").click()'
+            `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`
         );
         await wait(async () => await run(`!!document.querySelector('[aria-label="Browser comment drafts"]')`));
         await sleep(150);
         click(90, 30);
         await wait(visibleEditor);
         await snapshot('03-saved');
+        assert(await footerBelowField(), 'editing always needs a separate footer');
+        assert(
+            await child().webContents.executeJavaScript(`(() => {
+                const remove = document.querySelector('[aria-label="Delete comment"]');
+                const cancel = [...document.querySelectorAll('button')].find(button => button.textContent === 'Cancel');
+                const save = document.querySelector('[aria-label="Save comment"]');
+                return remove.getBoundingClientRect().right < cancel.getBoundingClientRect().left &&
+                    cancel.getBoundingClientRect().right < save.getBoundingClientRect().left;
+            })()`),
+            'editing footer must order Delete, Cancel, Save'
+        );
         darkTheme = true;
         await run('document.documentElement.classList.add("dark")');
         await sleep(300);

@@ -1,8 +1,9 @@
 import { Button } from '@clowdy/components/Button';
 import { Textarea } from '@clowdy/components/Textarea';
-import { Close, Trash } from '@clowdy/icons/14';
+import { Trash } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
 import { MAX_BROWSER_COMMENT_CHARS } from '@clowdy/protocol';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import styles from './BrowserAnnotations.module.css';
 
@@ -15,6 +16,36 @@ export function AnnotationComposerCard({
     model: AnnotationSurfaceModel;
     onAction: (action: AnnotationSurfaceAction) => void;
 }) {
+    const form = useRef<HTMLDivElement>(null);
+    const measure = useRef<HTMLSpanElement>(null);
+    const [wrapped, setWrapped] = useState(false);
+    const multiline = model.editing || model.text.includes('\n') || wrapped;
+    const canSave = !model.pending && !!model.text.trim() && model.canSave;
+
+    // Measure against the compact layout even when the field is full width, so
+    // expanding a wrapped line cannot immediately collapse it again.
+    useLayoutEffect(() => {
+        if (!form.current || !measure.current || model.editing) return;
+        const container = form.current;
+        const text = measure.current;
+        const check = () => {
+            const reserve = parseFloat(getComputedStyle(container).columnGap) || 0;
+            const button = container.querySelector('button');
+            const buttonWidth = button?.getBoundingClientRect().width ?? 0;
+            const fieldInset = 6;
+            if (container.clientWidth > 0) {
+                setWrapped(
+                    text.getBoundingClientRect().width + buttonWidth + reserve + fieldInset > container.clientWidth
+                );
+            }
+        };
+        check();
+        const observer = new ResizeObserver(check);
+        observer.observe(container);
+        observer.observe(text);
+        return () => observer.disconnect();
+    }, [model.text, model.editing]);
+
     return (
         <div className={styles.surface}>
             <div
@@ -29,7 +60,12 @@ export function AnnotationComposerCard({
             >
                 <div role="group" aria-label={model.editing ? 'Edit browser comment' : 'New browser comment'}>
                     {model.status && <div role="status">{model.status}</div>}
-                    <div className={styles.form}>
+                    <div ref={form} className={styles.form} data-multiline={multiline || undefined}>
+                        <div className={styles.measureClip} aria-hidden="true">
+                            <span ref={measure} className={styles.measure}>
+                                {model.text}
+                            </span>
+                        </div>
                         <Textarea
                             aria-label="Comment"
                             className={styles.field}
@@ -42,15 +78,21 @@ export function AnnotationComposerCard({
                             value={model.text}
                             maxLength={MAX_BROWSER_COMMENT_CHARS}
                             isDisabled={model.pending}
+                            onKeyDown={event => {
+                                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                                event.preventDefault();
+                                if (canSave) onAction({ type: 'save' });
+                            }}
                             onChange={text => onAction({ type: 'text', text })}
                         />
                         <div className={styles.actions}>
                             {model.editing && (
                                 <Button
-                                    size="xs"
+                                    size="sm"
                                     color="secondary"
                                     variant="transparent"
                                     iconOnly
+                                    className={styles.delete}
                                     aria-label="Delete comment"
                                     isDisabled={model.pending}
                                     onPress={() => onAction({ type: 'delete' })}
@@ -58,29 +100,30 @@ export function AnnotationComposerCard({
                                     <Trash aria-hidden />
                                 </Button>
                             )}
-                            <Button
-                                size="xs"
-                                color="secondary"
-                                variant="transparent"
-                                iconOnly
-                                aria-label="Cancel"
-                                isDisabled={model.pending}
-                                onPress={() => onAction({ type: 'cancel' })}
-                            >
-                                <Close aria-hidden />
-                            </Button>
+                            {model.editing && (
+                                <Button
+                                    size="sm"
+                                    rounded
+                                    color="secondary"
+                                    variant="filled"
+                                    isDisabled={model.pending}
+                                    onPress={() => onAction({ type: 'cancel' })}
+                                >
+                                    Cancel
+                                </Button>
+                            )}
                             <Button
                                 size="sm"
                                 rounded
                                 variant="filled"
                                 color="accent"
-                                iconOnly
+                                iconOnly={!model.editing}
                                 aria-label="Save comment"
-                                isDisabled={model.pending || !model.text.trim() || !model.canSave}
+                                isDisabled={!canSave}
                                 isPending={model.pending}
                                 onPress={() => onAction({ type: 'save' })}
                             >
-                                <SendBold aria-hidden />
+                                {model.editing ? 'Save' : <SendBold aria-hidden />}
                             </Button>
                         </div>
                     </div>
