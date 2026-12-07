@@ -47,7 +47,8 @@
     flex: 1 1 0;
     min-width: 0;
     align-self: center;
-    margin-inline-start: var(--spacing-4);
+    margin-inline-start: var(--spacing-sm);
+    --clowdy-textarea-line-height: var(--spacing-20);
 }
 
 .actions {
@@ -69,7 +70,7 @@
     min-height: 0;
     align-self: stretch;
     width: auto;
-    margin-inline-end: var(--spacing-4);
+    margin-inline-end: var(--spacing-sm);
 }
 
 .form[data-multiline] .actions {
@@ -105,7 +106,8 @@
 }
 
 .measure {
-    @ruleset typography-text-sm;
+    @ruleset typography-text-md;
+    line-height: var(--spacing-20);
     display: block;
     width: max-content;
     white-space: pre;

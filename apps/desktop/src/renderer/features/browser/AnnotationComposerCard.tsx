@@ -46,7 +46,13 @@ export function AnnotationComposerCard({
             const reserve = parseFloat(getComputedStyle(container).columnGap) || 0;
             const button = container.querySelector('button');
             const buttonWidth = button?.getBoundingClientRect().width ?? 0;
-            const fieldInset = 6;
+            const field = container.querySelector('textarea')?.parentElement;
+            const fieldStyle = field && getComputedStyle(field);
+            const fieldInset = fieldStyle
+                ? (parseFloat(fieldStyle.marginInlineStart) || 0) +
+                  (parseFloat(fieldStyle.borderLeftWidth) || 0) +
+                  (parseFloat(fieldStyle.borderRightWidth) || 0)
+                : 0;
             if (container.clientWidth > 0) {
                 setWrapped(
                     text.getBoundingClientRect().width + buttonWidth + reserve + fieldInset > container.clientWidth
@@ -84,7 +90,7 @@ export function AnnotationComposerCard({
                             aria-label="Comment"
                             className={styles.field}
                             variant="inline"
-                            size="sm"
+                            size="md"
                             autoResize
                             autoFocus
                             placeholder="Add a comment…"
