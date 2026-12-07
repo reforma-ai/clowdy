@@ -45,17 +45,19 @@ body:has([data-browser-toast-anchor]) [data-toast-region] {
     top: calc(anchor(--browser-toast-root top) + var(--spacing-6));
     right: calc(anchor(--browser-toast-root right) + var(--spacing-6));
     bottom: calc(anchor(--browser-toast-page top) + var(--spacing-4));
-    width: min(400px, max(0px, calc(anchor-size(--browser-toast-root width) - var(--spacing-12))));
+    width: max-content;
+    height: max-content;
+    max-height: stretch;
+    max-width: min(400px, max(0px, calc(anchor-size(--browser-toast-root width) - var(--spacing-12))));
     --clowdy-toast-max-width: 100%;
     flex-direction: column;
     overflow: hidden auto;
     scrollbar-width: none;
-    pointer-events: none;
+    app-region: no-drag;
 }
 
 body:has([data-browser-toast-anchor]) [data-toast-region] > [data-toast] {
     flex: none;
-    pointer-events: auto;
 }
 
 html[data-window-buttons-leading] {
