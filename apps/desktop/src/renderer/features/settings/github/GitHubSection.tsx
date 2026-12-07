@@ -1,5 +1,3 @@
-import { Box } from '@clowdy/components/Box';
-import { Card } from '@clowdy/components/Card';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
@@ -57,18 +55,9 @@ export const GitHubSection = observer(function GitHubSection() {
                     <GitHubCard setup={setup} commands={commands} />
                 </div>
             )}
-            <Card variant="bordered" size="sm" padding="md" aria-label="Clowdy GitHub App">
-                <Box gap="sm">
-                    <Text variant="sm" weight="medium">
-                        Clowdy GitHub App
-                    </Text>
-                    <Text variant="xs" color="secondary">
-                        Optional. A repository uses it only after you switch that repository to the app, and then Clowdy
-                        reaches it only through the app.
-                    </Text>
-                    <GitHubAppConnection transport={transport} />
-                </Box>
-            </Card>
+            <SettingsLayout.Card aria-label="Clowdy GitHub App">
+                <GitHubAppConnection transport={transport} settings />
+            </SettingsLayout.Card>
         </SettingsLayout.Section>
     );
 });

@@ -1,6 +1,8 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { CopyButton, copyWithFeedback } from '@clowdy/components/CopyButton';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { Github } from '@clowdy/icons/logo';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,10 +15,12 @@ export function GitHubAppConnection({
     transport,
     onChanged,
     compact = false,
+    settings = false,
 }: {
     transport: Transport;
     onChanged?: () => void;
     compact?: boolean;
+    settings?: boolean;
 }) {
     const [status, setStatus] = useState<GitHubAppStatus>();
     const [error, setError] = useState('');
@@ -71,7 +75,45 @@ export function GitHubAppConnection({
         }
     };
 
-    return (
+    const actions = status && !status.authorization && (
+        <Box direction="row" gap="sm" wrap>
+            {!status.connected && (
+                <Button
+                    size={settings ? 'sm' : 'xs'}
+                    color="contrast"
+                    isPending={pending}
+                    spinnerPlacement="start"
+                    onPress={() => void send(() => transport.startGitHubAppAuthorization())}
+                >
+                    {!pending && <Github size={14} aria-hidden="true" />}
+                    Connect GitHub App
+                </Button>
+            )}
+            {status.connected && (
+                <>
+                    <Button size={settings ? 'sm' : 'xs'} color="contrast" href={status.installUrl}>
+                        <Github size={14} aria-hidden="true" />
+                        Manage repository access
+                    </Button>
+                    <Button
+                        size={settings ? 'sm' : 'xs'}
+                        variant={settings ? 'bordered' : 'ghost'}
+                        isPending={pending}
+                        onPress={() =>
+                            void send(async () => {
+                                const result = await transport.disconnectGitHubApp();
+                                setRevokeUrl(result.revokeUrl);
+                            })
+                        }
+                    >
+                        Disconnect GitHub App
+                    </Button>
+                </>
+            )}
+        </Box>
+    );
+
+    const details = (
         <Box gap="sm">
             {!status && !error && (
                 <Text role="status" variant="sm">
@@ -94,7 +136,7 @@ export function GitHubAppConnection({
             )}
             {status && (
                 <>
-                    {!status.authorization && (
+                    {!settings && !status.authorization && (
                         <Text
                             variant="xs"
                             color={status.connected ? undefined : 'secondary'}
@@ -125,7 +167,7 @@ export function GitHubAppConnection({
                             </Box>
                             <Box direction="row" gap="sm" wrap>
                                 <Button
-                                    size="xs"
+                                    size={settings ? 'sm' : 'xs'}
                                     color="contrast"
                                     href={status.authorization.verificationUri}
                                     onPress={() => {
@@ -136,7 +178,7 @@ export function GitHubAppConnection({
                                     {compact ? 'Open GitHub' : 'Open GitHub authorization'}
                                 </Button>
                                 <Button
-                                    size="xs"
+                                    size={settings ? 'sm' : 'xs'}
                                     variant="ghost"
                                     isPending={pending}
                                     onPress={() => void send(() => transport.cancelGitHubAppAuthorization())}
@@ -146,41 +188,7 @@ export function GitHubAppConnection({
                             </Box>
                         </Box>
                     ) : (
-                        <Box direction="row" gap="sm" wrap>
-                            {!status.connected && (
-                                <Button
-                                    size="xs"
-                                    color="contrast"
-                                    isPending={pending}
-                                    spinnerPlacement="start"
-                                    onPress={() => void send(() => transport.startGitHubAppAuthorization())}
-                                >
-                                    {!pending && <Github size={14} aria-hidden="true" />}
-                                    Connect GitHub App
-                                </Button>
-                            )}
-                            {status.connected && (
-                                <>
-                                    <Button size="xs" color="contrast" href={status.installUrl}>
-                                        <Github size={14} aria-hidden="true" />
-                                        Manage repository access
-                                    </Button>
-                                    <Button
-                                        size="xs"
-                                        variant="ghost"
-                                        isPending={pending}
-                                        onPress={() =>
-                                            void send(async () => {
-                                                const result = await transport.disconnectGitHubApp();
-                                                setRevokeUrl(result.revokeUrl);
-                                            })
-                                        }
-                                    >
-                                        Disconnect GitHub App
-                                    </Button>
-                                </>
-                            )}
-                        </Box>
+                        !settings && actions
                     )}
                 </>
             )}
@@ -200,5 +208,28 @@ export function GitHubAppConnection({
                 </Button>
             )}
         </Box>
+    );
+    if (!settings) return details;
+    return (
+        <>
+            <SettingsLayout.Row
+                title={
+                    <Box as="span" direction="row" align="center" gap="sm" wrap>
+                        Clowdy GitHub App
+                        {status?.connected && (
+                            <Chip tone="success" size="xs">
+                                Connected
+                            </Chip>
+                        )}
+                    </Box>
+                }
+                description="An alternative to GitHub CLI with access limited to selected repositories"
+            >
+                {actions}
+            </SettingsLayout.Row>
+            {(!status || error || status.failure || status.authorization || revokeUrl) && (
+                <SettingsLayout.Block>{details}</SettingsLayout.Block>
+            )}
+        </>
     );
 }
