@@ -2,6 +2,7 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { CopyButton } from '@clowdy/components/CopyButton';
 import { Text } from '@clowdy/components/Text';
+import { Github } from '@clowdy/icons/logo';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { GitHubAppStatus } from '@clowdy/protocol';
@@ -131,6 +132,7 @@ export function GitHubAppConnection({
                                     isPending={pending}
                                     onPress={() => void send(() => transport.startGitHubAppAuthorization())}
                                 >
+                                    <Github size={14} aria-hidden="true" />
                                     Connect GitHub
                                 </Button>
                             )}
