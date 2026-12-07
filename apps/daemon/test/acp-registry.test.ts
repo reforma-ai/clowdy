@@ -740,6 +740,22 @@ describe('AgentRegistry', () => {
             expect(codex.promptSuggestions).toBe(false);
         });
 
+        test.each([true, false])('native workflows remain independent when subagents are %s', async subagents => {
+            program('claude', '2.1.325');
+            const dataDir = join(root, 'native-workflows');
+            const reg = registry(dataDir);
+            reg.setSharedSetting('subagents', subagents);
+            reg.setSharedSetting('nativeWorkflows', true);
+            const agent = await start(reg);
+            const tools = (agent.sessionMeta as { claudeCode: { options: { disallowedTools: string[] } } }).claudeCode
+                .options.disallowedTools;
+            expect(tools).not.toContain('Workflow');
+            expect(tools.includes('Agent')).toBe(!subagents);
+            expect(tools).toContain('AskUserQuestion');
+            expect(tools).toContain('ExitPlanMode');
+            expect(await settingsOf(registry(dataDir))).toMatchObject({ nativeWorkflows: true, subagents });
+        });
+
         test('Claude Code lists its settings at their defaults, and the defaults are what a run gets today', async () => {
             program('claude', '2.1.325 (Claude Code)');
 
@@ -749,6 +765,7 @@ describe('AgentRegistry', () => {
                 memory: false,
                 connectors: false,
                 chrome: true,
+                nativeWorkflows: false,
                 subagents: true,
                 longContext: true,
                 artifacts: false,
@@ -826,6 +843,7 @@ describe('AgentRegistry', () => {
                 memory: true,
                 connectors: true,
                 chrome: false,
+                nativeWorkflows: false,
                 subagents: false,
                 longContext: false,
                 artifacts: true,
@@ -858,6 +876,7 @@ describe('AgentRegistry', () => {
                 memory: false,
                 connectors: true,
                 chrome: false,
+                nativeWorkflows: false,
                 subagents: false,
                 longContext: false,
                 artifacts: true,

@@ -513,6 +513,13 @@ function fixtureAgents(now: number): AgentInfo[] {
                     default: false,
                 },
                 {
+                    id: 'nativeWorkflows',
+                    label: 'Native workflows',
+                    description: 'Allow native workflows within a run',
+                    default: false,
+                    value: false,
+                },
+                {
                     id: 'subagents',
                     label: 'Claude Code sub-agents',
                     description:

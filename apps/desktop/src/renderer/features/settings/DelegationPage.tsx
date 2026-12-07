@@ -509,11 +509,28 @@ export const DelegationPage = observer(function DelegationPage() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title="Native subagents">
+            <SettingsLayout.Section title="Delegation">
                 <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Clowdy workflows"
+                        description="Allow agents to start workflows coordinated by Clowdy"
+                    >
+                        <Switch
+                            size="sm"
+                            aria-label="Clowdy workflows"
+                            isSelected={settings?.clowdyWorkflows !== false}
+                            isDisabled={!settings}
+                            onChange={enabled => save(previous => ({ ...previous, clowdyWorkflows: enabled }))}
+                        />
+                    </SettingsLayout.Row>
+                    <SharedAgentSwitch
+                        id="nativeWorkflows"
+                        title="Native workflows"
+                        description="Allow supported agents to start native workflows within a run"
+                    />
                     <SharedAgentSwitch
                         id="subagents"
-                        title="Enable native subagents"
+                        title="Native subagents"
                         description="Allow supported agents to start subagents within a run"
                     />
                 </SettingsLayout.Card>

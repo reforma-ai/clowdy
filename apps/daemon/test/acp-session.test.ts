@@ -661,7 +661,14 @@ eachProtocol('a turn on an ACP agent', protocol => {
     });
 
     test('the options an adapter reads reach new and resumed sessions', async () => {
-        const meta = { claudeCode: { options: { extraArgs: { 'no-chrome': null } } } };
+        const meta = {
+            claudeCode: {
+                options: {
+                    extraArgs: { 'no-chrome': null },
+                    disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                },
+            },
+        };
         const rigged = use({ sessionMeta: meta });
         const heard = async (options: Parameters<Rig['start']>[1]) => {
             const { session } = rigged.start('info', options);

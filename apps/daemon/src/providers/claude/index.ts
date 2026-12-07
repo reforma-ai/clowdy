@@ -129,10 +129,16 @@ export const claude: Provider = {
                 effect: on => (on ? {} : { providerData: { extraArgs: { 'no-chrome': null } } }),
             },
             {
+                id: 'nativeWorkflows',
+                label: 'Native workflows',
+                description: 'Allow Claude Code to start native workflows within a run',
+                default: false,
+                effect: on => (on ? {} : { providerData: { disallowedTools: ['Workflow'] } }),
+            },
+            {
                 id: 'subagents',
                 label: 'Enable sub-agents',
-                description:
-                    'Let Claude Code start sub-agents inside a run. Off hides them, so agents delegate through Clowdy only.',
+                description: 'Let Claude Code start sub-agents inside a run. Off hides native sub-agent tools.',
                 default: true,
                 effect: on => (on ? {} : { providerData: { disallowedTools: ['Agent', 'Task', 'ListAgents'] } }),
             },
@@ -162,8 +168,8 @@ export const claude: Provider = {
             },
         ],
         login: 'claude auth login',
-        // Hide tools that need a terminal and Claude's native Workflow tool; Clowdy provides its own workflows.
-        sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } } },
+        // Hide tools that need a terminal; native workflows have their own setting.
+        sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'] } } },
         // A delegated role's denial of Claude Code's own tools (`CLAUDE_NATIVE_TOOL_CATEGORIES`), joined to `disallowedTools` as the settings are: the pinned
         // adapter passes `_meta.claudeCode.options.disallowedTools` to the SDK's `query` on new, resumed and forked sessions (`dist/v2/agent.js`), and the
         // SDK removes those tools from the session "even if they would otherwise be allowed" (`sdk.d.ts`). Read, not run live, on 2026-12-06.

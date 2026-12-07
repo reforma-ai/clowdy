@@ -171,6 +171,7 @@ export const BUILTIN_DELEGATION_ROLES = [
 ] as const;
 export const delegationSettingsSchema = z
     .object({
+        clowdyWorkflows: z.boolean().optional(),
         default: delegationPoolSchema.optional(),
         research: delegationPoolSchema.optional(),
         code: delegationPoolSchema.optional(),
@@ -815,7 +816,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('agents.setSharedSetting'),
-        id: z.enum(['subagents', 'promptSuggestions']),
+        id: z.enum(['subagents', 'nativeWorkflows', 'promptSuggestions']),
         enabled: z.boolean(),
     }),
     /** Chooses the one provider that writes commit messages. `null` turns generation off. */

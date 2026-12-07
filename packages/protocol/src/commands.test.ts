@@ -631,3 +631,10 @@ describe('delegation model pools', () => {
         expect(delegationSettingsSchema.safeParse({ reduceUsageAt: 50, stopUsageAt: 90 }).success).toBe(true);
     });
 });
+
+describe('workflow delegation choices', () => {
+    test('preserves legacy settings and accepts independent workflow switches', () => {
+        expect(delegationSettingsSchema.parse({})).toEqual({});
+        expect(delegationSettingsSchema.parse({ clowdyWorkflows: false })).toEqual({ clowdyWorkflows: false });
+    });
+});

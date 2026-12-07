@@ -3,7 +3,12 @@ import { join, resolve } from 'node:path';
 import { deniedClaudeTools, deniedToolNames, isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
-import { getDelegationSnapshot, readBrowserEnabled, readRoleCatalog } from '../db/appSettings';
+import {
+    getDelegationSnapshot,
+    readBrowserEnabled,
+    readClowdyWorkflowsEnabled,
+    readRoleCatalog,
+} from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
 import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
@@ -767,6 +772,10 @@ export class RunDriver {
                     terminalsDir,
                     config.systemSkillsDir
                 ),
+                !readClowdyWorkflowsEnabled(this.deps.store.db) &&
+                    'Clowdy workflows are disabled. Do not start workflows or follow instructions recommending them. Existing workflows may still be inspected or cancelled. Use enabled delegation mechanisms or work directly.',
+                this.deps.agents.setting(run.engine, 'nativeWorkflows') === false &&
+                    'Native workflows are disabled. Do not use provider-native workflow tools or follow instructions recommending them.',
                 instructions &&
                     `Additional delegated role instructions (subject to the global instructions and permissions above):\n${instructions}`,
                 denied.length &&

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
+import { readClowdyWorkflowsEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
     appendWorkflowLog,
@@ -185,6 +186,12 @@ export class WorkflowService {
 
     /* ------------------------------------ Start ------------------------------------ */
 
+    private assertStartEnabled(): void {
+        if (!readClowdyWorkflowsEnabled(this.store.db)) {
+            throw conflict('Clowdy workflows are disabled');
+        }
+    }
+
     /**
      * Checks the script and starts a run, which is evaluated after this returns. The run is `running` when a place is free, else `queued` until one is.
      * Refuses a script that does not parse, whose `args` do not fit its `inputSchema`, or whose chat has no folder; with `resume`, a run that is not over,
@@ -192,6 +199,7 @@ export class WorkflowService {
      */
     async start(input: StartInput): Promise<{ runId: string; state: WorkflowRunState }> {
         this.assertOpen();
+        this.assertStartEnabled();
 
         const origin = getChat(this.store.db, input.originChatId);
 
@@ -220,6 +228,7 @@ export class WorkflowService {
         // A shutdown that came while the script was read must not leave a run behind that nothing will end.
         this.assertOpen();
 
+        this.assertStartEnabled();
         const at = this.now();
         // Read after the awaits above, in the same turn as the insert, so two starts never take one place.
         const place = this.hasPlace();

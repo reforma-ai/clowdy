@@ -148,6 +148,15 @@ export function readDelegation(db: Database) {
     }
 }
 
+/** Whether agents may start Clowdy workflows: on unless the person turned it off. Unreadable settings leave it on, so a bad row never stops a run. */
+export function readClowdyWorkflowsEnabled(db: Database): boolean {
+    try {
+        return readDelegation(db).clowdyWorkflows !== false;
+    } catch {
+        return true;
+    }
+}
+
 /** The role catalog shown to agents: names and descriptions only. Unreadable settings leave the built-in roles, so a bad row never stops a run. */
 export function readRoleCatalog(db: Database) {
     let settings: import('@clowdy/protocol').DelegationSettings = {};

@@ -89,7 +89,7 @@ export type Resolution = { ok: true; agent: ResolvedAgent } | { ok: false; messa
 interface Stored {
     agents: CustomAgent[];
     overrides: Record<string, AgentOverride>;
-    shared?: Partial<Record<'subagents' | 'promptSuggestions', boolean>>;
+    shared?: Partial<Record<'subagents' | 'nativeWorkflows' | 'promptSuggestions', boolean>>;
     /** The provider the person chose to write the title of a chat whose agent gives none; absent for the first words of the message. */
     chatTitleProvider?: string;
     /** What every agent without a choice of its own runs on (Settings > Chat); absent for Full access. */
@@ -227,14 +227,14 @@ export class AgentRegistry {
         const override = this.stored.overrides[id] ?? {};
         const supported = settingsFor(this.spec(id));
         const settings = { ...override.settings };
-        for (const key of ['subagents', 'promptSuggestions'] as const) {
+        for (const key of ['subagents', 'nativeWorkflows', 'promptSuggestions'] as const) {
             const value = this.stored.shared?.[key];
             if (value !== undefined && supported.some(setting => setting.id === key)) settings[key] = value;
         }
         return { ...override, settings };
     }
 
-    setSharedSetting(id: 'subagents' | 'promptSuggestions', value: boolean): void {
+    setSharedSetting(id: 'subagents' | 'nativeWorkflows' | 'promptSuggestions', value: boolean): void {
         this.change(() => {
             this.stored.shared = { ...this.stored.shared, [id]: value };
         });
@@ -991,6 +991,9 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
 
     const shared = isRecord(record.shared)
         ? {
+              ...(typeof record.shared.nativeWorkflows === 'boolean' && {
+                  nativeWorkflows: record.shared.nativeWorkflows,
+              }),
               ...(typeof record.shared.subagents === 'boolean' && { subagents: record.shared.subagents }),
               ...(typeof record.shared.promptSuggestions === 'boolean' && {
                   promptSuggestions: record.shared.promptSuggestions,

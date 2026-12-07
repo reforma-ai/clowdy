@@ -509,15 +509,22 @@ describe('delegation settings', () => {
             })
         );
     });
+});
 
-    it('sets native subagents globally through the daemon', async () => {
-        const command = vi.spyOn(store, 'command');
-        const toggle = container.querySelector<HTMLInputElement>('input[aria-label="Enable native subagents"]')!;
-        expect(toggle.checked).toBe(true);
-        await act(async () => toggle.click());
-        await vi.waitFor(() =>
-            expect(command).toHaveBeenCalledWith({ type: 'agents.setSharedSetting', id: 'subagents', enabled: false })
-        );
-        await vi.waitFor(() => expect(toggle.checked).toBe(false));
-    });
+it('keeps the three delegation switches independent and persists each choice', async () => {
+    const control = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    await vi.waitFor(() => expect(control('Native workflows')).not.toBeNull());
+    expect(control('Clowdy workflows').checked).toBe(true);
+    expect(control('Native workflows').checked).toBe(false);
+    expect(control('Native subagents').checked).toBe(true);
+    await act(async () => control('Clowdy workflows').click());
+    await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation?.clowdyWorkflows).toBe(false));
+    expect(control('Native subagents').checked).toBe(true);
+    await act(async () => control('Native workflows').click());
+    await vi.waitFor(() => expect(control('Native workflows').checked).toBe(true));
+    expect(control('Clowdy workflows').checked).toBe(false);
+    expect(control('Native subagents').checked).toBe(true);
+    await act(async () => control('Native subagents').click());
+    await vi.waitFor(() => expect(control('Native subagents').checked).toBe(false));
+    expect(control('Native workflows').checked).toBe(true);
 });

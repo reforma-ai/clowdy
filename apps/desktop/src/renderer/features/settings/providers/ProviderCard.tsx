@@ -63,7 +63,8 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
         (!agent.release || agent.release.state === 'unknown');
     const settings =
         agent.settings?.filter(
-            setting => ![COMMIT_MESSAGE_SETTING_ID, 'subagents', 'promptSuggestions'].includes(setting.id)
+            setting =>
+                ![COMMIT_MESSAGE_SETTING_ID, 'subagents', 'nativeWorkflows', 'promptSuggestions'].includes(setting.id)
         ) ?? [];
 
     return (

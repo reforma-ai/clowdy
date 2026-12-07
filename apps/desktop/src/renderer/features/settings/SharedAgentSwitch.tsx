@@ -12,7 +12,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
     title,
     description,
 }: {
-    id: 'subagents' | 'promptSuggestions';
+    id: 'subagents' | 'nativeWorkflows' | 'promptSuggestions';
     title: string;
     description: string;
 }) {
