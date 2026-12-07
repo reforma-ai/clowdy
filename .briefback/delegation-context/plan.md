@@ -14,7 +14,7 @@
 
 **Tasks:** CLO-633
 **Depends on:** None.
-- [ ] Complete
+- [x] Complete
 - [x] Normal and child chat bootstrap references the appropriate entry skills without embedding their bodies.
 - [x] Focused prompt regression checks and representative skill-loading behavior (normal approval flow).
 
@@ -28,7 +28,7 @@
 
 **Tasks:** CLO-634
 **Depends on:** Stage 1 (shared driver integration).
-- [ ] Complete
+- [x] Complete
 - [x] Persist role options and apply supported provider-specific launch settings.
 - [x] Role UI exposes independent controls and explains unsupported providers.
 - [x] Verify session creation, resume, fork, nested roles, required tools and unchanged policy through focused fixtures and live new/resume probes. Live fork and actual settings window remain unverified.
@@ -38,4 +38,4 @@
 **Done when:** Explicit role selections affect supported provider sessions while defaults remain compatible and unsupported controls are not misrepresented.
 **Verify:** Focused protocol, daemon and desktop checks; isolated representative provider runs.
 **Checks:** Independent review: daemon 318, protocol 61, desktop 21 passed. Coordinator fixed ambiguous Codex selection disclosure; desktop 21 passed again. Live probes confirmed Codex and Claude skill catalog reductions and supported MCP controls, including resume. Codex only selects supported names in user config.toml; other sources are outside selection. Claude MCP only supports all-or-nothing. No full suite or full live UI/fork check.
-**Commits:** None yet.
+**Commits:** b810e338 — per-role provider context controls and explicit limits.
