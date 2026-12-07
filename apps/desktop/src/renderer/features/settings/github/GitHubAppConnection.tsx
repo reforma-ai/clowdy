@@ -119,9 +119,6 @@ export function GitHubAppConnection({
                                     aria-label="Copy code"
                                 />
                             </Box>
-                            <Text variant="xs" color="secondary">
-                                The code expires at {new Date(status.authorization.expiresAt).toLocaleTimeString()}
-                            </Text>
                             <Box direction="row" gap="sm" wrap>
                                 <Button
                                     size={compact ? 'xs' : 'sm'}
