@@ -1,0 +1,55 @@
+import './styles';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+
+import { AnnotationComposerCard } from './features/browser/AnnotationComposerCard';
+
+import type { AnnotationSurfaceChildBridge, AnnotationSurfaceModel } from '../shared/annotationSurface';
+
+const bridge = (window as unknown as { annotationSurface: AnnotationSurfaceChildBridge }).annotationSurface;
+function App() {
+    const [model, setModel] = useState<AnnotationSurfaceModel>();
+    const [text, setText] = useState('');
+    const root = useRef<HTMLDivElement>(null);
+    const current = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        const receive = (next: AnnotationSurfaceModel) => {
+            document.documentElement.classList.toggle('dark', next.dark);
+            if (current.current !== next.id) {
+                current.current = next.id;
+                setText(next.text);
+            }
+            setModel(next);
+        };
+        const off = bridge.onState(receive);
+        void bridge.ready().then(value => {
+            if (value) receive(value);
+        });
+        return off;
+    }, []);
+    useLayoutEffect(() => {
+        if (!model || !root.current) return;
+        const node = root.current;
+        const report = () => {
+            const height = node.getBoundingClientRect().height;
+            if (height > 0) bridge.action(model.id, { type: 'size', height });
+        };
+        const observer = new ResizeObserver(report);
+        observer.observe(node);
+        report();
+        return () => observer.disconnect();
+    }, [model?.id, text, model?.status, model?.error, model?.maxHeight]);
+    return model ? (
+        <div ref={root}>
+            <AnnotationComposerCard
+                model={{ ...model, text }}
+                onAction={action => {
+                    if (action.type === 'text') setText(action.text);
+                    bridge.action(model.id, action);
+                }}
+            />
+        </div>
+    ) : null;
+}
+document.documentElement.style.background = 'transparent';
+createRoot(document.getElementById('root')!).render(<App />);

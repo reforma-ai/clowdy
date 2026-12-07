@@ -49,6 +49,23 @@ describe('browser annotation session boundary', () => {
         ).rejects.toThrow('Unknown annotation selection');
     });
 
+    it('starts while the toolbar temporarily covers a valid page and ignores a release without page down', async () => {
+        const { controller, target, contents, notify, execute } = fixture();
+        expect(
+            await controller.command({ type: 'start', ...scope, sessionId: 'new' }, { ...target, visible: () => false })
+        ).toEqual({ active: true });
+        controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 30, y: 40 }, 1);
+        await controller.command({ type: 'poll', ...scope }, target);
+        expect(notify).not.toHaveBeenCalled();
+        expect(
+            execute.mock.calls
+                .map(([, scripts]) => JSON.parse(scripts[0]!.code))
+                .some(action => action.action === 'pointer')
+        ).toBe(false);
+        await controller.command({ type: 'stop', ...scope, sessionId: 'old' }, target);
+        expect(await controller.command({ type: 'poll', ...scope }, target)).toEqual({ active: true });
+    });
+
     it('suppresses native activation, forwards scaled pointer coordinates, permits hover and temporary Space interaction', async () => {
         const { controller, contents, target, execute, notify } = fixture();
         await controller.command({ type: 'start', ...scope }, target);

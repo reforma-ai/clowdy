@@ -1,4 +1,5 @@
 import type { Theme } from '@clowdy/constants';
+import type { AnnotationSurfaceBridge } from './annotationSurface';
 import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
 import type { BrowserAnnotationCommand, BrowserAnnotationEvent, BrowserAnnotationResult } from './browserAnnotation';
 import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
@@ -277,6 +278,7 @@ export interface DesktopBridge {
         setBounds: (bounds: import('./browser').BrowserBounds | null) => Promise<void>;
         cursorPosition?: () => { x: number; y: number; zoom: number } | null;
     };
+    annotationSurface?: AnnotationSurfaceBridge;
     surfaceOverlay?: {
         setBounds: (
             id: string,

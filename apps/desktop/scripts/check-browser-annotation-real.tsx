@@ -1,4 +1,5 @@
 import '../src/renderer/styles';
+import { ToastRegion } from '@clowdy/components/Toast';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -64,6 +65,7 @@ function Fixture() {
             <div id="real-page" style={{ position: 'relative', height, width: 600 }}>
                 {annotation.editor}
             </div>
+            <ToastRegion />
         </>
     );
 }

@@ -49,6 +49,12 @@ export default defineConfig({
         sourcemap: false,
         // Vite's CSS order is not import order, and the design system's layers depend on it.
         cssCodeSplit: false,
+        rollupOptions: {
+            input: {
+                app: resolve(desktopRoot, 'src/renderer/index.html'),
+                annotation: resolve(desktopRoot, 'src/renderer/annotation-overlay.html'),
+            },
+        },
     },
     plugins: [
         pinCssLayerOrderPlugin(),

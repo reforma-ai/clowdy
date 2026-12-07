@@ -39,6 +39,7 @@ import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
 import { type BootWindow, showBootWindow } from './bootWindow';
+import { attachAnnotationSurface, registerAnnotationSurfaceIpc } from './browser/annotationSurface';
 import { BrowserViews } from './browser/browser';
 import { isChromiumImportSession, readChromiumStorage } from './browser/browser-import/chromium-storage';
 import { configureSnapshotDirectory } from './browser/browser-import/cookie-database';
@@ -202,6 +203,7 @@ if (app.isPackaged && hasLaunchSwitches(process.argv.slice(1))) {
 function start(): void {
     protocol.registerSchemesAsPrivileged([appScheme]);
     registerAskOverlayIpc(ipcMain);
+    registerAnnotationSurfaceIpc(ipcMain);
     app.on('browser-window-focus', (_event, focused) => refreshAppMenu(focused));
     // A browser popup is a BaseWindow and need not emit browser-window-focus.
     // Restore ordinary roles after focus has settled, including on app blur.
@@ -987,9 +989,22 @@ function openWindow(): BrowserWindow {
     attachContextMenu(window);
     const annotationModifiers = (shift: boolean, forceElement: boolean) =>
         browsers.get(window.id)?.annotationModifiers(shift, forceElement);
-    attachAskOverlay(window, annotationModifiers);
-    window.webContents.on('before-input-event', (_event, input) => {
+    const releaseSpace = () => browsers.get(window.id)?.annotationSpaceReleased();
+    attachAskOverlay(window);
+    attachAnnotationSurface(window, annotationModifiers, releaseSpace);
+    window.on('blur', releaseSpace);
+    window.webContents.on('before-input-event', (event, input) => {
         annotationModifiers(input.shift, process.platform === 'darwin' ? input.meta : input.control);
+        if (input.code === 'Space' || input.key === ' ') {
+            if (input.type === 'keyUp') releaseSpace();
+            else if (
+                !input.meta &&
+                !input.control &&
+                !input.alt &&
+                browsers.get(window.id)?.annotationSpaceFromWindow()
+            )
+                event.preventDefault();
+        }
     });
     let approved = false;
     let closing = false;
