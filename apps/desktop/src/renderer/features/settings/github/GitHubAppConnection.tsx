@@ -95,7 +95,11 @@ export function GitHubAppConnection({
             {status && (
                 <>
                     <Text variant={compact ? 'xs' : 'sm'} color={compact ? 'secondary' : undefined}>
-                        {status.connected ? 'GitHub connected' : 'Connect GitHub to authorize repository access'}
+                        {status.connected
+                            ? 'GitHub connected'
+                            : compact
+                              ? 'Connect GitHub to access this repository'
+                              : 'Connect GitHub to access your repositories'}
                     </Text>
                     {status.authorization ? (
                         <Box gap="sm">
