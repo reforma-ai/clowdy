@@ -8,7 +8,15 @@ import type { GitHubAppStatus } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 /** Connection controls shared by Settings and contextual repository access requests */
-export function GitHubAppConnection({ transport, onChanged }: { transport: Transport; onChanged?: () => void }) {
+export function GitHubAppConnection({
+    transport,
+    onChanged,
+    compact = false,
+}: {
+    transport: Transport;
+    onChanged?: () => void;
+    compact?: boolean;
+}) {
     const [status, setStatus] = useState<GitHubAppStatus>();
     const [error, setError] = useState('');
     const [pending, setPending] = useState(false);
@@ -118,8 +126,8 @@ export function GitHubAppConnection({ transport, onChanged }: { transport: Trans
                         <Box direction="row" gap="sm" wrap>
                             {!status.connected && (
                                 <Button
-                                    size="sm"
-                                    color="primary"
+                                    size={compact ? 'xs' : 'sm'}
+                                    color={compact ? 'contrast' : 'primary'}
                                     isPending={pending}
                                     onPress={() => void send(() => transport.startGitHubAppAuthorization())}
                                 >

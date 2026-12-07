@@ -92,7 +92,7 @@ export function GitHubRepositoryAccess({
                         {access.owner}/{access.name}
                     </Text>
                     {access.state === 'login_required' ? (
-                        <GitHubAppConnection transport={transport} onChanged={recheck} />
+                        <GitHubAppConnection transport={transport} onChanged={recheck} compact={outlined} />
                     ) : (
                         <>
                             <Text variant="xs" color="secondary">
@@ -122,7 +122,7 @@ export function GitHubRepositoryAccess({
         </Box>
     );
     return outlined ? (
-        <Card variant="bordered" size="sm">
+        <Card variant="bordered" size="sm" padding="md">
             {content}
         </Card>
     ) : (
