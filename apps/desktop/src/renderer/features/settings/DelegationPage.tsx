@@ -13,7 +13,6 @@ import { toast } from '@clowdy/components/Toast';
 import { Close } from '@clowdy/icons/12';
 import { Plus, Sliders } from '@clowdy/icons/14';
 import {
-    CLAUDE_NATIVE_TOOL_CATEGORIES,
     DELEGATION_TOOL_CATEGORIES,
     delegationProfiles,
     isLegacyDelegationRole,
@@ -172,7 +171,6 @@ function RoleToolDeny({
 }) {
     const categories = deny?.categories ?? [];
     const tools = deny?.tools ?? [];
-    const claude = deny?.claude ?? [];
     const labels: Record<DelegationToolCategory, string> = {
         tasks: 'Allow tasks',
         threads: 'Allow threads',
@@ -189,84 +187,49 @@ function RoleToolDeny({
             categories.includes(category.id) ||
             category.tools.some(tool => tools.includes(tool))
     );
-    const visibleClaudeCategories = CLAUDE_NATIVE_TOOL_CATEGORIES.filter(
-        category => category.id === 'subagents' || claude.includes(category.id)
-    );
     return (
-        <Box gap="xxl">
-            <Box gap="md" role="group" aria-label="Clowdy commands">
-                <Box gap="xxs">
-                    <Text variant="heading-5">Clowdy commands</Text>
-                    <Text variant="sm" color="secondary">
-                        Applies to this role and its child agents across all providers. Does not restrict shell access.
-                    </Text>
-                </Box>
-                <Box gap="sm">
-                    {visibleClowdyCategories.map(category => {
-                        const whole = categories.includes(category.id);
-                        const some = !whole && category.tools.some(tool => tools.includes(tool));
-                        return (
-                            <Box key={category.id} gap="xs">
-                                <Switch
-                                    size="sm"
-                                    isSelected={!whole && !some}
-                                    onChange={allowed =>
-                                        onChange(
-                                            denyOf({
-                                                ...deny,
-                                                categories: allowed
-                                                    ? categories.filter(item => item !== category.id)
-                                                    : [...categories.filter(item => item !== category.id), category.id],
-                                                // An explicit category choice replaces legacy individual denials.
-                                                tools: tools.filter(
-                                                    tool => !(category.tools as readonly string[]).includes(tool)
-                                                ),
-                                            })
-                                        )
-                                    }
-                                >
-                                    <Text variant="sm">{labels[category.id]}</Text>
-                                </Switch>
-                                {some && (
-                                    <Text variant="xs" color="secondary" className={styles.partialNote}>
-                                        Some commands are blocked by existing settings. Toggle to allow or block the
-                                        whole category.
-                                    </Text>
-                                )}
-                            </Box>
-                        );
-                    })}
-                </Box>
+        <Box gap="md" role="group" aria-label="Clowdy commands">
+            <Box gap="xxs">
+                <Text variant="heading-5">Clowdy commands</Text>
+                <Text variant="sm" color="secondary">
+                    Applies to this role and its child agents across all providers. Does not restrict shell access.
+                </Text>
             </Box>
-            <Box gap="md" role="group" aria-label="Claude Code tools">
-                <Box gap="xxs">
-                    <Text variant="heading-5">Claude Code tools</Text>
-                    <Text variant="sm" color="secondary">
-                        Claude Code only. This is not a sandbox.
-                        {claude.includes('shell') && ' Disabling shell also disables Clowdy commands.'}
-                    </Text>
-                </Box>
-                <Box gap="sm">
-                    {visibleClaudeCategories.map(category => (
-                        <Switch
-                            key={category.id}
-                            size="sm"
-                            isSelected={!claude.includes(category.id)}
-                            onChange={allowed =>
-                                onChange(
-                                    denyOf({
-                                        ...deny,
-                                        claude: allowed
-                                            ? claude.filter(item => item !== category.id)
-                                            : [...claude, category.id],
-                                    })
-                                )
-                            }
-                        >
-                            <Text variant="sm">Enable {category.label.toLowerCase()}</Text>
-                        </Switch>
-                    ))}
-                </Box>
+            <Box gap="sm">
+                {visibleClowdyCategories.map(category => {
+                    const whole = categories.includes(category.id);
+                    const some = !whole && category.tools.some(tool => tools.includes(tool));
+                    return (
+                        <Box key={category.id} gap="xs">
+                            <Switch
+                                size="sm"
+                                isSelected={!whole && !some}
+                                onChange={allowed =>
+                                    onChange(
+                                        denyOf({
+                                            ...deny,
+                                            categories: allowed
+                                                ? categories.filter(item => item !== category.id)
+                                                : [...categories.filter(item => item !== category.id), category.id],
+                                            // An explicit category choice replaces legacy individual denials.
+                                            tools: tools.filter(
+                                                tool => !(category.tools as readonly string[]).includes(tool)
+                                            ),
+                                        })
+                                    )
+                                }
+                            >
+                                <Text variant="sm">{labels[category.id]}</Text>
+                            </Switch>
+                            {some && (
+                                <Text variant="xs" color="secondary" className={styles.partialNote}>
+                                    Some commands are blocked by existing settings. Toggle to allow or block the whole
+                                    category.
+                                </Text>
+                            )}
+                        </Box>
+                    );
+                })}
             </Box>
         </Box>
     );
