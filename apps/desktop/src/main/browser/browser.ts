@@ -916,7 +916,10 @@ export class BrowserViews {
     annotationSpaceFromWindow(): boolean {
         const tab = this.#tabs.find(item => item.id === this.#selected);
         const contents = tab?.view.webContents;
-        return !!contents && contents.isFocused() && this.#annotations.space(contents, true);
+        if (!contents || !this.#annotations.spaceFromWindow(contents)) return false;
+        // Move keyboard focus before a page click can split the held key across two views.
+        if (!contents.isFocused()) contents.focus();
+        return true;
     }
 
     annotationSpaceReleased(): void {

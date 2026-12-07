@@ -228,16 +228,23 @@ async function checkRealComposer() {
     const contents = guest.webContents;
     let lastSelection;
     let darkTheme = false;
+    const suspension = [];
     const controller = new BrowserAnnotationController(
         event => {
             if (event.result.selection) lastSelection = event.result.selection;
+            if (event.result.suspended !== undefined) suspension.push(event.result.suspended);
             void parent.webContents.executeJavaScript(
                 `window.dispatchEvent(new CustomEvent('annotation-real',{detail:${JSON.stringify(event)}}))`
             );
         },
         () => darkTheme
     );
-    const target = { contents, valid: () => !contents.isDestroyed(), visible: () => true };
+    const target = {
+        contents,
+        valid: () => !contents.isDestroyed(),
+        visible: () => true,
+        pointerPosition: () => ({ x: 550, y: 300, visualScale: 1 }),
+    };
     ipcMain.handle('fixture:annotation', (_event, command) => controller.command(command, target));
     attachAnnotationSurface(
         parent,
@@ -249,7 +256,10 @@ async function checkRealComposer() {
         if (input.code === 'Space' || input.key === ' ') {
             keyEvents.push({ source: 'parent', type: input.type, code: input.code });
             if (input.type === 'keyUp') controller.space(contents, false);
-            else if (contents.isFocused() && controller.space(contents, true)) event.preventDefault();
+            else if (controller.spaceFromWindow(contents)) {
+                if (!contents.isFocused()) contents.focus();
+                event.preventDefault();
+            }
         }
     });
     parent.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -465,6 +475,15 @@ async function checkRealComposer() {
             assert.equal(await run(`!!document.querySelector('#real-page [data-native-surface]')`), false);
             assert.equal(child(), undefined);
         }
+        // The key starts in the app renderer, then a native page click changes focus.
+        // Releasing in the page must restore annotation mode without a mouse move.
+        parent.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+        await wait(() => suspension.at(-1) === true);
+        click(550, 300);
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+        await wait(() => suspension.at(-1) === false);
+        assert.deepEqual(suspension.slice(-2), [true, false]);
+        assert.equal(child(), undefined);
         contents.sendInputEvent({ type: 'mouseUp', button: 'left', x: 80, y: 40, clickCount: 1 });
         await sleep(100);
         assert.equal(child(), undefined);

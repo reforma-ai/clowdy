@@ -84,6 +84,17 @@ describe('annotation guest isolated program', () => {
         expect(run('verify', result.selection!.sequence)).toBe(false);
     });
 
+    it('hides the flying cursor on Space and restores it without another mouse move', () => {
+        point('move', 35, 40);
+        const cursor = shadow.querySelector<HTMLElement>('.annotation-cursor')!;
+        expect(cursor.dataset.kind).toBe('comment');
+        run('space', true);
+        expect(cursor.dataset.kind).toBe('');
+        run('space', { held: false, point: { x: 120, y: 90, visualScale: 1 } });
+        expect(cursor.dataset.kind).toBe('comment');
+        expect(cursor.style.transform).toBe('translate(120px, 90px) scale(1)');
+    });
+
     it('restores the cursor at the current pointer on dismissal and hides it outside the page', () => {
         point('down', 35, 40);
         point('up', 35, 40);

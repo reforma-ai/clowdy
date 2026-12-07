@@ -60,7 +60,7 @@ type Controller = {
     markers(markers: AnnotationGuestMarker[]): void;
     verify(sequence: number): boolean;
     pointer(input: AnnotationGuestPointer): void;
-    space(held: boolean): void;
+    space(held: boolean, point?: AnnotationGuestPoint | null): void;
     position(id: string): { x: number; y: number; viewport: Viewport } | null | undefined;
     modifiers(input: AnnotationGuestModifiers): void;
     bind(input: AnnotationGuestBind): boolean;
@@ -647,7 +647,11 @@ function guestController(): Controller {
     function stopActivating(e: Event) {
         if (running && !suspended && e.isTrusted && !ownTarget(e)) suppress(e);
     }
-    function space(held: boolean) {
+    function space(held: boolean, point?: AnnotationGuestPoint | null) {
+        if (point !== undefined) {
+            lastPointer = point ? { x: point.x, y: point.y } : undefined;
+            if (point) visualScale = point.visualScale;
+        }
         if (held) clearOwnedSelection();
         suspended = held;
         gesture = undefined;
@@ -1004,6 +1008,7 @@ export function annotationGuestScript(
         | number
         | AnnotationGuestPointer
         | AnnotationGuestPoint
+        | { held: boolean; point: AnnotationGuestPoint | null }
         | AnnotationGuestModifiers
         | boolean
         | AnnotationGuestBind
@@ -1033,7 +1038,9 @@ export function annotationGuestScript(
         case 'modifiers':
             return `${reference}?.modifiers(${JSON.stringify(data)})`;
         case 'space':
-            return `${reference}?.space(${JSON.stringify(data)})`;
+            return typeof data === 'object' && 'held' in data
+                ? `${reference}?.space(${JSON.stringify(data.held)},${JSON.stringify(data.point)})`
+                : `${reference}?.space(${JSON.stringify(data)})`;
         case 'verify':
             return `${reference}?.verify(${JSON.stringify(data)}) ?? false`;
     }

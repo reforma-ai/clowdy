@@ -268,6 +268,19 @@ export class BrowserAnnotationController {
         }
     }
 
+    spaceFromWindow(contents: WebContents): boolean {
+        const session = this.#session;
+        if (
+            !session ||
+            session.contents !== contents ||
+            session.editor ||
+            !session.visible() ||
+            !session.pointerPosition?.()
+        )
+            return false;
+        return this.space(contents, true);
+    }
+
     space(contents: WebContents, down: boolean): boolean {
         const session = this.#session;
         if (!session || session.contents !== contents || !session.valid()) return false;
@@ -275,7 +288,13 @@ export class BrowserAnnotationController {
         if (session.suspended !== down) {
             session.suspended = down;
             session.dragging = false;
-            this.#queue(session, annotationGuestScript('space', down));
+            this.#queue(
+                session,
+                annotationGuestScript(
+                    'space',
+                    down ? true : { held: false, point: session.pointerPosition?.() ?? null }
+                )
+            );
             this.#publish(session, { suspended: down });
         }
         return true;
