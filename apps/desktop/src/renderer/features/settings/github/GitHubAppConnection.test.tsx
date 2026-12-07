@@ -45,13 +45,10 @@ it('authorizes without gh, shows the device code and cancels without completing 
     expect((await base.getGitHubAppStatus()).connected).toBe(false);
 });
 
-it('keeps the GitHub authorization management link after disconnect and remount', async () => {
+it('disconnects the GitHub App and keeps the disconnected state after remount', async () => {
     const base = new FixtureTransport();
     await render(base, true);
     expect(container.textContent).toContain('Connected');
-    const management = () =>
-        [...container.querySelectorAll('a')].find(item => item.textContent === 'Manage access on GitHub');
-    expect(management()?.getAttribute('href')).toBe('https://github.com/settings/apps/authorizations');
     expect(
         [...container.querySelectorAll('a')].some(item =>
             item.getAttribute('href')?.includes('/clowdy-app/installations/new')
@@ -59,10 +56,8 @@ it('keeps the GitHub authorization management link after disconnect and remount'
     ).toBe(true);
     await press('Disconnect GitHub App');
     expect((await base.getGitHubAppStatus()).connected).toBe(false);
-    expect(management()).toBeDefined();
     await act(async () => root.render(null));
     await render(base, true);
-    expect(management()).toBeDefined();
     expect(container.textContent).toContain('Connect GitHub App');
 });
 
