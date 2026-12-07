@@ -222,6 +222,8 @@ export interface Chat {
      * Absent on a chat the person made.
      */
     parentChatId?: ChatId;
+    /** Role selected when this delegated chat was created, including its name at that time. */
+    delegationRole?: { id: string; label: string };
     /**
      * Set on a worker: the chat that carries out one attempt of one `agent()` call of a workflow run (`WorkflowRun`). A worker is a thread of the chat that started
      * the run (`parentChatId`), marked: that chat is not told when it stops (it hears once, from the run, when the run ends), the thread limits do not count it, and
@@ -1044,6 +1046,7 @@ export interface WorkflowCallOptions {
         effort?: string;
         mode: string;
         strictModel?: boolean;
+        delegationRole?: Chat['delegationRole'];
         profile?: {
             id: string;
             instructions?: string;

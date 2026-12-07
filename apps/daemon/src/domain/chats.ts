@@ -121,6 +121,7 @@ export interface NewChat extends ChatChoice {
     mode?: ChatMode;
     /** Makes the chat a thread of that chat (an agent of it started this one), which the caller has checked. */
     parentChatId?: string;
+    delegationRole?: Chat['delegationRole'];
     /** The folder of the project the chat works in, which must be one of its folders; without it the chat follows the main folder. */
     folderId?: string;
     /**
@@ -222,6 +223,7 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
             ...(input.model && { model: input.model }),
             ...(input.effort && { effort: input.effort }),
             ...(input.parentChatId && { parentChatId: input.parentChatId }),
+            ...(input.delegationRole && { delegationRole: input.delegationRole }),
             ...(input.workflowRunId !== undefined && {
                 workflowRunId: input.workflowRunId,
                 workflowCall: input.workflowCall,

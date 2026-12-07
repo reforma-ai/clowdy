@@ -19,6 +19,12 @@
     min-height: 1.875rem;
 }
 
+.roleBadge {
+    flex: none;
+    max-width: 40%;
+    overflow: hidden;
+}
+
 .path {
     flex: 1;
     min-width: 0;

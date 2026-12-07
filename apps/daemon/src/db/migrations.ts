@@ -921,4 +921,10 @@ export const MIGRATIONS: Migration[] = [
             );
         },
     },
+    {
+        version: 55,
+        up(db) {
+            db.run('ALTER TABLE chats ADD COLUMN delegation_role TEXT');
+        },
+    },
 ];

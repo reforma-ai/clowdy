@@ -796,12 +796,26 @@ describe('a failed worker', () => {
         expect(turn?.nativeToolDeny).toBeUndefined();
     });
 
-    test('the stored options of a call keep its role profile for a rerun', () => {
+    test('the stored options of a call keep its role profile and label for a rerun', () => {
         const profile = { id: 'docs', instructions: 'Be brief', deny: { tools: ['chat_tell'] } };
+        const delegationRole = { id: 'docs', label: 'Documentation' };
         expect(
-            storedOptions({ onRestart: 'rerun', role: 'docs' }, { engine: 'fake', mode: 'autopilot', profile })
-                .selection?.profile
-        ).toEqual(profile);
+            storedOptions(
+                { onRestart: 'rerun', role: 'docs' },
+                { engine: 'fake', mode: 'autopilot', profile, delegationRole }
+            ).selection
+        ).toMatchObject({ profile, delegationRole });
+    });
+
+    test('a worker uses the saved role label even if the custom role is no longer configured', async () => {
+        const { on, call, attempt, chatOf } = await setup();
+        on('Role worker', says('Done'));
+        const delegationRole = { id: 'docs', label: 'Documentation' };
+        const { outcome, chats } = attempt(
+            call('Role worker', { selection: { engine: 'fake', mode: 'autopilot', delegationRole } }, { role: 'docs' })
+        );
+        await outcome;
+        expect(chatOf(chats[0]).delegationRole).toEqual(delegationRole);
     });
 
     test('may fall back, as the origin does, when its model is only the one the origin has', async () => {
@@ -1214,7 +1228,11 @@ describe('a worker is a thread of the origin that does not count as one', () => 
         const chats = () => (store.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n;
         const before = chats();
 
-        expect(workers.select(origin.id, {})).toEqual({ engine: 'fake', mode: 'autopilot' });
+        expect(workers.select(origin.id, {})).toEqual({
+            engine: 'fake',
+            mode: 'autopilot',
+            delegationRole: { id: 'default', label: 'Default' },
+        });
         expect(() => workers.select(deeper.id, {})).toThrow(message);
         expect(await attempt({ ...call('Say done'), originChatId: deeper.id }).outcome).toEqual({
             kind: 'failed',
@@ -1309,7 +1327,11 @@ describe('select', () => {
     test("is the origin's own agent unless the call names one, and refuses what a thread refuses", async () => {
         const { workers, origin } = await setup();
 
-        expect(workers.select(origin.id, {})).toEqual({ engine: 'fake', mode: 'autopilot' });
+        expect(workers.select(origin.id, {})).toEqual({
+            engine: 'fake',
+            mode: 'autopilot',
+            delegationRole: { id: 'default', label: 'Default' },
+        });
         expect(() => workers.select(origin.id, { engine: 'fake' })).toThrow(
             'The fake engine is not available to agents'
         );

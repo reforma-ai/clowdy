@@ -1,4 +1,5 @@
 import { Breadcrumb } from '@clowdy/components/Breadcrumb';
+import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Input } from '@clowdy/components/Input';
 import { useEffect, useRef, useState } from 'react';
@@ -98,6 +99,17 @@ export function ConversationHeader({ chat, subagent }: ConversationHeaderProps) 
                             })}
                         </Breadcrumb>
                     </div>
+                    {!subagent && chat?.parentChatId && chat.delegationRole && (
+                        <Chip
+                            shape="pill"
+                            size="sm"
+                            className={styles.roleBadge}
+                            title={chat.delegationRole.label}
+                            data-slot="delegation-role"
+                        >
+                            {chat.delegationRole.label}
+                        </Chip>
+                    )}
                 </div>
             </ContentColumn>
         </header>

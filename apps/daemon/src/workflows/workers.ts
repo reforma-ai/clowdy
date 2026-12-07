@@ -204,7 +204,11 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             model: origin.model,
             effort: origin.effort,
         };
-        const { engine, model, effort, strictModel, profile } = threads.resolveSelection(current, project, options);
+        const { engine, model, effort, strictModel, profile, delegationRole } = threads.resolveSelection(
+            current,
+            project,
+            options
+        );
 
         return {
             engine,
@@ -212,6 +216,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             ...(effort && { effort }),
             ...(strictModel && { strictModel }),
             ...(profile && { profile }),
+            delegationRole,
             mode: 'autopilot',
         };
     }
@@ -482,6 +487,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                     model,
                     effort,
                     parentChatId: origin.id,
+                    delegationRole: request.selection.delegationRole,
                     folderId: origin.folderId,
                     workflowRunId: request.runId,
                     workflowCall: request.index,

@@ -239,6 +239,7 @@ export interface Selection {
     effort?: string;
     /** The agent was picked by the configured role alone: a model it names is not swapped for another when the agent lacks it (`RunWork.strictModel`). */
     strictModel: boolean;
+    delegationRole: NonNullable<Chat['delegationRole']>;
     profile?: DelegationSnapshot;
 }
 
@@ -374,6 +375,7 @@ export class ThreadService {
                 model: selection.model,
                 effort: selection.effort,
                 parentChatId: parent.id,
+                delegationRole: selection.delegationRole,
                 // The thread works where its parent does, unless the call names a folder of its own (`cwd`, which the run keeps): in its folder, and in
                 // its worktree (the same row, not a copy), or a worktree of its own (`worktree`, in the parent's folder).
                 folderId: parent.folderId,
@@ -493,6 +495,7 @@ export class ThreadService {
             engine,
             ...(model && { model }),
             ...(effort && { effort }),
+            delegationRole: { id: profile.id, label: profile.label },
             ...(settings.profiles?.some(item => item.id === profile.id) && {
                 profile: {
                     id: profile.id,

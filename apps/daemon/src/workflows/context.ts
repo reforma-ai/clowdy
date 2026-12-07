@@ -147,6 +147,7 @@ export function storedOptions(
                 ...(selection.strictModel && { strictModel: true }),
                 // The role's instructions and denied tools, as resolved: a rerun after a restart launches its worker with the same ones.
                 ...(selection.profile && { profile: selection.profile }),
+                ...(selection.delegationRole && { delegationRole: selection.delegationRole }),
             },
         }),
     };

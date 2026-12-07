@@ -544,7 +544,7 @@ describe('thread_spawn', () => {
     });
 
     test('uses role and default pools with empty role inheritance', async () => {
-        const { h, root, spawn } = await setup();
+        const { h, root, spawn, chatOf } = await setup();
         const parent = await root('Delegation parent', latch(), { model: 'big', effort: 'high' });
         h.ok('settings.setDelegation', {
             settings: {
@@ -559,6 +559,12 @@ describe('thread_spawn', () => {
         expect(research.run()).toMatchObject({ engine: 'claude', model: 'opus', effort: 'high' });
         expect(code.run()).toMatchObject({ engine: 'claude', model: 'sonnet', effort: 'low' });
         expect(review.run()).toMatchObject({ engine: 'claude', model: 'sonnet', effort: 'low' });
+        expect(chatOf(research.threadId).delegationRole).toEqual({ id: 'research', label: 'Research' });
+        expect(chatOf(code.threadId).delegationRole).toEqual({ id: 'code', label: 'Code' });
+        expect(chatOf(review.threadId).delegationRole).toEqual({ id: 'review', label: 'Review' });
+        const fallback = await spawn(parent.run, 'Default task', held(latch()));
+        expect(chatOf(fallback.threadId).delegationRole).toEqual({ id: 'default', label: 'Default' });
+        expect(chatOf(parent.chat.id).delegationRole).toBeUndefined();
     });
 
     test('custom role instructions are private to the delegated chat and survive settings edits', async () => {
@@ -591,12 +597,20 @@ describe('thread_spawn', () => {
         await waitFor(() => !!turnOf('Profile task'), 'profile turn');
         expect(turnOf('Profile task')?.systemPrompt).toContain('Private role instruction');
         expect(turnOf('Profile parent')?.systemPrompt).not.toContain('Private role instruction');
+        expect(getChat(h.store.db, thread.threadId)?.delegationRole).toEqual({
+            id: 'custom-role',
+            label: 'Custom role',
+        });
         h.ok('settings.setDelegation', { settings: {} });
         on('Profile followup', held(latch()));
         await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Profile followup', mode: 'queue' });
         gate.release();
         await waitFor(() => !!turnOf('Profile followup'), 'profile followup');
         expect(turnOf('Profile followup')?.systemPrompt).toContain('Private role instruction');
+        expect(getChat(h.store.db, thread.threadId)?.delegationRole).toEqual({
+            id: 'custom-role',
+            label: 'Custom role',
+        });
     });
 
     test('a role that denies Clowdy tools leaves them out of its threads, nested threads and workers, across settings edits and a restart', async () => {
