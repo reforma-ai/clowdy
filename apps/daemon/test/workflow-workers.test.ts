@@ -768,7 +768,11 @@ describe('a failed worker', () => {
 
     test("a worker keeps the origin's tool denial and adds its role's", async () => {
         const { engine, store, origin, on, call, attempt } = await setup();
-        setDelegationSnapshot(store.db, origin.id, { id: 'reader', deny: { categories: ['tasks'], claude: ['web'] } });
+        setDelegationSnapshot(store.db, origin.id, {
+            id: 'reader',
+            deny: { categories: ['tasks'], claude: ['web'] },
+            context: { codex: { mcpServers: ['a', 'b'] } },
+        });
         on('Denied worker', says('Done'));
         await attempt(
             call(
@@ -777,7 +781,11 @@ describe('a failed worker', () => {
                     selection: {
                         engine: 'fake',
                         mode: 'autopilot',
-                        profile: { id: 'docs', deny: { tools: ['chat_tell'], claude: ['shell'] } },
+                        profile: {
+                            id: 'docs',
+                            deny: { tools: ['chat_tell'], claude: ['shell'] },
+                            context: { codex: { skillCatalog: false, mcpServers: ['b', 'c'] } },
+                        },
                     },
                 },
                 { role: 'docs' }
@@ -794,9 +802,13 @@ describe('a failed worker', () => {
             .all(origin.id)
             .map(row => JSON.parse(row.profile));
         expect(worker).toEqual([
-            expect.objectContaining({ deny: expect.objectContaining({ claude: ['shell', 'web'] }) }),
+            expect.objectContaining({
+                deny: expect.objectContaining({ claude: ['shell', 'web'] }),
+                context: { codex: { skillCatalog: false, mcpServers: ['b'] } },
+            }),
         ]);
         expect(turn?.nativeToolDeny).toBeUndefined();
+        expect(turn?.roleContext).toBeUndefined();
     });
 
     test('the stored options of a call keep its role profile and label for a rerun', () => {

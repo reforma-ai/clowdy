@@ -328,6 +328,52 @@ describe('delegation settings', () => {
         await vi.waitFor(async () => expect((await research())?.deny).toBeUndefined());
     });
 
+    it('chooses agent context per supported agent, inherits by default and names agents without choices', async () => {
+        const box = (label: string, group?: string) =>
+            [...document.querySelectorAll(group ? `[role="group"][aria-label="${group}"] label` : 'label')]
+                .find(element => element.textContent?.trim() === label)
+                ?.querySelector('input');
+        const research = async () =>
+            (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
+        await press(button('Configure Research'));
+        const section = document.querySelector('[role="group"][aria-label="Agent context"]')!;
+        expect(section.querySelector('[role="group"][aria-label="Claude Code context"]')).not.toBeNull();
+        expect(section.querySelector('[role="group"][aria-label="Codex context"]')).not.toBeNull();
+        // Agents that cannot apply a choice are named, not offered switches.
+        expect(section.textContent).toContain('load their usual context');
+        expect(section.querySelector('[role="group"][aria-label="Cursor context"]')).toBeNull();
+        // Everything is inherited until chosen.
+        expect(box('Include skill list', 'Codex context')!.checked).toBe(true);
+        expect(box('Load all selectable MCP servers', 'Codex context')!.checked).toBe(true);
+        expect(box('Load your MCP servers', 'Claude Code context')!.checked).toBe(true);
+        expect(box('docs')).toBeUndefined();
+
+        await act(async () => box('Include skill list', 'Codex context')!.click());
+        await act(async () => box('Load all selectable MCP servers', 'Codex context')!.click());
+        expect(section.textContent).toContain('Clowdy’s own server stays on');
+        expect(section.textContent).toContain('CODEX_CONFIG, plugins or project configuration stay unchanged');
+        await act(async () => box('search', 'Codex MCP servers')!.click());
+        await act(async () => box('Load your MCP servers', 'Claude Code context')!.click());
+        expect(section.textContent).toContain('Only Clowdy’s own server is loaded');
+        await saveRole();
+        await vi.waitFor(async () =>
+            expect((await research())?.context).toEqual({
+                codex: { skillCatalog: false, mcpServers: ['search'] },
+                claude: { mcpServers: [] },
+            })
+        );
+
+        // Turning each choice back on inherits again, and a role with no choice saves none.
+        await press(button('Configure Research'));
+        expect(box('search', 'Codex MCP servers')!.checked).toBe(true);
+        expect(box('docs', 'Codex MCP servers')!.checked).toBe(false);
+        await act(async () => box('Include skill list', 'Codex context')!.click());
+        await act(async () => box('Load all selectable MCP servers', 'Codex context')!.click());
+        await act(async () => box('Load your MCP servers', 'Claude Code context')!.click());
+        await saveRole();
+        await vi.waitFor(async () => expect((await research())?.context).toBeUndefined());
+    });
+
     it('keeps legacy hidden restrictions visible until explicitly cleared', async () => {
         await press(button('Configure Review'));
         const toggle = (label: string) =>

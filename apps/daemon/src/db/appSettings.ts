@@ -7,6 +7,7 @@ import {
     DEFAULT_ARCHIVE_RETENTION,
     delegationProfiles,
     delegationSettingsSchema,
+    mergeContext,
     mergeToolDeny,
     parseArchiveRetention,
 } from '@clowdy/protocol';
@@ -14,7 +15,7 @@ import {
 import { conflict, invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
-import type { ToolDenyRecord } from '@clowdy/protocol';
+import type { ContextRecord, ToolDenyRecord } from '@clowdy/protocol';
 
 const ATTRIBUTION_CONFLICT = 'Pull request attribution preferences conflict; resolve this in Source Control settings';
 
@@ -322,13 +323,14 @@ export function writeSweptAt(db: Database, at: number): void {
 
 /**
  * Private profile snapshot belongs to a chat, not to a mutable settings row. `deny` is every Clowdy tool the chat may not use: its role's and those of
- * the chats above it (`delegatedSnapshot`), so it holds across turns, restarts and settings edits.
+ * the chats above it (`delegatedSnapshot`), so it holds across turns, restarts and settings edits. `context` is what the chat's agent leaves out of its
+ * session, by agent (`DelegationContext`), narrowed the same way.
  */
-export type DelegationSnapshot = { id: string; instructions?: string; deny?: ToolDenyRecord };
+export type DelegationSnapshot = { id: string; instructions?: string; deny?: ToolDenyRecord; context?: ContextRecord };
 
 /**
- * The snapshot a new delegated chat below `parentChatId` gets: its role's profile with the parent's denial added, since a role only narrows what the
- * chat that started it may use. Absent when there is neither a profile nor anything denied.
+ * The snapshot a new delegated chat below `parentChatId` gets: its role's profile with the parent's denial and context choices added, since a role
+ * only narrows what the chat that started it may use. Absent when there is neither a profile nor anything denied or chosen.
  */
 export function delegatedSnapshot(
     db: Database,
@@ -336,10 +338,12 @@ export function delegatedSnapshot(
     role: string | undefined,
     profile: DelegationSnapshot | undefined
 ): DelegationSnapshot | undefined {
-    const deny = mergeToolDeny(getDelegationSnapshot(db, parentChatId)?.deny, profile?.deny);
-    if (!profile && !deny) return undefined;
-    const { deny: _own, ...rest } = profile ?? { id: role ?? 'default' };
-    return { ...rest, ...(deny && { deny }) };
+    const parent = getDelegationSnapshot(db, parentChatId);
+    const deny = mergeToolDeny(parent?.deny, profile?.deny);
+    const context = mergeContext(parent?.context, profile?.context);
+    if (!profile && !deny && !context) return undefined;
+    const { deny: _own, context: _ownContext, ...rest } = profile ?? { id: role ?? 'default' };
+    return { ...rest, ...(deny && { deny }), ...(context && { context }) };
 }
 
 export function setDelegationSnapshot(db: Database, chatId: string, profile: DelegationSnapshot) {

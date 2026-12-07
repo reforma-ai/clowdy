@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DELEGATION_TOOLS } from '@clowdy/protocol';
 
 import { BranchPrefixPreference } from '../../desktop/src/renderer/features/chats/branchPrefix';
-import { readDelegation, setDelegationSnapshot } from '../src/db/appSettings';
+import { getDelegationSnapshot, readDelegation, setDelegationSnapshot } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
@@ -755,6 +755,59 @@ describe('thread_spawn', () => {
             agent: 'claude',
             tools: ['Bash', 'Monitor', 'PowerShell'],
         });
+    });
+
+    test("a role's context choice reaches only sessions of its agent, narrows down the tree and holds across settings edits", async () => {
+        const { h, root, spawn, turnOf, exec, on, store } = await setup();
+        const parent = await root('Context parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'lean',
+                        label: 'Lean',
+                        description: 'Small sessions',
+                        context: { claude: { mcpServers: [] }, codex: { skillCatalog: false, mcpServers: ['a', 'b'] } },
+                    },
+                    {
+                        id: 'skills',
+                        label: 'Skills',
+                        description: 'No skill list',
+                        context: { claude: { skillCatalog: false }, codex: { mcpServers: ['b', 'c'] } },
+                    },
+                ],
+            },
+        });
+        const gate = latch();
+        const thread = await spawn(parent.run, 'Context claude task', held(gate), { role: 'lean', engine: 'claude' });
+        expect(turnOf('Context claude task')?.roleContext).toEqual({ agent: 'claude', context: { mcpServers: [] } });
+        expect(turnOf('Context parent')?.roleContext).toBeUndefined();
+
+        // A choice for another agent does not reach this one.
+        await spawn(parent.run, 'Context fake task', held(latch()), { role: 'lean' });
+        expect(turnOf('Context fake task')?.roleContext).toBeUndefined();
+
+        // A nested thread keeps what the role above it left out and adds its own; server selections keep only what both keep.
+        const nested = await spawn(thread.run(), 'Context nested task', held(latch()), {
+            role: 'skills',
+            engine: 'claude',
+        });
+        expect(turnOf('Context nested task')?.roleContext).toEqual({
+            agent: 'claude',
+            context: { skillCatalog: false, mcpServers: [] },
+        });
+        expect(getDelegationSnapshot(store.db, nested.threadId)?.context).toEqual({
+            claude: { skillCatalog: false, mcpServers: [] },
+            codex: { skillCatalog: false, mcpServers: ['b'] },
+        });
+
+        // Settings edits apply to new threads only.
+        h.ok('settings.setDelegation', { settings: {} });
+        on('Context followup', held(latch()));
+        await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Context followup', mode: 'queue' });
+        gate.release();
+        await waitFor(() => !!turnOf('Context followup'), 'context followup');
+        expect(turnOf('Context followup')?.roleContext).toEqual({ agent: 'claude', context: { mcpServers: [] } });
     });
 
     test('a Claude Code tool group a snapshot names but this version does not know fails the turn instead of denying nothing', async () => {

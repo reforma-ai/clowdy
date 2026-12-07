@@ -1,4 +1,5 @@
 import { EngineFailure, errorMessage } from '../../errors';
+import { inheritedEnv } from '../../process/env';
 import { spawnInOwnGroup } from '../process';
 import { buildAgentEnv, withCli, withRtk } from './env';
 import { classifyThrown, failureEvent } from './failure';
@@ -11,7 +12,14 @@ import { V2Layer } from './v2';
 import type { AgentFile } from '../../attachments/message';
 import type { Shim } from '../../cli/shim';
 import type { AgentProcess } from '../process';
-import type { EngineEvent, EngineFork, EngineSession, EngineStartOptions, NativeToolDeny } from '../types';
+import type {
+    EngineEvent,
+    EngineFork,
+    EngineSession,
+    EngineStartOptions,
+    NativeToolDeny,
+    RoleContextChoice,
+} from '../types';
 import type { BridgeAccess, ToolBridge } from './bridge';
 import type { AgentProtocol } from './catalog';
 import type { LayerHost, PromptState, ProtocolLayer } from './layer';
@@ -79,6 +87,38 @@ const LAYERS: Record<AgentProtocol, new (host: LayerHost) => ProtocolLayer> = {
  * arguments, which carry an adapter's pinned version, so a new pin is tried on v2 again.
  */
 const launchKey = (agent: ResolvedAgent): string => [agent.program, agent.command, ...agent.args].join('\0');
+
+/**
+ * The agent as this session opens it with a delegated role's context choice (`EngineStartOptions.roleContext`) applied to its environment and session
+ * options, or the reason the session cannot start: the choice is for another agent, or names a part the agent cannot apply (`AgentSpec.roleContext`).
+ * `daemonEnv` is the environment the agent's own is laid over, for what the agent reads from both. Never started without what the role leaves out.
+ */
+export function withRoleContext(
+    agent: ResolvedAgent,
+    choice: RoleContextChoice | undefined,
+    daemonEnv: Readonly<Record<string, string | undefined>>
+): { agent: ResolvedAgent } | { refused: string } {
+    const context = choice?.context;
+    const leavesSkills = context?.skillCatalog === false;
+    const selectsServers = Array.isArray(context?.mcpServers);
+    if (!choice || (!leavesSkills && !selectsServers)) return { agent };
+    const adapter = choice.agent === agent.id ? agent.roleContext : undefined;
+    const refused = (what: string) => ({
+        refused: `${agent.name} cannot ${what} as this chat's role sets, so the turn was not started`,
+    });
+    if (!adapter) return refused('apply the context choices');
+    if (leavesSkills && !adapter.skillCatalog) return refused('leave its skill list out');
+    if (selectsServers && !adapter.mcpServers) return refused('choose its MCP servers');
+    if (selectsServers && adapter.mcpServers === 'none' && context?.mcpServers?.length)
+        return refused('keep only some of its MCP servers');
+    const applied = adapter.apply(
+        { env: agent.env, ...(agent.sessionMeta && { sessionMeta: agent.sessionMeta }) },
+        { ...(leavesSkills && { skillCatalog: false }), ...(selectsServers && { mcpServers: context?.mcpServers }) },
+        { ...inheritedEnv(daemonEnv), ...agent.env }
+    );
+    if ('refused' in applied) return { refused: applied.refused };
+    return { agent: { ...agent, env: applied.env, sessionMeta: applied.sessionMeta } };
+}
 
 /**
  * The agent as this session opens it: with the run's denial of the agent's own tools (`EngineStartOptions.nativeToolDeny`) in its session options, or
@@ -209,7 +249,7 @@ export class AcpSession implements EngineSession {
             throw new EngineFailure(resolution.message, false, 'engine_missing');
         }
 
-        const denied = withNativeToolDeny(resolution.agent, this.options.nativeToolDeny);
+        const denied = this.restricted(resolution.agent);
 
         if ('refused' in denied) {
             throw new EngineFailure(denied.refused, false, 'invalid_request');
@@ -438,7 +478,7 @@ export class AcpSession implements EngineSession {
             return;
         }
 
-        const denied = withNativeToolDeny(resolution.agent, this.options.nativeToolDeny);
+        const denied = this.restricted(resolution.agent);
 
         if ('refused' in denied) {
             yield { type: 'error', message: denied.refused, code: 'invalid_request' };
@@ -465,6 +505,12 @@ export class AcpSession implements EngineSession {
             this.deps.downgraded.add(key);
             protocol = next;
         }
+    }
+
+    /** The agent with what the run takes away from it: the denial of its own tools, then the role's context choice. */
+    private restricted(agent: ResolvedAgent): { agent: ResolvedAgent } | { refused: string } {
+        const denied = withNativeToolDeny(agent, this.options.nativeToolDeny);
+        return 'refused' in denied ? denied : withRoleContext(denied.agent, this.options.roleContext, this.deps.env);
     }
 
     /**

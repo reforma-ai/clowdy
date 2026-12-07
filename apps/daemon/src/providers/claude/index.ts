@@ -10,7 +10,7 @@ import { claudeModels } from './models';
 import { claudePullRequest } from './prRecipe';
 import { claudeTitleRecipe } from './titleRecipe';
 
-import type { SettingEffect } from '../../engine/acp/catalog';
+import type { RoleContextAdapter, SettingEffect } from '../../engine/acp/catalog';
 import type { Provider } from '../types';
 
 /** A settings file that cannot be inspected is not proof that no policy exists. */
@@ -28,6 +28,40 @@ function hasSettingsOrUnknown(path: string): boolean {
  * about the runtime's own calls (the adapter hands `_meta.claudeCode.options.allowedTools` to the SDK as permission rules).
  */
 const CLOWDY_COMMAND: SettingEffect = { providerData: { allowedTools: ['Bash(clowdy:*)'] } };
+
+/**
+ * Claude Code: a role's choices go into the SDK options the pinned adapter spreads into `query` on new, resumed and forked sessions
+ * (`claude-agent-acp@0.109.0`, `dist/v2/agent.js`, before the session's own `mcpServers`, permission mode and callback). `strictMcpConfig` loads only
+ * the MCP servers of the session request, which is where the runtime's own server is, and none of the person's (user and project settings, plugins,
+ * `.mcp.json`); `skills: []` lists no skill to the model and adds no `Skill(...)` permission rule (`sdk.d.ts` and `sdk.mjs` of the SDK 0.3.328 the
+ * adapter pins). Setting sources, permissions and hooks stay as they are. Only all of the person's servers can be left out: keeping some would mean
+ * passing their configuration, which is theirs.
+ */
+const claudeRoleContext: RoleContextAdapter = {
+    skillCatalog: true,
+    mcpServers: 'none',
+    apply(start, context) {
+        const record = (value: unknown): value is Record<string, unknown> =>
+            typeof value === 'object' && value !== null && !Array.isArray(value);
+        const meta = start.sessionMeta ?? {};
+        const claudeCode = record(meta.claudeCode) ? meta.claudeCode : {};
+        const options = record(claudeCode.options) ? claudeCode.options : {};
+        return {
+            ...start,
+            sessionMeta: {
+                ...meta,
+                claudeCode: {
+                    ...claudeCode,
+                    options: {
+                        ...options,
+                        ...(context.skillCatalog === false && { skills: [] }),
+                        ...(context.mcpServers && { strictMcpConfig: true }),
+                    },
+                },
+            },
+        };
+    },
+};
 
 export const claude: Provider = {
     managedNpm: {
@@ -175,6 +209,7 @@ export const claude: Provider = {
         // SDK removes those tools from the session "even if they would otherwise be allowed" (`sdk.d.ts`). Read, not run live, on 2026-12-06.
         denyNativeTools: (meta, tools) =>
             foldToolRules([{ providerData: { disallowedTools: [...tools] } }], meta).sessionMeta ?? {},
+        roleContext: claudeRoleContext,
     },
     ...claudeAccount,
     models: claudeModels,

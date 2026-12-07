@@ -23,6 +23,7 @@ import type {
     AgentInfo,
     AgentNode,
     AgentPermissions,
+    AgentRoleContextSupport,
     AgentSetting,
     CommitMessageProvider,
     GlobalPermissionPresetId,
@@ -68,6 +69,8 @@ export interface ResolvedAgent {
     sessionMeta?: Record<string, unknown>;
     /** `AgentSpec.denyNativeTools`: how a run's denial of the agent's own tools goes into `sessionMeta`. */
     denyNativeTools?: AgentSpec['denyNativeTools'];
+    /** `AgentSpec.roleContext`: how a delegation role's context choice reaches the agent's start. */
+    roleContext?: AgentSpec['roleContext'];
     /** `AgentSpec.systemPromptMeta`: the `_meta` of the session requests that carries the system prompt, for an agent that takes it there. */
     systemPromptMeta?: AgentSpec['systemPromptMeta'];
     /** `AgentSpec.systemPromptEnv`: how the system prompt reaches an agent through the environment it starts with. */
@@ -687,6 +690,7 @@ export class AgentRegistry {
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.denyNativeTools && { denyNativeTools: spec.denyNativeTools }),
+            ...(spec.roleContext && { roleContext: spec.roleContext }),
             ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
             ...(spec.systemPromptEnv && { systemPromptEnv: spec.systemPromptEnv }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
@@ -792,6 +796,9 @@ export class AgentRegistry {
             ...(spec?.compact && { canCompact: true }),
             ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
             ...(spec?.envExample && { envExample: spec.envExample }),
+            ...(spec?.roleContext && {
+                roleContext: roleContextInfo(spec.roleContext, resolution.ok ? resolution.agent.env : undefined),
+            }),
             settings: settingsOf(spec, override),
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
@@ -1101,3 +1108,27 @@ function launchLine({ launch, programs }: AgentSpec): string {
 type Entry =
     | { id: string; name: string; custom: false; spec: AgentSpec }
     | { id: string; name: string; custom: true; agent: CustomAgent };
+
+/**
+ * What a client may offer a role for the agent (`AgentInfo.roleContext`): the declared parts, and for a server selection the servers the agent's
+ * configuration names now, read with the environment a run would have. A configuration that cannot be read offers no names.
+ */
+function roleContextInfo(
+    adapter: NonNullable<AgentSpec['roleContext']>,
+    env: Record<string, string> | undefined
+): AgentRoleContextSupport {
+    let servers: string[] | undefined;
+    if (adapter.mcpServers === 'select' && adapter.servers && env) {
+        try {
+            servers = adapter.servers({ ...process.env, ...env });
+        } catch {
+            servers = [];
+        }
+    }
+    return {
+        ...(adapter.skillCatalog && { skillCatalog: true }),
+        ...(adapter.mcpServers && { mcpServers: adapter.mcpServers }),
+        ...(servers && { servers }),
+        ...(adapter.note && { note: adapter.note }),
+    };
+}

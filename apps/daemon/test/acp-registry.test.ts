@@ -1514,6 +1514,25 @@ describe('AgentRegistry', () => {
         expect(await byId(reg, 'claude')).toMatchObject({ status: 'missing' });
     });
 
+    test('an agent reports the context choices a role can make for it, with the Codex servers its config file names', async () => {
+        program('codex', 'codex-cli 0.174.0');
+        program('claude', '2.1.335 (Claude Code)');
+        const home = join(root, 'codex-home');
+        mkdirSync(home, { recursive: true });
+        writeFileSync(join(home, 'config.toml'), '[mcp_servers.docs]\ncommand = "d"\n[mcp_servers.web]\nurl = "u"\n');
+        const reg = registry();
+        reg.update('codex', { env: { CODEX_HOME: home } });
+
+        expect((await byId(reg, 'codex'))?.roleContext).toEqual({
+            skillCatalog: true,
+            mcpServers: 'select',
+            servers: ['docs', 'web'],
+            note: expect.any(String),
+        });
+        expect((await byId(reg, 'claude'))?.roleContext).toEqual({ skillCatalog: true, mcpServers: 'none' });
+        expect(await byId(reg, 'cursor')).not.toHaveProperty('roleContext');
+    });
+
     test("an agent's provider declares how long it keeps a cached prompt, and an agent whose provider does not say reports none", async () => {
         const reg = registry();
 

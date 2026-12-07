@@ -30,6 +30,7 @@ import styles from './DelegationPage.module.css';
 import { SharedAgentSwitch } from './SharedAgentSwitch';
 
 import type {
+    AgentInfo,
     ClaudeNativeToolCategory,
     DelegationRoleProfile,
     DelegationSettings,
@@ -271,9 +272,158 @@ function RoleToolDeny({
     );
 }
 
+type AgentContext = NonNullable<DelegationRoleProfile['context']>[string];
+
+/** The context choices as they are saved: an agent with nothing chosen is left out, and the whole is absent when no agent has a choice. */
+function contextOf(context: Record<string, AgentContext>): DelegationRoleProfile['context'] {
+    const entries = Object.entries(context).flatMap(([agent, choice]) => {
+        const kept: AgentContext = {
+            ...(choice.skillCatalog === false && { skillCatalog: false }),
+            ...(choice.mcpServers && { mcpServers: [...new Set(choice.mcpServers)].sort() }),
+        };
+        return Object.keys(kept).length ? [[agent, kept] as const] : [];
+    });
+    return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function AgentContextChoices({
+    agent,
+    choice,
+    onChange,
+}: {
+    agent: AgentInfo;
+    choice: AgentContext;
+    onChange: (choice: AgentContext) => void;
+}) {
+    const support = agent.roleContext!;
+    const kept = choice.mcpServers;
+    const servers = [...new Set([...(support.servers ?? []), ...(kept ?? [])])].sort();
+    const withServers = (mcpServers: string[] | undefined) => {
+        const { mcpServers: _previous, ...rest } = choice;
+        onChange({ ...rest, ...(mcpServers && { mcpServers }) });
+    };
+    return (
+        <Box gap="sm" role="group" aria-label={`${agent.name} context`}>
+            <Text variant="sm" weight="medium">
+                {agent.name}
+            </Text>
+            {support.skillCatalog && (
+                <Switch
+                    size="sm"
+                    isSelected={choice.skillCatalog !== false}
+                    onChange={included => {
+                        const { skillCatalog: _previous, ...rest } = choice;
+                        onChange({ ...rest, ...(!included && { skillCatalog: false }) });
+                    }}
+                >
+                    <Text variant="sm">Include skill list</Text>
+                </Switch>
+            )}
+            {support.mcpServers && (
+                <Switch size="sm" isSelected={!kept} onChange={all => withServers(all ? undefined : [])}>
+                    <Text variant="sm">
+                        {support.mcpServers === 'select' ? 'Load all selectable MCP servers' : 'Load your MCP servers'}
+                    </Text>
+                </Switch>
+            )}
+            {support.mcpServers === 'select' && kept && (
+                <Box gap="xs" role="group" aria-label={`${agent.name} MCP servers`} className={styles.partialNote}>
+                    <Text variant="xs" color="secondary">
+                        {servers.length
+                            ? 'Choose which listed servers to keep. Clowdy’s own server stays on.'
+                            : 'No selectable servers found. Clowdy’s own server stays on.'}
+                    </Text>
+                    {servers.map(name => (
+                        <Switch
+                            key={name}
+                            size="sm"
+                            isSelected={kept.includes(name)}
+                            onChange={on => withServers(on ? [...kept, name] : kept.filter(server => server !== name))}
+                        >
+                            <Text variant="sm">
+                                {name}
+                                {!support.servers?.includes(name) && ' (not found in your configuration)'}
+                            </Text>
+                        </Switch>
+                    ))}
+                    {support.note && (
+                        <Text variant="xs" color="secondary">
+                            {support.note}
+                        </Text>
+                    )}
+                </Box>
+            )}
+            {support.mcpServers === 'none' && kept && (
+                <Text variant="xs" color="secondary" className={styles.partialNote}>
+                    Only Clowdy’s own server is loaded
+                </Text>
+            )}
+        </Box>
+    );
+}
+
+function RoleContext({
+    context,
+    agents,
+    ready,
+    onChange,
+}: {
+    context: DelegationRoleProfile['context'];
+    agents: readonly AgentInfo[];
+    /** The agents were read: before that no saved choice can be told to be stale. */
+    ready: boolean;
+    onChange: (context: DelegationRoleProfile['context']) => void;
+}) {
+    const supported = agents.filter(agent => agent.roleContext?.skillCatalog || agent.roleContext?.mcpServers);
+    const others = agents.filter(agent => agent.enabled && !supported.includes(agent));
+    // A choice saved for an agent that no longer offers it would stop that agent's turns: keep it visible so it can be cleared.
+    const stale = ready ? Object.keys(context ?? {}).filter(id => !supported.some(agent => agent.id === id)) : [];
+    return (
+        <Box gap="md" role="group" aria-label="Agent context">
+            <Box gap="xxs">
+                <Text variant="heading-5">Agent context</Text>
+                <Text variant="sm" color="secondary">
+                    Leave optional context out of this role’s sessions. Each choice applies only when the role runs on
+                    that agent, and child agents keep it.
+                </Text>
+            </Box>
+            {supported.map(agent => (
+                <AgentContextChoices
+                    key={agent.id}
+                    agent={agent}
+                    choice={context?.[agent.id] ?? {}}
+                    onChange={choice => onChange(contextOf({ ...context, [agent.id]: choice }))}
+                />
+            ))}
+            {stale.map(id => (
+                <Box key={id} direction="row" align="center" gap="sm">
+                    <Text variant="xs" color="secondary">
+                        {`${agents.find(agent => agent.id === id)?.name ?? id} no longer supports these choices, so its turns in this role will not start`}
+                    </Text>
+                    <Button
+                        size="xs"
+                        variant="ghost"
+                        onPress={() => {
+                            const { [id]: _gone, ...rest } = context ?? {};
+                            onChange(contextOf(rest));
+                        }}
+                    >
+                        Clear
+                    </Button>
+                </Box>
+            ))}
+            {others.length > 0 && (
+                <Text variant="xs" color="secondary">
+                    {`${others.map(agent => agent.name).join(', ')} load their usual context`}
+                </Text>
+            )}
+        </Box>
+    );
+}
+
 export const DelegationPage = observer(function DelegationPage() {
     const root = useRootStore();
-    const { status } = useAgents();
+    const { status, agents } = useAgents();
     const models = useModelChoice({ chat: undefined, made: undefined, run: undefined });
     const [settings, setSettings] = useState<DelegationSettings>();
     const [editing, setEditing] = useState<DelegationRoleProfile>();
@@ -613,7 +763,7 @@ export const DelegationPage = observer(function DelegationPage() {
                                                 profiles: existing
                                                     ? previous.profiles?.map(item => {
                                                           if (item.id !== fields.id) return item;
-                                                          const { deny: _deny, ...kept } = item;
+                                                          const { deny: _deny, context: _context, ...kept } = item;
                                                           return {
                                                               ...kept,
                                                               ...savedFields,
@@ -703,6 +853,15 @@ export const DelegationPage = observer(function DelegationPage() {
                             onChange={deny => {
                                 const { deny: _previous, ...rest } = editing;
                                 setEditing({ ...rest, ...(deny && { deny }) });
+                            }}
+                        />
+                        <RoleContext
+                            context={editing.context}
+                            agents={agents}
+                            ready={status === 'ready'}
+                            onChange={context => {
+                                const { context: _previous, ...rest } = editing;
+                                setEditing({ ...rest, ...(context && { context }) });
                             }}
                         />
                     </DialogLayout>

@@ -15,26 +15,27 @@
 **Tasks:** CLO-633
 **Depends on:** None.
 - [ ] Complete
-- [ ] Normal and child chat bootstrap references the appropriate entry skills without embedding their bodies.
-- [ ] Focused prompt regression checks and representative skill-loading behavior.
+- [x] Normal and child chat bootstrap references the appropriate entry skills without embedding their bodies.
+- [x] Focused prompt regression checks and representative skill-loading behavior (normal approval flow).
 
 **Read:** research/clowdy-runtime.md, research/controlled-baseline.md.
 **Files:** apps/daemon/src/runs/prompts.ts — skillPrompt and entry framing; apps/daemon/src/runs/driver.ts — integration only if required; affected prompt tests.
 **Done when:** Generated prompts stay compact and agents can load required instructions.
 **Verify:** Focused daemon prompt tests and isolated representative run.
-**Commits:** None yet.
+**Commits:** bb8c328f — demand-loaded skill catalog. Independent review: focused daemon checks and typecheck passed; three baseline failures reproduced. Isolated provider proof before removal of the additional-directory grant is stale for read behavior; normal permission policy remains unchanged. Final isolated run with no grant and Ask preset: Codex read orchestrate and returned location-add, no approvals; Claude requested two approvals, both declined by the test, and reported it was blocked. No approval policy was changed.
 
 ## Stage 2 — Provider role context settings
 
 **Tasks:** CLO-634
 **Depends on:** Stage 1 (shared driver integration).
 - [ ] Complete
-- [ ] Persist role options and apply supported provider-specific launch settings.
-- [ ] Role UI exposes independent controls and explains unsupported providers.
-- [ ] Verify session creation, resume, fork, nested roles, required tools and unchanged policy.
+- [x] Persist role options and apply supported provider-specific launch settings.
+- [x] Role UI exposes independent controls and explains unsupported providers.
+- [x] Verify session creation, resume, fork, nested roles, required tools and unchanged policy through focused fixtures and live new/resume probes. Live fork and actual settings window remain unverified.
 
 **Read:** research/providers.md, research/controlled-baseline.md.
 **Files:** packages/protocol/src/commands.ts — role profiles; apps/daemon/src/db/appSettings.ts — snapshots; apps/daemon/src/runs/threads.ts, driver.ts, apps/daemon/src/workflows/workers.ts — effective role settings; apps/daemon/src/engine/acp/registry.ts, session.ts and provider modules — supported launch overrides; apps/desktop/src/renderer/features/settings/DelegationPage.tsx — role settings; affected tests.
 **Done when:** Explicit role selections affect supported provider sessions while defaults remain compatible and unsupported controls are not misrepresented.
 **Verify:** Focused protocol, daemon and desktop checks; isolated representative provider runs.
+**Checks:** Independent review: daemon 318, protocol 61, desktop 21 passed. Coordinator fixed ambiguous Codex selection disclosure; desktop 21 passed again. Live probes confirmed Codex and Claude skill catalog reductions and supported MCP controls, including resume. Codex only selects supported names in user config.toml; other sources are outside selection. Claude MCP only supports all-or-nothing. No full suite or full live UI/fork check.
 **Commits:** None yet.

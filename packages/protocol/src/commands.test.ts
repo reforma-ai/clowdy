@@ -7,6 +7,7 @@ import {
     delegationSettingsSchema,
     deniedClaudeTools,
     deniedToolNames,
+    mergeContext,
     mergeToolDeny,
     removeDelegationRole,
 } from './commands';
@@ -677,6 +678,35 @@ describe('delegation model pools', () => {
         expect(() => deniedClaudeTools({ claude: ['teleport'] })).toThrow('Unknown Claude Code tool group');
         // A Clowdy tool denial never names a Claude Code tool.
         expect([...deniedToolNames({ claude: ['shell'] })]).toEqual([]);
+    });
+    test('role context choices accept only an omitted skill list and server names, and narrow down the tree', () => {
+        const profile = {
+            id: 'lean',
+            label: 'Lean',
+            description: '',
+            context: { codex: { skillCatalog: false, mcpServers: ['docs', 'web_2'] }, claude: { mcpServers: [] } },
+        };
+        expect(delegationSettingsSchema.safeParse({ profiles: [profile] }).success).toBe(true);
+        for (const context of [
+            { codex: { skillCatalog: true } },
+            { codex: { mcpServers: ['has.dot'] } },
+            { codex: { mcpServers: ['../x'] } },
+            { codex: { tools: [] } },
+            { Codex: {} },
+        ]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, context }] }).success).toBe(false);
+        }
+        expect(mergeContext(undefined, {})).toBeUndefined();
+        expect(mergeContext({ codex: {} })).toBeUndefined();
+        expect(
+            mergeContext(
+                { codex: { mcpServers: ['a', 'b'] }, claude: { skillCatalog: false } },
+                { codex: { skillCatalog: false, mcpServers: ['c', 'b'] }, claude: { skillCatalog: true } },
+                { codex: {} }
+            )
+        ).toEqual({ claude: { skillCatalog: false }, codex: { skillCatalog: false, mcpServers: ['b'] } });
+        // A selection that keeps nothing stays a selection: an empty list is not the same as none.
+        expect(mergeContext({ claude: { mcpServers: [] } }, undefined)).toEqual({ claude: { mcpServers: [] } });
     });
     test('validates threshold order and bounds', () => {
         for (const settings of [

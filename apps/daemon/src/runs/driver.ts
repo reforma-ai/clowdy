@@ -58,6 +58,7 @@ import type {
     Chat,
     ChatMode,
     ChatWorkspace,
+    ContextRecord,
     EngineId,
     Project,
     QuestionOption,
@@ -68,7 +69,13 @@ import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { RunWork } from '../db/runs';
 import type { AgentRegistry } from '../engine/acp/registry';
-import type { EngineRegistry, EngineSession, LatePromptSuggestion, ToolDefinition } from '../engine/types';
+import type {
+    EngineRegistry,
+    EngineSession,
+    LatePromptSuggestion,
+    RoleContextChoice,
+    ToolDefinition,
+} from '../engine/types';
 import type { Store } from '../store';
 import type { LimitSignal } from './limits';
 import type { PromptChat, PromptWorkspace } from './prompts';
@@ -758,10 +765,12 @@ export class RunDriver {
         // Claude Code's own tools the role denies (`CLAUDE_NATIVE_TOOL_CATEGORIES`), for a run on Claude Code only: another agent's tools stay as they
         // are, as the role's settings say. The engine refuses a session it cannot remove them from.
         const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
+        const roleContext = roleContextFor(run.engine, snapshot?.context);
         const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
             ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
+            ...(roleContext && { roleContext }),
             additionalDirectories: additionalFolders(project, cwd, ownChat?.workspace, gitDir, terminalsDir),
             systemPrompt: [
                 systemPrompt(
@@ -2015,4 +2024,19 @@ export class RunDriver {
             runs.setStatus(runId, 'failed', { error: message, ...(failureCode !== undefined && { failureCode }) });
         });
     }
+}
+
+/**
+ * The context choice of a delegated chat's snapshot for the agent its run is on (`EngineStartOptions.roleContext`): what the role, and the roles above
+ * it, chose for that agent. A choice for another agent does not apply to this one. Absent when nothing is left out.
+ */
+export function roleContextFor(engine: string, context: ContextRecord | undefined): RoleContextChoice | undefined {
+    const own = context && Object.hasOwn(context, engine) ? context[engine] : undefined;
+    const leavesSkills = own?.skillCatalog === false;
+    const servers = Array.isArray(own?.mcpServers) ? own.mcpServers : undefined;
+    if (!leavesSkills && !servers) return undefined;
+    return {
+        agent: engine,
+        context: { ...(leavesSkills && { skillCatalog: false }), ...(servers && { mcpServers: [...servers] }) },
+    };
 }

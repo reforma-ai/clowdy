@@ -46,6 +46,7 @@ export interface EngineForkOptions {
     systemPrompt?: string;
     tools?: ToolDefinition[];
     nativeToolDeny?: NativeToolDeny;
+    roleContext?: RoleContextChoice;
     /** Aborted when the fork is no longer wanted; the job ends promptly. */
     signal?: AbortSignal;
 }
@@ -57,6 +58,16 @@ export interface EngineForkOptions {
 export interface NativeToolDeny {
     agent: string;
     tools: string[];
+}
+
+/**
+ * What a delegated role leaves out of the session of one agent (`DelegationAgentContext`): its skill catalog, and the person's own MCP servers other
+ * than those named. `agent` is the agent the choice is for: a session of another agent, or of one that cannot apply a part
+ * (`AgentSpec.roleContext`), is refused rather than started with what it was to leave out.
+ */
+export interface RoleContextChoice {
+    agent: string;
+    context: { skillCatalog?: false; mcpServers?: string[] };
 }
 
 export interface EngineFork {
@@ -134,6 +145,8 @@ export interface EngineStartOptions {
     tools: ToolDefinition[];
     /** Tools of the agent's own that this session may not have (a delegated role's denial); absent or empty denies none. */
     nativeToolDeny?: NativeToolDeny;
+    /** What a delegated role leaves out of the agent's session; absent leaves the agent's own configuration as it is. */
+    roleContext?: RoleContextChoice;
     /** Where an agent's permission request goes when the agent's preset asks (`ResolvedAgent.permission.answer`); without it a request that must be asked is refused. */
     approve?: Approver;
     /** Aborted when the run is cancelled or the daemon stops. The session must end promptly. */

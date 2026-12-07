@@ -152,6 +152,26 @@ export const delegationToolDenySchema = z
     })
     .strict();
 export type DelegationToolDeny = z.infer<typeof delegationToolDenySchema>;
+/** A name an agent's MCP server can have in a selection: the characters Codex accepts in a `mcp_servers.<name>` key, so a name is never a path. */
+export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+/**
+ * What one agent loads into a delegated chat's session beyond its own prompt, when the role chooses. Each field that is absent leaves the agent's own
+ * configuration as it is. Only the agent's declared support (`AgentInfo.roleContext`) is applied; a selection it cannot apply refuses the turn.
+ * `skillCatalog: false` leaves the list of the agent's skills out of the session. `mcpServers` names the person's own MCP servers that stay on; the
+ * rest of them are off. Clowdy's own server is not among them and always stays.
+ */
+export const delegationAgentContextSchema = z
+    .object({
+        skillCatalog: z.literal(false).optional(),
+        mcpServers: z.array(z.string().regex(MCP_SERVER_NAME)).max(100).optional(),
+    })
+    .strict();
+export type DelegationAgentContext = z.infer<typeof delegationAgentContextSchema>;
+/** Context choices by agent id (`claude`, `codex`); an agent not named keeps its own configuration. */
+export const delegationContextSchema = z
+    .record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/), delegationAgentContextSchema)
+    .refine(context => Object.keys(context).length <= 64, 'Too many agents');
+export type DelegationContext = z.infer<typeof delegationContextSchema>;
 export const delegationRoleProfileSchema = z
     .object({
         id: delegationRoleIdSchema,
@@ -160,6 +180,7 @@ export const delegationRoleProfileSchema = z
         instructions: z.string().max(20000).optional(),
         models: delegationPoolSchema.optional(),
         deny: delegationToolDenySchema.optional(),
+        context: delegationContextSchema.optional(),
     })
     .strict();
 export type DelegationRoleProfile = z.infer<typeof delegationRoleProfileSchema>;
@@ -274,6 +295,32 @@ export function mergeToolDeny(...denials: (ToolDenyRecord | undefined)[]): ToolD
         ...(tools.length && { tools }),
         ...(claude.length && { claude }),
     };
+}
+
+/** Context choices as a delegated chat's snapshot keeps them: plain values, so a snapshot written by another version still reads. */
+export type AgentContextRecord = { skillCatalog?: boolean; mcpServers?: string[] };
+export type ContextRecord = Record<string, AgentContextRecord>;
+
+/**
+ * The choices of a delegated chat below one that has its own, by agent: a role only narrows what the chat above it loads. A skill catalog left out by
+ * either stays out; the MCP servers that stay on are those every selection keeps (a selection that is absent keeps all). Absent when nothing is chosen.
+ */
+export function mergeContext(...contexts: (ContextRecord | undefined)[]): ContextRecord | undefined {
+    const agents = [...new Set(contexts.flatMap(context => Object.keys(context ?? {})))].sort();
+    const merged: ContextRecord = {};
+    for (const agent of agents) {
+        const choices = contexts.flatMap(context => (context && Object.hasOwn(context, agent) ? [context[agent]] : []));
+        const lists = choices.flatMap(choice => (Array.isArray(choice?.mcpServers) ? [choice.mcpServers] : []));
+        const mcpServers = lists.length
+            ? [...new Set(lists[0])].filter(name => lists.every(list => list.includes(name))).sort()
+            : undefined;
+        const entry: AgentContextRecord = {
+            ...(choices.some(choice => choice?.skillCatalog === false) && { skillCatalog: false }),
+            ...(mcpServers && { mcpServers }),
+        };
+        if (Object.keys(entry).length) merged[agent] = entry;
+    }
+    return Object.keys(merged).length ? merged : undefined;
 }
 
 /**

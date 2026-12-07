@@ -131,9 +131,13 @@ describe('the title of a fork', () => {
 });
 
 describe('chat.fork', () => {
-    test('keeps role tool restrictions when the fork resumes', async () => {
+    test('keeps role tool restrictions and context choices when the fork resumes', async () => {
         const { h, engine, chat, turn, read } = await setup(answering, 'claude');
-        setDelegationSnapshot(h.store.db, chat.id, { id: 'restricted', deny: { claude: ['shell'] } });
+        setDelegationSnapshot(h.store.db, chat.id, {
+            id: 'restricted',
+            deny: { claude: ['shell'] },
+            context: { claude: { skillCatalog: false, mcpServers: [] }, codex: { mcpServers: ['a'] } },
+        });
         await turn('hello');
         const made = await forked(h, chat.id, (await read())[1].id);
         const { runId } = h.ok('chat.send', { chatId: made.id, text: 'continue' }) as { runId: string };
@@ -141,6 +145,15 @@ describe('chat.fork', () => {
         expect(engine.turns.at(-1)?.nativeToolDeny).toEqual({
             agent: 'claude',
             tools: ['Bash', 'Monitor', 'PowerShell'],
+        });
+        // The engine's own fork job opens the copy with the same choices.
+        expect(engine.forked.at(-1)?.roleContext).toEqual({
+            agent: 'claude',
+            context: { skillCatalog: false, mcpServers: [] },
+        });
+        expect(engine.turns.at(-1)?.roleContext).toEqual({
+            agent: 'claude',
+            context: { skillCatalog: false, mcpServers: [] },
         });
     });
     test('makes a chat of the same project, agent and mode with the history through the answer, and says where it came from', async () => {
