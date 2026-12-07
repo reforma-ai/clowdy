@@ -124,7 +124,8 @@ export function useBrowserAnnotations(
     const [mode, setMode] = useState(false);
     const [editorHeight, setEditorHeight] = useState(44);
     const [suspended, setSuspended] = useState(false);
-    const [shiftHeld, setShiftHeld] = useState(false);
+    const [warning, setWarning] = useState(0);
+    const warned = useRef<string | undefined>(undefined);
     const [liveAnchor, setLiveAnchor] = useState<{
         tabId: string;
         owner: string;
@@ -138,6 +139,7 @@ export function useBrowserAnnotations(
     const [displayed, setDisplayed] = useState<AnnotationDraftState>();
     const current = useRef({ scope, mode, annotations, editor });
     current.current = { scope, mode, annotations, editor };
+    const opening = useRef<{ bound: Scope; id: string; outside: boolean } | undefined>(undefined);
     const mutation = useRef<string | undefined>(undefined);
     const valid = !!scope && !!bridge && !!transport;
     const tabId = scope?.tabId;
@@ -161,30 +163,43 @@ export function useBrowserAnnotations(
 
     /** Saved comments remain editable even when their old document can no longer show a marker. */
     async function openExisting(bound: Scope, id: string) {
-        if (!transport || mutation.current) return;
+        if (!transport || mutation.current || opening.current) return;
         if (pendingByOwner.has(bound.owner)) {
             toast.error({ message: 'Finish or cancel the previous comment before editing a saved marker' });
             return;
         }
         const epoch = activeSession.current;
+        const attempt = { bound, id, outside: false };
+        opening.current = attempt;
         try {
+            await command({ type: 'editor', owner: bound.owner, tabId: bound.tabId });
             const state = await refreshAnnotationDraft(transport, bound.projectId, bound.owner);
             const fresh = state.annotations.find(annotation => annotation.id === id);
-            if (!fresh || !isActive(bound) || activeSession.current !== epoch) return;
+            if (!isActive(bound) || activeSession.current !== epoch) return;
+            if (!fresh) {
+                await command({ type: 'dismiss', owner: bound.owner, tabId: bound.tabId });
+                return;
+            }
             setDisplayed(state);
             setLiveAnchor(undefined);
             persistText(bound.owner, id, fresh.comment);
+
+            warned.current = undefined;
             setEditor({ owner: bound.owner, id });
+            if (attempt.outside) replayOutside(bound, id);
         } catch {
-            if (isActive(bound) && activeSession.current === epoch)
+            if (isActive(bound) && activeSession.current === epoch) {
+                await command({ type: 'dismiss', owner: bound.owner, tabId: bound.tabId }).catch(() => undefined);
                 toast.error({ message: 'Could not load the browser comment' });
+            }
+        } finally {
+            if (opening.current === attempt) opening.current = undefined;
         }
     }
 
     useEffect(() => {
         setError('');
         setSuspended(false);
-        setShiftHeld(false);
         setLiveAnchor(undefined);
         setMarkerAnchor(undefined);
         setDisplayed(undefined);
@@ -214,12 +229,24 @@ export function useBrowserAnnotations(
         );
     }
 
+    function replayOutside(bound: Scope, id?: string) {
+        const captureId = pendingByOwner.get(bound.owner)?.id;
+        setTimeout(() => {
+            if (
+                isActive(bound) &&
+                current.current.editor?.owner === bound.owner &&
+                current.current.editor.id === id &&
+                (id || pendingByOwner.get(bound.owner)?.id === captureId)
+            )
+                void receive.current(bound, { outsideClick: true });
+        }, 0);
+    }
+
     async function receiveResult(bound: Scope, result: BrowserAnnotationResult, live = () => true) {
         const active = () => live() && isActive(bound);
         const selection = result.selection;
         if (selection) {
-            // Main generates the stable ID on the first committed selection. Shift-region
-            // additions share that ID but carry increasing sequence numbers.
+            // Main generates a stable ID for the committed selection.
             const key = selection.annotationId && JSON.stringify([scopeKey(bound), selection.annotationId]);
             if (key && (received.current.get(key) ?? -1) >= selection.sequence) return;
             if (key) {
@@ -253,6 +280,7 @@ export function useBrowserAnnotations(
                 if (active()) {
                     setError('');
                     setLiveAnchor(undefined);
+                    warned.current = undefined;
                     setEditor({ owner: bound.owner });
                     if (!selection.annotationId) {
                         await command({
@@ -271,7 +299,27 @@ export function useBrowserAnnotations(
         }
         if (!active()) return;
         if (result.suspended !== undefined) setSuspended(result.suspended);
-        if (result.shiftHeld !== undefined) setShiftHeld(result.shiftHeld);
+        if (result.outsideClick && selection) {
+            replayOutside(bound);
+        } else if (
+            result.outsideClick &&
+            opening.current?.bound.owner === bound.owner &&
+            opening.current.bound.tabId === bound.tabId
+        ) {
+            opening.current.outside = true;
+        } else if (result.outsideClick && !result.markerId && current.current.editor && !mutation.current) {
+            const draft = annotationDraftOf(bound.owner);
+            const editingId = current.current.editor.id;
+            const value = draft.annotationEdit?.text ?? '';
+            const original = editingId ? draft.annotations.find(item => item.id === editingId)?.comment : '';
+            if (value !== original && warned.current !== value) {
+                warned.current = value;
+                setWarning(count => count + 1);
+            } else {
+                warned.current = undefined;
+                void mutate('cancel');
+            }
+        }
         const message =
             result.reason === 'sensitive-surface'
                 ? 'Comments are unavailable while a password field or embedded frame is visible'
@@ -297,6 +345,7 @@ export function useBrowserAnnotations(
         ) {
             setMarkerAnchor(result.markerAnchor);
             await openExisting(bound, result.markerId);
+            if (result.outsideClick) replayOutside(bound, result.markerId);
         }
     }
 
@@ -318,7 +367,6 @@ export function useBrowserAnnotations(
     useEffect(() => {
         if (!valid || !mode) return;
         setSuspended(false);
-        setShiftHeld(false);
         setError('');
         setEditor(undefined);
         setLiveAnchor(undefined);
@@ -437,6 +485,7 @@ export function useBrowserAnnotations(
         if (current.current.scope?.owner === key) setEditor(undefined);
     };
     async function mutate(action: 'save' | 'cancel' | 'delete') {
+        const edit = current.current.editor?.owner === scope?.owner ? current.current.editor : undefined;
         if (!scope || !transport || !edit || mutation.current) return;
         const bound = scope;
         const selection = pendingByOwner.get(bound.owner);
@@ -516,7 +565,7 @@ export function useBrowserAnnotations(
             ? liveAnchor.position
             : undefined;
     const dock = annotationComposerDock(pageArea, live ?? anchor, editorHeight);
-    const editorHidden = suspended || shiftHeld || live === null || dock.width < 32 || dock.maxHeight < 18;
+    const editorHidden = suspended || live === null || dock.width < 32 || dock.maxHeight < 18;
     return {
         button: bridge && (
             <>
@@ -530,7 +579,7 @@ export function useBrowserAnnotations(
                     aria-pressed={enabled}
                     tooltip={
                         enabled
-                            ? 'Click to comment or drag to select. Hold Shift to add areas and Space to use the page'
+                            ? 'Click to comment or drag to select. Hold Space before selecting to use the page'
                             : 'Point at elements to add comments'
                     }
                     tooltipPlacement="bottom"
@@ -587,6 +636,7 @@ export function useBrowserAnnotations(
                     height={Math.min(editorHeight, dock.maxHeight)}
                     hidden={editorHidden}
                     model={{
+                        warning,
                         text,
                         editing: !!edit.id,
                         pending,
@@ -604,6 +654,7 @@ export function useBrowserAnnotations(
                     onAction={action => {
                         if (action.type === 'size') setEditorHeight(action.height);
                         else if (action.type === 'text') {
+                            warned.current = undefined;
                             try {
                                 persistText(owner, edit.id, action.text);
                             } catch {

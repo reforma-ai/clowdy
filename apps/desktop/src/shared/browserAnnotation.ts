@@ -2,7 +2,7 @@ import type { BrowserAnnotation } from '@clowdy/protocol';
 
 export type BrowserAnnotationCommand =
     | { type: 'start' | 'stop'; tabId: string; owner: string; sessionId?: string }
-    | { type: 'poll' | 'dismiss'; tabId: string; owner: string }
+    | { type: 'poll' | 'dismiss' | 'editor'; tabId: string; owner: string }
     | { type: 'position'; tabId: string; owner: string; annotationId: string }
     | { type: 'bind'; tabId: string; owner: string; sequence: number; annotationId: string }
     | {
@@ -32,7 +32,7 @@ export interface BrowserAnnotationResult {
     markerId?: string;
     markerAnchor?: BrowserAnnotationPosition;
     position?: BrowserAnnotationPosition | null;
-    shiftHeld?: boolean;
+    outsideClick?: boolean;
     suspended?: boolean;
     reason?: 'sensitive-surface' | 'capture-changed' | 'capture-too-large' | 'unavailable';
 }

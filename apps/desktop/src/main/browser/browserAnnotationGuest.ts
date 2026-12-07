@@ -11,7 +11,7 @@ export type AnnotationGuestSelection = {
     pin: { x: number; y: number; viewport: Viewport };
 };
 export type AnnotationGuestBind = { id: string; sequence: number };
-export type AnnotationGuestModifiers = { shift: boolean; forceElement?: boolean };
+export type AnnotationGuestModifiers = { forceElement?: boolean };
 export type AnnotationGuestPointer = AnnotationGuestModifiers & {
     phase: 'down' | 'move' | 'up';
     x: number;
@@ -64,6 +64,7 @@ type Controller = {
     modifiers(input: AnnotationGuestModifiers): void;
     bind(input: AnnotationGuestBind): boolean;
     dismiss(): void;
+    editor(): void;
 };
 
 // This complete function is serialized into the isolated world; no app API is made available to the guest.
@@ -84,10 +85,8 @@ function guestController(): Controller {
     let visible: AnnotationGuestMarker[] = [];
     let hover: Element | undefined;
     let lastPointer: { x: number; y: number } | undefined;
-    let modifierState: AnnotationGuestModifiers = { shift: false };
-    let gesture:
-        | { x: number; y: number; element: Element; text?: { node: Node; offset: number }; append: boolean }
-        | undefined;
+    let modifierState: AnnotationGuestModifiers = {};
+    let gesture: { x: number; y: number; element: Element; text?: { node: Node; offset: number } } | undefined;
     let preview: Rect[] = [];
     let observer: MutationObserver | undefined;
     let cursorStyle = '';
@@ -470,16 +469,8 @@ function guestController(): Controller {
         if (suspended) return;
         const point = lastPointer;
         const text = !!point && !modifierState.forceElement && !!position(point.x, point.y);
-        const nextHover = point && !modifierState.shift && !text ? elementAt(point.x, point.y) : undefined;
-        const nextCursor = !point
-            ? null
-            : modifierState.shift
-              ? 'crosshair'
-              : current || editingMarker
-                ? null
-                : text
-                  ? 'text'
-                  : 'comment';
+        const nextHover = point && !text ? elementAt(point.x, point.y) : undefined;
+        const nextCursor = !point ? null : current || editingMarker ? null : text ? 'text' : 'comment';
         const changed = hover !== nextHover || currentCursor !== (nextCursor ?? '');
         hover = nextHover;
         setCursor(nextCursor);
@@ -500,8 +491,7 @@ function guestController(): Controller {
             x: e.clientX,
             y: e.clientY,
             element,
-            text: e.shiftKey || modifierState.forceElement ? undefined : position(e.clientX, e.clientY),
-            append: e.shiftKey,
+            text: modifierState.forceElement ? undefined : position(e.clientX, e.clientY),
         };
         preview = [];
         clearOwnedSelection();
@@ -587,11 +577,7 @@ function guestController(): Controller {
             target = { kind: 'text', rects, text };
         } else if (dragged && !start.text) {
             const r = region(start, e);
-            const previous =
-                start.append && current?.anchor.kind === 'regions' && anchorRects(current.anchor).length > 0
-                    ? current.anchor
-                    : undefined;
-            if (!positive(r) || (previous?.rects.length ?? 0) >= 32) {
+            if (!positive(r)) {
                 paint();
                 return;
             }
@@ -600,11 +586,11 @@ function guestController(): Controller {
                 paint();
                 return;
             }
-            const rects = [...(previous?.rects ?? []), documentRect(r)];
+            const rects = [documentRect(r)];
             anchor = {
                 kind: 'regions',
                 rects,
-                samples: [...(previous?.samples ?? []), ...samples],
+                samples: [...samples],
                 viewport: snapshot(),
                 regionEpoch,
                 scrollX,
@@ -617,7 +603,7 @@ function guestController(): Controller {
             }
             target = { kind: 'regions', rects: anchoredRects };
         } else {
-            if (dragged || start.append || !safe(start.element)) {
+            if (dragged || !safe(start.element)) {
                 paint();
                 return;
             }
@@ -691,7 +677,7 @@ function guestController(): Controller {
         if (suspended) return;
         // Track motion directly; only the two glyph parts animate, not this hotspot.
         if (cursorNode) cursorNode.style.transform = `translate(${input.x}px, ${input.y}px) scale(${visualScale})`;
-        if (modifierState.shift !== input.shift || !!modifierState.forceElement !== !!input.forceElement) {
+        if (!!modifierState.forceElement !== !!input.forceElement) {
             modifiers(input);
         }
         const hit = () =>
@@ -703,7 +689,7 @@ function guestController(): Controller {
                     input.y <= marker.y + marker.size
             )?.id;
         if (input.phase === 'down') {
-            markerPressed = input.shift ? undefined : hit();
+            markerPressed = hit();
             if (markerPressed) return;
         }
         if (input.phase === 'up' && markerPressed) {
@@ -724,7 +710,6 @@ function guestController(): Controller {
             button: input.button,
             clientX: input.x,
             clientY: input.y,
-            shiftKey: input.shift,
             target: null,
             preventDefault() {},
             stopImmediatePropagation() {},
@@ -738,7 +723,7 @@ function guestController(): Controller {
     function reset() {
         if (gesture) clearOwnedSelection();
         suspended = false;
-        modifierState = { shift: false };
+        modifierState = {};
         lastPointer = undefined;
         markerPressed = undefined;
         gesture = undefined;
@@ -906,7 +891,7 @@ function guestController(): Controller {
         overlay = undefined;
         cursorNode = undefined;
         lastPointer = undefined;
-        modifierState = { shift: false };
+        modifierState = {};
         visualScale = 1;
         setCursor(null);
         clearOwnedSelection();
@@ -938,6 +923,11 @@ function guestController(): Controller {
             markerAnchors.set(input.id, anchor);
             if (markerAnchors.size > 256) markerAnchors.delete(markerAnchors.keys().next().value!);
             return true;
+        },
+        editor() {
+            space(false);
+            editingMarker = true;
+            updateHover(true);
         },
         dismiss() {
             current = undefined;
@@ -1003,6 +993,7 @@ export function annotationGuestScript(
         | 'position'
         | 'theme'
         | 'bind'
+        | 'editor'
         | 'dismiss',
     data?:
         | AnnotationGuestMarker[]
@@ -1025,6 +1016,8 @@ export function annotationGuestScript(
             return `${reference}?.markers(${JSON.stringify(data ?? [])})`;
         case 'bind':
             return `${reference}?.bind(${JSON.stringify(data)}) ?? false`;
+        case 'editor':
+            return `${reference}?.editor()`;
         case 'dismiss':
             return `${reference}?.dismiss()`;
         case 'pointer':

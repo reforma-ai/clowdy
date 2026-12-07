@@ -12,7 +12,7 @@ const run = (...args: Parameters<typeof annotationGuestScript>) => {
 };
 
 const point = (phase: 'down' | 'move' | 'up', x: number, y: number, shift = false) =>
-    run('pointer', { phase, x, y, shift, button: 0 });
+    run('pointer', { phase, x, y, ...{ shift }, button: 0 });
 
 describe('annotation guest isolated program', () => {
     let element: HTMLDivElement;
@@ -60,11 +60,11 @@ describe('annotation guest isolated program', () => {
         expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('regions');
         expect(shadow.querySelector('.selected')).toBeNull();
         expect(shadow.querySelector('.selected-element')).not.toBeNull();
-        run('modifiers', { shift: false });
+        run('modifiers', {});
         expect(shadow.querySelector<HTMLElement>('.annotation-cursor')?.dataset.kind).toBe('');
     });
 
-    it('draws and accumulates Shift rectangles, supports Space suspension and dismiss', () => {
+    it('draws one rectangle without Shift accumulation, supports Space suspension and dismiss', () => {
         point('down', 30, 40, true);
         point('move', 60, 70, true);
         point('up', 60, 70, true);
@@ -73,10 +73,7 @@ describe('annotation guest isolated program', () => {
         const result = run('poll') as AnnotationGuestPoll;
         expect(result.selection?.target).toEqual({
             kind: 'regions',
-            rects: [
-                { x: 30, y: 40, width: 30, height: 30 },
-                { x: 100, y: 80, width: 40, height: 20 },
-            ],
+            rects: [{ x: 100, y: 80, width: 40, height: 20 }],
         });
         run('space', true);
         point('down', 35, 40);
@@ -209,20 +206,20 @@ describe('annotation guest isolated program', () => {
             expect((shadow.host as HTMLElement).style.getPropertyValue('--annotation-accent')).toBe('#8c8afa');
             run('theme', '#6d6af8');
             expect(shadow.querySelector('.hover')).toBeNull();
-            run('modifiers', { shift: true });
-            expect(cursor.dataset.kind).toBe('crosshair');
+            run('modifiers', {});
+            expect(cursor.dataset.kind).toBe('text');
             expect(cursor.querySelector('.bubble')).toBe(bubble);
-            run('modifiers', { shift: false, forceElement: true });
+            run('modifiers', { forceElement: true });
             expect(cursor.dataset.kind).toBe('comment');
             expect(shadow.querySelector('.hover')).not.toBeNull();
             expect(shadow.querySelector('.element-tag')?.textContent).toBe('div');
             expect(shadow.querySelector('.element-size')?.textContent).toBe('80 × 60');
-            run('pointer', { phase: 'down', x: 30, y: 40, shift: false, forceElement: true, button: 0 });
-            run('pointer', { phase: 'up', x: 30, y: 40, shift: false, forceElement: true, button: 0 });
+            run('pointer', { phase: 'down', x: 30, y: 40, forceElement: true, button: 0 });
+            run('pointer', { phase: 'up', x: 30, y: 40, forceElement: true, button: 0 });
             expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('element');
             expect(shadow.querySelector('.selected-element')).not.toBeNull();
             run('dismiss');
-            run('modifiers', { shift: false });
+            run('modifiers', {});
             expect(cursor.dataset.kind).toBe('text');
             expect(cursor.querySelector('.bubble')).toBe(bubble);
             expect(shadow.querySelector('.hover')).toBeNull();

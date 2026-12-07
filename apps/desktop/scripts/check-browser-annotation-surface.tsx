@@ -8,7 +8,6 @@ import type { BrowserAnnotationPosition } from '../src/shared/browserAnnotation'
 
 function Fixture() {
     const [text, setText] = useState('');
-    const [shift, setShift] = useState(false);
     const [anchor, setAnchor] = useState<BrowserAnnotationPosition | null>({
         x: 170,
         y: 150,
@@ -17,7 +16,6 @@ function Fixture() {
     useEffect(() => {
         const listener = (event: Event) => {
             const result = (event as CustomEvent).detail;
-            if (result.shiftHeld !== undefined) setShift(result.shiftHeld);
             if ('position' in result) setAnchor(result.position);
         };
         window.addEventListener('annotation-test', listener);
@@ -26,7 +24,7 @@ function Fixture() {
     const dock = annotationComposerDock({ x: 0, y: 40, width: 600, height: 400 }, anchor ?? undefined);
     return (
         <div id="composer" style={{ position: 'absolute', ...dock }}>
-            <NativeSurface width={dock.width} coverBrowserOnFallback focusOnShow hidden={shift || anchor === null}>
+            <NativeSurface width={dock.width} coverBrowserOnFallback focusOnShow hidden={anchor === null}>
                 <textarea aria-label="Comment" rows={2} value={text} onChange={event => setText(event.target.value)} />
                 <output>{text}</output>
             </NativeSurface>

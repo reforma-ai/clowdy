@@ -29,8 +29,11 @@ type Session = {
     dragging?: boolean;
     moveQueued?: boolean;
     pendingId?: string;
-    modifiers?: { shift: boolean; forceElement: boolean };
-    shiftHeld?: boolean;
+    modifiers?: { forceElement: boolean };
+    editor?: boolean;
+    capturing?: boolean;
+    outsidePending?: boolean;
+    swallowUp?: boolean;
     result?: BrowserAnnotationResult;
 };
 
@@ -61,7 +64,7 @@ export function parseAnnotationCommand(value: unknown): BrowserAnnotationCommand
             throw new Error('Invalid annotation session');
         return { type, owner, tabId, ...(typeof input.sessionId === 'string' ? { sessionId: input.sessionId } : {}) };
     }
-    if (type === 'poll' || type === 'dismiss') return { type, owner, tabId };
+    if (type === 'poll' || type === 'dismiss' || type === 'editor') return { type, owner, tabId };
     if (
         type === 'bind' &&
         typeof input.sequence === 'number' &&
@@ -125,7 +128,7 @@ export class BrowserAnnotationController {
             !result.markerId &&
             !result.reason &&
             result.suspended === undefined &&
-            result.shiftHeld === undefined
+            !result.outsideClick
         )
             return;
         if (this.notify)
@@ -151,8 +154,18 @@ export class BrowserAnnotationController {
                 await this.#run(session, code);
                 if (committed) {
                     try {
-                        this.#publish(session, await this.#captureCommitted(session));
+                        const result = await this.#captureCommitted(session);
+                        session.capturing = false;
+                        this.#publish(session, {
+                            ...result,
+                            ...(session.outsidePending ? { outsideClick: true } : {}),
+                        });
+                        session.outsidePending = false;
                     } catch (error) {
+                        session.capturing = false;
+                        session.outsidePending = false;
+                        session.editor = false;
+                        await this.#run(session, annotationGuestScript('dismiss'));
                         const message = error instanceof Error ? error.message : '';
                         this.#publish(session, {
                             active: true,
@@ -176,6 +189,18 @@ export class BrowserAnnotationController {
     pointer(contents: WebContents, input: MouseInputEvent, fit: number): boolean {
         const session = this.#session;
         if (!session || session.contents !== contents || !session.valid()) return false;
+        if (session.swallowUp && input.type === 'mouseUp') {
+            session.swallowUp = false;
+            return true;
+        }
+        if (session.editor) {
+            if (input.type === 'mouseDown') {
+                session.swallowUp = true;
+                if (session.capturing) session.outsidePending = true;
+                else this.#publish(session, { outsideClick: true });
+            }
+            return true;
+        }
         this.#syncTheme(session);
         const phase =
             input.type === 'mouseDown'
@@ -188,15 +213,14 @@ export class BrowserAnnotationController {
         if (!phase) return !session.suspended && input.type === 'contextMenu';
         if (session.suspended && phase !== 'move') return false;
         // Electron's native before-mouse-event can omit the optional modifiers payload.
-        // Preserve the actual keyboard state in that case instead of clearing held Shift/Cmd.
+        // Preserve the actual keyboard state in that case instead of clearing held Cmd/Ctrl.
         const modifiers = input.modifiers;
-        const shift = modifiers ? modifiers.includes('shift') : (session.modifiers?.shift ?? false);
         const forceElement = modifiers
             ? process.platform === 'darwin'
                 ? modifiers.some(key => key === 'meta' || key === 'command' || key === 'cmd')
                 : modifiers.some(key => key === 'control' || key === 'ctrl')
             : (session.modifiers?.forceElement ?? false);
-        this.modifiers(contents, shift, forceElement);
+        this.modifiers(contents, false, forceElement);
         if (phase === 'down') session.dragging = input.button === 'left';
         const drag = session.dragging;
         if (phase === 'up') {
@@ -208,13 +232,16 @@ export class BrowserAnnotationController {
         if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(input.x) || !Number.isFinite(input.y))
             return true;
         if (phase === 'move') session.moveQueued = true;
+        if (phase === 'up' && drag && !session.suspended) {
+            session.editor = true;
+            session.capturing = true;
+        }
         this.#queue(
             session,
             annotationGuestScript('pointer', {
                 phase,
                 x: input.x / scale,
                 y: input.y / scale,
-                shift,
                 ...(forceElement ? { forceElement } : {}),
                 visualScale: 1 / scale,
                 button: input.button === 'right' ? 2 : input.button === 'middle' ? 1 : 0,
@@ -230,24 +257,19 @@ export class BrowserAnnotationController {
         return !session.suspended && (phase !== 'move' || !!drag);
     }
 
-    modifiers(contents: WebContents, shift: boolean, forceElement: boolean, guestInput = true): void {
+    modifiers(contents: WebContents, _shift: boolean, forceElement: boolean, _guestInput = true): void {
         const session = this.#session;
         if (!session || session.contents !== contents || !session.valid()) return;
-        if (session.modifiers?.shift !== shift || session.modifiers.forceElement !== forceElement) {
-            session.modifiers = { shift, forceElement };
+        if (session.modifiers?.forceElement !== forceElement) {
+            session.modifiers = { forceElement };
             this.#queue(session, annotationGuestScript('modifiers', session.modifiers));
-        }
-        // Shift in the trusted comment editor must not hide the field while the user is typing.
-        // The guest's first pointer/key input may begin region selection; release always unhides it.
-        if ((!shift || guestInput) && !!session.shiftHeld !== shift) {
-            session.shiftHeld = shift;
-            this.#publish(session, { shiftHeld: shift });
         }
     }
 
     space(contents: WebContents, down: boolean): boolean {
         const session = this.#session;
         if (!session || session.contents !== contents || !session.valid()) return false;
+        if (session.editor) return true;
         if (session.suspended !== down) {
             session.suspended = down;
             session.dragging = false;
@@ -367,7 +389,14 @@ export class BrowserAnnotationController {
                     if (bound !== true) throw new Error('Selection anchor is no longer available');
                     this.#check(session);
                 }
+                if (command.type === 'editor') {
+                    session.editor = true;
+                    session.suspended = false;
+                    await this.#run(session, annotationGuestScript('editor'));
+                    this.#publish(session, { suspended: false });
+                }
                 if (command.type === 'dismiss') {
+                    session.editor = false;
                     session.pendingId = undefined;
                     await this.#run(session, annotationGuestScript('dismiss'));
                 }
@@ -415,6 +444,7 @@ export class BrowserAnnotationController {
                 ? { markerId, ...(validPosition(markerAnchor) ? { markerAnchor } : {}) }
                 : {}),
         };
+        session.editor = !!response.markerId || !!selection;
         if (!selection || typeof selection.sequence !== 'number' || !Number.isSafeInteger(selection.sequence))
             return response;
         const sequence = selection.sequence;
