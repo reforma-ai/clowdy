@@ -1,6 +1,4 @@
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { Spinner } from '@clowdy/components/Spinner';
-import { Text } from '@clowdy/components/Text';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
@@ -10,7 +8,7 @@ import { GitHubAppConnection } from './GitHubAppConnection';
 import { GitHubCard } from './GitHubCard';
 import styles from './GitHubSection.module.css';
 import { gitLine } from './gitHubView';
-import { ToolCard } from './ToolCard';
+import { GitHubToolLoadingCard, ToolCard } from './ToolCard';
 import { useGitHubCommands } from './useGitHubCommands';
 
 /**
@@ -37,16 +35,7 @@ export const GitHubSection = observer(function GitHubSection() {
             {status === 'failed' && (
                 <ReadFailed message={`GitHub could not be checked. ${error}`} onRetry={() => void github.refresh()} />
             )}
-            {!setup && status !== 'failed' && (
-                <SettingsLayout.Card>
-                    <SettingsLayout.Block className={styles.loading} role="status">
-                        <Spinner size="sm" aria-hidden="true" />
-                        <Text variant="sm" color="secondary">
-                            Looking for GitHub
-                        </Text>
-                    </SettingsLayout.Block>
-                </SettingsLayout.Card>
-            )}
+            {!setup && status !== 'failed' && <GitHubToolLoadingCard />}
             {setup && (
                 <div className={styles.cards}>
                     {!setup.git.installed && (

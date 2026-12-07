@@ -36,6 +36,55 @@ export interface ToolCardProps {
 /** The class a plate or a notice under the first row takes, so it spans the card as a provider's does. */
 export const TOOL_NOTICE_CLASS = providerStyles.signIn;
 
+function ToolIdentity({
+    tool,
+    versionLabel,
+    line,
+}: {
+    tool: Pick<GitHubTool, 'id' | 'name'>;
+    versionLabel?: string;
+    line: ToolLine;
+}) {
+    return (
+        <>
+            <span className={providerStyles.icon}>
+                <ToolIcon tool={tool.id} />
+            </span>
+            <div className={providerStyles.who}>
+                <header className={providerStyles.title}>
+                    <Text variant="md" weight="medium" truncate title={tool.name}>
+                        {tool.name}
+                    </Text>
+                    {versionLabel && (
+                        <Text variant="xs" color="secondary" className={providerStyles.version}>
+                            {versionLabel}
+                        </Text>
+                    )}
+                </header>
+                <div className={styles.line}>
+                    <Text variant="sm" color={TONE_COLOR[line.tone]} truncate title={line.text}>
+                        {line.text}
+                    </Text>
+                </div>
+            </div>
+        </>
+    );
+}
+
+export function GitHubToolLoadingCard() {
+    return (
+        <SettingsLayout.Card as="section" aria-label="GitHub CLI" className={providerStyles.card}>
+            <SettingsLayout.Block className={providerStyles.identity} role="status">
+                <ToolIdentity
+                    tool={{ id: 'gh', name: 'GitHub CLI' }}
+                    versionLabel="Checking version"
+                    line={{ text: 'Checking sign-in status', tone: 'muted' }}
+                />
+            </SettingsLayout.Block>
+        </SettingsLayout.Card>
+    );
+}
+
 /**
  * One program of the GitHub block, drawn as a provider's card: the mark, the name over its status line, and at the end the install while it is missing and the card's own buttons. An
  * install that runs shows as a link to its window, one that failed as an alert with its output. The cards of Git and of `gh` are this one, so they look and behave alike.
@@ -64,29 +113,7 @@ export const ToolCard = observer(function ToolCard({
     return (
         <SettingsLayout.Card as="section" divided aria-label={tool.name} className={providerStyles.card}>
             <SettingsLayout.Block className={providerStyles.identity}>
-                <span className={providerStyles.icon}>
-                    <ToolIcon tool={tool.id} />
-                </span>
-
-                <div className={providerStyles.who}>
-                    <header className={providerStyles.title}>
-                        <Text variant="md" weight="medium" truncate title={tool.name}>
-                            {tool.name}
-                        </Text>
-                        {tool.version && (
-                            <Text
-                                variant="xs"
-                                color="secondary"
-                                className={providerStyles.version}
-                            >{`v${tool.version}`}</Text>
-                        )}
-                    </header>
-                    <div className={styles.line}>
-                        <Text variant="sm" color={TONE_COLOR[line.tone]} truncate title={line.text}>
-                            {line.text}
-                        </Text>
-                    </div>
-                </div>
+                <ToolIdentity tool={tool} versionLabel={tool.version && `v${tool.version}`} line={line} />
 
                 <div className={providerStyles.actions}>
                     {!tool.installed && (

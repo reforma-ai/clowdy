@@ -151,12 +151,10 @@ describe('a machine that is set up', () => {
             );
         });
 
-        expect(container.textContent).toContain('Looking for GitHub');
-        expect(card('GitHub CLI')).toBeNull();
+        expect(container.textContent).toContain('Checking version');
+        expect(card('GitHub CLI')?.textContent).toContain('Checking sign-in status');
 
-        await until(() => expect(card('GitHub CLI')).not.toBeNull());
-
-        expect(container.textContent).not.toContain('Looking for GitHub');
+        await until(() => expect(card('GitHub CLI')?.textContent).not.toContain('Checking version'));
     });
 });
 
@@ -379,7 +377,7 @@ describe('reading', () => {
 
         expect(container.textContent).toContain('GitHub could not be checked. The daemon did not answer');
         expect(card('GitHub CLI')).toBeNull();
-        expect(container.textContent).not.toContain('Looking for GitHub');
+        expect(container.textContent).not.toContain('Checking version');
 
         fail = false;
         await press(button(container, 'Try again'));
