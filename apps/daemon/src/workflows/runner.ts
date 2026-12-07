@@ -65,8 +65,12 @@ export class CallRunner {
             try {
                 const matches = (previous: WorkflowCall, sameRun: boolean) => {
                     const selected = previous.options.selection;
+                    // A role can be removed while a run is suspended. Matching calls of that same run keep their selection.
                     return (
-                        (selected?.strictModel === true || (sameRun && selected?.profile !== undefined)) &&
+                        (selected?.strictModel === true ||
+                            (sameRun &&
+                                selected !== undefined &&
+                                (selected.profile !== undefined || previous.options.role !== undefined))) &&
                         previous.options.role === options.role &&
                         previous.options.effort === options.effort &&
                         previous.options.engine === options.engine &&

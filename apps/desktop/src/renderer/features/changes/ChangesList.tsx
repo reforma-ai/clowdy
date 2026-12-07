@@ -88,7 +88,7 @@ export function ChangesList({
                     description={LIST_TEXT.allViewedHint}
                     action={
                         <Button
-                            variant="filling"
+                            variant="filled"
                             color="secondary"
                             size="sm"
                             onPress={() => model.setHideViewed(false)}

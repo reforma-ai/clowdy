@@ -785,6 +785,23 @@ describe('thread_spawn', () => {
         }
     });
 
+    test('removed built-in roles are not advertised or selectable', async () => {
+        const { h, root, project } = await setup();
+        const parent = await root('Role parent', latch());
+        const threads = h.daemon.services.threads;
+        h.ok('settings.setDelegation', { settings: { removedBuiltinRoles: ['review', 'advisor'] } });
+        expect(threads.roleCatalog().map(role => role.id)).not.toContain('review');
+        expect(threads.roleCatalog().map(role => role.id)).not.toContain('advisor');
+        expect(() =>
+            threads.resolveSelection(parent.run, getProject(h.store.db, project.id)!, { role: 'review' })
+        ).toThrow('Unknown delegation role');
+        h.ok('settings.setDelegation', { settings: { removedBuiltinRoles: [] } });
+        expect(
+            threads.resolveSelection(parent.run, getProject(h.store.db, project.id)!, { role: 'advisor' })
+                .delegationRole
+        ).toEqual({ id: 'advisor', label: 'Advisor' });
+    });
+
     test('an unreadable delegation row leaves the built-in role catalog instead of failing', async () => {
         const { h } = await setup();
         h.store.db
@@ -797,6 +814,9 @@ describe('thread_spawn', () => {
             'research',
             'code',
             'review',
+            'advisor',
+            'qa',
+            'design',
         ]);
     });
 

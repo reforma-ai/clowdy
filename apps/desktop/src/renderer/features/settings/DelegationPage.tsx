@@ -13,10 +13,11 @@ import { toast } from '@clowdy/components/Toast';
 import { Close } from '@clowdy/icons/12';
 import { Plus, Sliders } from '@clowdy/icons/14';
 import {
-    BUILTIN_DELEGATION_ROLES,
     CLAUDE_NATIVE_TOOL_CATEGORIES,
     DELEGATION_TOOL_CATEGORIES,
     delegationProfiles,
+    isLegacyDelegationRole,
+    removeDelegationRole,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -402,7 +403,7 @@ export const DelegationPage = observer(function DelegationPage() {
                         );
                     })}
                 </SettingsLayout.Card>
-                <Box align="start">
+                <Box direction="row" align="center" gap="sm">
                     <Button
                         size="sm"
                         isDisabled={!settings}
@@ -414,6 +415,15 @@ export const DelegationPage = observer(function DelegationPage() {
                         <Plus aria-hidden="true" />
                         Add custom role
                     </Button>
+                    {!!settings?.removedBuiltinRoles?.length && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            onPress={() => save(previous => ({ ...previous, removedBuiltinRoles: [] }))}
+                        >
+                            Restore default roles
+                        </Button>
+                    )}
                 </Box>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Delegation limits">
@@ -557,17 +567,14 @@ export const DelegationPage = observer(function DelegationPage() {
                         }
                         actions={
                             <>
-                                {!BUILTIN_DELEGATION_ROLES.some(role => role.id === editing.id) &&
-                                    settings?.profiles?.some(role => role.id === editing.id) && (
+                                {editing.id !== 'default' &&
+                                    delegationProfiles(settings ?? {}).some(role => role.id === editing.id) && (
                                         <ConfirmButton
                                             className={styles.removeRole}
                                             color="danger"
                                             variant="ghost"
                                             onConfirm={() => {
-                                                save(previous => ({
-                                                    ...previous,
-                                                    profiles: previous.profiles?.filter(role => role.id !== editing.id),
-                                                }));
+                                                save(previous => removeDelegationRole(previous, editing.id));
                                                 setEditing(undefined);
                                             }}
                                         >
@@ -581,17 +588,17 @@ export const DelegationPage = observer(function DelegationPage() {
                                     color="primary"
                                     isDisabled={!editing.label.trim()}
                                     onPress={() => {
-                                        const builtin = BUILTIN_DELEGATION_ROLES.find(role => role.id === editing.id);
+                                        const legacy = isLegacyDelegationRole(editing.id) ? editing.id : undefined;
                                         const { models: pool, ...fields } = editing;
                                         const savedFields = {
                                             ...fields,
-                                            ...(!builtin && modelsChanged && { models: pool ?? [] }),
+                                            ...(!legacy && modelsChanged && { models: pool ?? [] }),
                                         };
                                         save(previous => {
                                             const existing = previous.profiles?.find(item => item.id === fields.id);
                                             return {
                                                 ...previous,
-                                                ...(builtin && modelsChanged && { [builtin.id]: pool ?? [] }),
+                                                ...(legacy && modelsChanged && { [legacy]: pool ?? [] }),
                                                 profiles: existing
                                                     ? previous.profiles?.map(item => {
                                                           if (item.id !== fields.id) return item;

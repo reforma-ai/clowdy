@@ -95,6 +95,57 @@ const saveRole = () => press(button('Save role'));
 const draftModels = () => document.querySelectorAll('[aria-label^="Remove Code model"]');
 
 describe('delegation settings', () => {
+    it('removes and restores built-in roles while keeping Default', async () => {
+        const removeButton = () =>
+            [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Remove'))!;
+        expect(button('Configure QA')).toBeDefined();
+        expect(button('Configure Design')).toBeDefined();
+        await press(button('Configure Default'));
+        expect(removeButton()).toBeUndefined();
+        await press(button('Cancel'));
+
+        await press(button('Configure Advisor'));
+        const trigger = document.querySelector('[aria-label="Advisor: Add model"]')!;
+        await press(trigger);
+        const model = document.querySelector<HTMLElement>('[role="option"][data-model-id]')!;
+        const modelId = model.dataset.modelId;
+        await press(model);
+        await press(trigger);
+        await saveRole();
+        expect((await transport.getRootSnapshot()).delegation?.profiles).toContainEqual(
+            expect.objectContaining({ id: 'advisor', models: [expect.objectContaining({ model: modelId })] })
+        );
+        await press(button('Configure Advisor'));
+        const remove = removeButton();
+        await press(remove);
+        await press(remove);
+        await vi.waitFor(async () => {
+            expect((await transport.getRootSnapshot()).delegation?.removedBuiltinRoles).toEqual(['advisor']);
+            expect(button('Configure Advisor')).toBeUndefined();
+        });
+        await press(button('Configure Research'));
+        const removeResearch = removeButton();
+        await press(removeResearch);
+        await press(removeResearch);
+        await vi.waitFor(async () => {
+            expect((await transport.getRootSnapshot()).delegation?.removedBuiltinRoles).toEqual([
+                'advisor',
+                'research',
+            ]);
+            expect(button('Configure Research')).toBeUndefined();
+        });
+        await press(button('Restore default roles'));
+        await vi.waitFor(async () => {
+            const settings = (await transport.getRootSnapshot()).delegation;
+            expect(settings?.removedBuiltinRoles).toEqual([]);
+            expect(settings?.research).toBeUndefined();
+            expect(settings?.profiles).toEqual([]);
+            expect(button('Configure Advisor')).toBeDefined();
+            expect(button('Configure Research')).toBeDefined();
+            expect(button('Restore default roles')).toBeUndefined();
+        });
+    });
+
     it('creates a custom role and keeps its ID when renamed', async () => {
         const button = (name: string) =>
             [...document.querySelectorAll('button')].find(

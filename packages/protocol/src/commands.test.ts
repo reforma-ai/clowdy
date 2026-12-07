@@ -8,6 +8,7 @@ import {
     deniedClaudeTools,
     deniedToolNames,
     mergeToolDeny,
+    removeDelegationRole,
 } from './commands';
 import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './domain';
 
@@ -572,6 +573,38 @@ describe('delegation model pools', () => {
         expect(find({ profiles: [legacy] })).toBe(description);
         expect(find({ profiles: [{ ...legacy, description: 'Handle support' }] })).toBe('Handle support');
     });
+    test('removes optional built-in roles and restores clean defaults without touching other profiles', () => {
+        const settings = delegationSettingsSchema.parse({
+            research: [choice],
+            profiles: [
+                { id: 'research', label: 'Research', description: 'Custom research' },
+                { id: 'docs', label: 'Docs', description: 'Write documentation' },
+            ],
+        });
+        expect(delegationProfiles(settings).map(role => role.id)).toEqual([
+            'default',
+            'research',
+            'code',
+            'review',
+            'advisor',
+            'qa',
+            'design',
+            'docs',
+        ]);
+        const removed = removeDelegationRole(removeDelegationRole(settings, 'research'), 'advisor');
+        expect(delegationSettingsSchema.parse(removed).removedBuiltinRoles).toEqual(['research', 'advisor']);
+        expect(delegationProfiles(removed).map(role => role.id)).not.toContain('research');
+        expect(delegationProfiles(removed).map(role => role.id)).not.toContain('advisor');
+        expect(removed.research).toBeUndefined();
+        expect(removed.profiles).toEqual([settings.profiles?.[1]]);
+        expect(removeDelegationRole(removed, 'default')).toBe(removed);
+        expect(delegationSettingsSchema.safeParse({ removedBuiltinRoles: ['default'] }).success).toBe(false);
+        const restored = delegationProfiles({ ...removed, removedBuiltinRoles: [] });
+        expect(restored.find(role => role.id === 'research')?.models).toBeUndefined();
+        expect(restored.find(role => role.id === 'advisor')?.label).toBe('Advisor');
+        expect(restored.find(role => role.id === 'docs')).toEqual(settings.profiles?.[1]);
+    });
+
     test('rejects duplicate choices and allows distinct efforts', () => {
         expect(delegationSettingsSchema.safeParse({ code: [choice, choice] }).success).toBe(false);
         expect(delegationSettingsSchema.safeParse({ code: [choice, { ...choice, effort: 'high' }] }).success).toBe(

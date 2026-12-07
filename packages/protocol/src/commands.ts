@@ -180,6 +180,9 @@ export const BUILTIN_DELEGATION_ROLES = [
         label: 'Review',
         description: 'Independently review changes, identify defects, and verify results',
     },
+    { id: 'advisor', label: 'Advisor', description: 'Evaluate options, trade-offs, and risks to recommend a decision' },
+    { id: 'qa', label: 'QA', description: 'Test product behavior, user flows, and edge cases' },
+    { id: 'design', label: 'Design', description: 'Design interfaces, user experiences, and visual solutions' },
 ] as const;
 /** Old built-in copy may have been saved when another field of the role was edited. */
 const LEGACY_ROLE_DESCRIPTIONS = {
@@ -188,6 +191,13 @@ const LEGACY_ROLE_DESCRIPTIONS = {
     code: 'Implement changes and fix issues',
     review: 'Review changes and check results',
 } as const;
+
+export function isLegacyDelegationRole(id: string): id is keyof typeof LEGACY_ROLE_DESCRIPTIONS {
+    return Object.hasOwn(LEGACY_ROLE_DESCRIPTIONS, id);
+}
+
+const removableBuiltinRoleSchema = z.enum(['research', 'code', 'review', 'advisor', 'qa', 'design']);
+
 export const delegationSettingsSchema = z
     .object({
         clowdyWorkflows: z.boolean().optional(),
@@ -195,6 +205,7 @@ export const delegationSettingsSchema = z
         research: delegationPoolSchema.optional(),
         code: delegationPoolSchema.optional(),
         review: delegationPoolSchema.optional(),
+        removedBuiltinRoles: z.array(removableBuiltinRoleSchema).max(6).optional(),
         profiles: z
             .array(delegationRoleProfileSchema)
             .max(100)
@@ -215,16 +226,34 @@ export type DelegationSettings = z.infer<typeof delegationSettingsSchema>;
 export function delegationProfiles(settings: DelegationSettings): DelegationRoleProfile[] {
     const profiles = settings.profiles ?? [];
     return [
-        ...BUILTIN_DELEGATION_ROLES.map(builtin => {
+        ...BUILTIN_DELEGATION_ROLES.filter(
+            builtin => builtin.id === 'default' || !settings.removedBuiltinRoles?.includes(builtin.id)
+        ).map(builtin => {
             const profile = profiles.find(profile => profile.id === builtin.id);
             const description =
-                profile?.description === LEGACY_ROLE_DESCRIPTIONS[builtin.id]
+                isLegacyDelegationRole(builtin.id) && profile?.description === LEGACY_ROLE_DESCRIPTIONS[builtin.id]
                     ? builtin.description
                     : (profile?.description ?? builtin.description);
-            return { ...builtin, ...profile, description, models: settings[builtin.id] ?? profile?.models };
+            return {
+                ...builtin,
+                ...profile,
+                description,
+                models: (isLegacyDelegationRole(builtin.id) ? settings[builtin.id] : undefined) ?? profile?.models,
+            };
         }),
         ...profiles.filter(profile => !BUILTIN_DELEGATION_ROLES.some(builtin => builtin.id === profile.id)),
     ];
+}
+
+/** Removing a built-in role keeps it out of the catalog until it is restored. */
+export function removeDelegationRole(settings: DelegationSettings, id: string): DelegationSettings {
+    if (id === 'default') return settings;
+    const next = { ...settings, profiles: settings.profiles?.filter(profile => profile.id !== id) };
+    if (isLegacyDelegationRole(id)) delete next[id];
+    const builtin = removableBuiltinRoleSchema.safeParse(id);
+    if (builtin.success)
+        next.removedBuiltinRoles = [...new Set([...(settings.removedBuiltinRoles ?? []), builtin.data])];
+    return next;
 }
 
 /** A denial as a delegated chat's snapshot keeps it: plain names, so a snapshot written by another version still reads. */

@@ -628,6 +628,34 @@ describe('workflows through the real tools', () => {
         expect(await resultOf(after.exec, origin.id, runId)).toBe('"second"');
     });
 
+    test('unfinished workflow calls with a removed role keep their recorded selection on restart', async () => {
+        const first = await setup({}, true);
+        first.on('Role one', says('first'));
+        first.on('Role two', held(latch(), 'working'));
+        const origin = await first.startOrigin(async function* (turn) {
+            yield { type: 'session', sessionId: 's' };
+            yield* use(turn, 'workflow_run', {
+                script: script(
+                    'removed-role',
+                    "await agent('Role one', { role: 'advisor' }); return await agent('Role two', { role: 'advisor' });"
+                ),
+            });
+            yield { type: 'done', result: 'Started' };
+        });
+        await waitFor(
+            () => first.workers().length === 2 && first.runOf(first.workers()[1].id).status === 'running',
+            'second role worker'
+        );
+        const runId = first.workers()[0].workflowRunId!;
+        first.h.ok('settings.setDelegation', { settings: { removedBuiltinRoles: ['advisor'] } });
+        const after = await first.restart();
+        after.on('Role two', says('second'));
+        await waitFor(() => after.stateOf(runId) === 'succeeded', 'workflow continues with its recorded role', 8000);
+        expect(after.engine.prompts.filter(prompt => prompt.includes('Role one'))).toEqual([]);
+        expect(after.workers().at(-1)?.delegationRole).toEqual({ id: 'advisor', label: 'Advisor' });
+        expect(await resultOf(after.exec, origin.id, runId)).toBe('"second"');
+    });
+
     test('goes on after a restart in the middle: the finished call is replayed, the running one runs again with the note, and the origin hears once', async () => {
         const STEPS = script(
             'three-steps',
