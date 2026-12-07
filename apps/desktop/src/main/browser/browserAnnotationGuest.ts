@@ -76,9 +76,19 @@ function guestController(): Controller {
     let overlay: ShadowRoot | undefined;
     let style: HTMLStyleElement | undefined;
     let cursorNode: HTMLDivElement | undefined;
+    let draftPin: { anchor: Anchor; node: HTMLDivElement } | undefined;
+    const animatedPins = new WeakSet<Anchor>();
     let visualScale = 1;
     let pending: AnnotationGuestPoll = {};
-    let current: { selection: AnnotationGuestSelection; anchor: Anchor; scrollX: number; scrollY: number } | undefined;
+    let current:
+        | {
+              selection: AnnotationGuestSelection;
+              anchor: Anchor;
+              scrollX: number;
+              scrollY: number;
+              pinFromText: boolean;
+          }
+        | undefined;
     const selections = new Map<number, Anchor>();
     const markerAnchors = new Map<string, Anchor>();
     let visible: AnnotationGuestMarker[] = [];
@@ -282,9 +292,16 @@ function guestController(): Controller {
     }
     function paintPin(anchor: Anchor, marker?: AnnotationGuestMarker) {
         const pin = pinPosition(anchor);
-        if (!pin || !overlay) return;
+        if (!pin || !overlay) {
+            if (!marker && draftPin?.anchor === anchor) {
+                draftPin.node.remove();
+                draftPin = undefined;
+            }
+            return;
+        }
         const size = 24 * visualScale;
-        const node = document.createElement(marker ? 'button' : 'div');
+        const existing = !marker && draftPin?.anchor === anchor ? draftPin.node : undefined;
+        const node = existing ?? document.createElement(marker ? 'button' : 'div');
         node.className = 'annotation-pin';
         node.style.cssText = `left:${pin.x}px;top:${pin.y - size}px;width:${size}px;height:${size}px;font-size:${13 * visualScale}px;line-height:${size}px`;
         if (marker && node instanceof HTMLButtonElement) {
@@ -301,12 +318,24 @@ function guestController(): Controller {
                 updateHover(true);
             });
         }
-        overlay.append(node);
+        if (!marker && node instanceof HTMLDivElement) {
+            if (!animatedPins.has(anchor)) {
+                animatedPins.add(anchor);
+                node.dataset.enter = current?.pinFromText ? 'text' : 'comment';
+            }
+            draftPin = { anchor, node };
+        }
+        if (!existing) overlay.append(node);
     }
     function paint() {
         if (!overlay || !root) return;
         root.style.display = suspended ? 'none' : 'block';
-        for (const node of Array.from(overlay.children)) if (node !== style && node !== cursorNode) node.remove();
+        if (draftPin && (suspended || current?.anchor !== draftPin.anchor || gesture)) {
+            draftPin.node.remove();
+            draftPin = undefined;
+        }
+        for (const node of Array.from(overlay.children))
+            if (node !== style && node !== cursorNode && node !== draftPin?.node) node.remove();
         markerHits = [];
         if (suspended) return;
         // A top-frame listener cannot intercept events dispatched inside nested documents.
@@ -633,7 +662,7 @@ function guestController(): Controller {
         const selection = { sequence: ++sequence, viewport: snapshot(), target, pin };
         selections.set(sequence, anchor);
         if (selections.size > 64) selections.delete(selections.keys().next().value!);
-        current = { selection, anchor, scrollX, scrollY };
+        current = { selection, anchor, scrollX, scrollY, pinFromText: !!start.text };
         pending.selection = selection;
         updateHover(true);
     }
@@ -809,7 +838,10 @@ function guestController(): Controller {
             '.caret{width:15px;height:23px;left:-7px;top:-11.5px;opacity:0;transform:scale(.6);transform-origin:center;filter:drop-shadow(0 0 1.25px rgba(0,0,0,.32))}' +
             '.annotation-cursor[data-kind="text"] .bubble{transform:translate(5px,-8px) scale(.55)}' +
             '.annotation-cursor[data-kind="text"] .caret{opacity:1;transform:scale(1)}' +
-            '@media(prefers-reduced-motion:reduce){.bubble,.caret{transition:none}}';
+            '.annotation-pin[data-enter]{transform-origin:0 100%;animation:pin-enter 160ms cubic-bezier(.2,0,0,1);--pin-start-scale:.78;z-index:3}' +
+            '.annotation-pin[data-enter="text"]{--pin-start-scale:.46}' +
+            '@keyframes pin-enter{from{transform:scale(var(--pin-start-scale));opacity:.8}to{transform:scale(1);opacity:1}}' +
+            '@media(prefers-reduced-motion:reduce){.bubble,.caret{transition:none}.annotation-pin[data-enter]{animation:none}}';
         cursorNode = document.createElement('div');
         cursorNode.className = 'annotation-cursor';
         const bubble = document.createElement('span');
@@ -884,6 +916,7 @@ function guestController(): Controller {
         root = undefined;
         overlay = undefined;
         cursorNode = undefined;
+        draftPin = undefined;
         lastPointer = undefined;
         visualScale = 1;
         setCursor(null);

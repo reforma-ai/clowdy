@@ -40,7 +40,10 @@ describe('annotation guest isolated program', () => {
         const result = run('poll') as AnnotationGuestPoll;
         expect(result.selection?.target).toEqual({ kind: 'element', rect: { x: 20, y: 30, width: 80, height: 60 } });
         expect(result.selection?.pin).toMatchObject({ x: 35, y: 40 });
-        expect(shadow.querySelector('.annotation-pin')).not.toBeNull();
+        const pin = shadow.querySelector<HTMLElement>('.annotation-pin')!;
+        expect(pin.dataset.enter).toBe('comment');
+        window.dispatchEvent(new Event('scroll'));
+        expect(shadow.querySelector('.annotation-pin')).toBe(pin);
         expect(run('verify', result.selection!.sequence)).toBe(true);
         vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(21, 30, 80, 60));
         expect(run('verify', result.selection!.sequence)).toBe(false);
@@ -236,6 +239,7 @@ describe('annotation guest isolated program', () => {
             point('up', 30, 40);
             expect((run('poll') as AnnotationGuestPoll).selection?.target.kind).toBe('element');
             expect(shadow.querySelector('.selected-element')).not.toBeNull();
+            expect(shadow.querySelector<HTMLElement>('.annotation-pin')?.dataset.enter).toBe('text');
             run('dismiss', { x: 30, y: 40, visualScale: 1 });
             expect(cursor.dataset.kind).toBe('text');
             expect(cursor.querySelector('.bubble')).toBe(bubble);
