@@ -1,6 +1,8 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
+import { FormField } from '@clowdy/components/FormField';
+import { Radio, RadioGroup } from '@clowdy/components/Radio';
 import { Text } from '@clowdy/components/Text';
 import { Github } from '@clowdy/icons/logo';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -151,8 +153,27 @@ export function GitHubRepositoryAccess({
             </Button>
         );
 
+    const modeField = !outlined && repository && (
+        <FormField layout="vertical">
+            <FormField.Label>GitHub access</FormField.Label>
+            <FormField.Description>Choose how Clowdy accesses this repository</FormField.Description>
+            <RadioGroup
+                aria-label="GitHub access"
+                value={switching ?? repository.mode}
+                isDisabled={switching !== undefined}
+                onChange={mode => {
+                    if (mode === 'native' || mode === 'app') void switchMode(repository, mode);
+                }}
+            >
+                <Radio value="native">Git and GitHub CLI</Radio>
+                <Radio value="app">Clowdy GitHub App</Radio>
+            </RadioGroup>
+        </FormField>
+    );
+
     const content = (
-        <Box gap="sm" align="start" role="group" aria-label="GitHub repository access">
+        <Box gap="sm" align={outlined ? 'start' : 'stretch'} role="group" aria-label="GitHub repository access">
+            {modeField}
             {error && (
                 <Text variant="xs" color="danger" role="alert">
                     {error}
@@ -163,7 +184,7 @@ export function GitHubRepositoryAccess({
                     {access.detail}
                 </Text>
             )}
-            {repository && (
+            {outlined && repository && (
                 <Text variant="xs" weight="medium">
                     {repository.owner}/{repository.name}
                     <Text variant="xs" color="secondary">
@@ -171,7 +192,7 @@ export function GitHubRepositoryAccess({
                     </Text>
                 </Text>
             )}
-            {repository && !app && (
+            {outlined && repository && !app && (
                 <>
                     <Text variant="xs" color="secondary">
                         Git uses the credentials set up on this computer, and pull requests, checks and publishing use
@@ -182,11 +203,13 @@ export function GitHubRepositoryAccess({
             )}
             {repository && app && (
                 <>
-                    <Text variant="xs" color="secondary">
-                        {repository.state === 'granted'
-                            ? 'Clowdy reaches this repository only through the app, never through Git credentials or GitHub CLI'
-                            : 'Clowdy reaches this repository only through the app. Until it has access, fetch, push and pull requests stop instead of using Git credentials or GitHub CLI.'}
-                    </Text>
+                    {outlined && (
+                        <Text variant="xs" color="secondary">
+                            {repository.state === 'granted'
+                                ? 'Clowdy reaches this repository only through the app, never through Git credentials or GitHub CLI'
+                                : 'Clowdy reaches this repository only through the app. Until it has access, fetch, push and pull requests stop instead of using Git credentials or GitHub CLI.'}
+                        </Text>
+                    )}
                     {repository.state === 'login_required' && (
                         <GitHubAppConnection transport={transport} onChanged={recheck} compact={outlined} />
                     )}
@@ -206,7 +229,7 @@ export function GitHubRepositoryAccess({
                             GitHub access could not be checked
                         </Text>
                     )}
-                    {switchButton('native', 'Use Git and GitHub CLI')}
+                    {outlined && switchButton('native', 'Use Git and GitHub CLI')}
                 </>
             )}
             {(error || (app && repository?.state === 'unavailable')) && (

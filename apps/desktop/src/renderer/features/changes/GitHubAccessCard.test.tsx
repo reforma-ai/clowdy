@@ -173,19 +173,21 @@ describe('GitHub access of a repository in the Changes tab', () => {
 });
 
 describe('GitHub access of a folder in Settings', () => {
-    it('names the default mode and switches the repository to the optional app on request', async () => {
+    const radio = (mode: string) => container.querySelector<HTMLInputElement>(`input[type="radio"][value="${mode}"]`)!;
+
+    it('shows both modes and switches the repository to the optional app on request', async () => {
         await renderSettings({ state: 'login_required', ...repo });
-        expect(container.textContent).toContain('team/second uses Git and GitHub CLI');
-        expect(container.textContent).toContain('pull requests, checks and publishing use your GitHub CLI login');
+        expect(radio('native').checked).toBe(true);
+        expect(radio('app').checked).toBe(false);
         mocks.setMode.mockResolvedValue({ state: 'login_required', ...app });
-        await act(async () => button('Use GitHub App')!.click());
+        await act(async () => radio('app').click());
         expect(mocks.setMode).toHaveBeenCalledWith('space', place, 'app', { owner: 'team', name: 'second' });
-        expect(container.textContent).toContain('team/second uses the Clowdy GitHub App');
+        expect(radio('app').checked).toBe(true);
     });
 
     it('keeps a granted app repository visible so it can go back', async () => {
         await renderSettings({ state: 'granted', ...app });
-        expect(container.textContent).toContain('never through Git credentials or GitHub CLI');
-        expect(button('Use Git and GitHub CLI')).toBeDefined();
+        expect(radio('app').checked).toBe(true);
+        expect(radio('native').checked).toBe(false);
     });
 });

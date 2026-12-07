@@ -1246,10 +1246,11 @@ describe('ProjectsPage workspace', () => {
 
     it('keeps the GitHub access mode in folder settings rather than the folder list', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders());
-        expect(container.textContent).not.toContain('Use GitHub App');
+        expect(container.querySelector('[role="radiogroup"][aria-label="GitHub access"]')).toBeNull();
         await click(openButton('car-rental')!);
         await flush();
-        expect(form()?.textContent).toContain('Use GitHub App');
+        expect(form()?.querySelector('input[type="radio"][value="native"]')).not.toBeNull();
+        expect(form()?.querySelector<HTMLInputElement>('input[type="radio"][value="native"]')?.checked).toBe(true);
     });
 
     it("opens with what the folder has set, and with the repository's default branch as the placeholder of the base branch", async () => {
