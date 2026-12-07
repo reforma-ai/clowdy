@@ -207,18 +207,14 @@ export function GitHubAppConnection({
                         )}
                     </Box>
                 }
-                description={
-                    <>
-                        An alternative to GitHub CLI with access limited to selected repositories
-                        <Box as="span" direction="row" align="start">
-                            <Button variant="inline" href="https://github.com/settings/apps/authorizations">
-                                Manage access on GitHub
-                            </Button>
-                        </Box>
-                    </>
-                }
+                description="An alternative to GitHub CLI with access limited to selected repositories"
             >
-                {actions}
+                <Box direction="row" gap="sm" align="center" justify="end" wrap>
+                    <Button size="sm" variant="bordered" href="https://github.com/settings/apps/authorizations">
+                        Manage access on GitHub
+                    </Button>
+                    {actions}
+                </Box>
             </SettingsLayout.Row>
             {(!status || error || status.failure || status.authorization) && (
                 <SettingsLayout.Block>{details}</SettingsLayout.Block>
