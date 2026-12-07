@@ -107,7 +107,7 @@ describe('delegation settings', () => {
                 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
                 input.dispatchEvent(new Event('input', { bubbles: true }));
             });
-        await press(button('Add role'));
+        await press(button('Add custom role'));
         expect(Modal.opened).toHaveLength(1);
         expect(container.querySelector('input[aria-label="Role name"]')).toBeNull();
         name('Documentation');
@@ -127,7 +127,7 @@ describe('delegation settings', () => {
     });
 
     it('saves custom fields and its model pool atomically and confirms removal inside the editor', async () => {
-        await press(button('Add role'));
+        await press(button('Add custom role'));
         await act(async () => {
             const input = document.querySelector<HTMLInputElement>('[aria-label="Role name"]')!;
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Docs');
@@ -215,7 +215,8 @@ describe('delegation settings', () => {
             [...document.querySelectorAll('label')]
                 .find(label => label.textContent?.trim() === 'Allow tasks')!
                 .querySelector('input')!;
-        expect(tasks().indeterminate).toBe(true);
+        expect(tasks().checked).toBe(false);
+        expect(document.body.textContent).toContain('Some commands are blocked by existing settings');
         await saveRole();
         expect(
             (await transport.getRootSnapshot()).delegation?.profiles?.find(role => role.id === 'review')?.deny
@@ -241,7 +242,12 @@ describe('delegation settings', () => {
         const research = async () =>
             (await transport.getRootSnapshot()).delegation?.profiles?.find(profile => profile.id === 'research');
         await press(button('Configure Research'));
-        expect(document.querySelectorAll('[role="dialog"] [role="switch"]')).toHaveLength(4);
+        expect(
+            document.querySelectorAll('[role="group"][aria-label="Claude Code tools"] [role="switch"]')
+        ).toHaveLength(4);
+        expect(document.querySelectorAll('[role="group"][aria-label="Clowdy commands"] [role="switch"]')).toHaveLength(
+            7
+        );
         expect(box('Enable shell').checked).toBe(true);
         expect(document.body.textContent).toContain('Other providers keep their own tools');
         expect(document.body.textContent).toContain('This is not a sandbox');

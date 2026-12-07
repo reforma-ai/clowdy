@@ -1,6 +1,5 @@
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { Checkbox } from '@clowdy/components/Checkbox';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
@@ -13,7 +12,7 @@ import { Textarea } from '@clowdy/components/Textarea';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { Close, Lock, Split, Undo } from '@clowdy/icons/12';
-import { Sliders } from '@clowdy/icons/14';
+import { Plus, Sliders } from '@clowdy/icons/14';
 import {
     BUILTIN_DELEGATION_ROLES,
     CLAUDE_NATIVE_TOOL_CATEGORIES,
@@ -212,23 +211,24 @@ function RoleToolDeny({
         git: 'Allow worktree and Git',
     };
     return (
-        <Box gap="lg">
-            <FormField layout="vertical">
-                <FormField.Label>Clowdy commands</FormField.Label>
-                <Text variant="xs" color="secondary">
-                    Applies to this role and the agents it starts, on every provider. Controls daemon-managed commands,
-                    not arbitrary shell access or a sandbox.
-                </Text>
+        <Box gap="xxl">
+            <Box gap="md" role="group" aria-label="Clowdy commands">
+                <Box gap="xxs">
+                    <Text variant="heading-5">Clowdy commands</Text>
+                    <Text variant="sm" color="secondary">
+                        Applies to this role and the agents it starts, on every provider. Controls daemon-managed
+                        commands, not arbitrary shell access or a sandbox.
+                    </Text>
+                </Box>
                 <Box gap="sm">
                     {DELEGATION_TOOL_CATEGORIES.map(category => {
                         const whole = categories.includes(category.id);
                         const some = !whole && category.tools.some(tool => tools.includes(tool));
                         return (
                             <Box key={category.id} gap="xs">
-                                <Checkbox
+                                <Switch
                                     size="sm"
                                     isSelected={!whole && !some}
-                                    isIndeterminate={some}
                                     onChange={allowed =>
                                         onChange(
                                             denyOf({
@@ -245,7 +245,7 @@ function RoleToolDeny({
                                     }
                                 >
                                     <Text variant="sm">{labels[category.id]}</Text>
-                                </Checkbox>
+                                </Switch>
                                 {some && (
                                     <Text variant="xs" color="secondary" className={styles.partialNote}>
                                         Some commands are blocked by existing settings. Toggle to allow or block the
@@ -256,13 +256,15 @@ function RoleToolDeny({
                         );
                     })}
                 </Box>
-            </FormField>
-            <FormField layout="vertical">
-                <FormField.Label>Claude Code tools</FormField.Label>
-                <Text variant="xs" color="secondary">
-                    Applies only to Claude Code. Other providers keep their own tools. This is not a sandbox; shell
-                    access can still change files and reach the network. Blocking shell also blocks Clowdy commands.
-                </Text>
+            </Box>
+            <Box gap="md" role="group" aria-label="Claude Code tools">
+                <Box gap="xxs">
+                    <Text variant="heading-5">Claude Code tools</Text>
+                    <Text variant="sm" color="secondary">
+                        Applies only to Claude Code. Other providers keep their own tools. This is not a sandbox; shell
+                        access can still change files and reach the network. Blocking shell also blocks Clowdy commands.
+                    </Text>
+                </Box>
                 <Box gap="sm">
                     {CLAUDE_NATIVE_TOOL_CATEGORIES.map(category => (
                         <Switch
@@ -284,7 +286,7 @@ function RoleToolDeny({
                         </Switch>
                     ))}
                 </Box>
-            </FormField>
+            </Box>
         </Box>
     );
 }
@@ -485,19 +487,20 @@ export const DelegationPage = observer(function DelegationPage() {
                             </SettingsLayout.Row>
                         );
                     })}
-                    <SettingsLayout.Row title="Custom roles">
-                        <Button
-                            size="sm"
-                            isDisabled={!settings}
-                            onPress={() => {
-                                setModelsChanged(false);
-                                setEditing({ id: `role-${crypto.randomUUID()}`, label: '', description: '' });
-                            }}
-                        >
-                            Add role
-                        </Button>
-                    </SettingsLayout.Row>
                 </SettingsLayout.Card>
+                <Box align="start">
+                    <Button
+                        size="sm"
+                        isDisabled={!settings}
+                        onPress={() => {
+                            setModelsChanged(false);
+                            setEditing({ id: `role-${crypto.randomUUID()}`, label: '', description: '' });
+                        }}
+                    >
+                        <Plus aria-hidden="true" />
+                        Add custom role
+                    </Button>
+                </Box>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="Model usage">
                 <SettingsLayout.Card divided>
@@ -634,6 +637,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             <Input
                                 type="text"
                                 aria-label="Role name"
+                                placeholder="e.g. Documentation"
                                 value={editing.label}
                                 onChange={label => setEditing({ ...editing, label })}
                             />
@@ -642,6 +646,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             <FormField.Label>When to choose this role</FormField.Label>
                             <Textarea
                                 aria-label="Role description"
+                                placeholder="e.g. Write and update project documentation"
                                 value={editing.description}
                                 rows={3}
                                 onChange={description => setEditing({ ...editing, description })}
@@ -651,6 +656,7 @@ export const DelegationPage = observer(function DelegationPage() {
                             <FormField.Label>Additional instructions for delegated agents</FormField.Label>
                             <Textarea
                                 aria-label="Role instructions"
+                                placeholder="e.g. Check the code before updating documentation. Keep examples concise and accurate."
                                 value={editing.instructions ?? ''}
                                 rows={5}
                                 onChange={instructions => setEditing({ ...editing, instructions })}

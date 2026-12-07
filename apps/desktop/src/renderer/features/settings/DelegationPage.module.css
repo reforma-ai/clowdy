@@ -54,7 +54,7 @@
 }
 
 .partialNote {
-    padding-inline-start: var(--spacing-20);
+    padding-inline-start: calc(var(--spacing-28) + var(--spacing-md));
 }
 
 /* Clip the sticky footer to the modal's own rounded outer shape without creating another scrollport. */
