@@ -7,6 +7,7 @@ import {
     backendEnvironment,
     ensureLocalBackend,
     ensureLocalWorkerPairing,
+    LOCK_HELD_DETAIL,
     parseEndpoint,
     parseLocalCredentials,
 } from './localBackend';
@@ -105,6 +106,7 @@ function fakeHost(options: { running?: boolean; launches?: 'starts' | 'exits' | 
             up && token === TOKEN
                 ? { backendId: 'b1', protocol: 1, principal: { backendId: 'b1', kind: 'client', userId: 'u1' } }
                 : undefined,
+        terminate: () => undefined,
         launch: launch => {
             launched.push(launch);
 
@@ -241,5 +243,135 @@ describe('ensureLocalWorkerPairing', () => {
         });
 
         expect(result).toEqual({ kind: 'failed', detail: 'connection refused' });
+    });
+});
+
+/** A backend that is running with a version, and a SIGTERM that stops it (or not). */
+function staleHost(
+    options: {
+        version?: string;
+        probeId?: string;
+        lockPid?: number;
+        stops?: boolean;
+        launches?: 'starts' | 'exits';
+    } = {}
+) {
+    const files = new Map<string, string>([
+        ['/data/endpoint.json', JSON.stringify({ ...ENDPOINT, ...(options.version && { version: options.version }) })],
+        ['/data/local-credentials.json', CREDENTIALS],
+    ]);
+
+    if (options.lockPid) files.set('/data/daemon.lock', String(options.lockPid));
+
+    const calls: string[] = [];
+    const alivePids = new Set([ENDPOINT.pid, ...(options.lockPid ? [options.lockPid] : [])]);
+    let time = 0;
+    let replaced = false;
+    const host: BackendHost = {
+        readText: async file => files.get(file),
+        readLogTail: async () => '',
+        alive: pid => alivePids.has(pid),
+        sleep: async ms => {
+            time += ms;
+
+            if (replaced && options.launches === 'starts') {
+                files.set('/data/endpoint.json', JSON.stringify({ ...ENDPOINT, pid: 100, version: '8' }));
+                alivePids.add(100);
+            }
+        },
+        now: () => time,
+        exists: file => file === '/repo/apps/daemon/src/backend/main.ts',
+        probe: async (endpoint, token) =>
+            alivePids.has(endpoint.pid) && token === TOKEN
+                ? {
+                      backendId: options.probeId ?? 'b1',
+                      protocol: 1,
+                      principal: { backendId: 'b1', kind: 'client', userId: 'u1' },
+                  }
+                : undefined,
+        terminate: pid => {
+            calls.push(`terminate ${pid}`);
+
+            if (options.stops !== false) alivePids.delete(pid);
+        },
+        launch: () => {
+            calls.push('launch');
+            replaced = true;
+
+            return options.launches === 'exits' ? Promise.resolve({ code: 1 }) : new Promise(() => undefined);
+        },
+    };
+
+    return { host, calls };
+}
+
+describe('replacing a backend an older bundle left running', () => {
+    const context = (host: BackendHost, version?: string) => ({
+        host,
+        env: {},
+        dataDir: '/data',
+        runtime,
+        ...(version && { version }),
+    });
+
+    test('the same version is attached to, and nothing is stopped', async () => {
+        const { host, calls } = staleHost({ version: '8' });
+        const result = await ensureLocalBackend(context(host, '8'));
+
+        expect(result).toMatchObject({ kind: 'running', launched: false });
+        expect(calls).toEqual([]);
+    });
+
+    test('a run from the sources has no version and never replaces one', async () => {
+        const { host, calls } = staleHost({ version: '7' });
+
+        expect(await ensureLocalBackend(context(host))).toMatchObject({ kind: 'running', launched: false });
+        expect(calls).toEqual([]);
+    });
+
+    test('a newer backend than this app stays', async () => {
+        const { host, calls } = staleHost({ version: '9' });
+
+        expect(await ensureLocalBackend(context(host, '8'))).toMatchObject({ kind: 'running', launched: false });
+        expect(calls).toEqual([]);
+    });
+
+    test('a verified older backend is stopped by its pid, then the new one is launched', async () => {
+        const { host, calls } = staleHost({ version: '7', launches: 'starts' });
+        const result = await ensureLocalBackend(context(host, '8'));
+
+        expect(calls).toEqual([`terminate ${ENDPOINT.pid}`, 'launch']);
+        expect(result).toMatchObject({ kind: 'running', launched: true, endpoint: { pid: 100 } });
+    });
+
+    test('one that does not stop in time is left alone and reported', async () => {
+        const { host, calls } = staleHost({ version: '7', stops: false });
+
+        expect(await ensureLocalBackend(context(host, '8'))).toEqual({
+            kind: 'unavailable',
+            detail: LOCK_HELD_DETAIL,
+        });
+        expect(calls).toEqual([`terminate ${ENDPOINT.pid}`]);
+    });
+
+    test('an unverified process is never stopped; the lock holder is reported', async () => {
+        const { host, calls } = staleHost({
+            version: '7',
+            probeId: 'someone-else',
+            lockPid: ENDPOINT.pid,
+            launches: 'exits',
+        });
+        const result = await ensureLocalBackend(context(host, '8'));
+
+        expect(calls).not.toContain(`terminate ${ENDPOINT.pid}`);
+        expect(result).toEqual({ kind: 'unavailable', detail: LOCK_HELD_DETAIL });
+    });
+
+    test('a launch that exits for a lock nobody holds is a plain failure', async () => {
+        const { host } = staleHost({ probeId: 'someone-else', launches: 'exits' });
+        // The endpoint's process is gone and no lock names a live one.
+        const gone = { ...host, alive: () => false };
+
+        expect(await ensureLocalBackend(context(gone, '8'))).toMatchObject({ kind: 'failed' });
     });
 });

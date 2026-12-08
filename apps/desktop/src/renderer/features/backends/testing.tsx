@@ -62,6 +62,7 @@ export interface MockBackends extends BackendsBridge {
     rename: Mock<BackendsBridge['rename']>;
     remove: Mock<BackendsBridge['remove']>;
     retry: Mock<BackendsBridge['retry']>;
+    leave: Mock<BackendsBridge['leave']>;
     request: Mock<(request: BackendRequest) => Promise<BackendResponse<any>>>;
     send: (connections: BackendConnection[]) => void;
 }
@@ -75,6 +76,7 @@ export function mockBackends(connections: BackendConnection[], routes: Record<st
         rename: vi.fn(async (id: string, name: string) => ({ ...TEAM_BACKEND, id, name })),
         remove: vi.fn(async () => undefined),
         retry: vi.fn(async (id: string) => ({ ...TEAM_BACKEND, id })),
+        leave: vi.fn(async (id: string) => ({ ...TEAM_BACKEND, id })),
         request: vi.fn(async (request: BackendRequest): Promise<BackendResponse> => {
             const answer = routes[`${request.method} ${request.path}`];
 

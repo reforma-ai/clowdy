@@ -134,3 +134,18 @@ test('a pairing does not follow a redirect to another address', async () => {
     expect(seen).toEqual([]);
     expect(((await (await call('GET', '')).json()) as WorkerBackendState).memberships).toEqual([]);
 });
+
+test('a pairing answer beyond the cap is refused without being read whole', async () => {
+    const { call } = await setup();
+    const huge = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: () => new Response(JSON.stringify({ message: 'x'.repeat(200 * 1024) })),
+    });
+    cleanup.push(() => huge.stop(true));
+
+    const paired = await call('POST', '/pair', { url: `http://127.0.0.1:${huge.port}`, code: 'some-code' });
+    expect(paired.status).toBe(400);
+    expect(JSON.stringify(await paired.json())).toContain('refused the pairing');
+    expect(((await (await call('GET', '')).json()) as WorkerBackendState).memberships).toEqual([]);
+});

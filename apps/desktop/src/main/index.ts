@@ -676,6 +676,7 @@ function start(): void {
         const backends = await createBackendService({
             dir: path.join(app.getPath('userData'), 'backends'),
             runtime,
+            bundleVersion: bundle.dir && bundle.version > 0 ? String(bundle.version) : undefined,
             daemon: context,
             remoteActive: () => remote.source() !== 'local',
             storage: safeStorage,

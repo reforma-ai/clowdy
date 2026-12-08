@@ -86,6 +86,11 @@ export function registerBackendsIpc(
 
         return service.rename(parseId(id), name);
     });
+    ipcMain.handle(BACKEND_CHANNELS.leave, (event, id: unknown) => {
+        assertTrusted(event);
+
+        return service.leave(parseId(id));
+    });
     ipcMain.handle(BACKEND_CHANNELS.remove, (event, id: unknown) => {
         assertTrusted(event);
 

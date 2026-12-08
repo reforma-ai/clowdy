@@ -11,7 +11,7 @@ import { ConnectionStore } from './store';
 
 import type { BackendConnection } from '../../shared/backends';
 import type { SecureStorage } from '../remote/directSecrets';
-import type { LocalBackendResult } from './localBackend';
+import type { DaemonCall, LocalBackendResult } from './localBackend';
 
 const CLIENT = `client_${'abcdefghij'.repeat(3)}`;
 const ADMIN = `admin_${'abcdefghij'.repeat(3)}`;
@@ -112,7 +112,27 @@ const backend = async (id?: string) => {
     return fake;
 };
 
-async function service(local?: Fake, result?: LocalBackendResult) {
+/** The daemon's worker API: the memberships it holds, and what was asked of it. */
+function fakeDaemon(memberships: { backendId: string; machineId: string }[] = [], options: { down?: boolean } = {}) {
+    const calls: string[] = [];
+    const call: DaemonCall = async (method, urlPath) => {
+        calls.push(`${method} ${urlPath}`);
+
+        if (options.down) throw new Error('refused');
+
+        if (method === 'GET') return { status: 200, body: { memberships, links: [] } };
+
+        const index = memberships.findIndex(m => urlPath.endsWith(`/${m.backendId}`));
+
+        if (index !== -1) memberships.splice(index, 1);
+
+        return { status: 200, body: { ok: true } };
+    };
+
+    return { call, calls, memberships };
+}
+
+async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeDaemon()) {
     const store = new ConnectionStore(dir);
 
     await store.load();
@@ -120,6 +140,7 @@ async function service(local?: Fake, result?: LocalBackendResult) {
     const instance = new BackendService({
         store,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
+        daemon: async () => daemon.call,
         startLocal: async () =>
             result ??
             (local
@@ -425,5 +446,140 @@ describe('BackendService', () => {
         await second.instance.start();
 
         expect((await second.instance.list())[1]).toMatchObject({ id, status: 'unreachable' });
+    });
+
+    describe('leaving a backend', () => {
+        const enrolled = () => fakeDaemon([{ backendId: 'remote-backend', machineId: 'machine-1' }]);
+
+        test('revokes this computer with the member credential, drops the membership and refuses the local one', async () => {
+            const remote = await backend();
+            const daemon = enrolled();
+            const { instance, store } = await service(undefined, undefined, daemon);
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+            const left = await instance.leave(id);
+
+            expect(left.revocationPending).toBeUndefined();
+            expect(remote.seen.at(-1)).toMatchObject({
+                method: 'DELETE',
+                url: '/v1/machines/machine-1',
+                auth: `Bearer ${CLIENT}`,
+            });
+            expect(daemon.memberships).toEqual([]);
+            expect(daemon.calls).toContain('DELETE /v1/backend-worker/memberships/remote-backend');
+            expect(store.get(id)?.revocationPending).toBeUndefined();
+            await expect(instance.leave('local')).rejects.toThrow('always paired');
+        });
+
+        test('a backend that no longer knows the machine (404) counts as revoked', async () => {
+            const remote = await backend();
+            const { instance } = await service(undefined, undefined, enrolled());
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            remote.answer = { status: 404, body: { error: 'not_found' } };
+
+            expect((await instance.leave(id)).revocationPending).toBeUndefined();
+        });
+
+        test('an offline backend: the membership is dropped, the revocation stays pending without any credential', async () => {
+            const remote = await backend();
+            const daemon = enrolled();
+            const { instance, store } = await service(undefined, undefined, daemon);
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            await remote.stop();
+            fakes.pop();
+
+            const left = await instance.leave(id);
+
+            expect(left).toMatchObject({
+                revocationPending: { machineId: 'machine-1' },
+                detail: 'This computer is disconnected here but still enrolled on the backend',
+            });
+            expect(daemon.memberships).toEqual([]);
+            expect(store.get(id)?.revocationPending).toEqual({ machineId: 'machine-1' });
+            expect(await readFile(path.join(dir, 'connections.json'), 'utf8')).not.toContain(CLIENT);
+        });
+
+        test('a refusal other than 404 keeps the revocation pending', async () => {
+            const remote = await backend();
+            const { instance } = await service(undefined, undefined, enrolled());
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            remote.answer = { status: 403, body: { error: 'forbidden' } };
+
+            expect((await instance.leave(id)).revocationPending).toEqual({ machineId: 'machine-1' });
+        });
+
+        test('retry and the next start revoke a pending machine once the backend answers', async () => {
+            const remote = await backend();
+            const daemon = enrolled();
+            const first = await service(undefined, undefined, daemon);
+            const { id } = await first.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            remote.answer = { status: 500, body: { error: 'internal' } };
+            await first.instance.leave(id);
+            remote.answer = undefined;
+
+            const sent = remote.seen.length;
+            const retried = await first.instance.retry(id);
+
+            expect(retried.revocationPending).toBeUndefined();
+            expect(remote.seen.slice(sent).some(r => r.method === 'DELETE' && r.url === '/v1/machines/machine-1')).toBe(
+                true
+            );
+            expect(first.store.get(id)?.revocationPending).toBeUndefined();
+        });
+
+        test('a computer paired again is not revoked by the pending retry', async () => {
+            const remote = await backend();
+            const daemon = enrolled();
+            const first = await service(undefined, undefined, daemon);
+            const { id } = await first.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            remote.answer = { status: 500, body: { error: 'internal' } };
+            await first.instance.leave(id);
+            remote.answer = undefined;
+            // Pairing again keeps the machine id.
+            daemon.memberships.push({ backendId: 'remote-backend', machineId: 'machine-1' });
+
+            const sent = remote.seen.length;
+            const retried = await first.instance.retry(id);
+
+            expect(retried.revocationPending).toBeUndefined();
+            expect(remote.seen.slice(sent).some(r => r.method === 'DELETE')).toBe(false);
+            expect(daemon.memberships).toHaveLength(1);
+        });
+
+        test('remove keeps the connection while the revocation is pending, then forgets it once it succeeds', async () => {
+            const remote = await backend();
+            const { instance, store } = await service(undefined, undefined, enrolled());
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            remote.answer = { status: 500, body: { error: 'internal' } };
+            await expect(instance.remove(id)).rejects.toThrow('could not be removed');
+            expect(store.get(id)?.revocationPending).toEqual({ machineId: 'machine-1' });
+            expect((await instance.list())[1]).toMatchObject({ id, revocationPending: { machineId: 'machine-1' } });
+
+            remote.answer = undefined;
+            await instance.remove(id);
+            expect(store.list()).toEqual([]);
+        });
+
+        test('remove of a computer that is not enrolled only forgets the connection; an unknown daemon blocks it', async () => {
+            const remote = await backend();
+            const { instance, store } = await service(undefined, undefined, fakeDaemon());
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+            const sent = remote.seen.length;
+
+            await instance.remove(id);
+            expect(store.list()).toEqual([]);
+            expect(remote.seen.slice(sent)).toEqual([]);
+
+            const down = await service(undefined, undefined, fakeDaemon([], { down: true }));
+            const second = await down.instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            await expect(down.instance.remove(second.id)).rejects.toThrow('Start the daemon');
+            expect(down.store.get(second.id)).toBeDefined();
+        });
     });
 });

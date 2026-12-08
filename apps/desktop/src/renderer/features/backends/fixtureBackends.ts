@@ -113,6 +113,7 @@ export function fixtureBackends(): BackendsBridge {
             emit();
         },
         retry: async id => connections.find(connection => connection.id === id)!,
+        leave: async id => connections.find(connection => connection.id === id)!,
         request,
         onChange: listener => {
             listeners.add(listener);

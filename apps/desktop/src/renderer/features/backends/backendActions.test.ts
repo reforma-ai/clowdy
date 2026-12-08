@@ -180,7 +180,25 @@ describe('leaving a link and a machine', () => {
 
         await unpairMachine(store, TEAM_BACKEND, { id: 'machine_me' });
 
-        expect(daemon.leaveBackendWorker).toHaveBeenCalledWith('backend_team');
+        expect(bridge.leave).toHaveBeenCalledWith(TEAM_BACKEND.id);
+        expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ method: 'DELETE' }));
+    });
+
+    it('says so when this computer is disconnected but the backend has not revoked it yet', async () => {
+        await start(
+            {},
+            {
+                memberships: [{ backendId: 'backend_team', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+                links: [],
+            }
+        );
+        bridge.leave.mockResolvedValueOnce({
+            ...TEAM_BACKEND,
+            revocationPending: { machineId: 'machine_me' },
+            detail: 'This computer is disconnected here but still enrolled on the backend',
+        });
+
+        await expect(unpairMachine(store, TEAM_BACKEND, { id: 'machine_me' })).rejects.toThrow('still enrolled');
     });
 
     it('leaves the daemon alone when another machine is unpaired', async () => {
@@ -189,5 +207,6 @@ describe('leaving a link and a machine', () => {
         await unpairMachine(store, TEAM_BACKEND, { id: 'other' });
 
         expect(daemon.leaveBackendWorker).not.toHaveBeenCalled();
+        expect(bridge.leave).not.toHaveBeenCalled();
     });
 });

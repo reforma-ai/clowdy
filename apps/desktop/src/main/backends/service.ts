@@ -16,13 +16,14 @@ import type {
     BackendsBridge,
 } from '../../shared/backends';
 import type { BackendCall } from './client';
-import type { LocalBackendResult } from './localBackend';
+import type { DaemonCall, LocalBackendResult } from './localBackend';
 
 export const BACKEND_METHODS: readonly BackendMethod[] = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 const MAX_PATH = 2048;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_CA = 64 * 1024;
 const LOCAL_NAME = 'This computer';
+const REVOCATION_PENDING_DETAIL = 'This computer is disconnected here but still enrolled on the backend';
 
 export class BackendInputError extends Error {}
 
@@ -97,6 +98,8 @@ export interface BackendServiceDeps {
     secrets: BackendSecrets;
     /** Starts or finds the local backend; resolves with what is there. */
     startLocal: () => Promise<LocalBackendResult>;
+    /** This computer's daemon API (its worker memberships), or undefined while no daemon runs. Used to leave a backend. */
+    daemon?: () => Promise<DaemonCall | undefined>;
     call?: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
     log?: (message: string) => void;
 }
@@ -110,6 +113,7 @@ export class BackendService implements BackendsBridge {
     readonly #secrets: BackendSecrets;
     readonly #startLocal: () => Promise<LocalBackendResult>;
     readonly #call: NonNullable<BackendServiceDeps['call']>;
+    readonly #daemon: NonNullable<BackendServiceDeps['daemon']>;
     readonly #log: (message: string) => void;
     readonly #listeners = new Set<(connections: BackendConnection[]) => void>();
     readonly #entries = new Map<string, Entry>();
@@ -124,11 +128,19 @@ export class BackendService implements BackendsBridge {
     };
     #localRun: Promise<void> | undefined;
 
-    constructor({ store, secrets, startLocal, call = callBackend, log = () => undefined }: BackendServiceDeps) {
+    constructor({
+        store,
+        secrets,
+        startLocal,
+        daemon = async () => undefined,
+        call = callBackend,
+        log = () => undefined,
+    }: BackendServiceDeps) {
         this.#store = store;
         this.#secrets = secrets;
         this.#startLocal = startLocal;
         this.#call = call;
+        this.#daemon = daemon;
         this.#log = log;
     }
 
@@ -235,12 +247,34 @@ export class BackendService implements BackendsBridge {
         if (id === LOCAL_BACKEND_CONNECTION_ID)
             throw new BackendInputError('The backend of this computer cannot be removed');
 
-        this.#remote(id);
+        const stored = this.#remote(id);
+
+        // This computer is a machine of that backend, or was and the backend has not confirmed it: revoke before forgetting.
+        const enrolled = stored.revocationPending !== undefined || (await this.#membership(stored)) !== undefined;
+
+        if (enrolled) {
+            const left = await this.#leave(stored);
+
+            if (left.revocationPending) {
+                throw new BackendInputError(
+                    'This computer could not be removed from the backend yet; try Remove again once it answers'
+                );
+            }
+        }
+
         await this.#store.remove(id);
         await this.#secrets.remove(id);
         this.#tokens.delete(id);
         this.#entries.delete(id);
         this.#emit();
+    }
+
+    async leave(id: string): Promise<BackendConnection> {
+        if (id === LOCAL_BACKEND_CONNECTION_ID) {
+            throw new BackendInputError('This computer is always paired with its own backend');
+        }
+
+        return this.#leave(this.#remote(id));
     }
 
     async retry(id: string): Promise<BackendConnection> {
@@ -258,7 +292,7 @@ export class BackendService implements BackendsBridge {
         this.#emit();
         await this.#check(id);
 
-        return this.#connection(stored);
+        return this.#connection(this.#store.get(id) ?? stored);
     }
 
     async request<T = unknown>(request: BackendRequest): Promise<BackendResponse<T>> {
@@ -310,6 +344,7 @@ export class BackendService implements BackendsBridge {
 
     #connection(stored: StoredConnection): BackendConnection {
         const entry = this.#entry(stored.id);
+        const detail = stored.revocationPending ? REVOCATION_PENDING_DETAIL : entry.detail;
 
         return {
             id: stored.id,
@@ -320,7 +355,8 @@ export class BackendService implements BackendsBridge {
             user: entry.user ?? { id: stored.userId, name: stored.userName ?? stored.userId },
             ca: stored.ca,
             status: entry.status,
-            ...(entry.detail && { detail: entry.detail }),
+            ...(detail && { detail }),
+            ...(stored.revocationPending && { revocationPending: { ...stored.revocationPending } }),
         };
     }
 
@@ -427,6 +463,103 @@ export class BackendService implements BackendsBridge {
         return { target: { url: stored.url, token, ca: stored.ca } };
     }
 
+    // ---- leaving
+
+    /** This computer's membership of the connection's backend in the daemon's worker, if any. Throws when the daemon cannot say. */
+    async #membership(stored: StoredConnection): Promise<{ machineId: string } | undefined> {
+        const daemon = await this.#daemon();
+        const unknown = () =>
+            new BackendInputError('Start the daemon first: it tells whether this computer is enrolled on the backend');
+
+        if (!daemon) throw unknown();
+
+        let state: { status: number; body: unknown };
+
+        try {
+            state = await daemon('GET', '/v1/backend-worker');
+        } catch {
+            throw unknown();
+        }
+
+        const memberships = (state.body as { memberships?: { backendId?: unknown; machineId?: unknown }[] } | null)
+            ?.memberships;
+
+        if (state.status !== 200 || !Array.isArray(memberships)) throw unknown();
+
+        const found = memberships.find(m => m.backendId === stored.backendId);
+
+        return typeof found?.machineId === 'string' ? { machineId: found.machineId } : undefined;
+    }
+
+    /** `DELETE /v1/machines/:id` with the member credential: true once the backend no longer has the machine (2xx or 404). */
+    async #revoke(id: string, machineId: string): Promise<boolean> {
+        const resolved = await this.#target(id);
+
+        if ('failure' in resolved) return false;
+
+        const response = await this.#call(resolved.target, {
+            method: 'DELETE',
+            path: `/v1/machines/${encodeURIComponent(machineId)}`,
+        });
+
+        this.#observe(id, response);
+
+        return response.ok || response.status === 404;
+    }
+
+    /**
+     * Revokes this computer on the backend, then drops its membership in the daemon. A backend that cannot confirm does not
+     * keep this computer connected: the membership goes anyway and the revocation stays pending, so nothing claims it done.
+     */
+    async #leave(stored: StoredConnection): Promise<BackendConnection> {
+        const membership = await this.#membership(stored);
+        const machineId = stored.revocationPending?.machineId ?? membership?.machineId;
+
+        if (machineId === undefined) return this.#connection(stored);
+
+        const revoked = await this.#revoke(stored.id, machineId);
+        const { revocationPending: _previous, ...rest } = stored;
+        const next: StoredConnection = revoked ? rest : { ...rest, revocationPending: { machineId } };
+
+        await this.#store.save(next);
+
+        this.#emit();
+
+        if (membership) {
+            const daemon = await this.#daemon();
+            const dropped = await daemon?.(
+                'DELETE',
+                `/v1/backend-worker/memberships/${encodeURIComponent(stored.backendId)}`
+            )
+                .then(result => result.status === 200)
+                .catch(() => false);
+
+            if (!dropped) {
+                throw new BackendInputError('This computer could not be disconnected from the backend; try again');
+            }
+        }
+
+        return this.#connection(next);
+    }
+
+    /** A saved revocation is tried again once the backend answers. */
+    async #retryRevocation(stored: StoredConnection): Promise<void> {
+        if (!stored.revocationPending) return;
+
+        // Pairing again keeps the machine's id: a computer that is a member again was enrolled on purpose, and revoking now
+        // would cut that new pairing. The daemon that cannot say waits for the next check.
+        const membership = await this.#membership(stored).catch(() => null);
+
+        if (membership === null) return;
+
+        if (membership === undefined && !(await this.#revoke(stored.id, stored.revocationPending.machineId))) return;
+
+        const { revocationPending: _done, ...rest } = stored;
+
+        await this.#store.save(rest);
+        this.#emit();
+    }
+
     // ---- checks
 
     #runLocal(): Promise<void> {
@@ -508,6 +641,9 @@ export class BackendService implements BackendsBridge {
             });
             this.#set(id, { status: 'connected' });
             this.#emit();
+            await this.#retryRevocation(stored).catch(error =>
+                this.#log(`A pending revocation failed: ${error instanceof Error ? error.message : String(error)}`)
+            );
         } catch (error) {
             const { status, detail } = failureOf(error);
 

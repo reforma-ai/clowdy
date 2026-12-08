@@ -47,20 +47,32 @@ export async function shareMachine(
 }
 
 /**
- * Unpairs a machine: its credential stops working. When it is this computer's own, the daemon forgets the membership too, so its
- * projects linked to that backend go back to local tasks.
+ * Unpairs a machine: its credential stops working. This computer's own goes through main (`leave`), which revokes it on the
+ * backend and drops the daemon's membership; when the backend cannot confirm, the membership goes anyway and the revocation
+ * stays pending, which this reports as a failure rather than as done.
  */
 export async function unpairMachine(
     store: Backends,
     connection: BackendConnection,
     machine: Pick<BackendMachineView, 'id'>
 ): Promise<void> {
+    if (store.workerFailed)
+        throw new Error("Can't tell whether this machine is this computer; try again once the daemon answers");
+
     const own = membershipOn(store.worker.memberships, connection.backendId)?.machineId === machine.id;
 
+    if (own && store.bridge) {
+        const left = await store.bridge.leave(connection.id);
+
+        await store.refresh();
+
+        if (left.revocationPending)
+            throw new Error(left.detail ?? 'This computer is disconnected here but still enrolled on the backend');
+
+        return;
+    }
+
     await store.request(connection.id, 'DELETE', `/v1/machines/${encodeURIComponent(machine.id)}`);
-
-    if (own && connection.backendId && store.transport) await store.transport.leaveBackendWorker(connection.backendId);
-
     await store.refresh();
 }
 

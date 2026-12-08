@@ -5,6 +5,7 @@ import { type DaemonContext, type DaemonRuntime, findRunning } from '../daemon';
 import { callBackend } from './client';
 import {
     currentBackendContext,
+    type DaemonCall,
     daemonCaller,
     ensureLocalBackend,
     ensureLocalWorkerPairing,
@@ -23,6 +24,8 @@ export interface BackendsOptions {
     dir: string;
     /** The daemon's runtime; the local backend starts from the entry beside its own. Absent: no local backend can start. */
     runtime?: DaemonRuntime;
+    /** The bundle version this app runs, for replacing a local backend an older bundle left running; absent for a run from the sources. */
+    bundleVersion?: string;
     /** The daemon of this computer, to make it a machine of the local backend. */
     daemon: DaemonContext;
     /** True while the window works on a remote environment: this computer's daemon is not the one shown, so it is not paired. */
@@ -38,6 +41,7 @@ export interface BackendsOptions {
 export async function createBackendService({
     dir,
     runtime,
+    bundleVersion,
     daemon,
     remoteActive,
     storage,
@@ -47,7 +51,7 @@ export async function createBackendService({
 
     await store.load();
 
-    const context = currentBackendContext(runtime && { bun: runtime.bun, daemonEntry: runtime.entry });
+    const context = currentBackendContext(runtime && { bun: runtime.bun, daemonEntry: runtime.entry }, bundleVersion);
     // One pairing at a time: two at once each spend a code, and the backend drops the credential of the first while the
     // daemon may keep that one.
     let pairing: Promise<void> = Promise.resolve();
@@ -92,8 +96,16 @@ export async function createBackendService({
         );
     };
 
+    // This computer's own daemon, for leaving a backend (its worker memberships).
+    const daemonCall = async (): Promise<DaemonCall | undefined> => {
+        const running = await findRunning(daemon).catch(() => undefined);
+
+        return running && daemonCaller(running.info);
+    };
+
     return new BackendService({
         store,
+        daemon: daemonCall,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         startLocal,
         log,

@@ -31,6 +31,7 @@ export async function bundleDaemon(outdir: string, version: string): Promise<voi
         outdir,
         naming: 'backend.[ext]',
         target: 'bun',
+        define: { __CLOWDY_BUNDLE_VERSION__: JSON.stringify(version) },
     });
 
     if (!backend.success) throw new AggregateError(backend.logs, 'The backend failed to bundle');

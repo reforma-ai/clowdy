@@ -5,7 +5,8 @@
  * protocol header to each request it forwards (`BackendsBridge.request`). The local backend is started by main on this
  * computer, with its own lifecycle: it keeps running when the app quits, like the daemon. A self-hosted backend is added
  * with its URL and a member credential, which main keeps encrypted with the system keychain. Removing a connection forgets
- * it on this computer only: data on the backend stays where it is.
+ * it on this computer only: data on the backend stays where it is. Leaving revokes this computer's machine on the backend
+ * first (`leave`); Remove does that too when this computer is enrolled there.
  */
 import type { BackendId, BackendUser } from '@clowdy/protocol';
 
@@ -38,6 +39,12 @@ export interface BackendConnection {
     status: BackendConnectionStatus;
     /** Why it is not connected, as a sentence for the page (no trailing period). */
     detail?: string;
+    /**
+     * Set when this computer left the backend here but the backend has not confirmed the revocation of its machine: the
+     * worker no longer connects, yet the machine stays enrolled there until a later `retry` or `remove` revokes it. Never set
+     * when the backend confirmed (or already did not know the machine). Kept in `connections.json`, never with a credential.
+     */
+    revocationPending?: { machineId: string };
 }
 
 /** Adding a self-hosted backend. The token is a member credential printed by `admin.ts user-create`. */
@@ -77,7 +84,19 @@ export interface BackendsBridge {
     /** Checks the URL and the credential (`GET /v1/identity` must name a client), then saves the connection. Rejects with a message. */
     addRemote: (input: BackendRemoteInput) => Promise<BackendConnection>;
     rename: (id: string, name: string) => Promise<BackendConnection>;
-    /** Forgets a remote connection and its credential on this computer. The local one cannot be removed. */
+    /**
+     * Revokes this computer's machine on that backend (`DELETE /v1/machines/:id` with the member credential) and drops this
+     * computer's worker membership, so it stops connecting. Resolves with the connection: when the backend could not confirm
+     * (offline, refused), the membership is dropped anyway and `revocationPending` is set, to be retried on the next start or
+     * `retry`. Rejects for the local connection (this computer is always paired with its own backend), or when the daemon
+     * cannot say whether this computer is enrolled.
+     */
+    leave: (id: string) => Promise<BackendConnection>;
+    /**
+     * Forgets a remote connection and its credential on this computer. The local one cannot be removed. When this computer is
+     * enrolled on that backend (or a revocation is pending) it leaves first, and the connection is forgotten only once the
+     * revocation succeeded: otherwise it stays listed with `revocationPending` and this rejects, so Remove can be tried again.
+     */
     remove: (id: string) => Promise<void>;
     /** Checks the connection again; for the local one, starts the backend when it is not running. */
     retry: (id: string) => Promise<BackendConnection>;
@@ -90,6 +109,7 @@ export const BACKEND_CHANNELS = {
     list: 'desktop:backends-list',
     addRemote: 'desktop:backends-add-remote',
     rename: 'desktop:backends-rename',
+    leave: 'desktop:backends-leave',
     remove: 'desktop:backends-remove',
     retry: 'desktop:backends-retry',
     request: 'desktop:backends-request',

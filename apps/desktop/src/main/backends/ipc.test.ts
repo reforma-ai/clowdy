@@ -9,6 +9,7 @@ function setup(trusted: boolean) {
         list: vi.fn(async () => []),
         addRemote: vi.fn(),
         rename: vi.fn(),
+        leave: vi.fn(),
         remove: vi.fn(),
         retry: vi.fn(),
         request: vi.fn(),
@@ -45,6 +46,11 @@ describe('backends IPC', () => {
         expect(() => handlers.get(BACKEND_CHANNELS.addRemote)!({}, null)).toThrow();
         expect(() => handlers.get(BACKEND_CHANNELS.request)!({}, { connectionId: 'a', method: 'GET' })).toThrow();
         expect(() => handlers.get(BACKEND_CHANNELS.remove)!({}, { id: 'a' })).toThrow();
+        expect(() => handlers.get(BACKEND_CHANNELS.leave)!({}, { id: 'a' })).toThrow();
+
+        handlers.get(BACKEND_CHANNELS.leave)!({}, 'a');
+
+        expect(service.leave).toHaveBeenCalledWith('a');
 
         handlers.get(BACKEND_CHANNELS.request)!({}, { connectionId: 'a', method: 'GET', path: '/v1/x', extra: 1 });
 

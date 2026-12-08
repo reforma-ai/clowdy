@@ -13,7 +13,11 @@ const START_TIMEOUT_MS = 15_000;
 const POLL_INTERVAL_MS = 100;
 /** After a launched backend exits (typically because another one holds the lock), how long to wait for that other one. */
 const EXIT_GRACE_MS = 3000;
+/** How long a replaced backend has to exit after SIGTERM. */
+const STOP_TIMEOUT_MS = 10_000;
 export const PROBE_TIMEOUT_MS = 800;
+/** Another process holds the backend's lock and is not a backend this app can verify, so it is neither killed nor replaced. */
+export const LOCK_HELD_DETAIL = 'Another backend process holds this folder. Quit it or restart the computer';
 const MAX_IDENTITY_BYTES = 8192;
 
 /** `endpoint.json`: where the running local backend listens. */
@@ -22,6 +26,8 @@ export interface BackendEndpoint {
     port: number;
     url: string;
     pid: number;
+    /** The bundle version the backend was built into; absent for one run from the sources, or by an older build. */
+    version?: string;
 }
 
 /** What the app needs of `local-credentials.json`: the member credential of the person this computer acts as. Never the admin one. */
@@ -44,6 +50,8 @@ export interface BackendHost extends Pick<DaemonHost, 'readText' | 'readLogTail'
     probe(endpoint: BackendEndpoint, token: string): Promise<BackendIdentity | undefined>;
     /** Starts the backend detached from the app. Settles when that process ends. */
     launch(launch: DaemonLaunch): Promise<DaemonExit>;
+    /** Asks a process to stop (SIGTERM): the backend then removes `endpoint.json` and releases its lock. */
+    terminate(pid: number): void;
 }
 
 export interface LocalBackendContext {
@@ -52,6 +60,8 @@ export interface LocalBackendContext {
     dataDir: string;
     /** Absent when this app has no daemon runtime (a bare run): the local backend is unavailable, one already running is still found. */
     runtime?: LocalBackendRuntime;
+    /** The bundle version this app would launch the backend from; absent for a run from the sources, which never replaces one on version grounds. */
+    version?: string;
 }
 
 export type LocalBackendResult =
@@ -97,7 +107,9 @@ export function parseEndpoint(text: string | undefined): BackendEndpoint | undef
 
     if (!new RegExp(`^http://(127\\.0\\.0\\.1|localhost|\\[::1\\]):${port}$`).test(url)) return undefined;
 
-    return { backendId, port, url, pid: pid as number };
+    const version = typeof raw.version === 'string' && /^[\w.+-]{1,64}$/.test(raw.version) ? raw.version : undefined;
+
+    return { backendId, port, url, pid: pid as number, ...(version && { version }) };
 }
 
 /** The member credential of `local-credentials.json`. The administrative one is read by nobody here. */
@@ -125,10 +137,16 @@ export function parseLocalCredentials(text: string | undefined): LocalCredential
     };
 }
 
-export function currentBackendContext(runtime?: LocalBackendRuntime): LocalBackendContext {
+export function currentBackendContext(runtime?: LocalBackendRuntime, version?: string): LocalBackendContext {
     const { platform, env } = process;
 
-    return { host: nodeBackendHost, env, dataDir: backendDataDir({ platform, home: homedir(), env }), runtime };
+    return {
+        host: nodeBackendHost,
+        env,
+        dataDir: backendDataDir({ platform, home: homedir(), env }),
+        runtime,
+        ...(version && { version }),
+    };
 }
 
 /** The backend's entry beside the daemon's: `backend.js` beside a bundle's `main.js`, `backend/main.ts` beside a checkout's `main.ts`. */
@@ -189,6 +207,28 @@ export async function findRunningBackend({
 }
 
 /**
+ * Whether a verified running backend should give way to the one this app launches. Only a known version of this app can ask
+ * for it. One without a version predates this check and is replaced; a numeric version newer than this app's stays (a newer
+ * copy of the app started it, and it may have migrated the database).
+ */
+export function isStaleBackend(running: string | undefined, wanted: string | undefined): boolean {
+    if (!wanted) return false;
+
+    if (running === undefined) return true;
+
+    const [a, b] = [Number(running), Number(wanted)];
+
+    return Number.isFinite(a) && Number.isFinite(b) ? a < b : running !== wanted;
+}
+
+/** Whether the process the data folder's lock names is alive. */
+async function lockHeld({ host, dataDir }: Pick<LocalBackendContext, 'host' | 'dataDir'>): Promise<boolean> {
+    const pid = Number.parseInt((await host.readText(path.join(dataDir, 'daemon.lock'))) ?? '', 10);
+
+    return Number.isInteger(pid) && pid > 0 && host.alive(pid);
+}
+
+/**
  * Finds the local backend of this data folder, or starts one detached from the app (it keeps running when the app quits) and
  * waits for it. Two apps starting together end with one backend: its own lock makes the loser exit, and the loser then finds
  * the winner. Never throws: the window does not wait for the backend.
@@ -196,14 +236,31 @@ export async function findRunningBackend({
 export async function ensureLocalBackend(context: LocalBackendContext): Promise<LocalBackendResult> {
     const { host, env, dataDir, runtime } = context;
     const running = await findRunningBackend(context);
+    const entry = runtime && backendEntry(runtime.daemonEntry);
+    // Nothing to replace it with: the old one keeps serving.
+    const canLaunch = entry !== undefined && host.exists(entry);
 
-    if (running) return { kind: 'running', ...running, launched: false };
+    if (running && (!canLaunch || !isStaleBackend(running.endpoint.version, context.version))) {
+        return { kind: 'running', ...running, launched: false };
+    }
 
-    if (!runtime) return { kind: 'unavailable', detail: 'This build does not include the local backend' };
+    if (running) {
+        // Its identity is verified: this data folder's endpoint, a live pid, and the same backend id answering with our credential.
+        const { pid } = running.endpoint;
+        const deadline = host.now() + STOP_TIMEOUT_MS;
 
-    const entry = backendEntry(runtime.daemonEntry);
+        host.terminate(pid);
 
-    if (!host.exists(entry)) return { kind: 'unavailable', detail: 'This version has no local backend yet' };
+        while (host.alive(pid) && host.now() < deadline) await host.sleep(POLL_INTERVAL_MS);
+
+        if (host.alive(pid)) return { kind: 'unavailable', detail: LOCK_HELD_DETAIL };
+    }
+
+    if (!runtime || entry === undefined) {
+        return { kind: 'unavailable', detail: 'This build does not include the local backend' };
+    }
+
+    if (!canLaunch) return { kind: 'unavailable', detail: 'This version has no local backend yet' };
 
     const logPath = path.join(dataDir, 'backend.log');
     const failure = async (message: string): Promise<LocalBackendResult> => {
@@ -241,6 +298,9 @@ export async function ensureLocalBackend(context: LocalBackendContext): Promise<
 
         await host.sleep(POLL_INTERVAL_MS);
     }
+
+    // Exited because another process holds the lock, and no backend of ours answers: nothing this app may stop.
+    if (exit && !exit.error && (await lockHeld(context))) return { kind: 'unavailable', detail: LOCK_HELD_DETAIL };
 
     return failure(
         exit
@@ -310,6 +370,13 @@ export const nodeBackendHost: BackendHost = {
     exists: file => existsSync(file),
     probe: probeIdentity,
     launch: nodeHost.launch,
+    terminate: pid => {
+        try {
+            process.kill(pid, 'SIGTERM');
+        } catch {
+            // Already gone.
+        }
+    },
 };
 
 /** One request to the daemon's own API, with its token. */

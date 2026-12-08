@@ -51,6 +51,7 @@ const backends: BackendsBridge = {
     list: () => ipcRenderer.invoke(BACKEND_CHANNELS.list),
     addRemote: input => ipcRenderer.invoke(BACKEND_CHANNELS.addRemote, input),
     rename: (id, name) => ipcRenderer.invoke(BACKEND_CHANNELS.rename, id, name),
+    leave: id => ipcRenderer.invoke(BACKEND_CHANNELS.leave, id),
     remove: id => ipcRenderer.invoke(BACKEND_CHANNELS.remove, id),
     retry: id => ipcRenderer.invoke(BACKEND_CHANNELS.retry, id),
     request: request => ipcRenderer.invoke(BACKEND_CHANNELS.request, request),

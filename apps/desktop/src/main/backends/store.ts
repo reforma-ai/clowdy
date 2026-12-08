@@ -15,6 +15,8 @@ export interface StoredConnection {
     userId: string;
     /** The member's name as the backend gave it when the connection was added. */
     userName?: string;
+    /** This computer left the backend here, but the backend did not confirm revoking its machine yet. */
+    revocationPending?: { machineId: string };
 }
 
 interface StoredFile {
@@ -37,7 +39,12 @@ function valid(value: unknown): value is StoredConnection {
         (c.ca === null || isText(c.ca, 64 * 1024)) &&
         isText(c.backendId, 200) &&
         isText(c.userId, 200) &&
-        (c.userName === undefined || isText(c.userName, 200))
+        (c.userName === undefined || isText(c.userName, 200)) &&
+        (c.revocationPending === undefined ||
+            (typeof c.revocationPending === 'object' &&
+                c.revocationPending !== null &&
+                isText((c.revocationPending as Record<string, unknown>).machineId, 200) &&
+                (c.revocationPending as { machineId: string }).machineId.length > 0))
     );
 }
 
