@@ -4,70 +4,193 @@
     min-height: 100dvh;
     background: var(--color-surface);
 }
+
+/* As Settings' sidebar: the list's rows bring their own inset, the text above and below them lines up with their labels. */
 .sidebar {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-lg);
-    padding: var(--spacing-xl) var(--spacing-md);
+    padding: var(--spacing-xl) var(--spacing-sm);
     background: var(--color-background);
     border-right: 1px solid var(--color-surface-border);
     min-width: 0;
 }
+
+.inset {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    padding: 0 var(--spacing-lg);
+}
+
 .origin {
     overflow-wrap: anywhere;
 }
+
+/* The pages as a menu, for a narrow page only. */
+.pages {
+    display: none;
+}
+
 .identity {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-xxs);
     margin-top: auto;
-    padding-top: var(--spacing-xl);
+    padding: var(--spacing-xl) var(--spacing-lg) 0;
 }
+
 .content {
     min-width: 0;
-    padding: var(--spacing-xl);
+    padding: var(--spacing-40);
 }
+
+.column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-24);
+}
+
 .heading {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     justify-content: space-between;
     gap: var(--spacing-md);
-    margin-bottom: var(--spacing-xl);
 }
+
+.title {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* A section's action sits at the end of its heading, over the end of the card. */
+.end {
+    display: flex;
+    justify-content: flex-end;
+}
+
+/* A page's single message: loading failed, nothing to show yet. */
+.state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-md);
+}
+
 .actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: var(--spacing-sm);
 }
+
+/* A form inside a settings card: fields stacked, its actions under them. */
 .form {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
-    padding: var(--spacing-lg);
-    background: var(--color-background);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
+    gap: var(--spacing-lg);
 }
+
+/* A row's control made of a field and its button, which wraps under the field on a narrow page. */
+.inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    width: 100%;
+}
+
+.inline > :first-child {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
 .link {
     overflow-wrap: anywhere;
     user-select: text;
 }
+
+/* What the person can read but not change: each name over its value, long text kept as it was written. */
+.details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    margin: 0;
+}
+
+.details > div {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+}
+
+.details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    user-select: text;
+}
+
+/* The rows of a list inside a card reach the card's edges with their hover plates, not the card's text inset. */
+.list {
+    padding: var(--spacing-xs);
+    overflow: clip;
+}
+
 @media (max-width: 639px) {
     .shell {
         grid-template-columns: minmax(0, 1fr);
         align-content: start;
     }
+
+    /* The sidebar folds into a header: the name and host on one line, the Organization and the page side by side
+       under them, lined up with the page's content. Who is signed in is on Your account. */
     .sidebar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--spacing-md);
+        padding: var(--spacing-lg) var(--spacing-xl);
         border-right: none;
         border-bottom: 1px solid var(--color-surface-border);
-        gap: var(--spacing-sm);
-        padding: var(--spacing-md);
     }
+
+    .inset {
+        grid-column: 1 / -1;
+        flex-direction: row;
+        align-items: baseline;
+        gap: var(--spacing-md);
+        padding: 0;
+        min-width: 0;
+    }
+
+    .origin {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .pages {
+        display: flex;
+    }
+
+    /* Without an Organization the page menu takes the whole row. */
+    .inset + .pages {
+        grid-column: 1 / -1;
+    }
+
+    .navigation,
     .identity {
-        margin-top: 0;
-        padding-top: 0;
+        display: none;
     }
+
     .content {
-        padding: var(--spacing-md);
+        padding: var(--spacing-xl);
+    }
+
+    /* The action wraps under the section's title here: it starts where the title does. */
+    .end {
+        justify-content: flex-start;
     }
 }

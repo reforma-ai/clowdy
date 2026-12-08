@@ -3,7 +3,7 @@ import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
 import { useEffect, useRef, useState } from 'react';
 
@@ -238,19 +238,22 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                     {failure}
                 </Text>
             )}
+            {/* An inline button takes the type around it: the line sets the dialog's small text and the underline marks it as a link. */}
             {!isPending && (
-                <Button
-                    variant="inline"
-                    color="secondary"
-                    size="sm"
-                    onPress={() => {
-                        setMode(browser ? 'credential' : 'browser');
-                        setSubmitted(false);
-                        setFailure('');
-                    }}
-                >
-                    {browser ? 'Use a member credential instead' : 'Sign in with browser instead'}
-                </Button>
+                <Text variant="sm">
+                    <Button
+                        variant="inline"
+                        color="secondary"
+                        className={inlineLink}
+                        onPress={() => {
+                            setMode(browser ? 'credential' : 'browser');
+                            setSubmitted(false);
+                            setFailure('');
+                        }}
+                    >
+                        {browser ? 'Use a member credential instead' : 'Sign in with browser instead'}
+                    </Button>
+                </Text>
             )}
         </DialogLayout>
     );
