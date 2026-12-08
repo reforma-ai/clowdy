@@ -1,4 +1,5 @@
 import { Box } from '@clowdy/components/Box';
+import { Card } from '@clowdy/components/Card';
 import { Checkbox } from '@clowdy/components/Checkbox';
 import { ConfirmModalContent, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
@@ -262,13 +263,13 @@ export function confirmTidyWorktrees({
                                         openConfirmModal({
                                             title: 'Tidy up results',
                                             message: (
-                                                <Box gap="sm">
+                                                <Card gap="sm" size="sm">
                                                     {errors.map(error => (
-                                                        <Text key={error} color="warning" variant="sm" wrap="anywhere">
+                                                        <Text key={error} variant="sm" wrap="anywhere">
                                                             {error}
                                                         </Text>
                                                     ))}
-                                                </Box>
+                                                </Card>
                                             ),
                                             confirmLabel: 'OK',
                                             showCancel: false,
