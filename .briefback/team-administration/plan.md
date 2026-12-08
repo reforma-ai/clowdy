@@ -202,16 +202,18 @@ The independent package smoke can proceed first. The identity and Space access f
 **Tasks:** `CLO-673`.
 **Depends on:** Stages 1 and 5; compose AI profiles into the existing Space web page.
 
-- [ ] Complete
-  - [ ] Reuse `CLO-667` profile model and stable IDs. The shared Space web page provides create, edit, archive/restore with name, role and instructions. The backend enforces organization-admin writes; local user keeps local profile editing.
-  - [ ] Members can read eligible profiles and assign tasks in the existing native Tasks UI. Profile changes refresh the picker and existing board/list labels. Archived profiles remain historical only.
-  - [ ] Preserve existing native shared profile editing under the same permissions. Assignment remains a data operation, with no automatic execution.
+- [x] Complete
+  - [x] Reuse `CLO-667` profile model and stable IDs. The shared Space web page provides create, edit, archive/restore with name, role and instructions. The backend enforces organization-admin writes; local user keeps local profile editing.
+  - [x] Members can read eligible profiles and assign tasks in the existing native Tasks UI. Profile changes refresh the picker and existing board/list labels. Archived profiles remain historical only.
+  - [x] Preserve existing native shared profile editing under the same permissions. Assignment remains a data operation, with no automatic execution.
 
 **Read / files:** `apps/daemon/src/backend/tasks.ts`, `apps/desktop/src/renderer/features/settings/projects/AiMembersSection.tsx`, `apps/desktop/src/renderer/features/tasks/taskAssignees.ts`, `packages/protocol/src/{backend,domain}.ts`; new web Space member section.
 
 **Done when:** One admin updates a shared AI profile from the web, another member can assign it on the normal desktop task board but cannot edit profile management. Local profiles still work.
 **Verify:** Focused backend task, browser settings and desktop picker tests.
-**Commits:** None yet.
+**Commits:** `5f126995b` browser profile CRUD and native profile refresh; integrated at `b1ed54dbf`.
+
+**Checks:** Independent review found no defects. At `5f126995b`, 27 backend, 30 web, 79 desktop tests, affected types/lint/build and disposable real-Chrome CRUD/member read checks passed. Integrated candidate `b1ed54dbf`: 27 backend, 30 web and 79 desktop tests plus daemon/web types passed (exit 0). See `stage6-browser-checks.md`, `stage6-desktop-checks.md` and `stage6-review.md`. Actual second-member desktop assignment and refresh, native Electron visuals, packaged/TLS and Windows remain for final acceptance.
 
 ## Stage 7 — Separate desktop settings from backend administration
 
