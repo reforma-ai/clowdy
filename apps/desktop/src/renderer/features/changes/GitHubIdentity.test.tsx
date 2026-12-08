@@ -767,6 +767,27 @@ describe('chats that share a place', () => {
     });
 });
 
+describe('the push of a merged branch', () => {
+    it('is closed for a place of a team chat, while a comparison stays local', async () => {
+        await start({ chatId: 'c-11' });
+        const merge = vi.spyOn(fixture, 'branchMergeGit');
+
+        await expect(
+            transport.branchMergeGit(FIXTURE_PROJECT_ID, PLACE, { action: 'push', target: 'main', commit: 'abc' })
+        ).rejects.toThrow();
+        expect(merge).not.toHaveBeenCalled();
+        await transport
+            .branchMergeGit(FIXTURE_PROJECT_ID, PLACE, {
+                action: 'abort',
+                target: 'main',
+                commit: 'abc',
+                sourceCommit: 'def',
+            })
+            .catch(() => undefined);
+        expect(merge).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('what the team identity cannot tell', () => {
     it('says pull request status is not available with the team app', async () => {
         await start();

@@ -165,6 +165,7 @@ type Guarded = Pick<
     | 'getGitPullRequest'
     | 'getGitBranchPullRequests'
     | 'deleteGitBranch'
+    | 'branchMergeGit'
     | 'getGitHubRepositoryAccess'
     | 'setGitHubRepositoryAccessMode'
     | 'getGitHubAccount'
@@ -217,6 +218,11 @@ function guards(transport: Transport): Guarded {
             request.action === 'delete' && request.originCommit !== undefined
                 ? native(actionGate(projectId, place), () => transport.deleteGitBranch(projectId, place, request))
                 : transport.deleteGitBranch(projectId, place, request),
+        // A preview, a merge and an abort stay local; the push of a merged branch goes to origin with this computer's account.
+        branchMergeGit: (projectId, place, request) =>
+            request.action === 'push'
+                ? native(actionGate(projectId, place), () => transport.branchMergeGit(projectId, place, request))
+                : transport.branchMergeGit(projectId, place, request),
         setGitHubRepositoryAccessMode: (projectId, place, ...rest) =>
             native(actionGate(projectId, place), () =>
                 transport.setGitHubRepositoryAccessMode(projectId, place, ...rest)
