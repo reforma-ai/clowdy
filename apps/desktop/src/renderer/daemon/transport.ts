@@ -395,10 +395,13 @@ export interface Transport {
     /**
      * Every worktree of every folder of a project, with the chats that work in each, how many files are changed and whether its work is in the base: what the Manage worktrees
      * dialog lists. One entry per folder in the project's order, a folder that is no repository (or is gone) with no worktrees. Read when asked, never pushed: worktrees change
-     * in a terminal or by an agent. The daemon keeps what it read of each tree for a few seconds; `fresh` reads every tree now, for a read a removal acts on. Rejects with a
+     * in a terminal or by an agent. The daemon keeps what it read of each tree for a few seconds; `fresh` bypasses cached tree state; folderId and path narrow the inspection to a single target, optionally located by workspaceId. Rejects with a
      * `TransportError` of status 404 for a project the daemon does not have.
      */
-    getProjectWorktrees: (projectId: ProjectId, options?: { fresh?: boolean }) => Promise<FolderWorktrees[]>;
+    getProjectWorktrees: (
+        projectId: ProjectId,
+        options?: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string }
+    ) => Promise<FolderWorktrees[]>;
 
     getGitPullRequest: (projectId: ProjectId, place: PlaceRef) => Promise<GitPullRequestInfo>;
     /** The pull requests of a named source branch, whether or not the local branch or its checkout exists. */

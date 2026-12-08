@@ -182,7 +182,7 @@ export function confirmTidyWorktrees({
             const archivedByThisAction = new Set<string>();
             for (const { folderId, row, safe, chats } of removalOrder(previews, deleteBranches)) {
                 try {
-                    const target = { root, projectId, folderId, path: row.path };
+                    const target = { root, projectId, folderId, path: row.path, deferRefresh: true };
                     const read = await readRemoval(target, { worktree: row, chats });
                     if (read.forgotten) throw new Error('Git no longer lists this worktree. Remove it individually');
                     const expectedChats = chats.affected.map(chat =>

@@ -562,8 +562,22 @@ export class FixtureTransport implements Transport {
         );
     }
 
-    async getProjectWorktrees(projectId: ProjectId): Promise<FolderWorktrees[]> {
-        return structuredClone(fixtureProjectWorktrees(this.#project(projectId), this.#data));
+    async getProjectWorktrees(
+        projectId: ProjectId,
+        options: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string } = {}
+    ): Promise<FolderWorktrees[]> {
+        const groups = structuredClone(fixtureProjectWorktrees(this.#project(projectId), this.#data));
+        if (options.folderId === undefined || options.path === undefined) return groups;
+        return groups
+            .filter(group => group.folderId === options.folderId)
+            .map(group => ({
+                ...group,
+                worktrees: group.worktrees.filter(
+                    row =>
+                        row.path === options.path ||
+                        (options.workspaceId !== undefined && row.workspaceId === options.workspaceId)
+                ),
+            }));
     }
 
     async getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
