@@ -1,6 +1,7 @@
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { isLoopbackHost } from '../http/guard';
+import { BackendChats } from './chats';
 import { BackendGitHub } from './github';
 import { EphemeralGitChannel } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
@@ -55,7 +56,10 @@ interface WorkerSocketData {
 /** Keeps the live connection of each machine and puts its requests on it. */
 class WorkerHub {
     readonly sockets = new Map<string, ServerWebSocket<WorkerSocketData>>();
-    constructor(private readonly machines: BackendMachines) {}
+    constructor(
+        private readonly machines: BackendMachines,
+        private readonly chats: BackendChats
+    ) {}
 
     online = (machineId: string) => this.sockets.get(machineId)?.data.ready === true;
 
@@ -117,7 +121,8 @@ class WorkerHub {
             this.flush(machineId);
             return;
         }
-        if (!socket.data.ready || typeof (message as { id?: unknown }).id !== 'string') {
+        const transcript = message.type === 'transcript' && Number.isInteger(message.seq);
+        if (!socket.data.ready || (!transcript && typeof (message as { id?: unknown }).id !== 'string')) {
             socket.close(4002, 'Invalid message');
             return;
         }
@@ -130,6 +135,9 @@ class WorkerHub {
         else if (message.type === 'result') {
             this.machines.result(machineId, message);
             this.send(socket, { type: 'result-ack', id: message.id });
+        } else if (message.type === 'transcript') {
+            this.chats.ingest(machineId, message.chatId, message.entry);
+            this.send(socket, { type: 'transcript-ack', seq: message.seq });
         }
     }
 }
@@ -162,7 +170,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const tasks = new BackendTasks(store);
     const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
-    const hub = new WorkerHub(machines);
+    const chats = new BackendChats(store, machines, tasks);
+    const hub = new WorkerHub(machines, chats);
+    /** A chat route that made a machine request puts it on the machine's connection at once. */
+    const machineOf = (chatId: string) =>
+        (store.db.query('SELECT machineId FROM chats WHERE id=?').get(chatId) as { machineId: string }).machineId;
     const routes: [method: string, pattern: RegExp, route: Route][] = [
         [
             'POST',
@@ -336,6 +348,55 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             },
         ],
         ['GET', /^\/v1\/spaces\/([^/]+)$/, ({ actor, params: [space] }) => store.space(actor, space)],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/folders$/, ({ actor, params: [space] }) => chats.folders(actor, space)],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/folders$/,
+            ({ actor, params: [space], body }) => chats.createFolder(actor, space, body),
+        ],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/chats$/, ({ actor, params: [space] }) => chats.list(actor, space)],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats$/,
+            ({ actor, params: [space], body }) => {
+                const created = chats.create(actor, space, body);
+                hub.flush(created.chat.machineId);
+                return created;
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)$/,
+            ({ actor, params: [space, chat] }) => chats.get(actor, space, chat),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/items$/,
+            ({ actor, params: [space, chat], query }) => chats.items(actor, space, chat, query.get('after')),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/messages$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.send(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/cancel$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.cancel(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
+            ({ actor, params: [space, chat], body }) => chats.linkTask(actor, space, chat, body),
+        ],
         ['GET', /^\/v1\/spaces\/([^/]+)\/assignees$/, ({ actor, params: [space] }) => tasks.assignees(actor, space)],
         ['GET', /^\/v1\/spaces\/([^/]+)\/revision$/, ({ actor, params: [space] }) => tasks.revision(actor, space)],
         ['GET', /^\/v1\/spaces\/([^/]+)\/tasks$/, ({ actor, params: [space] }) => tasks.board(actor, space)],

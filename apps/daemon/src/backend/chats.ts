@@ -1,0 +1,594 @@
+import { BackendError, nameOf } from './store';
+
+import type {
+    BackendChat,
+    BackendChatCommand,
+    BackendChatItem,
+    BackendChatWorkspace,
+    BackendFolder,
+    BackendMachineRequest,
+    BackendPrincipal,
+    BackendSpace,
+    BackendTranscriptEntry,
+    StreamItem,
+} from '@clowdy/protocol';
+import type { BackendMachines } from './machines';
+import type { BackendStore } from './store';
+import type { BackendTasks } from './tasks';
+
+const MAX_TEXT = 100_000;
+const MAX_ITEM = 900 * 1024;
+const CHAT_TTL = 60 * 60_000;
+const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
+const invalid = (detail: string) => new BackendError('invalid', detail);
+
+interface ChatRow {
+    id: string;
+    spaceId: string;
+    machineId: string;
+    visibility: 'private' | 'team';
+    creatorUserId: string;
+    title: string;
+    folderId: string | null;
+    workspace: string;
+    state: BackendChat['state'];
+    error: string | null;
+    runStatus: string | null;
+    seq: number;
+    createdAt: number;
+    updatedAt: number;
+}
+interface CommandRow {
+    chatId: string;
+    actorUserId: string;
+    id: string;
+    kind: BackendChatCommand['kind'];
+    text: string | null;
+    requestId: string;
+    createdAt: number;
+}
+
+function printable(value: unknown, what: string): string {
+    if (typeof value !== 'string' || !value || value.length > 200 || !/^[\x21-\x7e]+$/.test(value))
+        throw invalid(`${what} is not valid`);
+    return value;
+}
+function messageText(value: unknown): string {
+    if (typeof value !== 'string' || !value.trim() || value.length > MAX_TEXT || value.includes('\0'))
+        throw invalid(`The message must be text up to ${MAX_TEXT} characters`);
+    return value;
+}
+function workspaceOf(value: unknown): BackendChatWorkspace {
+    if (value === undefined) return { mode: 'root' };
+    const choice = value as BackendChatWorkspace;
+    if (choice?.mode === 'root') return { mode: 'root' };
+    if (choice?.mode === 'worktree') {
+        if (choice.base === undefined) return { mode: 'worktree' };
+        if (typeof choice.base !== 'string' || !choice.base || choice.base.length > 300 || choice.base.startsWith('-'))
+            throw invalid('The worktree base must be a branch name');
+        return { mode: 'worktree', base: choice.base };
+    }
+    throw invalid("The workspace is { mode: 'root' } or { mode: 'worktree', base? }");
+}
+
+/**
+ * Chats of Spaces, pinned to one machine each. The backend owns their metadata, routed commands with the acting user, task links
+ * and the transcript the machine reports; the machine owns the session, queue, files and recovery. Reading a chat needs Space
+ * membership (and being its creator for a private chat); acting on it also needs use of its machine, which the machine requests
+ * check again before every delivery. Nothing here touches the machine's files, terminals or credentials.
+ */
+export class BackendChats {
+    constructor(
+        private readonly store: BackendStore,
+        private readonly machines: BackendMachines,
+        private readonly tasks: BackendTasks
+    ) {
+        machines.onSettled = () => this.reconcile();
+    }
+
+    private get db() {
+        return this.store.db;
+    }
+
+    private member(actor: BackendPrincipal, spaceId: string): { space: BackendSpace; userId: string } {
+        if (actor.backendId !== this.store.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
+        return { space: this.store.space(actor, spaceId), userId: actor.userId };
+    }
+
+    // Folders
+
+    private folder(row: { id: string; spaceId: string; name: string; gitUrl: string | null }): BackendFolder {
+        return { id: row.id, spaceId: row.spaceId, name: row.name, git: row.gitUrl ? { url: row.gitUrl } : null };
+    }
+
+    folders(actor: BackendPrincipal, spaceId: string): BackendFolder[] {
+        this.member(actor, spaceId);
+        return this.foldersOf(spaceId);
+    }
+
+    private foldersOf(spaceId: string): BackendFolder[] {
+        return (
+            this.db.query('SELECT * FROM space_folders WHERE spaceId=? ORDER BY createdAt, id').all(spaceId) as {
+                id: string;
+                spaceId: string;
+                name: string;
+                gitUrl: string | null;
+            }[]
+        ).map(row => this.folder(row));
+    }
+
+    createFolder(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>): BackendFolder {
+        this.member(actor, spaceId);
+        const name = nameOf(body.name as string);
+        let gitUrl: string | null = null;
+        if (body.gitUrl !== undefined) {
+            // A URL or scp-style remote, never an option to git and never a credential-bearing URL.
+            if (
+                typeof body.gitUrl !== 'string' ||
+                !body.gitUrl ||
+                body.gitUrl.length > 2000 ||
+                body.gitUrl.startsWith('-') ||
+                /\s/.test(body.gitUrl) ||
+                /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(body.gitUrl.replace(/^ssh:\/\/git@/i, 'ssh://'))
+            )
+                throw invalid('The Git URL must be a remote without credentials');
+            gitUrl = body.gitUrl;
+        }
+        const row = { id: newId('fld'), spaceId, name, gitUrl };
+        this.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [row.id, spaceId, name, gitUrl, Date.now()]);
+        return this.folder(row);
+    }
+
+    // Chats
+
+    private chat(row: ChatRow): BackendChat {
+        const taskIds = (
+            this.db.query('SELECT taskId FROM chat_tasks WHERE chatId=? ORDER BY taskId').all(row.id) as {
+                taskId: string;
+            }[]
+        ).map(link => link.taskId);
+        return {
+            id: row.id,
+            spaceId: row.spaceId,
+            machineId: row.machineId,
+            visibility: row.visibility,
+            creatorUserId: row.creatorUserId,
+            title: row.title,
+            folderId: row.folderId,
+            workspace: JSON.parse(row.workspace),
+            state: row.state,
+            ...(row.error && { error: row.error }),
+            taskIds,
+            runStatus: row.runStatus,
+            seq: row.seq,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+        };
+    }
+
+    private readable(row: ChatRow, userId: string): boolean {
+        return row.visibility === 'team' || row.creatorUserId === userId;
+    }
+
+    /** A chat the client reads; a private chat of someone else reads as missing. */
+    private readRow(actor: BackendPrincipal, spaceId: string, chatId: string): { row: ChatRow; userId: string } {
+        const { userId } = this.member(actor, spaceId);
+        const row = this.db
+            .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
+            .get(chatId, spaceId) as ChatRow | null;
+        if (!row || !this.readable(row, userId)) throw new BackendError('not_found', 'Chat not found');
+        return { row, userId };
+    }
+
+    list(actor: BackendPrincipal, spaceId: string): BackendChat[] {
+        const { userId } = this.member(actor, spaceId);
+        this.reconcile();
+        return (this.db.query('SELECT * FROM chats WHERE spaceId=? ORDER BY createdAt, id').all(spaceId) as ChatRow[])
+            .filter(row => this.readable(row, userId))
+            .map(row => this.chat(row));
+    }
+
+    get(
+        actor: BackendPrincipal,
+        spaceId: string,
+        chatId: string
+    ): { chat: BackendChat; commands: BackendChatCommand[] } {
+        const { row } = this.readRow(actor, spaceId, chatId);
+        this.machines.expire(row.machineId);
+        this.reconcile();
+        const fresh = this.db.query('SELECT * FROM chats WHERE id=?').get(chatId) as ChatRow;
+        const commands = this.db
+            .query('SELECT * FROM chat_commands WHERE chatId=? ORDER BY createdAt, id')
+            .all(chatId) as CommandRow[];
+        return { chat: this.chat(fresh), commands: commands.map(command => this.command(command, row.machineId)) };
+    }
+
+    items(
+        actor: BackendPrincipal,
+        spaceId: string,
+        chatId: string,
+        after: string | null
+    ): { seq: number; items: BackendChatItem[] } {
+        const { row } = this.readRow(actor, spaceId, chatId);
+        const from = after === null ? 0 : Number(after);
+        if (!Number.isInteger(from) || from < 0) throw invalid('after must be a sequence number');
+        const rows = this.db
+            .query('SELECT * FROM chat_items WHERE chatId=? AND seq>? ORDER BY seq')
+            .all(chatId, from) as { seq: number; itemId: string; body: string | null; actorUserId: string | null }[];
+        return {
+            seq: row.seq,
+            items: rows.map(item => ({
+                seq: item.seq,
+                itemId: item.itemId,
+                item: item.body === null ? null : (JSON.parse(item.body) as StreamItem),
+                actorUserId: item.actorUserId,
+            })),
+        };
+    }
+
+    private requestOf(machineId: string, command: CommandRow): BackendMachineRequest | null {
+        const row = this.db
+            .query('SELECT state, error FROM machine_requests WHERE machineId=? AND requesterUserId=? AND id=?')
+            .get(machineId, command.actorUserId, command.requestId) as {
+            state: BackendMachineRequest['state'];
+            error: string | null;
+        } | null;
+        return row as BackendMachineRequest | null;
+    }
+
+    private command(row: CommandRow, machineId: string): BackendChatCommand {
+        const request = this.requestOf(machineId, row);
+        return {
+            id: row.id,
+            chatId: row.chatId,
+            kind: row.kind,
+            actorUserId: row.actorUserId,
+            ...(row.text !== null && { text: row.text }),
+            state: request?.state ?? 'failed',
+            ...((request?.error ?? (request ? undefined : 'The request is gone')) && {
+                error: request?.error ?? 'The request is gone',
+            }),
+            createdAt: row.createdAt,
+        };
+    }
+
+    /**
+     * Records the command and its machine request in one transaction. The request ID is the chat and the client's command ID, so
+     * a retry returns the same command and never a second execution.
+     */
+    private route(
+        row: Pick<ChatRow, 'id' | 'spaceId' | 'machineId'>,
+        actor: BackendPrincipal,
+        userId: string,
+        commandId: string,
+        kind: BackendChatCommand['kind'],
+        payload: Record<string, unknown>,
+        text: string | null
+    ): BackendChatCommand {
+        const requestId = `chat:${row.id}:${commandId}`;
+        const existing = this.db
+            .query('SELECT * FROM chat_commands WHERE chatId=? AND actorUserId=? AND id=?')
+            .get(row.id, userId, commandId) as CommandRow | null;
+        if (existing) {
+            if (existing.kind !== kind || existing.text !== text)
+                throw new BackendError('conflict', 'The command ID was used for another command');
+            return this.command(existing, row.machineId);
+        }
+        this.machines.createRequest(
+            actor,
+            row.machineId,
+            {
+                requestId,
+                op: `chat.${kind}`,
+                payload,
+                spaceId: row.spaceId,
+                chatId: row.id,
+                ttlMs: CHAT_TTL,
+            },
+            true
+        );
+        const command: CommandRow = {
+            chatId: row.id,
+            actorUserId: userId,
+            id: commandId,
+            kind,
+            text,
+            requestId,
+            createdAt: Date.now(),
+        };
+        this.db.run('INSERT INTO chat_commands VALUES (?,?,?,?,?,?,?)', [
+            command.chatId,
+            command.actorUserId,
+            command.id,
+            command.kind,
+            command.text,
+            command.requestId,
+            command.createdAt,
+        ]);
+        this.db.run('UPDATE chats SET updatedAt=? WHERE id=?', [command.createdAt, row.id]);
+        return this.command(command, row.machineId);
+    }
+
+    create(
+        actor: BackendPrincipal,
+        spaceId: string,
+        body: Record<string, unknown>
+    ): { chat: BackendChat; command: BackendChatCommand } {
+        const { space, userId } = this.member(actor, spaceId);
+        const commandId = printable(body.commandId, 'commandId');
+        const machineId = printable(body.machineId, 'machineId');
+        const visibility = body.visibility ?? 'team';
+        if (visibility !== 'private' && visibility !== 'team') throw invalid("visibility is 'private' or 'team'");
+        const workspace = workspaceOf(body.workspace);
+        const folders = this.foldersOf(spaceId);
+        const folderId = body.folderId === undefined ? (folders[0]?.id ?? null) : printable(body.folderId, 'folderId');
+        if (!folders.length) throw invalid('The Space has no folders yet');
+        const folder = folders.find(item => item.id === folderId);
+        if (!folder) throw new BackendError('not_found', 'Folder not found');
+        if (workspace.mode === 'worktree' && !folder.git) throw invalid('A worktree needs a Git folder');
+        let text = body.text === undefined ? null : messageText(body.text);
+        const taskRef = body.taskId === undefined ? null : printable(body.taskId, 'taskId');
+        if (taskRef) this.tasks.prepare(actor, spaceId);
+        return this.db
+            .transaction(() => {
+                // A retry of the same creation returns the chat it made.
+                const prior = this.db
+                    .query(
+                        `SELECT chats.* FROM chat_commands JOIN chats ON chats.id=chat_commands.chatId
+                        WHERE chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='create' AND chats.spaceId=?`
+                    )
+                    .get(userId, commandId, spaceId) as ChatRow | null;
+                if (prior) {
+                    if (
+                        prior.machineId !== machineId ||
+                        prior.visibility !== visibility ||
+                        prior.folderId !== folder.id ||
+                        prior.workspace !== JSON.stringify(workspace) ||
+                        (text !== null && text !== this.createText(prior))
+                    )
+                        throw new BackendError('conflict', 'The command ID was used for another chat');
+                    return {
+                        chat: this.chat(prior),
+                        command: this.route(prior, actor, userId, commandId, 'create', {}, this.createText(prior)),
+                    };
+                }
+                const task = taskRef ? this.tasks.startable(spaceId, taskRef) : null;
+                if (task && text === null)
+                    text = `Work on task ${task.key}: ${task.title}${task.description ? `\n\n${task.description}` : ''}`;
+                const title =
+                    body.title === undefined
+                        ? (task?.title ?? text?.trim().split('\n')[0]?.slice(0, 80) ?? 'New chat')
+                        : nameOf(body.title as string);
+                const now = Date.now();
+                const row: ChatRow = {
+                    id: newId('cht'),
+                    spaceId,
+                    machineId,
+                    visibility,
+                    creatorUserId: userId,
+                    title,
+                    folderId: folder.id,
+                    workspace: JSON.stringify(workspace),
+                    state: 'pending',
+                    error: null,
+                    runStatus: null,
+                    seq: 0,
+                    createdAt: now,
+                    updatedAt: now,
+                };
+                this.db.run('INSERT INTO chats VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+                    row.id,
+                    row.spaceId,
+                    row.machineId,
+                    row.visibility,
+                    row.creatorUserId,
+                    row.title,
+                    row.folderId,
+                    row.workspace,
+                    row.state,
+                    row.error,
+                    row.runStatus,
+                    row.seq,
+                    row.createdAt,
+                    row.updatedAt,
+                ]);
+                if (task) {
+                    this.db.run('INSERT INTO chat_tasks VALUES (?,?)', [row.id, task.id]);
+                    // Durable intent bound to exactly this machine and chat; it settles with the creation.
+                    this.tasks.insertClaim(task, spaceId, machineId, row.id, undefined, { kind: 'user', userId });
+                    this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [spaceId]);
+                }
+                const command = this.route(
+                    row,
+                    actor,
+                    userId,
+                    commandId,
+                    'create',
+                    {
+                        spaceName: space.name,
+                        title,
+                        folders: folders.map(item => ({ id: item.id, ...(item.git && { git: item.git }) })),
+                        folderId: folder.id,
+                        workspace,
+                        ...(text !== null && { text }),
+                    },
+                    text
+                );
+                return { chat: this.chat(row), command };
+            })
+            .immediate();
+    }
+
+    private createText(row: ChatRow): string | null {
+        return (
+            (
+                this.db.query("SELECT text FROM chat_commands WHERE chatId=? AND kind='create'").get(row.id) as {
+                    text: string | null;
+                } | null
+            )?.text ?? null
+        );
+    }
+
+    send(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
+        const { row, userId } = this.readRow(actor, spaceId, chatId);
+        const commandId = printable(body.commandId, 'commandId');
+        const text = messageText(body.text);
+        return this.db
+            .transaction(() => {
+                const current = this.db.query('SELECT state FROM chats WHERE id=?').get(chatId) as { state: string };
+                if (current.state === 'failed') throw new BackendError('conflict', 'The chat could not be created');
+                return this.route(row, actor, userId, commandId, 'send', { text }, text);
+            })
+            .immediate();
+    }
+
+    cancel(
+        actor: BackendPrincipal,
+        spaceId: string,
+        chatId: string,
+        body: Record<string, unknown>
+    ): BackendChatCommand {
+        const { row, userId } = this.readRow(actor, spaceId, chatId);
+        const commandId = printable(body.commandId, 'commandId');
+        return this.db.transaction(() => this.route(row, actor, userId, commandId, 'cancel', {}, null)).immediate();
+    }
+
+    linkTask(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChat {
+        const { row } = this.readRow(actor, spaceId, chatId);
+        this.tasks.prepare(actor, spaceId);
+        const task = this.tasks.detail(actor, spaceId, printable(body.taskId, 'taskId')).task;
+        this.db.run('INSERT OR IGNORE INTO chat_tasks VALUES (?,?)', [chatId, task.id]);
+        return this.chat(row);
+    }
+
+    /**
+     * Settles what waits on a creation request that reached its end: the chat becomes ready, or failed with the reason, and the
+     * task claim made with it is accepted or failed. Idempotent; runs after every request change and before chat reads.
+     */
+    reconcile(): void {
+        const rows = this.db
+            .query(
+                `SELECT chats.id, chats.spaceId, machine_requests.state, machine_requests.error FROM chats
+                JOIN chat_commands ON chat_commands.chatId=chats.id AND chat_commands.kind='create'
+                JOIN machine_requests ON machine_requests.machineId=chats.machineId
+                    AND machine_requests.requesterUserId=chat_commands.actorUserId AND machine_requests.id=chat_commands.requestId
+                WHERE chats.state='pending' AND machine_requests.state IN ('completed','failed','expired')`
+            )
+            .all() as { id: string; spaceId: string; state: string; error: string | null }[];
+        if (!rows.length) return;
+        this.db
+            .transaction(() => {
+                const now = Date.now();
+                for (const row of rows) {
+                    const ready = row.state === 'completed';
+                    const error = ready
+                        ? null
+                        : (row.error ??
+                          (row.state === 'expired' ? 'The machine did not take the chat in time' : 'Failed'));
+                    this.db.run("UPDATE chats SET state=?, error=?, updatedAt=? WHERE id=? AND state='pending'", [
+                        ready ? 'ready' : 'failed',
+                        error,
+                        now,
+                        row.id,
+                    ]);
+                    // Only the claim the creation made (a member's task start); an agent's own claims settle themselves. A task
+                    // closed meanwhile does not get an accepted claim.
+                    const mine = "chatId=? AND state='pending' AND json_extract(actor,'$.kind')='user'";
+                    let changes = 0;
+                    if (ready)
+                        changes += this.db.run(
+                            `UPDATE task_claims SET state='accepted', updatedAt=? WHERE ${mine} AND taskId IN (SELECT tasks.id FROM tasks
+                            JOIN task_statuses ON task_statuses.id=tasks.statusId WHERE task_statuses.category NOT IN ('done','canceled'))`,
+                            [now, row.id]
+                        ).changes;
+                    changes += this.db.run(
+                        `UPDATE task_claims SET state='failed', reason=?, updatedAt=? WHERE ${mine}`,
+                        [error ?? 'The task was closed before the chat started', now, row.id]
+                    ).changes;
+                    if (changes)
+                        this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [row.spaceId]);
+                }
+            })
+            .immediate();
+    }
+
+    /**
+     * A transcript entry from the machine the chat is pinned to; anything else is dropped. Applying an entry again changes
+     * nothing: only a different item body takes a new sequence number.
+     */
+    ingest(machineId: string, chatId: unknown, entry: BackendTranscriptEntry): void {
+        if (typeof chatId !== 'string' || !entry || typeof entry !== 'object') return;
+        const chat = this.db.query('SELECT id, machineId FROM chats WHERE id=?').get(chatId) as {
+            machineId: string;
+        } | null;
+        if (!chat || chat.machineId !== machineId) return;
+        this.db
+            .transaction(() => {
+                const next = () => {
+                    const { seq } = this.db
+                        .query('UPDATE chats SET seq=seq+1, updatedAt=? WHERE id=? RETURNING seq')
+                        .get(Date.now(), chatId) as { seq: number };
+                    return seq;
+                };
+                if (entry.kind === 'status') {
+                    if (typeof entry.runStatus !== 'string' || entry.runStatus.length > 40) return;
+                    this.db.run('UPDATE chats SET runStatus=? WHERE id=? AND (runStatus IS NULL OR runStatus!=?)', [
+                        entry.runStatus,
+                        chatId,
+                        entry.runStatus,
+                    ]);
+                    return;
+                }
+                if (entry.kind === 'truncate') {
+                    if (typeof entry.runId !== 'string' || !Number.isInteger(entry.fromSeq)) return;
+                    const gone = this.db
+                        .query(
+                            'SELECT itemId FROM chat_items WHERE chatId=? AND runId=? AND itemSeq>=? AND body IS NOT NULL'
+                        )
+                        .all(chatId, entry.runId, entry.fromSeq) as { itemId: string }[];
+                    for (const { itemId } of gone)
+                        this.db.run('UPDATE chat_items SET body=NULL, seq=? WHERE chatId=? AND itemId=?', [
+                            next(),
+                            chatId,
+                            itemId,
+                        ]);
+                    return;
+                }
+                if (entry.kind !== 'item') return;
+                const item = entry.item;
+                if (
+                    !item ||
+                    typeof item.id !== 'string' ||
+                    typeof item.runId !== 'string' ||
+                    !Number.isInteger(item.seq) ||
+                    !item.body ||
+                    typeof item.body !== 'object'
+                )
+                    return;
+                const body = JSON.stringify(item);
+                if (body.length > MAX_ITEM) return;
+                // The acting user is kept only when that user routed a message to this chat.
+                const actorUserId =
+                    typeof entry.actorUserId === 'string' &&
+                    this.db
+                        .query(
+                            "SELECT 1 FROM chat_commands WHERE chatId=? AND actorUserId=? AND kind IN ('create','send')"
+                        )
+                        .get(chatId, entry.actorUserId)
+                        ? entry.actorUserId
+                        : null;
+                const existing = this.db
+                    .query('SELECT body, actorUserId FROM chat_items WHERE chatId=? AND itemId=?')
+                    .get(chatId, item.id) as { body: string | null; actorUserId: string | null } | null;
+                if (existing && existing.body === body && (existing.actorUserId === actorUserId || !actorUserId))
+                    return;
+                const seq = next();
+                this.db.run(
+                    `INSERT INTO chat_items VALUES (?,?,?,?,?,?,?) ON CONFLICT(chatId, itemId) DO UPDATE SET runId=excluded.runId,
+                    itemSeq=excluded.itemSeq, seq=excluded.seq, body=excluded.body, actorUserId=COALESCE(excluded.actorUserId, chat_items.actorUserId)`,
+                    [chatId, item.id, item.runId, item.seq, seq, body, actorUserId]
+                );
+            })
+            .immediate();
+    }
+}

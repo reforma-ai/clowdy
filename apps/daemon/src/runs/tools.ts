@@ -1,7 +1,7 @@
 import { deniedToolNames } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { BackendTaskClient, backendLinkOf } from '../backend/client';
+import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { getDelegationSnapshot, readBrowserEnabled, readPullRequestAttribution } from '../db/appSettings';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
@@ -46,7 +46,15 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
     // A project linked to a collaboration backend Space has its canonical tasks there: the same tool names call the backend.
     const link = backendLinkOf(deps.config.dataDir, run.projectId);
     const tasks = link
-        ? backendTaskTools(new BackendTaskClient(link, { chatId: run.chatId, runId: run.id }), run)
+        ? backendTaskTools(
+              new BackendTaskClient(link, {
+                  // A routed chat acts as the backend chat it executes, so its claims bind to that execution.
+                  chatId:
+                      (run.chatId && workerStoreFor(deps.config.dataDir).chatOfLocal(run.chatId)?.chatId) ?? run.chatId,
+                  runId: run.id,
+              }),
+              run
+          )
         : orchestratorTaskTools(deps, run);
 
     return [

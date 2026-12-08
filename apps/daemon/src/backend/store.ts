@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { CHAT_SCHEMA } from './chatSchema';
 import { MACHINE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
 
@@ -16,7 +17,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Raised when a table changes; an older database is refused rather than migrated. */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict';
@@ -67,6 +68,7 @@ export class BackendStore {
         `);
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);
+        this.db.exec(CHAT_SCHEMA);
         this.db.exec(
             'CREATE TABLE IF NOT EXISTS scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
         );

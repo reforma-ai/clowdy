@@ -12,7 +12,7 @@ import type {
     BackendWorkerMessage,
 } from '@clowdy/protocol';
 import type { WorkerOps } from './ops';
-import type { WorkerMembership, WorkerStore } from './store';
+import type { TranscriptRow, WorkerMembership, WorkerStore } from './store';
 
 /** The machine type of this process, or none on an operating system Clowdy does not run on. */
 export function machinePlatform(platform: NodeJS.Platform = process.platform): BackendMachinePlatform | null {
@@ -109,6 +109,12 @@ class BackendConnection {
         if (this.connected) this.send(result);
     }
 
+    /** Sent while connected; retained in the transcript outbox until acknowledgment. */
+    sendTranscript(row: TranscriptRow): void {
+        if (this.connected)
+            this.send({ type: 'transcript', seq: row.seq, chatId: row.chatId, entry: JSON.parse(row.entry) });
+    }
+
     private receive(message: BackendServerMessage | import('../githubChannel').EphemeralGitRequest): void {
         const { backendId, machineId } = this.membership;
         if (message.type === 'welcome') {
@@ -120,6 +126,7 @@ class BackendConnection {
             this.connected = true;
             this.delay = this.worker.options.backoffMs;
             for (const result of this.store.outbox(backendId)) this.send(result);
+            for (const row of this.store.transcriptOutbox(backendId)) this.sendTranscript(row);
             return;
         }
         if (!this.connected) return;
@@ -128,6 +135,7 @@ class BackendConnection {
             return;
         }
         if (message.type === 'result-ack') this.store.resultAcked(backendId, message.id);
+        else if (message.type === 'transcript-ack') this.store.transcriptAcked(backendId, message.seq);
         else if (message.type === 'request') this.request(message);
     }
 
@@ -241,6 +249,10 @@ export class BackendWorker {
         if (!this.active || this.store.membership(backendId)?.machineId !== machineId) return;
         this.store.finish(backendId, result);
         this.connections.get(backendId)?.sendResult(result);
+    }
+
+    transcript(row: TranscriptRow): void {
+        if (this.active) this.connections.get(row.backendId)?.sendTranscript(row);
     }
 
     connected(backendId: string): boolean {

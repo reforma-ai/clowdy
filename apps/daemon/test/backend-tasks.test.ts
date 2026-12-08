@@ -71,7 +71,16 @@ async function fixture() {
         platform: 'linux',
         arch: 'x64',
     });
-    return { store, machines, admin, url, call, alice, aliceUser, bob, eve, team, space, other, machine };
+    /** Claims name a chat of the Space pinned to the machine: these stand for chats routed there (Stage 5 makes real ones). */
+    const pin = (...chatIds: string[]) => {
+        for (const chatId of chatIds)
+            store.db.run(
+                `INSERT INTO chats (id, spaceId, machineId, visibility, creatorUserId, title, workspace, state, createdAt, updatedAt)
+                VALUES (?,?,?,'team',?,'Chat','{"mode":"root"}','ready',0,0)`,
+                [chatId, space.id, machine.machine.id, aliceUser.id]
+            );
+    };
+    return { store, machines, admin, url, call, alice, aliceUser, bob, eve, team, space, other, machine, pin };
 }
 
 const run = (chatId: string, runId = `run_${chatId}`) => ({ id: runId, chatId, projectId: 'prj_local' }) as Run;
@@ -208,8 +217,9 @@ test('a granted worker reads and writes the same rows through the agent task too
 });
 
 test('claims are atomic under contention and carry an explicit pending, accepted or failed state', async () => {
-    const { call, alice, space, machine, admin, store, machines } = await fixture();
+    const { call, alice, space, machine, admin, store, machines, pin } = await fixture();
     machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    pin(...Array.from({ length: 12 }, (_, index) => `cht_${index}`), 'cht_next');
     const task = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Contended' }))
         .body as BackendTask;
     const claim = (chat: string) =>
@@ -236,8 +246,19 @@ test('claims are atomic under contention and carry an explicit pending, accepted
         reason: 'Worker crashed before start',
     });
     expect((await settle({ state: 'accepted' })).status).toBe(409);
-    // A failed claim frees the task for the next claim.
+    // A failed claim frees the task for the next claim; a chat not pinned to this machine cannot claim.
+    expect((await claim('cht_elsewhere')).status).toBe(403);
     expect((await claim('cht_next')).status).toBe(200);
+    // A closed task cannot be claimed.
+    const done = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Closed', status: 'done' }))
+        .body as BackendTask;
+    expect(
+        (
+            await call(machine.credential.token, 'POST', `spaces/${space.id}/tasks/${done.key}/claims`, undefined, {
+                'x-clowdy-chat': 'cht_1',
+            })
+        ).status
+    ).toBe(409);
 
     // A second database connection sees the same one-live-claim rule (another process on the same backend directory).
     const second = new BackendStore(store.db.filename.replace(/\/backend\.sqlite$/, ''));
@@ -254,8 +275,9 @@ test('claims are atomic under contention and carry an explicit pending, accepted
 });
 
 test('malformed paths and execution headers are 400s, and a revoked machine does not keep tasks claimed', async () => {
-    const { call, alice, space, machine, admin, store, machines } = await fixture();
+    const { call, alice, space, machine, admin, machines, pin } = await fixture();
     machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    pin('cht_1', 'cht_2');
     expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/%E0%A4%A`)).status).toBe(400);
     const task = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Held' })).body as BackendTask;
     const claim = (chat: string) =>
@@ -290,8 +312,9 @@ test('concurrent assignment with an expected revision lets exactly one writer wi
 });
 
 test('the real clowdy CLI drives the backend task tools through the tool bridge', async () => {
-    const { call, alice, space, machine, admin, store, url, machines } = await fixture();
+    const { call, alice, space, machine, admin, store, url, machines, pin } = await fixture();
     machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    pin('cht_cli');
     const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
     const bridge = new ToolBridge();
     cleanup.push(() => bridge.stop());

@@ -11,6 +11,8 @@
 5. If folder setup is needed, run the existing `runSetup` from `domain/workspaceSetup.ts` after provisioning and before agent execution, using the returned root/workspace paths. This service does not run repository setup commands.
 6. Map `ProvisionError.code` into the eventual operation result. A `busy` result means retry after the active operation finishes. Do not report accepted execution as successful provisioning. Partial success is retained: a later retry reuses earlier clones.
 
+Stage 5 (`backend/worker/chats.ts`) calls `prepare` in root mode for every Space folder and lets the daemon's own chat worktree rules make a chat's worktree from the prepared root; the worktree mode here is not used by it yet.
+
 Stage 3 currently exposes `WorkerOps` through `BackendWorkerOptions.ops`, but its protocol allowlist only contains `machine.ping`. Stage 5 must add its authorized execution operation to that allowlist and register a handler; do not register an unrecognized provisioning operation. Build scope from the authenticated `WorkerOpContext.scope`, compare payload scope if present, and resolve folder definitions under that scope. Linking a root is an owner configuration action, separate from ordinary execution. No transport or protocol integration is included in this slice.
 
 ## Local state and recovery
