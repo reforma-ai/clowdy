@@ -449,6 +449,9 @@ describe('ProjectsPage project', () => {
         );
         await vi.waitFor(() => expect(container.textContent).toContain('1 archived chat is older than 30 days'));
 
+        const danger = named('Delete chats').closest('section')!;
+        expect(danger.querySelector('h2')?.textContent).toBe('Danger zone');
+        expect(danger.contains(named('Remove space'))).toBe(true);
         await click(named('Delete chats'));
         expect(lastConfirm().title).toBe('Delete 1 archived chat?');
         await act(async () => {
@@ -985,6 +988,7 @@ describe('ProjectsPage project', () => {
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
         expect(container.textContent).not.toContain('Add folders');
         expect(container.textContent).not.toContain('Remove space');
+        expect(named('Delete chats').closest('section')?.querySelector('h2')?.textContent).toBe('Danger zone');
         expect(container.textContent).not.toContain('Upload');
         expect(labelled(container, 'button', 'Agent')).not.toBeNull();
     });
