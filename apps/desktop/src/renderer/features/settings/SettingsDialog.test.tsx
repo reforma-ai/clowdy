@@ -73,6 +73,8 @@ describe('the Settings window', () => {
             'Source Control',
             'Shortcuts',
             'Spaces',
+            'Backends',
+            'Machines',
             'Environments',
             'Providers',
             'Delegation',

@@ -32,6 +32,22 @@ export function daemonDataDir({ platform, home, env }: DataDirInput): string {
     return [base, '.local', 'share', dev ? 'clowdy-dev' : 'clowdy', 'daemon'].join('/');
 }
 
+/**
+ * Where the local collaboration backend keeps its data (`backend.sqlite`, `endpoint.json`, `local-credentials.json`).
+ * `CLOWDY_BACKEND_DATA_DIR` wins; otherwise a `CLOWDY_DATA_DIR` run gets `<dir>-backend`, and the default is a `backend`
+ * folder beside the daemon's.
+ */
+export function backendDataDir(input: DataDirInput): string {
+    const { env } = input;
+    if (env.CLOWDY_BACKEND_DATA_DIR) return env.CLOWDY_BACKEND_DATA_DIR;
+    if (env.CLOWDY_DATA_DIR) return `${trimTrailingSeparators(env.CLOWDY_DATA_DIR)}-backend`;
+
+    const daemon = daemonDataDir(input);
+    const separator = daemon.includes('\\') && !daemon.includes('/') ? '\\' : '/';
+
+    return `${daemon.slice(0, daemon.lastIndexOf(separator))}${separator}backend`;
+}
+
 function trimTrailingSeparators(folder: string): string {
     return folder.replace(/[\\/]+$/, '');
 }

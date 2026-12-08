@@ -127,6 +127,9 @@ export interface ArchiveContext {
  * covers every task given, so a selection is asked once. The daemon's refusals are the toast `sendEach` shows. The panel of a task that went into the archive closes.
  */
 export function archiveTasks({ root, project, ui, confirm, stack }: ArchiveContext, targets: readonly Task[]): void {
+    // A Space whose backend cannot archive: nothing is sent, and the buttons that lead here are off.
+    if (project.source && !project.source.supports('archive')) return;
+
     const tree = new TaskTree(project.taskList, project.statuses);
     const plans = targets.map(task => ({ task, open: openWork(task, tree, project.statuses) }));
     const openIds = new Set(plans.flatMap(({ open }) => open.map(task => task.id)));

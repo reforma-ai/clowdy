@@ -6,6 +6,10 @@ import { configuredGitHubIssuer } from './githubExecution';
 import { startBackend } from './server';
 import { BackendStore } from './store';
 
+/** Set by `scripts/bundle.ts`: the version of the app bundle this backend was built into; absent when run from the sources. */
+declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
+const bundleVersion = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_BUNDLE_VERSION__ : undefined;
+
 const configuredDirectory = process.env.CLOWDY_BACKEND_DATA_DIR;
 if (!configuredDirectory) throw new Error('CLOWDY_BACKEND_DATA_DIR is required');
 const directory = resolve(configuredDirectory);
@@ -53,9 +57,18 @@ try {
     });
     const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;
     const url = `${cert ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${server.port}`;
-    writeFileSync(endpoint, JSON.stringify({ backendId: store.backendId, port: server.port, url, pid: process.pid }), {
-        mode: 0o600,
-    });
+    // `version` lets the app replace a backend left running by an older bundle; a run from the sources has none.
+    writeFileSync(
+        endpoint,
+        JSON.stringify({
+            backendId: store.backendId,
+            port: server.port,
+            url,
+            pid: process.pid,
+            ...(bundleVersion && { version: bundleVersion }),
+        }),
+        { mode: 0o600 }
+    );
     console.log(JSON.stringify({ backendId: store.backendId, port: server.port, url }));
 } catch (error) {
     server?.stop(true);

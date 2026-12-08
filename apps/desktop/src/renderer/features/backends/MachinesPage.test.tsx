@@ -1,0 +1,316 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { buttonNamed, press, settle, watching } from '../remote/testing';
+import { Backends } from './backendsStore';
+import { MachinesPage, useMachinesPolling } from './MachinesPage';
+import {
+    DOWN,
+    LOCAL,
+    type MockBackends,
+    type MockDaemon,
+    machine,
+    mockBackends,
+    mockDaemon,
+    ok,
+    TEAM_BACKEND,
+} from './testing';
+
+import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const confirm = vi.hoisted(() => vi.fn());
+const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
+const shared = vi.hoisted(() => ({ store: undefined as unknown }));
+
+vi.mock('@clowdy/components/modals', async importOriginal => ({
+    ...(await importOriginal<typeof import('@clowdy/components/modals')>()),
+    openConfirmModal: confirm,
+}));
+vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
+vi.mock('./backendsStore', async importOriginal => {
+    const actual = await importOriginal<typeof import('./backendsStore')>();
+    const store = new actual.Backends();
+
+    shared.store = store;
+
+    return { ...actual, backends: store };
+});
+
+const store = () => shared.store as Backends;
+const Page = watching(MachinesPage);
+
+const MINE = machine({ id: 'machine_me', name: 'Studio Mac' });
+const SHARED = machine({
+    id: 'machine_box',
+    name: 'Build box',
+    platform: 'linux',
+    teamId: 't1',
+    online: false,
+    lastSeenAt: Date.now() - 3 * 3_600_000,
+});
+const THEIRS = machine({
+    id: 'machine_other',
+    name: 'Ana laptop',
+    ownerUserId: 'user_ana',
+    teamId: 't1',
+    platform: 'windows',
+});
+
+let container: HTMLDivElement;
+let root: Root;
+let stop: () => void;
+let bridge: MockBackends;
+let daemon: MockDaemon;
+
+async function draw(
+    connections = [LOCAL, TEAM_BACKEND],
+    machines = [MINE, SHARED, THEIRS],
+    state: Parameters<typeof mockDaemon>[0] = { memberships: [], links: [] }
+) {
+    bridge = mockBackends(connections, {
+        'GET /v1/machines': ok(machines),
+        'GET /v1/teams': ok([{ id: 't1', name: 'Design' }]),
+        'POST /v1/pairings': ok({ code: 'K7QX-92MD', expiresAt: Date.now() + 10 * 60_000 }),
+        'PATCH /v1/machines/machine_box': ok({}),
+        'DELETE /v1/machines/machine_box': ok({ ok: true }),
+    });
+    daemon = mockDaemon(state);
+
+    const started = store().start(bridge, daemon.transport);
+
+    stop = started.stop;
+    await started.loaded;
+    await store().refresh();
+    act(() => root.render(<Page />));
+    await settle();
+}
+
+const group = (title: string) => container.querySelector<HTMLElement>(`section[aria-label="${title}"]`)!;
+const text = (node: Element | null | undefined) => node?.textContent ?? '';
+
+beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    confirm.mockReset();
+    toasts.error.mockReset();
+});
+
+afterEach(() => {
+    act(() => root.unmount());
+    stop?.();
+    container.remove();
+    document.body.innerHTML = '';
+});
+
+describe('Machines page', () => {
+    it('says backends are unavailable where the app has no bridge', async () => {
+        const started = store().start(undefined);
+
+        stop = started.stop;
+        act(() => root.render(<Page />));
+        await settle();
+
+        expect(text(container)).toContain('Machines are unavailable');
+    });
+
+    it('asks to connect a backend when none answers', async () => {
+        await draw([DOWN], []);
+
+        expect(text(container)).toContain('No backend is connected');
+    });
+
+    it('groups the machines of a backend as Personal and one group per team, each with its platform and presence', async () => {
+        await draw();
+
+        const section = container.querySelectorAll('section[aria-label]');
+
+        expect([...section].map(node => node.getAttribute('aria-label'))).toEqual(
+            expect.arrayContaining(['Personal', 'Design'])
+        );
+        expect(text(group('Personal'))).toContain('Studio Mac');
+        expect(text(group('Personal'))).toContain('macOS');
+        expect(text(group('Personal'))).toContain('Online');
+        expect(text(group('Design'))).toContain('Build box');
+        expect(text(group('Design'))).toContain('Linux, last seen 3 hours ago');
+        expect(text(group('Design'))).toContain('Offline');
+        expect(text(group('Design'))).toContain('Ana laptop');
+        expect(text(group('Design'))).toContain('Windows');
+    });
+
+    it('marks the machine this computer holds as its own on that backend', async () => {
+        await draw([TEAM_BACKEND], [MINE, SHARED, THEIRS], {
+            memberships: [{ backendId: 'backend_team', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+            links: [],
+        });
+
+        expect(text(group('Personal'))).toContain('This computer');
+        expect(text(group('Design'))).not.toContain('This computer');
+    });
+
+    it('offers Share and Unpair only on the machines the member owns', async () => {
+        await draw([TEAM_BACKEND]);
+
+        expect(buttonNamed(group('Personal'), 'Unpair Studio Mac')).toBeDefined();
+        expect(buttonNamed(group('Design'), 'Unpair Build box')).toBeDefined();
+        expect(buttonNamed(group('Design'), 'Unpair Ana laptop')).toBeUndefined();
+        expect(group('Design').querySelector('[aria-label="Share Build box with"]')).not.toBeNull();
+        expect(group('Design').querySelector('[aria-label="Share Ana laptop with"]')).toBeNull();
+    });
+
+    it('asks before it unpairs, then removes the machine on the backend', async () => {
+        await draw([TEAM_BACKEND]);
+        await press(buttonNamed(group('Design'), 'Unpair Build box'));
+
+        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+
+        expect(options.title).toBe('Unpair Build box?');
+        expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ method: 'DELETE' }));
+
+        await options.onConfirm();
+
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({ method: 'DELETE', path: '/v1/machines/machine_box' })
+        );
+    });
+
+    it('offers Add this computer until this computer is a machine of the backend, and pairs it with the connection details', async () => {
+        await draw([TEAM_BACKEND]);
+        await press(buttonNamed(container, 'Add this computer'));
+
+        expect(daemon.pairBackendWorker).toHaveBeenCalledWith({
+            url: 'https://backend.example:8443',
+            code: 'K7QX-92MD',
+            ca: '-----BEGIN CERTIFICATE-----',
+        });
+    });
+
+    it('hides Add this computer once it is a machine of the backend', async () => {
+        await draw([TEAM_BACKEND], [MINE], {
+            memberships: [{ backendId: 'backend_team', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+            links: [],
+        });
+
+        expect(buttonNamed(container, 'Add this computer')).toBeUndefined();
+    });
+
+    it('shows a one-time code with its expiry and the command to run on the host', async () => {
+        await draw([TEAM_BACKEND]);
+        await press(buttonNamed(container, 'Pair a machine'));
+
+        const body = text(container);
+
+        expect(body).toContain('K7QX-92MD');
+        expect(body).toMatch(/Expires in (9|10) minutes/);
+        expect(body).toContain("bun src/backend/worker/cli.ts pair https://backend.example:8443 K7QX-92MD '<name>'");
+        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
+    });
+
+    it('offers no pairing code for the local backend, which other computers cannot reach', async () => {
+        await draw([{ ...TEAM_BACKEND, kind: 'local' }]);
+
+        expect(buttonNamed(container, 'Pair a machine')).toBeUndefined();
+        expect(buttonNamed(container, 'Add this computer')).toBeDefined();
+    });
+
+    it('says why a code could not be made', async () => {
+        await draw([TEAM_BACKEND]);
+        bridge.request.mockResolvedValueOnce({ ok: false, status: 403, error: 'forbidden', message: 'Not allowed' });
+        await press(buttonNamed(container, 'Pair a machine'));
+
+        expect(text(container)).toContain('Not allowed');
+    });
+
+    it('still lists the machines when the teams cannot be read, and says so', async () => {
+        bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/machines': ok([MINE]),
+            'GET /v1/teams': { ok: false, status: 0, error: 'unreachable' },
+        });
+        daemon = mockDaemon();
+
+        const started = store().start(bridge, daemon.transport);
+
+        stop = started.stop;
+        await started.loaded;
+        await store().refresh();
+        act(() => root.render(<Page />));
+        await settle();
+
+        expect(text(group('Personal'))).toContain('Studio Mac');
+        expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+            "Couldn't read the teams: Can't reach the backend"
+        );
+    });
+
+    it('says when the daemon cannot tell which backends this computer belongs to', async () => {
+        bridge = mockBackends([TEAM_BACKEND], { 'GET /v1/machines': ok([MINE]), 'GET /v1/teams': ok([]) });
+        daemon = mockDaemon();
+        daemon.getBackendWorker.mockRejectedValue(new Error('down'));
+
+        const started = store().start(bridge, daemon.transport);
+
+        stop = started.stop;
+        await started.loaded;
+        await store().refresh();
+        act(() => root.render(<Page />));
+        await settle();
+
+        expect(text(container)).toContain("Couldn't ask the daemon which backends this computer is a machine of");
+    });
+});
+
+describe('polling', () => {
+    it('reads again every interval while the page is open, and stops when it closes', () => {
+        vi.useFakeTimers();
+
+        const refresh = vi.fn();
+        const fake = { refresh } as unknown as Backends;
+        const Probe = () => {
+            useMachinesPolling(fake, 10_000);
+
+            return null;
+        };
+
+        act(() => root.render(<Probe />));
+        expect(refresh).toHaveBeenCalledTimes(1);
+
+        act(() => vi.advanceTimersByTime(30_000));
+        expect(refresh).toHaveBeenCalledTimes(4);
+
+        act(() => root.render(null));
+        act(() => vi.advanceTimersByTime(30_000));
+        expect(refresh).toHaveBeenCalledTimes(4);
+
+        vi.useRealTimers();
+    });
+
+    it('skips the reads while the window is hidden and reads at once when it shows again', () => {
+        vi.useFakeTimers();
+
+        let visibility: DocumentVisibilityState = 'visible';
+        const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+        const refresh = vi.fn();
+        const fake = { refresh } as unknown as Backends;
+        const Probe = () => {
+            useMachinesPolling(fake, 10_000);
+
+            return null;
+        };
+
+        act(() => root.render(<Probe />));
+        visibility = 'hidden';
+        act(() => vi.advanceTimersByTime(30_000));
+        expect(refresh).toHaveBeenCalledTimes(1);
+
+        visibility = 'visible';
+        act(() => document.dispatchEvent(new Event('visibilitychange')));
+        expect(refresh).toHaveBeenCalledTimes(2);
+
+        spy.mockRestore();
+        vi.useRealTimers();
+    });
+});

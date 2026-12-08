@@ -14,6 +14,7 @@ import type { ProjectId } from '@clowdy/protocol';
 import type { CommandInput, Transport } from '../../daemon/transport';
 import type { ProjectUi } from '../../stores';
 import type { KeyValueStorage } from '../../stores/storage';
+import type { Backends } from '../backends/backendsStore';
 
 /*
  * What the tests of the Tasks screen share: the screen on a real RootStore and the fixture daemon, in a happy-dom page, with the hotkey dispatcher installed as the shell does.
@@ -83,6 +84,8 @@ export interface MountOptions {
     data?: FixtureData;
     /** Wraps the fixture daemon, for a test that changes how it answers (`overrideTransport`). */
     transport?: (base: FixtureTransport) => Transport;
+    /** The window's backends, for a project linked to a backend Space. */
+    backends?: Backends;
 }
 
 /** A fresh store on the fixture daemon, with its project loaded, and the screen drawn on it. */
@@ -92,10 +95,11 @@ export async function mountScreen({
     prepare,
     data,
     transport,
+    backends,
 }: MountOptions = {}) {
     const daemon = new FixtureTransport(data && { data });
 
-    page.store = new RootStore(transport ? transport(daemon) : daemon, { storage });
+    page.store = new RootStore(transport ? transport(daemon) : daemon, { storage, backends });
     await page.store.load();
 
     if (projectId) page.store.selectProject(projectId);

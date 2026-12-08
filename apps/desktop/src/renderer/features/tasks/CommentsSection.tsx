@@ -65,7 +65,10 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
         }
     }, [state, sentId]);
 
-    const authorOf = (author: Actor) => {
+    const authorOf = (author: Actor, commentId: string) => {
+        // A Space of a backend knows who wrote a comment: a member by name, the connection's own member as You, an agent with its machine.
+        if (project.source) return project.source.authorLabel(commentId);
+
         if (author.kind === 'user') return 'You';
 
         if (author.kind === 'provider') return author.provider;
@@ -111,8 +114,14 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
                             <Comment
                                 key={comment.id}
                                 comment={comment}
-                                author={authorOf(comment.author)}
-                                isOwn={!isReadOnly && comment.author.kind === 'user'}
+                                author={authorOf(comment.author, comment.id)}
+                                isOwn={
+                                    !isReadOnly &&
+                                    (project.source
+                                        ? project.source.supports('commentEdit') &&
+                                          project.source.isOwnComment(comment.id)
+                                        : comment.author.kind === 'user')
+                                }
                                 onEdit={body => edit(comment, body)}
                                 onDelete={() => remove(comment)}
                             />

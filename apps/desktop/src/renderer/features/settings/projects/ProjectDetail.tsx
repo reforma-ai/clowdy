@@ -9,6 +9,7 @@ import { useRef, useState } from 'react';
 
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
+import { SpaceBackendSection } from '../../backends';
 import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
 import { ArchivedChatsSection } from './ArchivedChatsSection';
@@ -49,6 +50,8 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
+
+            {!project.personal && <SpaceBackendSection projectId={project.id} projectName={project.name} />}
 
             <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
 

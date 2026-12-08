@@ -39,8 +39,10 @@ const archivedRow = (scope: HTMLElement, taskId: TaskId) =>
     null;
 
 /** "3 archived tasks", or "Showing 50 of 120 archived tasks" while the rest is not loaded. */
-const countLine = (shown: number, total: number) =>
-    `${shown < total ? `Showing ${shown} of ${total}` : total} archived ${total === 1 ? 'task' : 'tasks'}`;
+const countLine = (shown: number, total: number, isTotalKnown = true) =>
+    isTotalKnown
+        ? `${shown < total ? `Showing ${shown} of ${total}` : total} archived ${total === 1 ? 'task' : 'tasks'}`
+        : `${shown} archived ${shown === 1 ? 'task' : 'tasks'} so far`;
 
 /**
  * The project's archive in place of the board or the list: its tasks in the batches they were archived in, the latest batch first, each a tree as the list draws one
@@ -224,7 +226,9 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
             </div>
 
             <footer className={styles.foot}>
-                <Text color="secondary">{countLine(state.tasks.length, state.total)}</Text>
+                <Text color="secondary">
+                    {countLine(state.tasks.length, state.total, state.isTotalKnown || !state.hasMore)}
+                </Text>
                 {state.moreFailed !== undefined && (
                     <Text color="secondary" role="alert">{`Couldn't load more. ${state.moreFailed}`}</Text>
                 )}

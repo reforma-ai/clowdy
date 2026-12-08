@@ -171,9 +171,9 @@ test('the clowdy command an agent runs sits beside main.js, and the shim the bun
 });
 
 test('a bundled daemon carries the QuickJS sandbox in main.js, and an agent in it runs a workflow with clowdy workflow run', async () => {
-    // The WASM is a string inside the bundle (the single-file variant of QuickJS, a module's magic number `\0asm` written out in it): nothing but the three scripts is
+    // The WASM is a string inside the bundle (the single-file variant of QuickJS, a module's magic number `\0asm` written out in it): nothing but the three scripts and the local backend's entry is
     // shipped beside it. A boolean is compared, so that a failure does not print the megabytes of the bundle.
-    expect(readdirSync(out).sort()).toEqual(['clowdy.js', 'main.js', 'mcp-stdio.js']);
+    expect(readdirSync(out).sort()).toEqual(['backend.js', 'clowdy.js', 'main.js', 'mcp-stdio.js']);
     expect(readFileSync(join(out, 'main.js'), 'utf8').includes('\\x00asm')).toBe(true);
 
     const root = tempDir();

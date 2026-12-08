@@ -4,6 +4,7 @@ export * from './archiveRetention';
 export * from './backend';
 export * from './backendGithub';
 export * from './backendSettings';
+export * from './backendWorker';
 export * from './browser';
 export * from './browserAnnotations';
 export * from './browserSettings';

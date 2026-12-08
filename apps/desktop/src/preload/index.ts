@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 import { ANNOTATION_SURFACE } from '../shared/annotationSurface';
+import { BACKEND_CHANNELS, type BackendConnection, type BackendsBridge } from '../shared/backends';
 import {
     type DesktopBridge,
     type FindCommand,
@@ -43,6 +44,25 @@ const remote: RemoteBridge = {
         ipcRenderer.on(REMOTE_CHANNELS.changed, handler);
 
         return () => void ipcRenderer.removeListener(REMOTE_CHANNELS.changed, handler);
+    },
+};
+
+const backends: BackendsBridge = {
+    list: () => ipcRenderer.invoke(BACKEND_CHANNELS.list),
+    addRemote: input => ipcRenderer.invoke(BACKEND_CHANNELS.addRemote, input),
+    rename: (id, name) => ipcRenderer.invoke(BACKEND_CHANNELS.rename, id, name),
+    leave: id => ipcRenderer.invoke(BACKEND_CHANNELS.leave, id),
+    remove: id => ipcRenderer.invoke(BACKEND_CHANNELS.remove, id),
+    retry: id => ipcRenderer.invoke(BACKEND_CHANNELS.retry, id),
+    request: request => ipcRenderer.invoke(BACKEND_CHANNELS.request, request),
+    onChange: listener => {
+        const handler = (_event: unknown, value: unknown) => {
+            if (Array.isArray(value)) listener(value as BackendConnection[]);
+        };
+
+        ipcRenderer.on(BACKEND_CHANNELS.changed, handler);
+
+        return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.changed, handler);
     },
 };
 
@@ -191,6 +211,7 @@ const desktop: DesktopBridge = {
     chooseDirectories: () => ipcRenderer.invoke(IPC_CHANNELS.chooseDirectories),
     saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,
+    backends,
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
             if (

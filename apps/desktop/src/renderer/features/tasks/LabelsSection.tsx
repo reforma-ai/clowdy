@@ -15,13 +15,15 @@ export interface LabelsSectionProps {
     onChange?: (labelIds: TaskLabelId[]) => void;
     /** The labels are only read: an archived task has no Add and no Remove. */
     isReadOnly?: boolean;
+    /** The picker may make and change labels. On when absent. */
+    canAdminister?: boolean;
 }
 
 /**
  * The task's labels as chips, each with a button that takes it off, and **Add label**, which opens a picker of the project's labels (`LabelPicker`): toggle one, make one by typing a
  * name that no label has, or change and delete one. A refusal of the daemon is the usual toast, and the chips follow the store, which changes when the daemon's event arrives.
  */
-export function LabelsSection({ task, onChange, isReadOnly = false }: LabelsSectionProps) {
+export function LabelsSection({ task, onChange, isReadOnly = false, canAdminister = true }: LabelsSectionProps) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [anchor, setAnchor] = useState<Element | null>(null);
     const labels = useTaskLabels(task);
@@ -69,7 +71,13 @@ export function LabelsSection({ task, onChange, isReadOnly = false }: LabelsSect
             )}
 
             {anchor && onChange && (
-                <LabelPicker anchor={anchor} labelIds={labelIds} onChange={onChange} onClose={() => setAnchor(null)} />
+                <LabelPicker
+                    anchor={anchor}
+                    labelIds={labelIds}
+                    onChange={onChange}
+                    onClose={() => setAnchor(null)}
+                    canAdminister={canAdminister}
+                />
             )}
         </Section>
     );

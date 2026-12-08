@@ -127,6 +127,14 @@ export class WorkerStore {
         );
     }
 
+    links(): { projectId: string; backendId: string; spaceId: string }[] {
+        return this.db.query('SELECT projectId, backendId, spaceId FROM project_links ORDER BY projectId').all() as {
+            projectId: string;
+            backendId: string;
+            spaceId: string;
+        }[];
+    }
+
     unlink(projectId: string): void {
         this.db.run('DELETE FROM project_links WHERE projectId=?', [projectId]);
     }

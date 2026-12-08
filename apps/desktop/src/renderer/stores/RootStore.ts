@@ -1,5 +1,6 @@
 import { makeAutoObservable, observable, observableRef, reaction, runInAction } from 'mobx';
 
+import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
@@ -18,6 +19,7 @@ import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 
 import type { AgentInfo, ClowdyEvent, CommandResult, Project, ProjectId } from '@clowdy/protocol';
 import type { CommandInput, CommunicationStatus, FeedStatus, Transport } from '../daemon/transport';
+import type { Backends } from '../features/backends/backendsStore';
 
 /** How long the feed must stay down before the person is told. A reconnect inside this time is invisible. */
 export const BANNER_DELAY_MS = 3000;
@@ -56,6 +58,8 @@ export interface RootStoreOptions {
     activityEvent?: (event: ClowdyEvent, root: RootStore) => void;
     /** Selections every project's window starts with (fixtures mode reads them from the page URL). */
     initialUi?: InitialProjectUi;
+    /** The collaboration backends: a project of this computer linked to a backend Space shows that Space's tasks. */
+    backends?: Backends;
 }
 
 /** The app's state: the daemon connection, the project list, and the loaded projects. */
@@ -110,12 +114,14 @@ export class RootStore {
     #feedCursor = 0;
     disposed = false;
     readonly #disposeCallbacks = new Set<() => void>();
+    readonly #backends: Backends | undefined;
     #spaceSwitch: ((apply: () => void) => void) | undefined;
 
     constructor(
         readonly transport: Transport,
-        { storage = browserStorage(), notify, initialUi, activityEvent }: RootStoreOptions = {}
+        { storage = browserStorage(), notify, initialUi, activityEvent, backends }: RootStoreOptions = {}
     ) {
+        this.#backends = backends;
         this.#storage = storage;
         this.#notify = notify;
         this.#activityEvent = activityEvent;
@@ -263,6 +269,7 @@ export class RootStore {
             const state = new ProjectState(this.transport, project);
 
             this.#states.set(projectId, state);
+            this.#syncSource(state);
             void state.load();
         }
 
@@ -344,8 +351,66 @@ export class RootStore {
         }
     }
 
-    /** Sends a command. A daemon that cannot be reached comes back as an `unavailable` result, like any refusal. */
+    /**
+     * Gives the project the tasks of its backend Space when it is linked to one, and takes them away when it no longer is. The source is keyed by the backend and the
+     * Space; the project's own id is only what the window shows them under.
+     */
+    #syncSource(state: ProjectState): void {
+        const link = this.#backends?.linkOf(state.id);
+        const current = state.source;
+
+        if (link && current?.target.backendId === link.backendId && current.target.spaceId === link.spaceId) return;
+
+        if (!link && !current) return;
+
+        state.useSource(
+            link && this.#backends
+                ? new BackendTaskSource(
+                      { backendId: link.backendId, spaceId: link.spaceId, uiProjectId: state.id },
+                      this.#backends
+                  )
+                : undefined
+        );
+    }
+
+    /** Follows the links of the projects to backend Spaces: they arrive after the window starts, and change when the person links or unlinks a Space. */
+    watchLinks(): () => void {
+        const backends = this.#backends;
+
+        if (!backends) return () => undefined;
+
+        return reaction(
+            () => backends.worker.links.map(link => `${link.projectId}|${link.backendId}|${link.spaceId}`).join(),
+            () => this.#states.forEach(state => this.#syncSource(state))
+        );
+    }
+
+    /** The project that holds the task or the label a task command names, when it has a backend source. */
+    #sourceStateOf(input: CommandInput): ProjectState | undefined {
+        const fields = input as { projectId?: string; taskId?: string; labelId?: string };
+        const byProject = fields.projectId ? this.#states.get(fields.projectId) : undefined;
+
+        if (byProject) return byProject.source ? byProject : undefined;
+
+        for (const state of this.#states.values()) {
+            if (!state.source) continue;
+
+            if (fields.taskId && state.taskById(fields.taskId)) return state;
+
+            if (fields.labelId && state.labels.some(label => label.id === fields.labelId)) return state;
+        }
+
+        return undefined;
+    }
+
+    /** Sends a command. A daemon that cannot be reached comes back as an `unavailable` result, like any refusal. A task command of a backend Space goes to the backend, never to the daemon. */
     async command(input: CommandInput): Promise<CommandResult> {
+        if (isTaskCommand(input)) {
+            const state = this.#sourceStateOf(input);
+
+            if (state?.source) return state.source.command(input);
+        }
+
         try {
             return await this.transport.command(input);
         } catch (error) {
@@ -434,6 +499,7 @@ export class RootStore {
         this.#activityRefreshId++;
         clearTimeout(this.#activityRetryTimer);
         this.activity.dispose();
+        this.#states.forEach(state => state.source?.dispose());
         this.history.dispose();
         this.#unsubscribe?.();
         this.#unsubscribeCommunication?.();

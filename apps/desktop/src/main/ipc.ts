@@ -16,12 +16,14 @@ import {
     type UpdateStatus,
 } from '../shared/bridge';
 import { REMOTE_CHANNELS } from '../shared/remote';
+import { registerBackendsIpc } from './backends/ipc';
 import { computerIssue } from './computer/diagnostics';
 import { LegacyReads, LegacyWatches } from './legacyWatch';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+import type { BackendsBridge } from '../shared/backends';
 import type { RemoteActions } from './remote';
 
 type Sender = Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
@@ -115,6 +117,8 @@ export interface IpcActions {
     pasteClipboardFiles: (folder: unknown, items: unknown) => Promise<void>;
     /** Remote environments; each action checks what the page sent. Absent: the bridge has no `remote`. */
     remote?: RemoteActions;
+    /** The collaboration backends; each call checks what the page sent. Absent: the bridge has no `backends`. */
+    backends?: BackendsBridge;
 }
 
 export function registerIpc(
@@ -133,6 +137,7 @@ export function registerIpc(
         writeClipboardFiles,
         pasteClipboardFiles,
         remote,
+        backends,
     }: IpcActions
 ): void {
     ipcMain.handle(IPC_CHANNELS.systemAccessStatus, event => {
@@ -403,6 +408,8 @@ export function registerIpc(
     });
 
     if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);
+
+    if (backends) registerBackendsIpc(ipcMain, event => assertTrustedSender(event, trustedOrigin), backends);
 
     ipcMain.handle(IPC_CHANNELS.findInPage, (event, text: unknown, options: unknown) => {
         assertTrustedSender(event, trustedOrigin);

@@ -1,0 +1,683 @@
+import { makeAutoObservable, observable, reaction, runInAction } from 'mobx';
+
+import { BackendRequestError, type Backends } from './backendsStore';
+import { isConnected } from './backendsView';
+import { type BackendTaskExtras, extrasOf, type MappedBoard, mapBoard, mapComment, mapTask } from './taskMapping';
+
+import type {
+    BackendActor,
+    BackendFolder,
+    BackendMachineView,
+    BackendTask,
+    BackendTaskBoard,
+    BackendTaskComment,
+    BackendTaskDetail,
+    BackendTaskInput,
+    BackendTaskLabel,
+    BackendUser,
+    CommandResult,
+    ErrorCode,
+    Task,
+    TaskComment,
+    TaskLabel,
+} from '@clowdy/protocol';
+import type { CommandInput } from '../../daemon/transport';
+
+/** How often the revision of a Space is asked, while someone looks at its tasks. The backend has no push stream. */
+export const POLL_INTERVAL_MS = 3000;
+
+/**
+ * What a backend Space can do with its tasks from this window. One place decides: a capability that the backend has no route for yet is
+ * left out of `SUPPORTED`, and adding it there (with its route in `TaskSource.command`) turns the feature on in every part of the screen.
+ */
+export type TaskCapability =
+    | 'create'
+    | 'update'
+    | 'comment'
+    | 'assignee'
+    | 'archive'
+    | 'delete'
+    | 'commentEdit'
+    | 'labelAdmin'
+    | 'location'
+    | 'chatTasks'
+    | 'external'
+    | 'start'
+    | 'referenceEdit';
+
+const SUPPORTED: ReadonlySet<TaskCapability> = new Set([
+    'create',
+    'update',
+    'comment',
+    'assignee',
+    'archive',
+    'delete',
+    'commentEdit',
+    'labelAdmin',
+    'chatTasks',
+]);
+
+/** Why a capability is off, as a single phrase. */
+export const UNSUPPORTED_REASON: Record<TaskCapability, string> = {
+    create: 'Tasks of a shared Space cannot be made here',
+    update: 'Tasks of a shared Space cannot be changed here',
+    comment: 'Comments of a shared Space cannot be added here',
+    assignee: 'Assignees of a shared Space cannot be changed here',
+    archive: 'Tasks of a shared Space cannot be archived here',
+    delete: 'Tasks of a shared Space cannot be deleted here',
+    commentEdit: 'Comments of a shared Space cannot be edited here',
+    labelAdmin: 'Labels of a shared Space cannot be managed here',
+    location: 'Places of a shared Space are set by the machines that work on it',
+    chatTasks: 'The tasks of a chat of a shared Space cannot be read here',
+    external: 'Linear sync is not available for tasks of a shared Space',
+    start: 'Starting chats from tasks of a shared Space comes later',
+    referenceEdit: 'References of a shared Space cannot be edited here yet',
+};
+
+/** The tasks a Space gets from a backend. Keyed by backend and Space; `uiProjectId` is only the id the window shows the Space under. */
+export interface TaskTarget {
+    backendId: string;
+    spaceId: string;
+    uiProjectId: string;
+}
+
+/** What the source needs of the place its tasks are shown in (`ProjectState`). */
+export interface TaskHost {
+    readonly tasks: Map<string, Task>;
+    readonly labels: readonly TaskLabel[];
+    readonly backendExtras: Map<string, BackendTaskExtras>;
+    applyBoard: (board: MappedBoard) => void;
+    upsertBackendTask: (task: Task, extras: BackendTaskExtras) => void;
+    removeBackendTask: (taskId: string) => void;
+    upsertBackendLabel: (label: TaskLabel) => void;
+    removeBackendLabel: (labelId: string) => void;
+    bumpComments: (taskId: string) => void;
+}
+
+const TASK_TYPES = /^task\./;
+
+export const isTaskCommand = (input: CommandInput): boolean => TASK_TYPES.test(input.type);
+
+const CODES: Record<number, ErrorCode> = {
+    0: 'unavailable',
+    400: 'invalid',
+    401: 'unauthorized',
+    403: 'unauthorized',
+    404: 'not_found',
+    409: 'conflict',
+};
+
+export const CHANGED_MEANWHILE = 'This task changed meanwhile, so the change was not saved';
+
+function refusal(requestId: string, code: ErrorCode, message: string): CommandResult {
+    return { ok: false, requestId, error: { code, message } };
+}
+
+/**
+ * The tasks of one Space on its collaboration backend: reads the board, follows its revision while someone looks, and turns the window's task
+ * commands into backend writes. Reaches the backend only through `Backends.request`, with the credential of the connection that answers for
+ * the backend. Needs no local project.
+ */
+export class BackendTaskSource {
+    host: TaskHost | undefined;
+    /** The last board read failed: the board shows what it had. */
+    failure = '';
+    /** The first board is in. */
+    loaded = false;
+    revision = -1;
+    assignees: BackendUser[] = [];
+    /** Names of the machines the Space's agents run on, by machine id, for the line of an agent's comment. */
+    readonly machineNames = observable.map<string, string>({}, { deep: false });
+    /** Who wrote each comment read so far, by comment id: the local comment has no user id, the backend's has. */
+    readonly commentAuthors = observable.map<string, BackendActor>({}, { deep: false });
+    readonly folderNames = observable.map<string, string>({}, { deep: false });
+    #watchers = 0;
+    #timer: ReturnType<typeof setTimeout> | undefined;
+    #reads = 0;
+    #reading: Promise<void> | undefined;
+    #stopReaction: (() => void) | undefined;
+    #ready = false;
+    #disposed = false;
+
+    constructor(
+        readonly target: TaskTarget,
+        private readonly backends: Backends
+    ) {
+        makeAutoObservable<BackendTaskSource, 'backends'>(this, { host: false, target: false, backends: false });
+    }
+
+    supports(capability: TaskCapability): boolean {
+        return SUPPORTED.has(capability);
+    }
+
+    /** Why the capability is off, or `undefined` when it is on. */
+    whyNot(capability: TaskCapability): string | undefined {
+        return this.supports(capability) ? undefined : UNSUPPORTED_REASON[capability];
+    }
+
+    get connection() {
+        return this.backends.connectionOfBackend(this.target.backendId);
+    }
+
+    /** Why the backend cannot be reached now, in words for the person; `undefined` while it answers. */
+    get unreachable(): string | undefined {
+        const connection = this.connection;
+
+        if (!connection) return 'This computer is not connected to the backend of this Space';
+
+        if (isConnected(connection)) return undefined;
+
+        const detail = connection.detail ? `: ${connection.detail}` : '';
+
+        switch (connection.status) {
+            case 'unauthorized':
+                return `${connection.name} refused the credential${detail}`;
+            case 'starting':
+                return `Connecting to ${connection.name}`;
+            default:
+                return `Can't reach ${connection.name}${detail}`;
+        }
+    }
+
+    /** Why the tasks are unavailable now: the connection is down, or the last read failed. Writes are off meanwhile. */
+    get unavailable(): string | undefined {
+        return this.unreachable ?? (this.failure === '' ? undefined : this.failure);
+    }
+
+    /** Takes its place and reads the board; follows the connection, so a backend that comes back is read again. */
+    attach(host: TaskHost): void {
+        this.host = host;
+        this.#ready = true;
+        this.#stopReaction?.();
+        this.#stopReaction = reaction(
+            () => this.unreachable === undefined,
+            reachable => {
+                if (reachable) void this.refresh();
+            }
+        );
+        void this.refresh();
+    }
+
+    dispose(): void {
+        this.#disposed = true;
+        this.#stopReaction?.();
+        this.#stopReaction = undefined;
+        this.#stopPolling();
+        this.host = undefined;
+    }
+
+    async #request<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+        const reason = this.unreachable;
+        const connection = this.connection;
+
+        if (reason !== undefined || !connection) throw new BackendRequestError(reason ?? 'Backend unavailable', 0);
+
+        return this.backends.request<T>(
+            connection.id,
+            method,
+            `/v1/spaces/${encodeURIComponent(this.target.spaceId)}${path}`,
+            body
+        );
+    }
+
+    /** Reads the whole board and hands it to the host. Reads that overlap are one: the latest answer wins. */
+    refresh(): Promise<void> {
+        if (!this.#ready || this.#disposed) return Promise.resolve();
+
+        const read = ++this.#reads;
+        const run = async () => {
+            try {
+                const board = await this.#request<BackendTaskBoard>('GET', '/tasks');
+
+                if (read !== this.#reads || this.#disposed) return;
+
+                const mapped = mapBoard(board, this.target.uiProjectId);
+
+                runInAction(() => {
+                    this.host?.applyBoard(mapped);
+                    this.revision = mapped.revision;
+                    this.loaded = true;
+                    this.failure = '';
+                });
+                void this.#readSideLists();
+            } catch (error) {
+                if (read !== this.#reads || this.#disposed) return;
+
+                runInAction(() => {
+                    this.failure = error instanceof Error ? error.message : String(error);
+                });
+            }
+        };
+        const reading = run().finally(() => {
+            if (this.#reading === reading) this.#reading = undefined;
+        });
+
+        this.#reading = reading;
+
+        return reading;
+    }
+
+    /** The folders (names for references) and the people who may be assigned; a failure leaves them as they were. */
+    async #readSideLists(): Promise<void> {
+        const connection = this.connection;
+        const [folders, assignees, machines] = await Promise.allSettled([
+            this.#request<BackendFolder[]>('GET', '/folders'),
+            this.#request<BackendUser[]>('GET', '/assignees'),
+            connection
+                ? this.backends.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines')
+                : Promise.reject(new Error('No connection')),
+        ]);
+
+        runInAction(() => {
+            if (folders.status === 'fulfilled') {
+                this.folderNames.clear();
+                folders.value.forEach(folder => this.folderNames.set(folder.id, folder.name));
+            }
+
+            if (assignees.status === 'fulfilled') this.assignees = assignees.value;
+
+            if (machines.status === 'fulfilled')
+                machines.value.forEach(machine => this.machineNames.set(machine.id, machine.name));
+        });
+    }
+
+    /** Asks the Space's revision and reads the board again when it moved, or when the last read failed (a board that is back clears the failure). */
+    async poll(): Promise<void> {
+        if (this.#disposed || this.unreachable !== undefined || this.#reading) return;
+
+        try {
+            const { revision } = await this.#request<{ revision: number }>('GET', '/revision');
+
+            if (this.#disposed) return;
+
+            if (revision !== this.revision || this.failure !== '') await this.refresh();
+        } catch (error) {
+            if (this.#disposed) return;
+
+            runInAction(() => {
+                this.failure = error instanceof Error ? error.message : String(error);
+            });
+        }
+    }
+
+    /**
+     * Follows the revision while someone looks: every `POLL_INTERVAL_MS`, only while the window is visible. Returns the function that stops it; the
+     * polling runs while at least one watcher is left.
+     */
+    watch(): () => void {
+        let stopped = false;
+
+        if (this.#disposed) return () => undefined;
+
+        this.#watchers++;
+
+        if (this.#watchers === 1) {
+            document.addEventListener('visibilitychange', this.#onVisibility);
+            this.#schedule();
+        }
+
+        return () => {
+            if (stopped) return;
+
+            stopped = true;
+
+            // A source disposed meanwhile has stopped already: its count must not go below zero, or a poll that ends late would start the timer again.
+            if (this.#watchers > 0 && --this.#watchers === 0) this.#stopPolling();
+        };
+    }
+
+    #onVisibility = (): void => {
+        clearTimeout(this.#timer);
+
+        if (document.visibilityState === 'visible') {
+            void this.poll();
+            this.#schedule();
+        }
+    };
+
+    #schedule(): void {
+        clearTimeout(this.#timer);
+
+        if (this.#disposed || this.#watchers <= 0 || document.visibilityState !== 'visible') return;
+
+        this.#timer = setTimeout(() => {
+            void this.poll().finally(() => this.#schedule());
+        }, POLL_INTERVAL_MS);
+    }
+
+    #stopPolling(): void {
+        clearTimeout(this.#timer);
+        this.#timer = undefined;
+        this.#watchers = 0;
+        document.removeEventListener('visibilitychange', this.#onVisibility);
+    }
+
+    /** The task a key or an id names, read from the backend. `undefined` when the Space has no such task. */
+    async task(idOrKey: string): Promise<Task | undefined> {
+        try {
+            const detail = await this.#request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(idOrKey)}`);
+
+            return mapTask(detail.task, this.target.uiProjectId);
+        } catch (error) {
+            if (error instanceof BackendRequestError && error.status === 404) return undefined;
+
+            throw error;
+        }
+    }
+
+    /** The comments of a task, oldest first. */
+    async comments(taskId: string): Promise<{ comments: TaskComment[]; total: number }> {
+        const detail = await this.#request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
+        const comments = detail.comments.map(mapComment);
+
+        runInAction(() => detail.comments.forEach(comment => this.commentAuthors.set(comment.id, comment.author)));
+
+        return { comments, total: comments.length };
+    }
+
+    /** Whether the member this computer acts as wrote the comment: only then it has Edit and Delete here. */
+    isOwnComment(commentId: string): boolean {
+        const author = this.commentAuthors.get(commentId);
+        const me = this.connection?.user?.id;
+
+        return author?.kind === 'user' && me !== undefined && author.userId === me;
+    }
+
+    /** Who wrote the comment, in words: `You` only for the connection's own member, the member's name, or the agent with its machine. */
+    authorLabel(commentId: string): string {
+        const author = this.commentAuthors.get(commentId);
+
+        if (!author) return 'Member';
+
+        if (author.kind === 'agent') {
+            const machine = this.machineNames.get(author.machineId);
+
+            return machine ? `Agent on ${machine}` : 'Agent';
+        }
+
+        if (author.userId === this.connection?.user?.id) return 'You';
+
+        return this.assignees.find(user => user.id === author.userId)?.name ?? 'Member';
+    }
+
+    /** A page of the Space's archive, latest batch first. The backend counts no total: `total` is what was loaded with this page. */
+    async archivePage(page: { limit: number; cursor?: string }): Promise<{ tasks: Task[]; nextCursor?: string }> {
+        const query = new URLSearchParams({ limit: String(page.limit), ...(page.cursor && { after: page.cursor }) });
+        const answer = await this.#request<{ tasks: BackendTask[]; nextCursor: string | null }>(
+            'GET',
+            `/archive?${query}`
+        );
+
+        return {
+            tasks: answer.tasks.map(task => mapTask(task, this.target.uiProjectId)),
+            ...(answer.nextCursor !== null && { nextCursor: answer.nextCursor }),
+        };
+    }
+
+    /** The tasks linked to a chat of the Space, archived ones included. */
+    async chatTasks(chatId: string): Promise<Task[]> {
+        const tasks = await this.#request<BackendTask[]>('GET', `/chats/${encodeURIComponent(chatId)}/tasks`);
+
+        return tasks.map(task => mapTask(task, this.target.uiProjectId));
+    }
+
+    #labelNames(labelIds: readonly string[] | undefined): string[] | undefined {
+        if (!labelIds || !this.host) return undefined;
+
+        const labels = this.host.labels;
+
+        return labelIds.flatMap(id => labels.find(label => label.id === id)?.name ?? []);
+    }
+
+    #fieldsOf(input: Extract<CommandInput, { type: 'task.create' | 'task.update' }>): BackendTaskInput {
+        const body: BackendTaskInput = {};
+
+        if (input.description !== undefined) body.description = input.description;
+
+        if (input.statusId !== undefined) body.status = input.statusId;
+
+        if (input.dependsOn !== undefined) body.dependsOn = input.dependsOn;
+
+        if (input.references !== undefined) body.references = input.references;
+
+        if (input.labelIds !== undefined) body.labels = this.#labelNames(input.labelIds) ?? [];
+
+        if (input.parentId !== undefined) body.parent = input.parentId;
+
+        if (input.title !== undefined) body.title = input.title;
+
+        return body;
+    }
+
+    /** `ownConflict`: a 409 says what the backend says (a claim holds the task), not that the task moved on. */
+    async #write(requestId: string, run: () => Promise<CommandResult>, ownConflict = false): Promise<CommandResult> {
+        const reason = this.unavailable;
+
+        if (reason !== undefined) return refusal(requestId, 'unavailable', reason);
+
+        try {
+            return await run();
+        } catch (error) {
+            if (error instanceof BackendRequestError) {
+                if (error.status === 409) {
+                    void this.refresh();
+
+                    return refusal(
+                        requestId,
+                        'conflict',
+                        ownConflict && error.message ? error.message : CHANGED_MEANWHILE
+                    );
+                }
+
+                return refusal(requestId, CODES[error.status] ?? 'internal', error.message);
+            }
+
+            return refusal(requestId, 'internal', error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    #accept(task: BackendTask): Task {
+        const mapped = mapTask(task, this.target.uiProjectId);
+
+        this.host?.upsertBackendTask(mapped, extrasOf(task));
+        this.#supersedeReads();
+
+        return mapped;
+    }
+
+    /** A board read that began before a write answered may bring the board without it: that read is dropped and the board is read again. */
+    #supersedeReads(): void {
+        if (this.#reading) void this.refresh();
+    }
+
+    /** Sends one command of the task board to the backend. Never touches the local daemon; a command the backend has no route for is refused. */
+    async command(input: CommandInput): Promise<CommandResult> {
+        const requestId = input.requestId ?? crypto.randomUUID();
+
+        switch (input.type) {
+            case 'task.create': {
+                const body = this.#fieldsOf(input);
+
+                return this.#write(requestId, async () => {
+                    const task = await this.#request<BackendTask>('POST', '/tasks', body);
+                    const mapped = this.#accept(task);
+
+                    if (body.labels?.length) void this.refresh();
+
+                    return { ok: true, requestId, data: { task: mapped } };
+                });
+            }
+            case 'task.update': {
+                const body: BackendTaskInput & { expectedRevision?: number } = this.#fieldsOf(input);
+                const revision = this.host?.backendExtras.get(input.taskId)?.revision;
+
+                if (revision !== undefined) body.expectedRevision = revision;
+
+                return this.#write(requestId, async () => {
+                    const task = await this.#request<BackendTask>(
+                        'PATCH',
+                        `/tasks/${encodeURIComponent(input.taskId)}`,
+                        body
+                    );
+                    const mapped = this.#accept(task);
+
+                    if (body.labels) void this.refresh();
+
+                    return { ok: true, requestId, data: { task: mapped } };
+                });
+            }
+            case 'task.comment.add':
+                return this.#write(requestId, async () => {
+                    const comment = await this.#request<BackendTaskComment>(
+                        'POST',
+                        `/tasks/${encodeURIComponent(input.taskId)}/comments`,
+                        { body: input.body }
+                    );
+
+                    this.host?.bumpComments(input.taskId);
+
+                    return { ok: true, requestId, data: { comment: mapComment(comment) } };
+                });
+            case 'task.archive':
+                return this.#write(
+                    requestId,
+                    async () => {
+                        const reply = await this.#request<{
+                            task: BackendTask;
+                            archived: string[];
+                            canceled: string[];
+                        }>(
+                            'POST',
+                            `/tasks/${encodeURIComponent(input.taskId)}/archive`,
+                            input.cancel ? { cancel: true } : {}
+                        );
+
+                        this.#accept(reply.task);
+                        void this.refresh();
+
+                        return { ok: true, requestId, data: reply };
+                    },
+                    true
+                );
+            case 'task.unarchive':
+                return this.#write(
+                    requestId,
+                    async () => {
+                        const reply = await this.#request<{ task: BackendTask; restored: string[] }>(
+                            'POST',
+                            `/tasks/${encodeURIComponent(input.taskId)}/unarchive`
+                        );
+
+                        this.#accept(reply.task);
+                        void this.refresh();
+
+                        return { ok: true, requestId, data: reply };
+                    },
+                    true
+                );
+            case 'task.delete':
+                return this.#write(
+                    requestId,
+                    async () => {
+                        const { taskId } = await this.#request<{ taskId: string }>(
+                            'DELETE',
+                            `/tasks/${encodeURIComponent(input.taskId)}`
+                        );
+
+                        this.host?.removeBackendTask(taskId);
+                        void this.refresh();
+
+                        return { ok: true, requestId, data: { taskId } };
+                    },
+                    true
+                );
+            case 'task.comment.edit':
+                return this.#write(requestId, async () => {
+                    const comment = await this.#request<BackendTaskComment>(
+                        'PATCH',
+                        `/tasks/${encodeURIComponent(input.taskId)}/comments/${encodeURIComponent(input.commentId)}`,
+                        { body: input.body }
+                    );
+
+                    this.host?.bumpComments(input.taskId);
+
+                    return { ok: true, requestId, data: { comment: mapComment(comment) } };
+                });
+            case 'task.comment.delete':
+                return this.#write(requestId, async () => {
+                    await this.#request<{ commentId: string }>(
+                        'DELETE',
+                        `/tasks/${encodeURIComponent(input.taskId)}/comments/${encodeURIComponent(input.commentId)}`
+                    );
+
+                    this.host?.bumpComments(input.taskId);
+
+                    return { ok: true, requestId, data: { taskId: input.taskId, commentId: input.commentId } };
+                });
+            case 'task.label.create':
+                return this.#write(requestId, async () => {
+                    const label = await this.#request<BackendTaskLabel>('POST', '/labels', {
+                        name: input.name,
+                        ...(input.color !== undefined && { color: input.color }),
+                    });
+                    const mapped = { ...label, projectId: this.target.uiProjectId };
+
+                    this.host?.upsertBackendLabel(mapped);
+                    this.#supersedeReads();
+
+                    return { ok: true, requestId, data: { label: mapped } };
+                });
+            case 'task.label.update':
+                return this.#write(requestId, async () => {
+                    const label = await this.#request<BackendTaskLabel>(
+                        'PATCH',
+                        `/labels/${encodeURIComponent(input.labelId)}`,
+                        {
+                            ...(input.name !== undefined && { name: input.name }),
+                            ...(input.color !== undefined && { color: input.color }),
+                        }
+                    );
+                    const mapped = { ...label, projectId: this.target.uiProjectId };
+
+                    this.host?.upsertBackendLabel(mapped);
+                    this.#supersedeReads();
+
+                    return { ok: true, requestId, data: { label: mapped } };
+                });
+            case 'task.label.delete':
+                return this.#write(requestId, async () => {
+                    const { labelId } = await this.#request<{ labelId: string }>(
+                        'DELETE',
+                        `/labels/${encodeURIComponent(input.labelId)}`
+                    );
+
+                    this.host?.removeBackendLabel(labelId);
+                    void this.refresh();
+
+                    return { ok: true, requestId, data: { labelId } };
+                });
+            case 'task.start':
+                return refusal(requestId, 'unavailable', UNSUPPORTED_REASON.start);
+            default:
+                if (input.type.startsWith('task.location.'))
+                    return refusal(requestId, 'unavailable', UNSUPPORTED_REASON.location);
+
+                return refusal(requestId, 'unavailable', 'This is not available in a shared Space yet');
+        }
+    }
+
+    /** Puts a member of the Space on the task, or takes the assignee off with `null`. */
+    assign(taskId: string, userId: string | null): Promise<CommandResult> {
+        const requestId = crypto.randomUUID();
+        const revision = this.host?.backendExtras.get(taskId)?.revision;
+
+        return this.#write(requestId, async () => {
+            const task = await this.#request<BackendTask>('PATCH', `/tasks/${encodeURIComponent(taskId)}`, {
+                assigneeUserId: userId,
+                ...(revision !== undefined && { expectedRevision: revision }),
+            });
+
+            return { ok: true, requestId, data: { task: this.#accept(task) } };
+        });
+    }
+}

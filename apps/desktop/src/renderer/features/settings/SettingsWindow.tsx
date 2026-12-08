@@ -2,6 +2,7 @@ import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/Setting
 import {
     Book,
     Cloud,
+    Devices,
     Folder,
     Globe,
     Info,
@@ -10,12 +11,14 @@ import {
     Page,
     PaintBucket,
     RobotMessage,
+    Server,
     Version,
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type SettingsPage, useRootStore } from '../../stores';
+import { AddBackendButton, BackendsPage, MachinesPage } from '../backends';
 import { BrowserSettings } from '../browser/BrowserSettings';
 import { AddEnvironmentButton, EnvironmentsPage } from '../remote/EnvironmentsPage';
 import { AboutPage } from './AboutPage';
@@ -73,6 +76,8 @@ const PAGES: readonly PageView[] = [
         render: () => <ShortcutsPage />,
     },
     { id: 'projects', label: 'Spaces', group: 'Workspace', icon: <Folder />, render: () => <ProjectsPage /> },
+    { id: 'backends', label: 'Backends', group: 'Workspace', icon: <Server />, render: () => <BackendsPage /> },
+    { id: 'machines', label: 'Machines', group: 'Workspace', icon: <Devices />, render: () => <MachinesPage /> },
     {
         id: 'environments',
         label: 'Environments',
@@ -113,6 +118,8 @@ function NotificationsSettings() {
 /** The main action of a page, drawn at the end of the title's line. */
 function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {
     if (page === 'projects' && !projectOpen) return <AddProjectButton />;
+
+    if (page === 'backends') return <AddBackendButton />;
 
     return page === 'environments' ? <AddEnvironmentButton /> : undefined;
 }

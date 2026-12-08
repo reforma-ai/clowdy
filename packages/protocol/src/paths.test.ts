@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { daemonDataDir } from './paths';
+import { backendDataDir, daemonDataDir } from './paths';
 
 describe('daemonDataDir', () => {
     test('macOS keeps the daemon under Application Support', () => {
@@ -59,5 +59,35 @@ describe('daemonDataDir', () => {
         expect(daemonDataDir({ platform: 'linux', home: '/home/a', env: { CLOWDY_DATA_DIR: '' } })).toBe(
             '/home/a/.local/share/clowdy/daemon'
         );
+    });
+});
+
+describe('backendDataDir', () => {
+    test('sits beside the daemon folder by default, in dev too', () => {
+        expect(backendDataDir({ platform: 'darwin', home: '/Users/a', env: {} })).toBe(
+            '/Users/a/Library/Application Support/Clowdy/backend'
+        );
+        expect(backendDataDir({ platform: 'darwin', home: '/Users/a', env: { CLOWDY_PROFILE: 'dev' } })).toBe(
+            '/Users/a/Library/Application Support/Clowdy Dev/backend'
+        );
+        expect(backendDataDir({ platform: 'win32', home: 'C:\\Users\\a', env: { LOCALAPPDATA: 'C:\\L' } })).toBe(
+            'C:\\L\\Clowdy\\backend'
+        );
+        expect(backendDataDir({ platform: 'linux', home: '/home/a', env: {} })).toBe(
+            '/home/a/.local/share/clowdy/backend'
+        );
+    });
+
+    test('a data dir override gets a sibling, and an explicit backend dir wins', () => {
+        expect(backendDataDir({ platform: 'linux', home: '/h', env: { CLOWDY_DATA_DIR: '/tmp/x/' } })).toBe(
+            '/tmp/x-backend'
+        );
+        expect(
+            backendDataDir({
+                platform: 'linux',
+                home: '/h',
+                env: { CLOWDY_DATA_DIR: '/tmp/x', CLOWDY_BACKEND_DATA_DIR: '/tmp/b' },
+            })
+        ).toBe('/tmp/b');
     });
 });
