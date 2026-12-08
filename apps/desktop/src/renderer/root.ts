@@ -3,6 +3,7 @@ import { toast } from '@clowdy/components/Toast';
 import { TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
+import { backends, desktopBackends } from './features/backends';
 import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
@@ -12,6 +13,7 @@ import { type Notice, RootStore } from './stores/RootStore';
 import { initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
 
+import type { BackendsBridge } from '../shared/backends';
 import type { RemoteBridge } from '../shared/remote';
 
 const TOAST_KIND = { info: 'info', warn: 'warning', error: 'error' } as const;
@@ -58,6 +60,17 @@ export const root = new RootStore(transport, {
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
 });
 
+// The collaboration backends, from the desktop's bridge (or in memory on a development page with fixtures). Their lists are read in the background.
+let fixtureBackendsBridge: BackendsBridge | undefined;
+
+if (import.meta.env.DEV && config.kind === 'fixtures') {
+    fixtureBackendsBridge = (await import('./features/backends/fixtureBackends')).fixtureBackends();
+}
+
+const backendsStarted = backends.start(desktopBackends() ?? fixtureBackendsBridge, transport);
+
+void backendsStarted.loaded.then(() => backends.refresh());
+
 const stopNotificationFailures = window.desktop?.onNotificationFailure?.(notification => {
     if (notification?.projectId === TEST_NOTIFICATION_ID && notification.chatId === TEST_NOTIFICATION_ID) {
         reportTestNotificationFailure();
@@ -100,5 +113,6 @@ import.meta.hot?.dispose(() => {
     stopUpdates?.();
     stopWatchingInstallation?.();
     remote.stop();
+    backendsStarted.stop();
     root.dispose();
 });

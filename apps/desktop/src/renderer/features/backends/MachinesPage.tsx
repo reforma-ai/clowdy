@@ -1,0 +1,151 @@
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Text } from '@clowdy/components/Text';
+import { useEffect } from 'react';
+
+import styles from './Backends.module.css';
+import { backends } from './backendsStore';
+import { connectionName, groupMachines, isThisComputer } from './backendsView';
+import { MachineRow } from './MachineRow';
+import { PairMachine } from './PairMachine';
+import { Waiting } from './Waiting';
+
+import type { BackendConnection } from '../../../shared/backends';
+import type { Backends } from './backendsStore';
+
+const DESCRIPTION = 'The computers that run your agents for a backend';
+
+/** How often the list is read again while the page is open: no push stream exists. */
+export const MACHINES_POLL_MS = 10_000;
+
+/** Reads the machines now and every `MACHINES_POLL_MS` while the page is open and the window is visible. */
+export function useMachinesPolling(store: Backends, intervalMs = MACHINES_POLL_MS): void {
+    useEffect(() => {
+        let timer: ReturnType<typeof setInterval> | undefined;
+        const tick = () => {
+            if (document.visibilityState !== 'hidden') void store.refresh();
+        };
+        const onVisibility = () => {
+            if (document.visibilityState === 'visible') tick();
+        };
+
+        tick();
+        timer = setInterval(tick, intervalMs);
+        document.addEventListener('visibilitychange', onVisibility);
+
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, [store, intervalMs]);
+}
+
+function BackendMachines({ store, connection }: { store: Backends; connection: BackendConnection }) {
+    const directory = store.directories.get(connection.id);
+    const { memberships } = store.worker;
+    const groups = directory ? groupMachines(directory.machines, directory.teams) : [];
+
+    return (
+        <SettingsLayout.Section
+            title={connectionName(connection)}
+            description={connection.user ? `Signed in as ${connection.user.name}` : undefined}
+        >
+            <div className={styles.list}>
+                <PairMachine store={store} connection={connection} />
+                {!directory && <Waiting />}
+                {directory?.error && (
+                    <Text variant="sm" color="danger" role="alert">
+                        {directory.error}
+                    </Text>
+                )}
+                {directory && groups.length === 0 && !directory.error && (
+                    <Text variant="sm" color="secondary">
+                        No machines yet
+                    </Text>
+                )}
+                {directory &&
+                    groups.map(group => (
+                        <SettingsLayout.Card
+                            key={group.teamId ?? 'personal'}
+                            as="section"
+                            aria-label={group.title}
+                            divided
+                        >
+                            <SettingsLayout.Block>
+                                <Text variant="label">{group.title}</Text>
+                            </SettingsLayout.Block>
+                            {group.machines.map(machine => (
+                                <MachineRow
+                                    key={machine.id}
+                                    store={store}
+                                    connection={connection}
+                                    machine={machine}
+                                    teams={directory.teams}
+                                    isThisComputer={isThisComputer(machine, connection.backendId, memberships)}
+                                    now={store.now}
+                                />
+                            ))}
+                        </SettingsLayout.Card>
+                    ))}
+            </div>
+        </SettingsLayout.Section>
+    );
+}
+
+/**
+ * Settings > Machines: for each connected backend, the machines the person can see, grouped by who they are shared with, and the ways to
+ * add one. Personal machines are only ever the person's own. The page reads the lists again every few seconds while it is open.
+ */
+export function MachinesPage() {
+    const { bridge, loaded, readFailed, connected, workerFailed } = backends;
+
+    useMachinesPolling(backends);
+
+    if (!bridge) {
+        return (
+            <SettingsLayout.Page description={DESCRIPTION}>
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Machines are unavailable"
+                        description="This version of Clowdy can't connect to a backend"
+                    />
+                </SettingsLayout.Card>
+            </SettingsLayout.Page>
+        );
+    }
+
+    if (!loaded) {
+        return (
+            <SettingsLayout.Page description={DESCRIPTION}>
+                {readFailed ? (
+                    <Text variant="sm" color="danger" role="alert">
+                        Couldn't read the backends
+                    </Text>
+                ) : (
+                    <Waiting />
+                )}
+            </SettingsLayout.Page>
+        );
+    }
+
+    return (
+        <SettingsLayout.Page description={DESCRIPTION}>
+            {workerFailed && (
+                <Text variant="sm" color="danger" role="alert">
+                    Couldn't ask the daemon which backends this computer is a machine of
+                </Text>
+            )}
+            {connected.length === 0 ? (
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="No backend is connected"
+                        description="Connect a backend in Settings > Backends to see its machines"
+                    />
+                </SettingsLayout.Card>
+            ) : (
+                connected.map(connection => (
+                    <BackendMachines key={connection.id} store={backends} connection={connection} />
+                ))
+            )}
+        </SettingsLayout.Page>
+    );
+}

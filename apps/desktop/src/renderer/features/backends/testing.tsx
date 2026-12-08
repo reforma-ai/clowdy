@@ -1,0 +1,148 @@
+import { type Mock, vi } from 'vitest';
+
+import type { BackendMachineView, WorkerBackendState } from '@clowdy/protocol';
+import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge } from '../../../shared/backends';
+import type { Transport } from '../../daemon/transport';
+
+/** What the tests of the backends slice share: connections, a bridge whose requests a test answers, and a daemon transport with spies. */
+
+export const ME = { id: 'user_max', name: 'Max' };
+
+export const LOCAL: BackendConnection = {
+    id: 'local',
+    kind: 'local',
+    name: 'This computer',
+    url: 'http://127.0.0.1:4777',
+    backendId: 'backend_local',
+    user: ME,
+    ca: null,
+    status: 'connected',
+};
+
+export const TEAM_BACKEND: BackendConnection = {
+    id: 'team',
+    kind: 'remote',
+    name: 'Design team',
+    url: 'https://backend.example:8443',
+    backendId: 'backend_team',
+    user: ME,
+    ca: '-----BEGIN CERTIFICATE-----',
+    status: 'connected',
+};
+
+export const DOWN: BackendConnection = {
+    id: 'down',
+    kind: 'remote',
+    name: 'Old server',
+    url: 'https://old.example',
+    backendId: null,
+    user: null,
+    ca: null,
+    status: 'unreachable',
+    detail: 'The connection timed out',
+};
+
+export const machine = (patch: Partial<BackendMachineView> & { id: string; name: string }): BackendMachineView => ({
+    ownerUserId: ME.id,
+    platform: 'darwin',
+    arch: 'arm64',
+    teamId: null,
+    restricted: false,
+    capabilities: null,
+    online: true,
+    lastSeenAt: null,
+    ...patch,
+});
+
+export type Answer = BackendResponse | ((request: BackendRequest) => BackendResponse);
+
+export interface MockBackends extends BackendsBridge {
+    list: Mock<BackendsBridge['list']>;
+    addRemote: Mock<BackendsBridge['addRemote']>;
+    rename: Mock<BackendsBridge['rename']>;
+    remove: Mock<BackendsBridge['remove']>;
+    retry: Mock<BackendsBridge['retry']>;
+    request: Mock<(request: BackendRequest) => Promise<BackendResponse<any>>>;
+    send: (connections: BackendConnection[]) => void;
+}
+
+/** A bridge over `connections`. `routes` answers a request by `METHOD path`; an unknown route is `not_found`. */
+export function mockBackends(connections: BackendConnection[], routes: Record<string, Answer> = {}): MockBackends {
+    const listeners = new Set<(connections: BackendConnection[]) => void>();
+    const bridge = {
+        list: vi.fn(async () => connections),
+        addRemote: vi.fn(async (input: { name: string; url: string }) => ({ ...TEAM_BACKEND, ...input })),
+        rename: vi.fn(async (id: string, name: string) => ({ ...TEAM_BACKEND, id, name })),
+        remove: vi.fn(async () => undefined),
+        retry: vi.fn(async (id: string) => ({ ...TEAM_BACKEND, id })),
+        request: vi.fn(async (request: BackendRequest): Promise<BackendResponse> => {
+            const answer = routes[`${request.method} ${request.path}`];
+
+            if (!answer) return { ok: false, status: 404, error: 'not_found' };
+
+            return typeof answer === 'function' ? answer(request) : answer;
+        }),
+        onChange: vi.fn((listener: (connections: BackendConnection[]) => void) => {
+            listeners.add(listener);
+
+            return () => listeners.delete(listener);
+        }),
+        send: (next: BackendConnection[]) => listeners.forEach(listener => listener(next)),
+    };
+
+    return bridge as unknown as MockBackends;
+}
+
+export const ok = (body: unknown): BackendResponse => ({ ok: true, status: 200, body });
+export const refused = (error: string, message?: string, status = 403): BackendResponse => ({
+    ok: false,
+    status,
+    error,
+    ...(message && { message }),
+});
+
+export interface MockDaemon {
+    transport: Transport;
+    getBackendWorker: Mock;
+    pairBackendWorker: Mock;
+    leaveBackendWorker: Mock;
+    linkProjectToBackend: Mock;
+    unlinkProjectFromBackend: Mock;
+}
+
+/** The daemon's backend routes over `state`: pairing adds a membership, the rest answer as the daemon does. */
+export function mockDaemon(state: WorkerBackendState = { memberships: [], links: [] }): MockDaemon {
+    const current = { memberships: [...state.memberships], links: [...state.links] };
+    const daemon = {
+        getBackendWorker: vi.fn(async () => structuredClone(current)),
+        pairBackendWorker: vi.fn(async (request: { url: string }) => {
+            current.memberships.push({
+                backendId: TEAM_BACKEND.backendId!,
+                url: request.url,
+                machineId: 'machine_me',
+                pinnedCa: false,
+            });
+
+            return {
+                backendId: TEAM_BACKEND.backendId!,
+                machine: { id: 'machine_me', name: 'Mac', ownerUserId: ME.id, platform: 'darwin', arch: 'arm64' },
+            };
+        }),
+        leaveBackendWorker: vi.fn(async (backendId: string) => {
+            current.memberships = current.memberships.filter(membership => membership.backendId !== backendId);
+            current.links = current.links.filter(link => link.backendId !== backendId);
+        }),
+        linkProjectToBackend: vi.fn(async (projectId: string, request: { backendId: string; spaceId: string }) => {
+            const link = { projectId, ...request };
+
+            current.links = [...current.links.filter(item => item.projectId !== projectId), link];
+
+            return link;
+        }),
+        unlinkProjectFromBackend: vi.fn(async (projectId: string) => {
+            current.links = current.links.filter(link => link.projectId !== projectId);
+        }),
+    };
+
+    return { ...daemon, transport: daemon as unknown as Transport };
+}

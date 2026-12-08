@@ -1,0 +1,193 @@
+import { describe, expect, it } from 'vitest';
+
+import { linkProjectToBackend, pairThisComputer, unpairMachine, useThisComputerOnly } from './backendActions';
+import { Backends } from './backendsStore';
+import { type MockBackends, type MockDaemon, mockBackends, mockDaemon, ok, refused, TEAM_BACKEND } from './testing';
+
+import type { WorkerBackendState } from '@clowdy/protocol';
+
+let store: Backends;
+let bridge: MockBackends;
+let daemon: MockDaemon;
+
+async function start(routes = {}, state: WorkerBackendState = { memberships: [], links: [] }) {
+    bridge = mockBackends([TEAM_BACKEND], {
+        'POST /v1/pairings': ok({ code: 'CODE', expiresAt: 1 }),
+        'POST /v1/machines/machine_me/spaces': ok({ ok: true }),
+        'GET /v1/machines': ok([]),
+        'GET /v1/teams': ok([]),
+        ...routes,
+    });
+    daemon = mockDaemon(state);
+    store = new Backends();
+    await store.start(bridge, daemon.transport).loaded;
+    await store.refreshWorker();
+}
+
+describe('pairing this computer', () => {
+    it('makes a code and redeems it with the connection address and certificate authority', async () => {
+        await start();
+
+        expect(await pairThisComputer(store, TEAM_BACKEND)).toBe('machine_me');
+        expect(daemon.pairBackendWorker).toHaveBeenCalledWith({
+            url: 'https://backend.example:8443',
+            code: 'CODE',
+            ca: '-----BEGIN CERTIFICATE-----',
+        });
+        expect(store.worker.memberships).toHaveLength(1);
+    });
+
+    it('asks for nothing when this computer is already a machine of the backend', async () => {
+        await start(
+            {},
+            {
+                memberships: [{ backendId: 'backend_team', url: 'u', machineId: 'machine_old', pinnedCa: false }],
+                links: [],
+            }
+        );
+
+        expect(await pairThisComputer(store, TEAM_BACKEND)).toBe('machine_old');
+        expect(bridge.request).not.toHaveBeenCalled();
+    });
+});
+
+describe('linking a Space to a backend Space', () => {
+    it('picks the Space, pairs, grants the machine the Space, then links, in that order', async () => {
+        await start();
+
+        const result = await linkProjectToBackend(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } });
+
+        expect(result).toEqual({ ok: true });
+        const requestAt = (path: string) =>
+            bridge.request.mock.invocationCallOrder[
+                bridge.request.mock.calls.findIndex(([request]) => request.path === path)
+            ]!;
+        const steps = [
+            requestAt('/v1/pairings'),
+            daemon.pairBackendWorker.mock.invocationCallOrder[0]!,
+            requestAt('/v1/machines/machine_me/spaces'),
+            daemon.linkProjectToBackend.mock.invocationCallOrder[0]!,
+        ];
+
+        expect(steps).toEqual([...steps].sort((a, b) => a - b));
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({ body: { spaceId: 's1', granted: true } })
+        );
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', { backendId: 'backend_team', spaceId: 's1' });
+        expect(store.linkOf('p1')).toEqual({ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' });
+    });
+
+    it('creates the Space first when asked to, and links that one', async () => {
+        await start({ 'POST /v1/spaces': ok({ id: 's_new', teamId: 't1', name: 'Site' }) });
+
+        const result = await linkProjectToBackend(store, 'p1', {
+            connection: TEAM_BACKEND,
+            space: { create: { teamId: 't1', name: 'Site' } },
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(bridge.request.mock.calls[0]![0]).toMatchObject({
+            method: 'POST',
+            path: '/v1/spaces',
+            body: { teamId: 't1', name: 'Site' },
+        });
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', { backendId: 'backend_team', spaceId: 's_new' });
+    });
+
+    it('stops at the Space step when the backend refuses it, and touches nothing else', async () => {
+        await start({ 'POST /v1/spaces': refused('forbidden', 'Only a team admin can do that') });
+
+        const result = await linkProjectToBackend(store, 'p1', {
+            connection: TEAM_BACKEND,
+            space: { create: { teamId: 't1', name: 'Site' } },
+        });
+
+        expect(result).toEqual({
+            ok: false,
+            step: 'space',
+            message: "Couldn't create the Space on the backend: Only a team admin can do that",
+        });
+        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
+        expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
+    });
+
+    it('names the pairing step when the daemon refuses the code, and links nothing', async () => {
+        await start();
+        daemon.pairBackendWorker.mockRejectedValueOnce(new Error('Already paired with another user'));
+
+        const result = await linkProjectToBackend(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } });
+
+        expect(result).toEqual({
+            ok: false,
+            step: 'pair',
+            message: "Couldn't make this computer a machine of the backend: Already paired with another user",
+        });
+        expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
+    });
+
+    it('names the grant step when the backend refuses the machine the Space, and links nothing', async () => {
+        await start({ 'POST /v1/machines/machine_me/spaces': refused('forbidden', 'Not a member of the team') });
+
+        const result = await linkProjectToBackend(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } });
+
+        expect(result).toMatchObject({ ok: false, step: 'grant' });
+        expect(daemon.pairBackendWorker).toHaveBeenCalledTimes(1);
+        expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
+    });
+
+    it('names the link step when the daemon refuses the link', async () => {
+        await start();
+        daemon.linkProjectToBackend.mockRejectedValueOnce(new Error('Unknown project'));
+
+        expect(await linkProjectToBackend(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } })).toEqual({
+            ok: false,
+            step: 'link',
+            message: "Couldn't link the Space: Unknown project",
+        });
+    });
+
+    it('does not pair again on a second try', async () => {
+        await start();
+        daemon.linkProjectToBackend.mockRejectedValueOnce(new Error('Busy'));
+
+        await linkProjectToBackend(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } });
+        await linkProjectToBackend(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } });
+
+        expect(daemon.pairBackendWorker).toHaveBeenCalledTimes(1);
+        expect(store.linkOf('p1')).toBeDefined();
+    });
+});
+
+describe('leaving a link and a machine', () => {
+    it('removes the link and nothing on the backend', async () => {
+        await start({}, { memberships: [], links: [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }] });
+
+        await useThisComputerOnly(store, 'p1');
+
+        expect(daemon.unlinkProjectFromBackend).toHaveBeenCalledWith('p1');
+        expect(store.linkOf('p1')).toBeUndefined();
+        expect(bridge.request).not.toHaveBeenCalled();
+    });
+
+    it("forgets the membership when the unpaired machine is this computer's own", async () => {
+        await start(
+            { 'DELETE /v1/machines/machine_me': ok({ ok: true }) },
+            {
+                memberships: [{ backendId: 'backend_team', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+                links: [],
+            }
+        );
+
+        await unpairMachine(store, TEAM_BACKEND, { id: 'machine_me' });
+
+        expect(daemon.leaveBackendWorker).toHaveBeenCalledWith('backend_team');
+    });
+
+    it('leaves the daemon alone when another machine is unpaired', async () => {
+        await start({ 'DELETE /v1/machines/other': ok({ ok: true }) });
+
+        await unpairMachine(store, TEAM_BACKEND, { id: 'other' });
+
+        expect(daemon.leaveBackendWorker).not.toHaveBeenCalled();
+    });
+});

@@ -76,6 +76,11 @@ import type {
     TerminalCreate,
     TerminalId,
     TerminalInfo,
+    WorkerBackendLink,
+    WorkerBackendLinkRequest,
+    WorkerBackendPairRequest,
+    WorkerBackendPairResult,
+    WorkerBackendState,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -517,6 +522,16 @@ export interface Transport {
     setArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionSettings>;
     /** How many chats, threads included, the daemon would delete now with that choice. Nothing is deleted. */
     previewArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionPreview>;
+    /** The collaboration backends this daemon is a machine of, and the local projects linked to a backend Space. Credentials never come with it. */
+    getBackendWorker: () => Promise<WorkerBackendState>;
+    /** Redeems a one-time code a member made on the backend: this daemon becomes a machine of it. Refused with the backend's own reason. */
+    pairBackendWorker: (request: WorkerBackendPairRequest) => Promise<WorkerBackendPairResult>;
+    /** Leaves a backend on this computer only: its membership and the links to it go; the backend keeps its data. */
+    leaveBackendWorker: (backendId: string) => Promise<void>;
+    /** Makes a local project work on a backend Space: its tasks live there. */
+    linkProjectToBackend: (projectId: string, request: WorkerBackendLinkRequest) => Promise<WorkerBackendLink>;
+    /** Takes the project back to local tasks. Nothing is moved or deleted on the backend. */
+    unlinkProjectFromBackend: (projectId: string) => Promise<void>;
     /** The size of the daemon's database (file, WAL, free pages) and what a compaction needs. Read from file sizes and page counts, never by a scan. */
     getDatabaseInfo: () => Promise<DatabaseInfo>;
     /** Rewrites the daemon's database once. The daemon answers nothing while it runs and replies when it is over; refused (`TransportError` 409) while agents are at work or the disk is too full. */
