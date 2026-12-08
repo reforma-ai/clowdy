@@ -1,3 +1,4 @@
+import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { BrowserDownloads, downloadFileName, freeDownloadPath } from './browserDownloads';
@@ -16,23 +17,29 @@ describe('download file names', () => {
     });
 
     it('takes the first free name in a folder', () => {
-        const taken = new Set(['/d/report.pdf', '/d/report (1).pdf']);
+        const directory = resolve('d');
+        const taken = new Set([join(directory, 'report.pdf'), join(directory, 'report (1).pdf')]);
         const isTaken = (path: string) => taken.has(path);
 
-        expect(freeDownloadPath('/d', 'report.pdf', isTaken)).toBe('/d/report (2).pdf');
-        expect(freeDownloadPath('/d', 'other.pdf', isTaken)).toBe('/d/other.pdf');
-        expect(freeDownloadPath('/d', 'archive.tar.gz', path => path === '/d/archive.tar.gz')).toBe(
-            '/d/archive.tar (1).gz'
+        expect(freeDownloadPath(directory, 'report.pdf', isTaken)).toBe(join(directory, 'report (2).pdf'));
+        expect(freeDownloadPath(directory, 'other.pdf', isTaken)).toBe(join(directory, 'other.pdf'));
+        expect(freeDownloadPath(directory, 'archive.tar.gz', path => path === join(directory, 'archive.tar.gz'))).toBe(
+            join(directory, 'archive.tar (1).gz')
         );
-        expect(freeDownloadPath('/d', 'README', path => path === '/d/README')).toBe('/d/README (1)');
+        expect(freeDownloadPath(directory, 'README', path => path === join(directory, 'README'))).toBe(
+            join(directory, 'README (1)')
+        );
     });
 });
+
+const downloadsDirectory = resolve('home', 'me', 'Downloads');
+const chosenDirectory = resolve('work', 'files');
 
 function setup(files: string[] = []) {
     const notices: DownloadNotice[] = [];
     const makeDirectory = vi.fn();
     const downloads = new BrowserDownloads({
-        defaultDirectory: () => '/home/me/Downloads',
+        defaultDirectory: () => downloadsDirectory,
         exists: path => files.includes(path),
         makeDirectory,
         notify: (_window, notice) => notices.push(notice),
@@ -70,28 +77,30 @@ describe('saving downloads', () => {
     });
 
     it('puts a file in the Downloads folder under its own name, and tells the window when it is there', () => {
-        const { downloads, notices, window, item } = setup(['/home/me/Downloads/a.txt']);
+        const { downloads, notices, window, item } = setup([join(downloadsDirectory, 'a.txt')]);
         const file = item('a.txt');
 
-        expect(downloads.configure({ askWhere: false, directory: null })).toBe('/home/me/Downloads');
+        expect(downloads.configure({ askWhere: false, directory: null })).toBe(downloadsDirectory);
         expect(downloads.save(file, window)).toBe(true);
-        expect(file.setSavePath).toHaveBeenCalledExactlyOnceWith('/home/me/Downloads/a (1).txt');
+        expect(file.setSavePath).toHaveBeenCalledExactlyOnceWith(join(downloadsDirectory, 'a (1).txt'));
 
         file.finish('completed');
 
         expect(notices).toEqual([{ state: 'completed', id: expect.any(String), name: 'a (1).txt' }]);
         const [notice] = notices;
-        expect(notice?.state === 'completed' && downloads.pathOf(notice.id)).toBe('/home/me/Downloads/a (1).txt');
+        expect(notice?.state === 'completed' && downloads.pathOf(notice.id)).toBe(
+            join(downloadsDirectory, 'a (1).txt')
+        );
     });
 
     it('uses the folder the person chose, and makes it when it is gone', () => {
         const { downloads, makeDirectory, window, item } = setup();
         const file = item('a.txt');
-        downloads.configure({ askWhere: false, directory: '/work/files' });
+        downloads.configure({ askWhere: false, directory: chosenDirectory });
 
         expect(downloads.save(file, window)).toBe(true);
-        expect(makeDirectory).toHaveBeenCalledExactlyOnceWith('/work/files');
-        expect(file.setSavePath).toHaveBeenCalledExactlyOnceWith('/work/files/a.txt');
+        expect(makeDirectory).toHaveBeenCalledExactlyOnceWith(chosenDirectory);
+        expect(file.setSavePath).toHaveBeenCalledExactlyOnceWith(join(chosenDirectory, 'a.txt'));
     });
 
     it('does not give two downloads that run together the same name', () => {
@@ -103,13 +112,13 @@ describe('saving downloads', () => {
         downloads.save(first, window);
         downloads.save(second, window);
 
-        expect(second.setSavePath).toHaveBeenCalledExactlyOnceWith('/home/me/Downloads/a (1).txt');
+        expect(second.setSavePath).toHaveBeenCalledExactlyOnceWith(join(downloadsDirectory, 'a (1).txt'));
 
         // The name is free again once its download ended without a file.
         first.finish('cancelled');
         const third = item('a.txt');
         downloads.save(third, window);
-        expect(third.setSavePath).toHaveBeenCalledExactlyOnceWith('/home/me/Downloads/a.txt');
+        expect(third.setSavePath).toHaveBeenCalledExactlyOnceWith(join(downloadsDirectory, 'a.txt'));
     });
 
     it('reports a failed download, and nothing for a cancelled one', () => {
@@ -150,6 +159,6 @@ describe('saving downloads', () => {
 
         const ids = notices.flatMap(notice => (notice.state === 'completed' ? [notice.id] : []));
         expect(downloads.pathOf(ids[0]!)).toBeUndefined();
-        expect(downloads.pathOf(ids[50]!)).toBe('/home/me/Downloads/f50.txt');
+        expect(downloads.pathOf(ids[50]!)).toBe(join(downloadsDirectory, 'f50.txt'));
     });
 });
