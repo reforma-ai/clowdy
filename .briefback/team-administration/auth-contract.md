@@ -161,3 +161,52 @@ compiles with the `v` flag and refused, and the page now drops its proof only wh
 `GET /auth/session` answers 401. Earlier text in this file and in
 `desktop-auth-checks.md` saying that a desktop cannot revoke its own credential is
 superseded. Checks are recorded in `desktop-auth-checks.md`.
+
+## Stage 3 invitation extension
+
+Stage 3 adds bearer invitations under the same `/auth` browser boundary. Links use
+`#invite=TOKEN`: the page removes the fragment before rendering and keeps the
+secret in memory. It never puts the token in origin storage or query parameters.
+An invitation names an Organization, role and All or Selected Spaces. It names no
+account or email. Possession permits the signed-in account to join, or permits
+creation of one individual login/password account. Existing accounts sign in
+once per backend and can join several Organizations with their stable user ID.
+A pending invitation does not grant any data access by itself.
+
+- POST `/auth/invitations/inspect` with `{token}` describes the Organization,
+  role and Space scope, without account information
+- POST `/auth/invitations/register` with `{token,name,login,password}` atomically
+  creates the account/password identity and membership and consumes the link;
+  the person then signs in normally
+- POST `/auth/invitations/accept` with `{token}` requires session, proof and CSRF
+  and consumes the link as that session's account
+- GET `/auth/invitations?teamId=ORG` lists that Organization's invitations for
+  its administrator, without token hashes or bearer values
+- POST `/auth/invitations` with `{teamId,role,spaceAccess,spaceIds?,expiresIn?}`
+  issues an invitation and returns its bearer token once; `expiresIn` is
+  milliseconds, from one minute to seven days, default one day
+- POST `/auth/invitations/revoke` with `{teamId,id}` withdraws a pending link
+- GET `/auth/members?teamId=ORG` returns the Organization's members and scope
+  for its administrator
+- POST `/auth/members` with `{teamId,userId,membership}` updates an existing
+  membership, or removes it when `membership` is `null`
+
+All administrator writes require session, proof and CSRF and current Organization
+administrator authority. A member cannot discover accounts outside their normal
+Space access through these routes. Issuance validates every selected Space belongs
+to the intended Organization. Admin invitations use All Spaces. Expired, revoked,
+already consumed and existing-membership acceptance attempts fail without changing
+account identity or membership. Accepting never silently replaces an existing
+membership. Membership removal preserves the account, unrelated memberships and
+historical records, and uses the established immediate access revocation service.
+
+Schema 12 adds invitation storage. The v11 upgrade takes a private recoverable
+backup before a transactional migration; v9/v10 follow their existing safe upgrade
+chain first. Previous binaries reject schema 12. Never roll back by overwriting a
+newer database: preserve it, stop the backend and explicitly restore a compatible
+backup. Invitation issuance, acceptance, revocation, expiry and membership changes
+are audited without invitation secrets or password material.
+
+The minimal browser path provides acceptance and individual account creation.
+Full Organization management pages remain Stage 4. Native `/v1` keeps its Origin,
+bearer and protocol boundaries; invitation acceptance creates no execution operation.

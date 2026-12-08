@@ -11,11 +11,18 @@ export interface Access {
 }
 export function readEntry(location: Pick<Location, 'href'>, history: Pick<History, 'replaceState'>) {
     const url = new URL(location.href);
-    const token = new URLSearchParams(url.hash.slice(1)).get('setup') ?? '';
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    const token = fragment.get('setup') ?? '';
+    const invitation = fragment.get('invite') ?? '';
     if (url.hash) history.replaceState(null, '', `${url.pathname}${url.search}`);
     const id = url.searchParams.get('desktop');
     const state = url.searchParams.get('state');
-    return { token, desktop: id && state ? { id, state } : null, invalidDesktop: !!(id || state) && !(id && state) };
+    return {
+        token,
+        invitation,
+        desktop: id && state ? { id, state } : null,
+        invalidDesktop: !!(id || state) && !(id && state),
+    };
 }
 export class AuthError extends Error {
     constructor(

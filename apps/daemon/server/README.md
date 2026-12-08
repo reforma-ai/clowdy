@@ -56,7 +56,7 @@ clowdy-server roles set daemon,backend    # start the roles added, stop and disa
 
 `install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
 
-The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 and 10 upgrade to schema 11 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
+The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9, 10 and 11 upgrade to schema 12 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
 
 The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
 
@@ -120,7 +120,8 @@ The backend's schema is `PRAGMA user_version` of `backend.sqlite`. Release by re
 | --- | --- |
 | Its own schema | Opens it |
 | Schema 9 → 10 | Writes a copy of it beside the database (`backend.v9-<time>-<id>.sqlite`, 0600), then upgrades it in one transaction: every account, Organization, Space, task and pairing stays, and existing members keep access to all Spaces. A failure leaves the schema 9 database as it was |
-| Schema 10 → 11 | Writes a compatible `backend.v10-<time>-<id>.sqlite` copy, then adds authentication and credential lifecycle records in one transaction. Existing accounts and credentials remain; schema 9 upgrades through both steps. |
+| Schema 10 → 11 | Writes a compatible `backend.v10-<time>-<id>.sqlite` copy, then adds authentication and credential lifecycle records in one transaction. Existing accounts and credentials remain. |
+| Schema 11 → 12 | Writes a compatible `backend.v11-<time>-<id>.sqlite` copy, then adds invitation records in one transaction. Older supported databases upgrade through each step to schema 12. |
 | Any unsupported schema, older or newer | Refuses it and does not start. Older releases cannot open a newer schema or widen what Selected Spaces allow |
 
 With the backend role, `upgrade` (and `install` over another version) does this with the backend:
@@ -137,7 +138,7 @@ A backend that was not running is left stopped, and its database is upgraded at 
 
 Upgrading a schema 9 host: run the new package's `install.sh` (or `install --update-only` of the unpacked package), not the `clowdy-server upgrade` of the release installed now. The installed release's `upgrade` predates this recovery: it copies the backend while it runs and, if the new backend fails after the schema change, goes back without putting the copy back, which leaves the backend down until you restore the copy by hand (stop it, keep `backend.sqlite`, put the copy in its place, remove `backend.sqlite-wal` and `-shm`, start it).
 
-The pre-upgrade copies older than the two newest are pruned at each upgrade, except the ones `state` records for `rollback --restore-backup`. Copies made with `backup` or `backend backup`, `before-rollback-*` and `failed-upgrade-*` copies, and the backend's own `backend.v9-*.sqlite` and `backend.v10-*.sqlite` are never deleted: remove them yourself once they are no longer needed.
+The pre-upgrade copies older than the two newest are pruned at each upgrade, except the ones `state` records for `rollback --restore-backup`. Copies made with `backup` or `backend backup`, `before-rollback-*` and `failed-upgrade-*` copies, and the backend's own `backend.v9-*.sqlite`, `backend.v10-*.sqlite` and `backend.v11-*.sqlite` are never deleted: remove them yourself once they are no longer needed.
 
 ### Rolling back
 
@@ -202,7 +203,7 @@ If restart fails, check `clowdy-server logs`: the IP must be assigned to this ho
 
 ## Web pages
 
-The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/` and the files under `/assets/`. The page supports individual account setup, recovery, sign-in, session revocation and desktop consent. Organization invitations and administration are later stages. The desktop app's local backend and a backend run from the sources have no `web/` folder and serve no page; `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points a backend at another build of `apps/web`.
+The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/` and the files under `/assets/`. The page supports individual account setup, recovery, sign-in, session revocation and desktop consent. Invitation acceptance is available; full Organization administration follows in the next stage. The desktop app's local backend and a backend run from the sources have no `web/` folder and serve no page; `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points a backend at another build of `apps/web`.
 
 Only those files answer, and only to `GET` and `HEAD` from an allowed host. The dedicated `/auth/*` boundary accepts same-origin browser requests with its session proof and CSRF protection. Native `/v1/*` routes still refuse browser Origins. The pages come with a content security policy that allows only the backend's own files, `no-referrer`, `nosniff` and no framing.
 
@@ -269,7 +270,7 @@ for current checks and remaining gaps.
 | `~/.local/share/clowdy/server/.lock` | The lock of the commands above |
 | `~/.local/share/clowdy/server/roles` | The roles of this host |
 | `~/.local/share/clowdy/daemon/` | The daemon's data: `clowdy.db`, `daemon.json` (port and token, 0600), `backend-worker.sqlite` (pairings, 0600), `backups/` |
-| `~/.local/share/clowdy/backend/` | The backend's data: `backend.sqlite`, `endpoint.json`, `local-credentials.json` (0600), `backups/`, and `backend.v9-*.sqlite` or `backend.v10-*.sqlite` for schema upgrades |
+| `~/.local/share/clowdy/backend/` | The backend's data: `backend.sqlite`, `endpoint.json`, `local-credentials.json` (0600), `backups/`, and private `backend.v*.sqlite` copies for schema upgrades |
 | `~/.config/systemd/user/clowdy-daemon.service`, `clowdy-backend.service` | The units |
 | `~/.config/clowdy/server.env`, `backend.env` | Your settings, one file per role |
 

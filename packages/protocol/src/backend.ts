@@ -52,6 +52,10 @@ export interface BackendMembershipInput {
 /** Who made an administrative change: the server's administrative credential, an Organization administrator or the backend itself. */
 export type BackendAuditActor = { kind: 'admin' } | { kind: 'user'; userId: BackendUserId } | { kind: 'system' };
 export type BackendAuditAction =
+    | 'invitation.issued'
+    | 'invitation.accepted'
+    | 'invitation.revoked'
+    | 'invitation.expired'
     | 'organization.created'
     | 'membership.set'
     | 'membership.removed'
@@ -668,6 +672,37 @@ export type BackendDesktopPoll =
       };
 
 export interface BackendAuthRoutes {
+    'POST /auth/invitations': { body: BackendInvitationInput; response: BackendInvitation & { token: string } };
+    'GET /auth/invitations': { query: { teamId: string }; response: BackendInvitation[] };
+    'POST /auth/invitations/revoke': { body: { teamId: string; id: string }; response: { ok: true } };
+    'POST /auth/invitations/accept': { body: { token: string }; response: { ok: true } };
+    'POST /auth/invitations/register': {
+        body: { token: string; name: string; login: string; password: string };
+        response: { ok: true };
+    };
+    'POST /auth/invitations/inspect': {
+        body: { token: string };
+        response: {
+            organization: { id: string; name: string };
+            role: BackendRole;
+            spaceAccess: BackendSpaceAccess;
+            spaces: { id: string; name: string }[];
+            expiresAt: number;
+        };
+    };
+    'GET /auth/members': {
+        query: { teamId: string };
+        response: { users: BackendUser[]; memberships: BackendMembership[] };
+    };
+    'POST /auth/members': {
+        body: {
+            teamId: string;
+            userId: string;
+            membership: { role: BackendRole; spaceAccess?: BackendSpaceAccess; spaceIds?: string[] } | null;
+        };
+        response: { ok: true };
+    };
+
     'POST /auth/login': {
         body: { login: string; password: string };
         response: BackendBrowserSession & { proof: string };
@@ -693,4 +728,19 @@ export interface BackendAuthRoutes {
         body: { id: string; pollSecret: string; state: string };
         response: BackendDesktopPoll;
     };
+}
+
+export interface BackendInvitationInput {
+    teamId: string;
+    role: BackendRole;
+    spaceAccess: BackendSpaceAccess;
+    spaceIds?: string[];
+    /** Milliseconds, one minute to seven days; defaults to one day */
+    expiresIn?: number;
+}
+export interface BackendInvitation extends Omit<BackendInvitationInput, 'expiresIn'> {
+    id: string;
+    expiresAt: number;
+    state: 'pending' | 'accepted' | 'revoked' | 'expired';
+    acceptedUserId: string | null;
 }
