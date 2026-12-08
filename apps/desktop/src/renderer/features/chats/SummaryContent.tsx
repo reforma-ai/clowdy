@@ -13,7 +13,7 @@ import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
 import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
-import { summaryGitState, useSummaryGit } from './useSummaryGit';
+import { type SummaryGit, summaryGitState, useSummaryGit } from './useSummaryGit';
 
 import type { Chat, GitChanges, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
@@ -54,42 +54,9 @@ export function SummaryContent({
 }) {
     const { blocks, progress, lastRun } = useBlocksToShow(chat, run, stream);
     const git = useSummaryGit(chat);
-    const root = useRootStore();
-    const project = useProjectState();
-    const state = summaryGitState(git);
-    const base = state.kind === 'repository' && state.status.base.state === 'ready' ? state.status.base : undefined;
-    const generation = git.facts?.generation;
+    const changes = useSummaryChanges(git, 'branch');
+    const allChanges = useSummaryChanges(git, 'all');
     const { folder, workspace } = git.place;
-    const head = state.kind === 'repository' ? state.status.head : undefined;
-    const headKey = head?.kind === 'detached' ? head.commit : head?.name;
-    const key = JSON.stringify([project.id, folder.id, workspace?.id, head?.kind, headKey, base?.mergeBase]);
-    const [read, setRead] = useState<{ key: string; changes: GitChanges | null }>();
-    useEffect(() => {
-        if (!base) return;
-        let active = true;
-        const place = { folderId: folder.id, ...(workspace && { workspaceId: workspace.id }) };
-        root.transport
-            .getGitChanges(project.id, place, 'branch')
-            .then(changes => {
-                if (active) setRead({ key, changes });
-            })
-            .catch(() => {
-                if (active)
-                    setRead(previous =>
-                        previous?.key === key && previous.changes ? previous : { key, changes: null }
-                    );
-            });
-        return () => {
-            active = false;
-        };
-    }, [root, project.id, folder.id, workspace?.id, key, generation]);
-    const answer = read?.key === key ? read.changes : undefined;
-    const changes =
-        answer && answer.isRepository && answer.baseState === 'ready' && answer.from === base?.mergeBase
-            ? answer
-            : answer === undefined
-              ? undefined
-              : null;
     const commits = useRef<HTMLDivElement>(null);
 
     return (
@@ -104,8 +71,50 @@ export function SummaryContent({
             <SummaryPullRequests key={`${chat.id}/${folder.id}/${workspace?.id ?? ''}/${git.branch ?? ''}`} git={git} />
             {blocks.includes('tasks') && progress && <TasksBanner key={chat.id} progress={progress} />}
             <RunningAgents chat={chat} />
-            <SummaryBranchLists git={git} changes={changes} commitsRef={commits} />
+            <SummaryBranchLists git={git} changes={allChanges} commitsRef={commits} />
             <SummaryServers place={git.place} />
         </div>
     );
+}
+
+function useSummaryChanges(git: SummaryGit, scope: 'branch' | 'all') {
+    const root = useRootStore();
+    const project = useProjectState();
+    const state = summaryGitState(git);
+    const base = state.kind === 'repository' ? state.status.base : undefined;
+    const mergeBase = base?.state === 'ready' ? base.mergeBase : undefined;
+    const generation = git.facts?.generation;
+    const { folder, workspace } = git.place;
+    const head = state.kind === 'repository' ? state.status.head : undefined;
+    const headKey = head?.kind === 'detached' ? head.commit : head?.name;
+    const key = JSON.stringify([project.id, folder.id, workspace?.id, head?.kind, headKey, base?.state, mergeBase]);
+    const [read, setRead] = useState<{ key: string; changes: GitChanges | null }>();
+    useEffect(() => {
+        if (!base || (scope === 'branch' && base.state !== 'ready')) return;
+        let active = true;
+        const place = { folderId: folder.id, ...(workspace && { workspaceId: workspace.id }) };
+        root.transport
+            .getGitChanges(project.id, place, scope)
+            .then(changes => {
+                if (active) setRead({ key, changes });
+            })
+            .catch(() => {
+                if (active)
+                    setRead(previous =>
+                        previous?.key === key && previous.changes ? previous : { key, changes: null }
+                    );
+            });
+        return () => {
+            active = false;
+        };
+    }, [root, project.id, folder.id, workspace?.id, key, generation, scope]);
+    const answer = read?.key === key ? read.changes : undefined;
+    return answer &&
+        answer.isRepository &&
+        answer.baseState === base?.state &&
+        (base?.state !== 'ready' || answer.from === mergeBase)
+        ? answer
+        : answer === undefined
+          ? undefined
+          : null;
 }

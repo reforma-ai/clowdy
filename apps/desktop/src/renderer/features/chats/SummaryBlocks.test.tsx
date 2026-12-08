@@ -468,14 +468,14 @@ describe('the context block', () => {
 });
 
 describe('the changes block', () => {
-    it('keeps branch files and commit counts visible while the same place refreshes', async () => {
+    it('keeps changed files and commit counts visible while the same place refreshes', async () => {
         let release: (() => void) | undefined;
         let waiting: Promise<void> | undefined;
         await start({
             wrap: base =>
                 overrideTransport(base, {
                     getGitChanges: async (...args) => {
-                        if (args[2] === 'branch' && waiting) await waiting;
+                        if (waiting) await waiting;
                         return base.getGitChanges(...args);
                     },
                 }),
@@ -1374,7 +1374,7 @@ describe('the rows of the changes group', () => {
         expect(infoPanel()).toBeNull();
     });
 
-    it('scrolls to the branch lists and opens a file in branch scope', async () => {
+    it('scrolls to the branch lists and opens an uncommitted file in all changes scope', async () => {
         const scroll = vi.fn();
         Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
         await start({ wrap: crowded, tweak: noPullRequest });
@@ -1383,9 +1383,10 @@ describe('the rows of the changes group', () => {
         expect(scroll).toHaveBeenCalledOnce();
         expect((scroll.mock.instances[0] as HTMLElement).contains(block('Commits'))).toBe(true);
         expect(rowIn('Workspace', 'Show branch commits').textContent).toContain('30 commits (4 files)');
-        await press(rowIn('Changed files', 'Open src/booking/price.ts in Changes'));
-        expect(model().scope).toBe('branch');
-        expect(model().revealRequest).toBe('src/booking/price.ts');
+        expect(rowIn('Changed files', 'Open src/booking/price.ts in Changes')).toBeTruthy();
+        await press(rowIn('Changed files', 'Open notes.md in Changes'));
+        expect(model().scope).toBe('all');
+        expect(model().revealRequest).toBe('notes.md');
         expect(store.ui.forProject(FIXTURE_PROJECT_ID).sidePanelTab).toBe('changes');
         expect(infoPanel()).toBeNull();
     });
@@ -1404,13 +1405,13 @@ describe('the rows of the changes group', () => {
         expect(model().scope).toBe(commitScope(FIXTURE_GIT_COMMITS[0]!.sha));
     });
 
-    it('limits long branch lists and expands them on request', async () => {
+    it('limits long changed file lists and expands them on request', async () => {
         await start({
             wrap: base =>
                 overrideTransport(base, {
                     getGitChanges: async (...args) => {
                         const result = await base.getGitChanges(...args);
-                        if (!result.isRepository || args[2] !== 'branch') return result;
+                        if (!result.isRepository || args[2] !== 'all') return result;
                         const files = [
                             ...result.files,
                             ...Array.from({ length: 8 }, (_, index) => ({
@@ -1423,7 +1424,7 @@ describe('the rows of the changes group', () => {
                 }),
         });
         await open();
-        expect(text('Workspace')).toContain('12 files');
+        expect(text('Workspace')).toContain('4 files');
         expect(text('Changed files')).not.toContain('7.txt');
         expect(text('Changed files')).toContain('Binary');
         const show = [...block('Changed files').querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
@@ -1442,7 +1443,7 @@ describe('the rows of the changes group', () => {
                 overrideTransport(base, {
                     getGitChanges: async (...args) => {
                         const result = await base.getGitChanges(...args);
-                        return result.isRepository && args[2] === 'branch'
+                        return result.isRepository && (args[2] === 'branch' || args[2] === 'all')
                             ? { ...result, from: '0'.repeat(40) }
                             : result;
                     },
@@ -1450,7 +1451,7 @@ describe('the rows of the changes group', () => {
         });
         await open();
         expect(rowIn('Workspace', 'Show branch commits')).toBeNull();
-        expect(text('Changed files')).toContain("Couldn't read branch files");
+        expect(text('Changed files')).toContain("Couldn't read changed files");
     });
 
     it('keeps the uncommitted and upstream actions separate from branch lists', async () => {
