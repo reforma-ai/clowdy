@@ -95,7 +95,8 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** Two clients see the same task board; distinct Spaces remain isolated; Agent task tools and UI read/write the same rows; task assign/claim is atomic under contention; Task assignees are user IDs; active-run and location references contain backend/machine identity.
 **Verify:** Focused task API, task-tool and concurrent-claim tests; two independent clients and agent CLI fixture.
-**Commits:** None yet.
+**Changes:** Backend `BackendTasks` (`apps/daemon/src/backend/tasks.ts`, `taskSchema.ts`) owns numbering, statuses, graph, labels, comments, logical-folder references, member assignees, compare-and-set updates, durable claims (one live claim by partial unique index) and machine-qualified locations; routes in `BackendTaskRoutes`. Administrator-issued machine credentials and Space grants stand in for Stage 3 pairing. Daemon: `CLOWDY_BACKEND_LINKS` links a project to a backend Space; its agent task tools (`runs/backend-task-tools.ts`, same names for CLI/MCP) call the backend; local `task.*` commands are refused for it. Not moved: archive, delete, task start, chat task list, Linear sync, comment edit/delete. Desktop board and commands on backend routes remain Stage 7 (contract in `apps/daemon/src/backend/README.md`).
+**Commits:** `a27f8e681` — task authority, agent bridge and claims; parent reran 13 tests / 83 assertions exit 0. UI and remaining task operations are integration work in Stages 5/7; leave Stage 2 in Review until integrated.
 
 ## Stage 3 — Register and connect execution machines
 
@@ -104,10 +105,10 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **This stage:** Give a daemon a persistent machine identity, multiple backend memberships, capability inventory and online status. Use authenticated worker-initiated connections to a backend (including direct local optimization); route request and response envelopes by backend, machine and execution ID. Make personal machines private by default; team machines explicitly shared and restricted through grants. Protect credentials and use authenticated transport outside loopback.
 
-- [ ] Complete
-  - [ ] Linux, Mac and Windows are first-class machine types
-  - [ ] One machine connects to two backends and unrelated users cannot enumerate or use its private resources
-  - [ ] Reconnect does not duplicate accepted requests or lose acknowledged status
+- [x] Complete
+  - [x] Linux, Mac and Windows are first-class machine types
+  - [x] One machine connects to two backends and unrelated users cannot enumerate or use its private resources
+  - [x] Reconnect does not duplicate accepted requests or lose acknowledged status
 
 **Read**
 
@@ -125,7 +126,8 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** Linux, Mac and Windows are first-class machine types; One machine connects to two backends and unrelated users cannot enumerate or use its private resources; Reconnect does not duplicate accepted requests or lose acknowledged status.
 **Verify:** Transport contract and reconnect tests; two worker processes, access-denial and restart fixtures.
-**Commits:** None yet.
+**Changes:** One-time pairing codes (`POST /v1/pairings`, `POST /v1/pair`) bind a worker's persistent `machineKey` to an owner per backend; worker store `backend-worker.sqlite` holds memberships, project links, receipts and outbox (replaces `CLOWDY_BACKEND_LINKS` and admin-issued machine credentials). Personal machines are invisible (404) to others; owner shares with a team, optionally restricted, and grants Spaces. Worker dials `GET /v1/worker/connect` (WebSocket, hello/welcome, online/lastSeen/capabilities); durable idempotent requests limited to `BACKEND_MACHINE_OPS` (only `machine.ping` now), access rechecked before delivery, receipts prevent re-execution, interrupted requests fail. Non-loopback needs TLS (pinned CA supported). Contract: `apps/daemon/src/backend/README.md` → Machines. Independent review fixed 5 defects (expiry of delivered requests, old socket after re-pair, result lost on connection rotation, CA change not reconnecting, results visible after access loss). Gaps: desktop UI (Stage 7), task/chat ops (4/5), result push, certificate issuance, pairing rate limit, keychain storage.
+**Commits:** None yet — 23 tests / 184 assertions passed (backend, backend-tasks, backend-machines incl. real two-backend/two-worker processes and TLS), Biome clean; daemon typecheck clean for this stage (one error in another agent's untracked `src/workspace-provisioning/`).
 
 ## Stage 4 — Prepare Space folders and worktrees on the chosen machine
 
@@ -155,7 +157,7 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** First chat on server automatically clones all Git folders and prepares selected mode; Second chat reuses the managed clone; explicitly linked paths are reused; Non-Git folder, denied clone, dirty checkout and concurrent provisioning are reported safely.
 **Verify:** Temporary local bare repositories and multiple isolated worker roots; provisioning and worktree regression tests.
-**Commits:** None yet.
+**Commits:** `b8bfb23c0` — worker-local provisioning service; parent checked 9 tests / 25 assertions exit 0. Actual backend folder definitions and transport integration remain Stage 5; in Review.
 
 ## Stage 5 — Centralize chat history and route execution
 
