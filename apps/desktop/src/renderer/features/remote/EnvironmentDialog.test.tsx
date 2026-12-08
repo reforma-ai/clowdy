@@ -11,9 +11,13 @@ import { BUILD, mockBridge, press, settle, stateOf, type } from './testing';
 const field = (label: string) => document.body.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const errors = () => [...document.body.querySelectorAll('[role="alert"]')].map(node => node.textContent);
 const submit = () => press(document.body.querySelector('button[type="submit"]'));
-const open = async (props: Parameters<typeof openEnvironmentDialog>[0]) => {
+const open = async (props: Parameters<typeof openEnvironmentDialog>[0], direct = false) => {
     act(() => openEnvironmentDialog(props));
     await settle();
+    if (!props.environment && !direct) {
+        await press([...document.body.querySelectorAll('button')].find(button => button.textContent === 'SSH'));
+        await settle();
+    }
 };
 
 beforeEach(() => {
@@ -31,11 +35,7 @@ afterEach(async () => {
 describe('Add environment', () => {
     it('offers direct connection with a masked token and saves its target', async () => {
         const bridge = mockBridge(stateOf(null));
-        await open({ bridge });
-        await act(async () => {
-            Modal.opened[0].selectTab('direct');
-        });
-        await settle();
+        await open({ bridge }, true);
         expect(field('Server token').type).toBe('password');
         expect(field('Identity file')).toBeNull();
         const guide = document.body.querySelector<HTMLAnchorElement>(
@@ -63,9 +63,7 @@ describe('Add environment', () => {
         ['a'.repeat(64), 'Enter the port'],
     ])('identifies missing direct fields', async (token, message) => {
         const bridge = mockBridge(stateOf(null));
-        await open({ bridge });
-        await act(async () => Modal.opened[0].selectTab('direct'));
-        await settle();
+        await open({ bridge }, true);
         await type(field('Host'), '10.1.2.3');
         await type(field('Server token'), token);
         await submit();

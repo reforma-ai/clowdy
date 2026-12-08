@@ -5,6 +5,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { useState } from 'react';
 
 import { isValidRemoteHost } from '../../../shared/remote';
@@ -38,12 +39,14 @@ export function openEnvironmentDialog(props: EnvironmentDialogProps): void {
         openFormDialog({
             width: 480,
             ariaLabel: 'Add machine',
-            tabs: [
-                { id: 'ssh', title: 'SSH', component: <EnvironmentForm {...props} direct={false} /> },
-                { id: 'direct', title: 'Direct', component: <EnvironmentForm {...props} direct /> },
-            ],
+            component: <AddMachineForm {...props} />,
         });
     }
+}
+
+function AddMachineForm(props: EnvironmentDialogProps) {
+    const [direct, setDirect] = useState(true);
+    return <EnvironmentForm key={direct ? 'direct' : 'ssh'} {...props} direct={direct} onModeChange={setDirect} />;
 }
 
 /** One text field of the form, with its label, a line of help, and the error it is shown with. */
@@ -92,7 +95,12 @@ function Field({
     );
 }
 
-function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps & { direct: boolean }) {
+function EnvironmentForm({
+    bridge,
+    environment,
+    direct,
+    onModeChange,
+}: EnvironmentDialogProps & { direct: boolean; onModeChange?: (direct: boolean) => void }) {
     const { modal } = useModalContext();
     const [fields, setFields] = useState<EnvironmentFields>(() => fieldsOf(environment));
     // A field shows its error once the person has left it, and every field does after a first try to save.
@@ -184,9 +192,6 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
         <DialogLayout
             className={styles.layout}
             title={environment ? 'Edit machine' : 'Add machine'}
-            description={
-                direct ? 'Connect to a server on a network you trust' : 'Install Clowdy on a Linux machine over SSH'
-            }
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="primary" fullWidth isPending={isPending}>
@@ -194,6 +199,24 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                 </Button>
             }
         >
+            {onModeChange && (
+                <ToggleButtonGroup
+                    aria-label="Connection type"
+                    variant="text"
+                    selectedKeys={[direct ? 'direct' : 'ssh']}
+                    isDisabled={isPending}
+                    onSelectionChange={keys => onModeChange(keys.has('direct'))}
+                >
+                    <ToggleButtonGroupItem value="direct">Direct</ToggleButtonGroupItem>
+                    <ToggleButtonGroupItem value="ssh">SSH</ToggleButtonGroupItem>
+                </ToggleButtonGroup>
+            )}
+            <Text variant="sm" color="secondary">
+                {direct
+                    ? 'Connect to an existing Clowdy instance on a trusted network. This connection does not encrypt traffic or verify server identity. '
+                    : 'Install Clowdy on a Linux machine over SSH. '}
+                <SetupGuide direct={direct} />
+            </Text>
             <Field
                 label="Name"
                 description="Optional, defaults to the host"
@@ -204,11 +227,7 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
             <div className={direct ? styles.pair : undefined}>
                 <Field
                     label="Host"
-                    description={
-                        direct
-                            ? 'The server address on your trusted network'
-                            : 'A host name, SSH target or alias from your ~/.ssh/config'
-                    }
+                    description={direct ? undefined : 'A host name, SSH target or alias from your ~/.ssh/config'}
                     placeholder={direct ? '10.0.0.1' : 'deploy@build.example.com'}
                     {...field('host')}
                     onBlur={() => {
@@ -232,11 +251,6 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                                 : 'Enter the token from your server'
                         }
                     />
-                    <Text variant="sm" color="secondary">
-                        Clowdy does not encrypt this connection or verify your VPN or server identity. Use a network you
-                        trust.
-                    </Text>
-                    <SetupGuide direct />
                 </>
             ) : (
                 <>
@@ -250,7 +264,6 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                         placeholder="~/.ssh/id_ed25519"
                         {...field('identityFile')}
                     />
-                    <SetupGuide />
                 </>
             )}
             {failure && (
@@ -264,21 +277,19 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
 
 function SetupGuide({ direct = false }: { direct?: boolean }) {
     return (
-        <Text as="div" variant="sm" color="secondary">
-            <Button
-                variant="inline"
-                color="primary"
-                size="sm"
-                href={
-                    direct
-                        ? 'https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#direct-connections-on-a-trusted-network'
-                        : 'https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install'
-                }
-                target="_blank"
-                rel="noreferrer"
-            >
-                {direct ? 'Direct connection setup' : 'Linux setup guide'}
-            </Button>
-        </Text>
+        <Button
+            variant="inline"
+            color="primary"
+            size="sm"
+            href={
+                direct
+                    ? 'https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#direct-connections-on-a-trusted-network'
+                    : 'https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install'
+            }
+            target="_blank"
+            rel="noreferrer"
+        >
+            {direct ? 'Direct connection setup' : 'Linux setup guide'}
+        </Button>
     );
 }
