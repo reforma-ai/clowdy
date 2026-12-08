@@ -3,6 +3,7 @@ import { makeAutoObservable, runInAction } from 'mobx';
 import { reasonOf } from '../remote/remoteActions';
 import {
     CHOOSE_IDENTITY,
+    FOLDER_UNKNOWN,
     type GitHubIdentityChoice,
     GitHubIdentityPreferences,
     gitHubRepositoryOf,
@@ -72,16 +73,25 @@ export class GitHubIdentity {
             ?.machineId;
     }
 
-    /** `owner/name` of the chat's folder on github.com; undefined until the folders are read, and for a folder that is no GitHub repository. */
-    get repository(): string | undefined {
+    /**
+     * The chat's Space folder: undefined while the folders are read, null when the link names none or the Space has no such folder. A chat whose folder is
+     * unknown has no identity chosen: nothing reaches GitHub until the person picks one, and only this computer's own account can be picked.
+     */
+    get folder(): BackendFolder | null | undefined {
+        if (!this.link.folderId) return null;
         if (this.folders.state !== 'ready') return undefined;
-        const folder = this.folders.value.find(candidate => candidate.id === this.link.folderId);
-        return gitHubRepositoryOf(folder?.git?.url);
+        return this.folders.value.find(candidate => candidate.id === this.link.folderId) ?? null;
     }
 
-    /** Whether the selector applies: the chat's folder is a GitHub repository. Unknown while the folders are read. */
+    /** `owner/name` of the chat's folder on github.com; undefined until the folders are read, and for a folder that is no GitHub repository. */
+    get repository(): string | undefined {
+        const { folder } = this;
+        return folder ? gitHubRepositoryOf(folder.git?.url) : undefined;
+    }
+
+    /** Whether the selector applies: the chat's folder is a GitHub repository, or it is unknown. Unknown while the folders are read. */
     get applies(): boolean | undefined {
-        if (!this.link.folderId) return false;
+        if (this.folder === null) return true;
         if (this.folders.state === 'loading') return undefined;
         if (this.folders.state === 'failed') return true;
         return this.repository !== undefined;
@@ -103,19 +113,22 @@ export class GitHubIdentity {
     }
 
     get selected(): GitHubIdentityChoice | null {
-        return this.picked ?? this.link.gitIdentity;
+        // The creation identity was chosen for a folder that cannot be found now: it stands for nothing until the person picks again.
+        return this.picked ?? (this.folder === null ? null : this.link.gitIdentity);
     }
 
     get options(): GitHubIdentityOption[] {
         const { repository } = this;
         const team =
-            this.grants.state === 'loading'
-                ? 'Loading the team access'
-                : this.grants.state === 'failed'
-                  ? `Couldn't read the team access: ${this.grants.error}`
-                  : repository
-                    ? teamUnavailable(repository, this.grant)
-                    : 'Not a GitHub repository';
+            this.folder === null
+                ? FOLDER_UNKNOWN
+                : this.grants.state === 'loading'
+                  ? 'Loading the team access'
+                  : this.grants.state === 'failed'
+                    ? `Couldn't read the team access: ${this.grants.error}`
+                    : repository
+                      ? teamUnavailable(repository, this.grant)
+                      : 'Not a GitHub repository';
         const personal = this.owner === undefined ? 'Loading the machine' : this.owner ? undefined : NOT_OWNER;
         return [
             { id: 'personal', ...(personal && { disabledReason: personal }) },
@@ -140,13 +153,15 @@ export class GitHubIdentity {
             return { kind: 'blocked', reason: `Couldn't read the Space folder: ${this.folders.error}` };
         }
         const { selected, repository } = this;
-        if (this.applies === undefined || !repository)
+        if (this.folder === null && selected === null) return { kind: 'blocked', reason: FOLDER_UNKNOWN };
+        if (this.folder !== null && (this.applies === undefined || !repository))
             return { kind: 'blocked', reason: 'Loading the GitHub identity' };
         if (selected === null) return { kind: 'blocked', reason: CHOOSE_IDENTITY };
         const reason = this.options.find(option => option.id === selected)?.disabledReason;
         // A choice that stopped being allowed stays chosen: the actions say why, and the other identity is never used in its place.
         if (reason) return { kind: 'blocked', reason };
         if (selected === 'personal') return undefined;
+        if (!repository) return { kind: 'blocked', reason: FOLDER_UNKNOWN };
         return {
             kind: 'team',
             repository,

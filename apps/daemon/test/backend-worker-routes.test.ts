@@ -177,7 +177,7 @@ test('the state names each routed chat with its folder and creation identity, ne
     worker.linkChat({ backendId: store.backendId, chatId: 'chat-plain', localChatId: 'local-plain', projectId });
 
     const state = (await (await call('GET', '')).json()) as WorkerBackendState;
-    expect(state.chats.toSorted((a, b) => a.chatId.localeCompare(b.chatId))).toEqual([
+    expect((state.chats ?? []).toSorted((a, b) => a.chatId.localeCompare(b.chatId))).toEqual([
         {
             localChatId: 'local-personal',
             backendId: store.backendId,

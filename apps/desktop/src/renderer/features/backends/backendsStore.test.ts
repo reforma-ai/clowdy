@@ -193,4 +193,24 @@ describe('Backends store', () => {
 
         expect(store.workerFailed).toBe(true);
     });
+
+    it('knows the routed chats only once a read answers with them', async () => {
+        const daemon = mockDaemon({ memberships: [], links: [] });
+
+        await store.start(mockBackends([LOCAL]), daemon.transport).loaded;
+        expect(store.workerChats).toBe('loading');
+        daemon.getBackendWorker.mockRejectedValueOnce(new Error('down'));
+        await store.refreshWorker();
+        expect(store.workerChats).toBe('failed');
+        await store.refreshWorker();
+        // An older daemon answers without the routed chats: still not known.
+        expect(store.workerChats).toBe('failed');
+        daemon.getBackendWorker.mockResolvedValueOnce({ memberships: [], links: [], chats: [] });
+        await store.refreshWorker();
+        expect(store.workerChats).toBe('ready');
+        // A later failed read keeps what was known.
+        daemon.getBackendWorker.mockRejectedValueOnce(new Error('down'));
+        await store.refreshWorker();
+        expect(store.workerChats).toBe('ready');
+    });
 });

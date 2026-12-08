@@ -118,6 +118,8 @@ interface Setup {
     execute?: (request: BackendRequest) => BackendResponse;
     gitWrites?: FixtureGitWritesOptions;
     gitUrl?: string;
+    /** What the window knows of the routed chats; `ready` lists `link`. */
+    workerChats?: 'loading' | 'ready' | 'failed';
 }
 
 const Sidebar = observer(ChangesSidebar);
@@ -130,6 +132,7 @@ const Harness = observer(({ place, chatId }: { place: Place; chatId: string }) =
 });
 
 async function start({
+    workerChats = 'ready',
     link = {},
     owner = ME.id,
     grants = [grantOf(['clone', 'fetch', 'push', 'create_pull_request'])],
@@ -183,6 +186,7 @@ async function start({
                           },
                       ],
         };
+        backends.workerChats = workerChats;
     });
 
     const facts = gitFactsOf(transport);
@@ -537,5 +541,88 @@ describe('the guard on the transport', () => {
 
         await guarded.getGitPullRequest(FIXTURE_PROJECT_ID, { folderId: KEY.folderId });
         expect(read).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('fail-closed GitHub identity', () => {
+    it('keeps a Space project closed until its routed chats are known', async () => {
+        await start({ link: null, workerChats: 'loading' });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+        const pr = vi.spyOn(fixture, 'getGitPullRequest');
+
+        await openMenu(dropdown());
+        expect(isOff('Fetch origin')).toBe(true);
+        expect(item('Fetch origin').textContent).toContain('Checking the GitHub identity');
+        await press(item('Fetch origin'));
+        await settle();
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(pr).not.toHaveBeenCalled();
+    });
+
+    it('stays closed when the routed chats could not be read', async () => {
+        await start({ link: null, workerChats: 'failed' });
+
+        await openMenu(dropdown());
+        expect(isOff('Fetch origin')).toBe(true);
+        expect(item('Fetch origin').textContent).toContain("Couldn't read the GitHub identity");
+    });
+
+    it('opens once the routed chats are known and the chat is not one of them', async () => {
+        await start({ link: null, workerChats: 'loading' });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+        await act(async () => {
+            runInAction(() => {
+                backends.workerChats = 'ready';
+            });
+        });
+        await settle();
+
+        await openMenu(dropdown());
+        expect(isOff('Fetch origin')).toBe(false);
+        await press(item('Fetch origin'));
+        await settle();
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['names no folder', { folderId: null }],
+        ['names a folder the Space no longer has', { folderId: 'folder_gone' }],
+    ] as const)(
+        'treats a chat whose link %s as having no identity, and lets the owner pick their own account',
+        async (_, link) => {
+            await start({ link });
+            const fetch = vi.spyOn(fixture, 'fetchGit');
+
+            expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Choose an identity');
+            expect(note()).toBe("Couldn't find the chat's Space folder");
+            await openMenu(dropdown());
+            expect(isOff('Fetch origin')).toBe(true);
+            await press(item('Fetch origin'));
+            await settle();
+            expect(fetch).not.toHaveBeenCalled();
+            expect(executed).toEqual([]);
+            await closeMenus();
+
+            await openMenu(picker()!);
+            expect(item('Team GitHub App').getAttribute('aria-disabled')).toBe('true');
+            await press(item('Your GitHub account'));
+            await settle();
+            await openMenu(dropdown());
+            await press(item('Fetch origin'));
+            await settle();
+
+            expect(fetch).toHaveBeenCalledTimes(1);
+            expect(executed).toEqual([]);
+        }
+    );
+
+    it('keeps a chat with no known folder closed for a member who does not own the machine', async () => {
+        await start({ link: { folderId: null }, owner: 'user_colleague' });
+
+        await openMenu(picker()!);
+        expect(item('Your GitHub account').getAttribute('aria-disabled')).toBe('true');
+        expect(item('Team GitHub App').getAttribute('aria-disabled')).toBe('true');
     });
 });

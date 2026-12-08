@@ -5,11 +5,21 @@ import { useRootStore } from '../../stores';
 import { backends as windowBackends } from '../backends/backendsStore';
 import { gitFactsOf } from './gitFacts';
 import { gitHubIdentityOf } from './gitHubIdentity';
-import { setGitHubGate } from './gitHubIdentityGate';
+import { type GitHubGate, setGitHubGate } from './gitHubIdentityGate';
+import { CHECKING_IDENTITY, IDENTITY_UNREADABLE } from './gitHubIdentityRules';
 
 import type { Backends } from '../backends/backendsStore';
 import type { Place } from '../sidePanel/currentPlace';
 import type { GitHubIdentity } from './gitHubIdentity';
+
+/**
+ * A place of a project linked to a Space whose routed chats are not known yet: closed until they are, since its chat may be one that must not use this
+ * computer's account. A project with no Space link keeps this computer's Git and `gh`.
+ */
+function unknownLink(backends: Backends, projectId: string): GitHubGate | undefined {
+    if (!backends.linkOf(projectId) || backends.workerChats === 'ready') return undefined;
+    return { kind: 'blocked', reason: backends.workerChats === 'failed' ? IDENTITY_UNREADABLE : CHECKING_IDENTITY };
+}
 
 /**
  * The GitHub identity of the open chat when it is a chat of a Space that this computer runs, and the gate it puts on the place: until another chat's Changes
@@ -37,7 +47,7 @@ export function useChatGitHubIdentity(
         let previous = 'native';
         const key = { projectId, folderId, ...(workspaceId && { workspaceId }) };
         return autorun(() => {
-            const gate = identity?.gate;
+            const gate = identity ? identity.gate : unknownLink(backends, projectId);
             setGitHubGate(projectId, { folderId, workspaceId }, gate);
             const shape = gate ? (gate.kind === 'team' ? `team:${gate.repository}` : 'blocked') : 'native';
             if (shape !== previous) {
@@ -45,7 +55,7 @@ export function useChatGitHubIdentity(
                 runInAction(() => gitFactsOf(transport).refresh(key));
             }
         });
-    }, [identity, projectId, folderId, workspaceId, transport]);
+    }, [identity, projectId, folderId, workspaceId, transport, backends]);
 
     return identity;
 }

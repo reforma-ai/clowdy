@@ -1,4 +1,5 @@
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
+import { NO_ACCESS } from '../backends/backendsStore';
 
 import type { BackendGitHubGrant, BackendGitHubOperation } from '@clowdy/protocol';
 
@@ -26,6 +27,9 @@ export const IDENTITY_LABELS: Record<GitHubIdentityChoice, string> = {
 
 export const NOT_OWNER = 'Only the machine owner can use their own account';
 export const CHOOSE_IDENTITY = 'Choose a GitHub identity';
+export const FOLDER_UNKNOWN = "Couldn't find the chat's Space folder";
+export const CHECKING_IDENTITY = 'Checking the GitHub identity';
+export const IDENTITY_UNREADABLE = "Couldn't read the GitHub identity";
 export const NOT_WITH_TEAM = 'Not available with the team GitHub App';
 export const PUSH_CURRENT_ONLY = 'The team GitHub App pushes only the checked-out branch';
 
@@ -88,7 +92,7 @@ export function teamRefusalWords(
     message: string
 ): string {
     // The backend's own words for a refusal that is not the grant (a Git operation that failed) are shown as they are; the generic refusal means the grant.
-    if (status === 403 && (!message || message === "You don't have access to that")) {
+    if (status === 403 && (!message || message === NO_ACCESS)) {
         return operation === 'create_pull_request'
             ? `Your team can't create pull requests in ${repository}`
             : `Your team has no ${operation} access to ${repository}`;
