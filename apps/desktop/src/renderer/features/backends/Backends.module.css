@@ -61,19 +61,3 @@
     align-items: center;
     gap: var(--spacing-md);
 }
-
-.machineActions {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
-    max-width: 100%;
-}
-
-.machineActions > :first-child {
-    width: 9rem;
-    min-width: 0;
-}
-
-.machineActions > :last-child {
-    flex-shrink: 0;
-}

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -98,9 +99,13 @@ beforeEach(() => {
     root = createRoot(container);
     confirm.mockReset();
     toasts.error.mockReset();
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
 });
 
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+    vi.restoreAllMocks();
     act(() => root.unmount());
     stop?.();
     container.remove();
@@ -152,19 +157,32 @@ describe('Machines page', () => {
         expect(text(group('Build box'))).not.toContain('This computer');
     });
 
-    it('offers Share and Unpair only on the machines the member owns', async () => {
+    it('opens access settings only on machines the member owns', async () => {
         await draw([TEAM_BACKEND]);
 
-        expect(buttonNamed(group('Studio Mac'), 'Unpair Studio Mac')).toBeDefined();
-        expect(buttonNamed(group('Build box'), 'Unpair Build box')).toBeDefined();
-        expect(buttonNamed(group('Ana laptop'), 'Unpair Ana laptop')).toBeUndefined();
-        expect(group('Build box').querySelector('[aria-label="Share Build box with"]')).not.toBeNull();
-        expect(group('Ana laptop').querySelector('[aria-label="Share Ana laptop with"]')).toBeNull();
+        expect(buttonNamed(group('Studio Mac'), 'Settings for Studio Mac')).toBeDefined();
+        expect(buttonNamed(group('Ana laptop'), 'Settings for Ana laptop')).toBeUndefined();
+        await press(buttonNamed(group('Build box'), 'Settings for Build box'));
+        await settle();
+        expect(document.body.querySelector('[aria-label="Share Build box with"]')).not.toBeNull();
+        expect(buttonNamed(document.body, 'Unpair Build box')).toBeDefined();
+    });
+
+    it('does not offer unpair for this computer on its local backend', async () => {
+        await draw([LOCAL], [MINE], {
+            memberships: [{ backendId: LOCAL.backendId!, url: 'u', machineId: MINE.id, pinnedCa: false }],
+            links: [],
+        });
+        await press(buttonNamed(group('Studio Mac'), 'Settings for Studio Mac'));
+        await settle();
+        expect(buttonNamed(document.body, 'Unpair Studio Mac')).toBeUndefined();
     });
 
     it('asks before it unpairs, then removes the machine on the backend', async () => {
         await draw([TEAM_BACKEND]);
-        await press(buttonNamed(group('Build box'), 'Unpair Build box'));
+        await press(buttonNamed(group('Build box'), 'Settings for Build box'));
+        await settle();
+        await press(buttonNamed(document.body, 'Unpair Build box'));
 
         const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 
