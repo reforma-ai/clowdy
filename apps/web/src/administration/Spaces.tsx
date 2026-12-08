@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { auth, type Session } from '../auth';
 import styles from './Administration.module.css';
+import { AiProfiles } from './AiProfiles';
 import { Policy } from './Policy';
 
 import type { BackendSpace } from '@clowdy/protocol';
@@ -208,6 +209,16 @@ export function SpacePage({
                         )}
                     </Box>
                 )
+            )}
+            {!error && (
+                <AiProfiles
+                    key={space.id}
+                    spaceId={space.id}
+                    admin={admin}
+                    archived={!!space.archivedAt}
+                    session={session}
+                    refresh={refresh}
+                />
             )}
             {!error && (
                 <Policy

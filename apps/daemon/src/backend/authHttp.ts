@@ -4,6 +4,7 @@ import { BackendAuth } from './auth';
 import { BackendInvitations } from './invitations';
 import { BackendSettingsService } from './settings';
 import { BackendError, digest } from './store';
+import { BackendTasks } from './tasks';
 
 /** Dedicated browser boundary; never forwards cookies or Origins into the native API. */
 export class BackendAuthHttp {
@@ -57,7 +58,7 @@ export class BackendAuthHttp {
                     const next = await reader.read();
                     if (next.done) break;
                     bytes += next.value.byteLength;
-                    if (bytes > 4096) {
+                    if (bytes > (url.pathname === '/auth/ai-members' ? 100_000 : 4096)) {
                         await reader.cancel();
                         throw new BackendError('invalid');
                     }
@@ -107,6 +108,8 @@ export class BackendAuthHttp {
         const session = this.sessionOf(cookies, proof, origin);
         const actor = { kind: 'client' as const, backendId: this.auth.store.backendId, userId: session.userId };
         if (request.method === 'GET') {
+            if (path === '/auth/ai-members')
+                return reply(new BackendTasks(this.auth.store).aiMembers(actor, url.searchParams.get('spaceId') ?? ''));
             if (path === '/auth/directory') {
                 const account = this.auth.store.db.query('SELECT id, name FROM users WHERE id=?').get(session.userId);
                 return reply({
@@ -147,6 +150,11 @@ export class BackendAuthHttp {
         } else {
             if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
                 throw new BackendError('forbidden');
+            if (path === '/auth/ai-members') {
+                if (Object.keys(body).some(key => !['spaceId', 'profile'].includes(key)))
+                    throw new BackendError('invalid');
+                return reply(new BackendTasks(this.auth.store).saveAiMember(actor, string('spaceId'), body.profile));
+            }
             if (path === '/auth/spaces') {
                 if (Object.keys(body).some(key => !['teamId', 'name'].includes(key))) throw new BackendError('invalid');
                 return reply(this.auth.store.createSpace(actor, string('teamId'), string('name')));

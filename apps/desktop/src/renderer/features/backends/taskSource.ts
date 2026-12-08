@@ -302,6 +302,11 @@ export class BackendTaskSource {
         )
             return;
         runInAction(() => {
+            if (assignees.status === 'rejected') {
+                this.#dropIfRevoked(assignees.reason);
+                if (read !== this.#sideReads) return;
+            }
+
             if (folders.status === 'fulfilled') {
                 this.folderNames.clear();
                 folders.value.forEach(folder => this.folderNames.set(folder.id, folder.name));
@@ -324,6 +329,7 @@ export class BackendTaskSource {
             if (this.#disposed) return;
 
             if (revision !== this.revision || this.failure !== '') await this.refresh();
+            else await this.#readSideLists();
         } catch (error) {
             if (this.#disposed) return;
 
@@ -339,9 +345,16 @@ export class BackendTaskSource {
      * the board, assignees and names are dropped instead of kept as after an outage.
      */
     #dropIfRevoked(error: unknown): void {
-        if (!(error instanceof BackendRequestError) || (error.status !== 403 && error.status !== 404)) return;
+        if (
+            !(error instanceof BackendRequestError) ||
+            (error.status !== 401 && error.status !== 403 && error.status !== 404)
+        )
+            return;
 
+        this.failure = error.message;
         this.host?.applyBoard({ revision: -1, statuses: [], labels: [], tasks: [], extras: new Map() });
+        ++this.#reads;
+        ++this.#sideReads;
         this.revision = -1;
         this.loaded = false;
         this.assignees = [];
