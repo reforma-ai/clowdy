@@ -1,0 +1,136 @@
+import { GitHubApi } from '../github/api';
+import { GitHubGitTransport } from '../github/gitTransport';
+import { runProgram } from '../process/run';
+import { BackendError } from './store';
+
+import type { BackendPrincipal } from '@clowdy/protocol';
+import type { GitHubTokens } from '../github/access';
+import type { BackendGitHub, TeamGitHubIssuer } from './github';
+
+/** Adapter for one trusted built-in operation only; no account access or native credential fallback. */
+function tokensFor(repository: string, token: string): GitHubTokens {
+    return {
+        async withRepositoryToken(owner, name, use) {
+            if (`${owner}/${name}`.toLowerCase() !== repository.toLowerCase()) throw new BackendError('forbidden');
+            return use(token);
+        },
+        async withAccountToken() {
+            throw new BackendError('forbidden');
+        },
+        async checkRepository() {
+            throw new BackendError('forbidden');
+        },
+    };
+}
+export interface MappedTeamGit {
+    /** Trusted machine-local Space/folder resolver supplies these; never take paths or refs from the credential message. */
+    cwd: string;
+    cloneDestination?: string;
+    pushBranch?: string;
+}
+/** Executes fixed Git commands through the existing credential/config/remote hardening. Output never leaves this boundary. */
+export async function runTeamGit(
+    input: {
+        repository: string;
+        operation: 'clone' | 'fetch' | 'push';
+        token: string;
+        mapping: MappedTeamGit;
+        credentialDirectory: string;
+        signal?: AbortSignal;
+    },
+    program = runProgram
+): Promise<void> {
+    const { repository, operation, mapping, signal } = input;
+    if (!['clone', 'fetch', 'push'].includes(operation) || !input.token || /[\r\n]/.test(input.token))
+        throw new BackendError('invalid');
+    let credentialGranted = false;
+    if (!/^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(repository) || /\/(?:\.|\.\.)$/.test(repository))
+        throw new BackendError('invalid');
+    const transport = new GitHubGitTransport({
+        directory: input.credentialDirectory,
+        tokens: {
+            ...tokensFor(repository, input.token),
+            async withRepositoryToken(owner, name, use) {
+                return tokensFor(repository, input.token).withRepositoryToken(owner, name, token => {
+                    credentialGranted = true;
+                    return use(token);
+                });
+            },
+        },
+        modes: {
+            read: () => 'app',
+            write: () => {
+                throw new BackendError('forbidden');
+            },
+        },
+    });
+    const env = Object.fromEntries(
+        Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
+    );
+    const target =
+        operation === 'clone'
+            ? { cwd: mapping.cwd, address: `https://github.com/${repository}.git` }
+            : { cwd: mapping.cwd, remote: 'origin' };
+    try {
+        const route = await transport.route(target, env);
+        if (!route || `${route.owner}/${route.name}`.toLowerCase() !== repository.toLowerCase())
+            throw new BackendError('forbidden');
+        if (operation === 'clone' && !mapping.cloneDestination) throw new BackendError('invalid');
+        if (operation === 'push' && (!mapping.pushBranch || !/^[a-z\d][a-z\d/_-]*$/i.test(mapping.pushBranch)))
+            throw new BackendError('invalid');
+        await transport.run(target, operation === 'push' ? 'write' : 'read', env, async (config, scoped, remote) => {
+            if (!credentialGranted || config.length === 0) throw new BackendError('forbidden');
+            const args =
+                operation === 'clone'
+                    ? ['clone', '--', remote, mapping.cloneDestination!]
+                    : operation === 'fetch'
+                      ? ['fetch', '--no-recurse-submodules', '--', remote]
+                      : ['push', '--no-verify', '--', remote, `HEAD:refs/heads/${mapping.pushBranch}`];
+            const result = await program('git', [...config, ...args], {
+                cwd: mapping.cwd,
+                env: scoped,
+                signal,
+                timeoutMs: 120_000,
+                maxChars: 1024,
+                untilGone: true,
+            });
+            if (result.code !== 0 || result.error) throw new BackendError('forbidden');
+        });
+    } catch {
+        throw new BackendError('forbidden', 'Team Git operation failed');
+    }
+}
+/** Backend REST operation, independent of worker filesystem/provider state. Only an explicitly supplied PR description is accepted. */
+export function createTeamPullRequest(
+    github: BackendGitHub,
+    issuer: TeamGitHubIssuer,
+    worker: BackendPrincipal,
+    authorization: string,
+    input: { title: string; body: string; head: string; base: string },
+    request?: typeof fetch
+): Promise<void> {
+    if (
+        !input ||
+        typeof input !== 'object' ||
+        Object.keys(input).some(key => !['title', 'body', 'head', 'base'].includes(key)) ||
+        !['title', 'body', 'head', 'base'].every(key => typeof input[key as keyof typeof input] === 'string') ||
+        !input.title.trim() ||
+        input.title.length > 256 ||
+        input.body.length > 65_536 ||
+        ![input.head, input.base].every(ref => /^[a-z\d][a-z\d/_-]{0,200}$/i.test(ref))
+    )
+        throw new BackendError('invalid');
+    return github.execute(worker, authorization, issuer, async (token, context) => {
+        if (context.operation !== 'create_pull_request') throw new BackendError('forbidden');
+        const api = new GitHubApi({ tokens: tokensFor(context.repository, token), ...(request && { fetch: request }) });
+        const [owner, name] = context.repository.split('/');
+        try {
+            await api.repository(owner, name, async call => {
+                const response = await call('POST', `/repos/${owner}/${name}/pulls`, input);
+                if (response.status !== 201) throw new BackendError('forbidden');
+            });
+        } finally {
+            api.stop();
+        }
+    });
+}

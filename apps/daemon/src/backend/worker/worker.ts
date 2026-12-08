@@ -1,6 +1,7 @@
 import { arch } from 'node:os';
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
+import { EphemeralGitReceiver } from '../githubChannel';
 import { defaultWorkerOps, refusal } from './ops';
 
 import type {
@@ -20,6 +21,7 @@ export function machinePlatform(platform: NodeJS.Platform = process.platform): B
 
 export interface BackendWorkerOptions {
     ops?: WorkerOps;
+    githubResolve?: ConstructorParameters<typeof EphemeralGitReceiver>[1];
     version?: string;
     /** How often memberships are read again, so a pairing made by the CLI is picked up. */
     rescanMs?: number;
@@ -31,6 +33,7 @@ export interface BackendWorkerOptions {
 /** One outgoing connection to one backend, opened again after every loss. */
 class BackendConnection {
     private socket: WebSocket | null = null;
+    private github: EphemeralGitReceiver | null = null;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private delay: number;
     private stopped = false;
@@ -56,6 +59,18 @@ class BackendConnection {
             ...(ca && { tls: { ca } }),
         } as unknown as string[]);
         this.socket = socket;
+        this.github?.disconnect();
+        this.github = new EphemeralGitReceiver(
+            this.membership,
+            this.worker.githubResolve ??
+                (async () => {
+                    throw new Error('Team Git execution unavailable');
+                }),
+            response => {
+                if (this.socket === socket && socket.readyState === WebSocket.OPEN)
+                    socket.send(JSON.stringify(response));
+            }
+        );
         socket.onopen = () => {
             this.send({
                 type: 'hello',
@@ -68,6 +83,7 @@ class BackendConnection {
             });
         };
         socket.onmessage = event => {
+            if (this.socket !== socket) return;
             try {
                 this.receive(JSON.parse(String(event.data)) as BackendServerMessage);
             } catch {
@@ -76,6 +92,7 @@ class BackendConnection {
         };
         socket.onclose = () => {
             if (this.socket !== socket) return;
+            this.github?.disconnect();
             this.socket = null;
             this.connected = false;
             if (this.stopped) return;
@@ -92,7 +109,7 @@ class BackendConnection {
         if (this.connected) this.send(result);
     }
 
-    private receive(message: BackendServerMessage): void {
+    private receive(message: BackendServerMessage | import('../githubChannel').EphemeralGitRequest): void {
         const { backendId, machineId } = this.membership;
         if (message.type === 'welcome') {
             if (message.backendId !== backendId || message.machineId !== machineId) {
@@ -106,6 +123,10 @@ class BackendConnection {
             return;
         }
         if (!this.connected) return;
+        if (message.type === 'github.git') {
+            void this.github?.receive(message);
+            return;
+        }
         if (message.type === 'result-ack') this.store.resultAcked(backendId, message.id);
         else if (message.type === 'request') this.request(message);
     }
@@ -150,6 +171,7 @@ class BackendConnection {
 
     stop(): void {
         this.stopped = true;
+        this.github?.disconnect();
         if (this.timer) clearTimeout(this.timer);
         this.socket?.close(1000, 'Worker stopping');
         this.socket = null;
@@ -163,7 +185,8 @@ class BackendConnection {
  */
 export class BackendWorker {
     readonly ops: WorkerOps;
-    readonly options: Required<Omit<BackendWorkerOptions, 'ops'>>;
+    readonly options: Required<Omit<BackendWorkerOptions, 'ops' | 'githubResolve'>>;
+    readonly githubResolve: BackendWorkerOptions['githubResolve'];
     readonly platform: BackendMachinePlatform;
     private readonly connections = new Map<string, BackendConnection>();
     private rescan: ReturnType<typeof setInterval> | null = null;
@@ -176,6 +199,7 @@ export class BackendWorker {
         const platform = machinePlatform();
         if (!platform) throw new Error('This operating system cannot be a Clowdy machine');
         this.platform = platform;
+        this.githubResolve = options.githubResolve;
         this.ops = options.ops ?? defaultWorkerOps;
         this.options = {
             version: options.version ?? '0.0.0',

@@ -113,3 +113,29 @@ issuer/authorization/settings run passed 26 tests and 216 assertions; daemon
 typecheck, scoped Biome and whitespace checks passed. The typed machine hook has
 no direct execution test because the private machine channel is not implemented.
 Live GitHub behavior remains a Review gap, not completed acceptance.
+
+## Built-in execution follow-up
+
+`githubOperations.ts` supplies actual fixed clone/fetch/push execution through
+`GitHubGitTransport`, with forced App mode and exact repository validation before
+running any command. It accepts only a trusted machine-local mapping, never remote
+paths or arbitrary Git arguments. Command output is discarded and failures are
+sanitized. Backend PR execution uses the existing `GitHubApi` and fixed repository
+endpoint with an explicit title/body/head/base; no provider or personal credential
+is consulted.
+
+The ephemeral channel uses the existing authenticated worker WebSocket, separate
+from durable envelopes, receipts and outbox. Requests bind backend, machine, Space,
+requesting actor, repository and one built-in operation. A socket replacement or
+disconnect rejects pending requests without replay. The only operation response is
+a fixed boolean acknowledgment; upstream tokens, command output and provider
+responses never become user results. Timed-out writes have uncertain completion
+and must not be automatically repeated.
+
+Stage 5 commit `1699e93de` was inspected, not merged. Its worker store exposes
+`folderLinks(backendId, spaceId)` and `projectOf(backendId, spaceId)`; the eventual
+trusted resolver must select the exact local folder by the granted repository,
+verify its real path and origin, and resolve push branch or clone destination
+locally. It must not infer another member's personal identity. Until the mapping
+resolver is supplied, worker Git execution fails closed. Changes still needs an
+explicit team/personal selection and the operation invocation UI.

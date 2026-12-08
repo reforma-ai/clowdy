@@ -2,6 +2,8 @@ import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { isLoopbackHost } from '../http/guard';
 import { BackendGitHub } from './github';
+import { EphemeralGitChannel } from './githubChannel';
+import { createTeamPullRequest } from './githubOperations';
 import { BackendMachines } from './machines';
 import { BackendSettingsService } from './settings';
 import { BackendError, type BackendStore } from './store';
@@ -9,6 +11,7 @@ import { BackendTasks } from './tasks';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { ServerWebSocket } from 'bun';
+import type { TeamGitHubIssuer } from './github';
 import type { BackendExecution } from './tasks';
 
 const STATUS = { unauthorized: 401, forbidden: 403, invalid: 400, not_found: 404, conflict: 409 } as const;
@@ -33,6 +36,7 @@ function header(request: Request, name: string): string | undefined {
 
 export interface BackendServeOptions {
     port?: number;
+    githubIssuer?: TeamGitHubIssuer;
     /** `127.0.0.1` unless set. Any other address needs `tls`. */
     hostname?: string;
     /** PEM certificate chain and key: required to listen beyond loopback. */
@@ -45,6 +49,7 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 interface WorkerSocketData {
     machineId: string;
     ready: boolean;
+    git?: EphemeralGitChannel;
 }
 
 /** Keeps the live connection of each machine and puts its requests on it. */
@@ -70,15 +75,18 @@ class WorkerHub {
 
     open(socket: ServerWebSocket<WorkerSocketData>): void {
         // One connection per machine: a newer one replaces the older, which may be a half-open leftover.
+        this.sockets.get(socket.data.machineId)?.data.git?.disconnect();
         this.sockets.get(socket.data.machineId)?.close(4000, 'Replaced by a newer connection');
         this.sockets.set(socket.data.machineId, socket);
     }
 
     close(socket: ServerWebSocket<WorkerSocketData>): void {
+        socket.data.git?.disconnect();
         if (this.sockets.get(socket.data.machineId) === socket) this.sockets.delete(socket.data.machineId);
     }
 
     disconnect(machineId: string): void {
+        this.sockets.get(machineId)?.data.git?.disconnect();
         this.sockets.get(machineId)?.close(4001, 'The machine was removed');
         this.sockets.delete(machineId);
     }
@@ -86,7 +94,7 @@ class WorkerHub {
     message(socket: ServerWebSocket<WorkerSocketData>, backendId: string, raw: string | Buffer): void {
         const { machineId } = socket.data;
         if (this.sockets.get(machineId) !== socket) return;
-        let message: BackendWorkerMessage;
+        let message: BackendWorkerMessage | import('./githubChannel').EphemeralGitResponse;
         try {
             message = JSON.parse(String(raw));
         } catch {
@@ -100,12 +108,21 @@ class WorkerHub {
         if (message.type === 'hello') {
             this.machines.hello(machineId, message);
             socket.data.ready = true;
+            socket.data.git?.disconnect();
+            socket.data.git = new EphemeralGitChannel(
+                { backendId, machineId },
+                message => socket.send(JSON.stringify(message)) !== 0
+            );
             this.send(socket, { type: 'welcome', backendId, machineId });
             this.flush(machineId);
             return;
         }
         if (!socket.data.ready || typeof (message as { id?: unknown }).id !== 'string') {
             socket.close(4002, 'Invalid message');
+            return;
+        }
+        if (message.type === 'github.git.result') {
+            socket.data.git?.receive(message);
             return;
         }
         this.machines.seen(machineId);
@@ -127,6 +144,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         hostname = '127.0.0.1',
         tls,
         allowedHosts = [],
+        githubIssuer,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
@@ -146,6 +164,57 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const machines = new BackendMachines(store);
     const hub = new WorkerHub(machines);
     const routes: [method: string, pattern: RegExp, route: Route][] = [
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/github\/execute$/,
+            async ({ actor, params: [spaceId], body }) => {
+                if (!githubIssuer || actor.kind !== 'client') throw new BackendError('forbidden');
+                const { pullRequest, ...selection } = body;
+                const lease = github.authorize(actor, spaceId, selection);
+                const worker = { backendId: store.backendId, kind: 'worker' as const, machineId: lease.machineId };
+                if (lease.operation === 'create_pull_request') {
+                    if (
+                        !pullRequest ||
+                        typeof pullRequest !== 'object' ||
+                        Array.isArray(pullRequest) ||
+                        Object.keys(pullRequest).some(key => !['title', 'body', 'head', 'base'].includes(key)) ||
+                        !['title', 'body', 'head', 'base'].every(
+                            key => typeof (pullRequest as Record<string, unknown>)[key] === 'string'
+                        )
+                    )
+                        throw new BackendError('invalid');
+                    await createTeamPullRequest(
+                        github,
+                        githubIssuer,
+                        worker,
+                        lease.authorization,
+                        pullRequest as { title: string; body: string; head: string; base: string }
+                    );
+                } else {
+                    if (pullRequest !== undefined) throw new BackendError('invalid');
+                    const socket = hub.sockets.get(lease.machineId);
+                    if (!socket?.data.ready || !socket.data.git)
+                        throw new BackendError('conflict', 'The machine is offline');
+                    const channel = socket.data.git;
+                    await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
+                        if (context.operation === 'create_pull_request' || hub.sockets.get(lease.machineId) !== socket)
+                            throw new BackendError('forbidden');
+                        return channel.execute(
+                            {
+                                backendId: store.backendId,
+                                machineId: lease.machineId,
+                                spaceId,
+                                actorUserId: actor.userId,
+                                repository: context.repository,
+                                operation: context.operation,
+                            },
+                            token
+                        );
+                    });
+                }
+                return { ok: true };
+            },
+        ],
         [
             'POST',
             /^\/v1\/github\/installations$/,
@@ -387,7 +456,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         chatId: header(request, 'x-clowdy-chat'),
                         runId: header(request, 'x-clowdy-run'),
                     };
-                    return Response.json(route({ actor, params, body, query: url.searchParams, execution }));
+                    return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
                 }
                 return Response.json({ error: 'not_found' }, { status: 404 });
             } catch (error) {
