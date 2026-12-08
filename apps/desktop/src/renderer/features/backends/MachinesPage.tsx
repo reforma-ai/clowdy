@@ -60,7 +60,7 @@ function BackendMachines({ store, connection }: { store: Backends; connection: B
                 </Text>
             )}
             {machines.map(machine => (
-                <SettingsLayout.Card key={machine.id} as="section" aria-label={machine.name}>
+                <section key={machine.id} aria-label={machine.name}>
                     <MachineRow
                         store={store}
                         connection={connection}
@@ -69,7 +69,7 @@ function BackendMachines({ store, connection }: { store: Backends; connection: B
                         isThisComputer={isThisComputer(machine, connection.backendId, memberships)}
                         now={store.now}
                     />
-                </SettingsLayout.Card>
+                </section>
             ))}
         </div>
     );

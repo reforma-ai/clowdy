@@ -1,24 +1,27 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { ListBoxItem } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
-import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
-import { Devices, Trash } from '@clowdy/icons/14';
+import { Trash } from '@clowdy/icons/14';
+import { OsLinux, OsWindows } from '@clowdy/icons/assets';
+import { Apple } from '@clowdy/icons/logo';
 import { useState } from 'react';
 
+import { CardRow } from '../../shared/CardRow';
 import { reasonOf } from '../remote/remoteActions';
 import styles from './Backends.module.css';
 import { shareMachine, unpairMachine } from './backendActions';
 import { machineDescription } from './backendsView';
-import { RowTitle } from './RowTitle';
 
 import type { BackendMachineView, BackendTeam } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
 const PERSONAL = 'personal';
+const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 
 export interface MachineRowProps {
     store: Backends;
@@ -76,58 +79,70 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
             },
         });
 
+    const PlatformIcon = PLATFORM_ICONS[machine.platform];
+
     return (
-        <SettingsLayout.Row
+        <CardRow
+            icon={<PlatformIcon size={20} aria-hidden />}
             title={
-                <RowTitle
-                    icon={<Devices />}
-                    name={machine.name}
-                    chips={[
-                        { label: machine.online ? 'Online' : 'Offline', tone: machine.online ? 'success' : 'neutral' },
-                        ...(isThisComputer ? [{ label: 'This computer', tone: 'accent' as const }] : []),
-                    ]}
-                />
+                <Text variant="md" weight="medium" truncate>
+                    {machine.name}
+                </Text>
             }
-            description={
-                connection.kind === 'local'
-                    ? machineDescription(machine, now)
-                    : `${machineDescription(machine, now)}, ${connection.name}`
+            marks={
+                <>
+                    <Chip size="xs" shape="pill" tone={machine.online ? 'success' : 'neutral'}>
+                        {machine.online ? 'Online' : 'Offline'}
+                    </Chip>
+                    {isThisComputer && (
+                        <Chip size="xs" shape="pill" tone="accent">
+                            This computer
+                        </Chip>
+                    )}
+                </>
+            }
+            actions={
+                isOwner && (
+                    <div className={styles.machineActions}>
+                        {personalOnly || (items.length === 1 && selected === PERSONAL) ? (
+                            <Text variant="sm" color="secondary">
+                                Personal
+                            </Text>
+                        ) : (
+                            <Select
+                                aria-label={`Share ${machine.name} with`}
+                                size="sm"
+                                items={items}
+                                selectedKey={selected}
+                                isDisabled={busy}
+                                onSelectionChange={(key: unknown) => {
+                                    if (typeof key === 'string' && key !== selected) void share(key);
+                                }}
+                            >
+                                {choice => <ListBoxItem id={choice.id} text={choice.label} />}
+                            </Select>
+                        )}
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            iconOnly
+                            aria-label={`Unpair ${machine.name}`}
+                            tooltip="Unpair"
+                            isDisabled={busy}
+                            onPress={unpair}
+                        >
+                            <Trash />
+                        </Button>
+                    </div>
+                )
             }
         >
-            {isOwner && (
-                <div className={styles.machineActions}>
-                    {personalOnly || (items.length === 1 && selected === PERSONAL) ? (
-                        <Text variant="sm" color="secondary">
-                            Personal
-                        </Text>
-                    ) : (
-                        <Select
-                            aria-label={`Share ${machine.name} with`}
-                            size="sm"
-                            items={items}
-                            selectedKey={selected}
-                            isDisabled={busy}
-                            onSelectionChange={(key: unknown) => {
-                                if (typeof key === 'string' && key !== selected) void share(key);
-                            }}
-                        >
-                            {choice => <ListBoxItem id={choice.id} text={choice.label} />}
-                        </Select>
-                    )}
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        iconOnly
-                        aria-label={`Unpair ${machine.name}`}
-                        tooltip="Unpair"
-                        isDisabled={busy}
-                        onPress={unpair}
-                    >
-                        <Trash />
-                    </Button>
-                </div>
-            )}
-        </SettingsLayout.Row>
+            <Text variant="sm" color="secondary">
+                {connection.kind === 'local'
+                    ? machineDescription(machine, now)
+                    : `${machineDescription(machine, now)}, ${connection.name}`}
+            </Text>
+        </CardRow>
     );
 }
