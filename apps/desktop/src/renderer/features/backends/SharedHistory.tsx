@@ -121,6 +121,15 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
         [rows]
     );
     const actors = useMemo(() => new Map(rows?.map(row => [row.itemId, row.actorUserId])), [rows]);
+    const userName = (userId: string) =>
+        userId === user?.id
+            ? user.name
+            : (project.source?.assignees.find(member => member.id === userId)?.name ?? 'Member');
+    const machineName = chat
+        ? (project.source?.machineNames.get(chat.machineId) ??
+          backends.directories.get(id)?.machines.find(machine => machine.id === chat.machineId)?.name ??
+          'Machine')
+        : undefined;
     const openTask = (taskId: string) => {
         ui.openTask(taskId);
         setTasks(true);
@@ -174,12 +183,17 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
                     ) : chat ? (
                         <>
                             <div className={header.header}>
-                                <Text variant="heading-4">{chat.title}</Text>
+                                <div className={header.line}>
+                                    <Text variant="heading-4" truncate>
+                                        {chat.title}
+                                    </Text>
+                                    <Text color="secondary" variant="sm">
+                                        Read-only
+                                    </Text>
+                                </div>
                                 <div className={styles.title}>
-                                    <Chip tooltip="Machine">{chat.machineId}</Chip>
-                                    <Chip tooltip="Created by">
-                                        {chat.creatorUserId === user?.id ? user?.name : chat.creatorUserId}
-                                    </Chip>
+                                    <Chip tooltip="Machine">{machineName}</Chip>
+                                    <Chip tooltip="Created by">{userName(chat.creatorUserId)}</Chip>
                                     {chat.taskIds?.map(id => {
                                         const task = project.taskById(id);
                                         return task && <TaskChip key={id} task={task} onPress={() => openTask(id)} />;
@@ -194,28 +208,15 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
                                         machineContentUnavailable: true,
                                         taskOfKey: key => project.taskList.find(task => task.key === key),
                                         onOpenTask: openTask,
-                                    }}
-                                    decorate={item => {
-                                        const actor = actors.get(item.id);
-                                        return (
-                                            actor && (
-                                                <div
-                                                    style={{ textAlign: item.body.kind === 'user' ? 'right' : 'left' }}
-                                                >
-                                                    <Chip>{actor === user?.id ? user?.name : actor}</Chip>
-                                                </div>
-                                            )
-                                        );
+                                        authorOfMessage: itemId => {
+                                            const actor = actors.get(itemId);
+                                            return actor ? userName(actor) : undefined;
+                                        },
                                     }}
                                 />
                             ) : (
                                 <PanelLoadingState label="Loading messages…" />
                             )}
-                            <div className={header.header}>
-                                <Text color="secondary" variant="sm">
-                                    Read-only chat history
-                                </Text>
-                            </div>
                         </>
                     ) : (
                         <div className={layout.empty}>

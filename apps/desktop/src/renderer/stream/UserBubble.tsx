@@ -1,6 +1,7 @@
 import { Attachments, PreviewableAttachment } from '@clowdy/components/Attachment';
 import { docMentions } from '@clowdy/components/RichInput';
 import { Show } from '@clowdy/components/Show';
+import { Text } from '@clowdy/components/Text';
 import { use, useEffect, useState } from 'react';
 
 import { restoreAttachmentReferences } from '../features/chats/attachmentReferences';
@@ -65,7 +66,9 @@ export function UserBubble({
     useEffect(() => {
         if (animateEntry) setEntering(true);
     }, [animateEntry]);
-    const { taskOfKey, skillOfName, attachmentBlob, hasChat, onOpenMessage, agentNameOfChat } = use(StreamLinksContext);
+    const { taskOfKey, skillOfName, attachmentBlob, hasChat, onOpenMessage, agentNameOfChat, authorOfMessage } =
+        use(StreamLinksContext);
+    const author = turn ? authorOfMessage?.(turn) : undefined;
     const previews = useAttachmentPreviews(attachments, annotations);
     const gallery = (attachments ?? []).flatMap(attachment => {
         const src = previews.get(attachment.id);
@@ -171,6 +174,11 @@ export function UserBubble({
                     </AttachmentReferences>
                 </MessageImagePreviews>
             </Show>
+            {author && (
+                <Text variant="sm" color="secondary">
+                    {author}
+                </Text>
+            )}
             <Show when={actions}>{config => <MessageActions text={text} at={at} align="end" actions={config} />}</Show>
         </div>
     );

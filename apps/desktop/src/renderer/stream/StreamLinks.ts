@@ -6,6 +6,8 @@ import type { Attachment, BrowserAnnotation, Chat, ChatId, RunId, SkillEntry, Ta
 export interface StreamLinks {
     /** The transcript belongs to a different machine: do not resolve paths or image references on this computer. */
     machineContentUnavailable?: boolean;
+    /** Display name of a member who wrote a shared message. */
+    authorOfMessage?: (itemId: string) => string | undefined;
     /** Working directory of the chat whose stream is displayed. */
     cwd?: string;
     /** Reads an image inside the chat's workspace; the result is the current file, which can differ from what the agent viewed. */
