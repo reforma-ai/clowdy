@@ -24,7 +24,11 @@ async function render() {
     dispose = () => act(() => root.unmount());
     await act(async () =>
         root.render(
-            <Administration session={session} account={<div data-testid="account" />} onAccountChange={() => {}} />
+            <Administration
+                session={session}
+                account={() => <div data-testid="account" />}
+                onAccountChange={() => {}}
+            />
         )
     );
     return host;
@@ -54,7 +58,9 @@ it('an account mismatch hides the directory and requests account revalidation', 
     document.body.append(host);
     const root = createRoot(host);
     dispose = () => act(() => root.unmount());
-    await act(async () => root.render(<Administration session={session} account={null} onAccountChange={changed} />));
+    await act(async () =>
+        root.render(<Administration session={session} account={() => null} onAccountChange={changed} />)
+    );
     expect({
         changed: changed.mock.calls.length,
         leaked: host.textContent?.includes('Other account') || host.textContent?.includes('Authorized Space'),
@@ -77,4 +83,18 @@ it('does not open a Space from another Organization through a direct link', asyn
         reads: ['/auth/directory'],
         editors: 0,
     });
+});
+
+it('keeps the Organization when Back returns to the address the person signed in on', async () => {
+    window.history.replaceState(null, '', '/?organization=org&page=overview');
+    vi.stubGlobal('fetch', async () => Response.json(directory));
+    const host = await render();
+    await act(async () => {
+        window.history.pushState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect({
+        heading: host.querySelector('h1')?.textContent,
+        spaces: host.textContent?.includes('Authorized Space'),
+    }).toEqual({ heading: 'Spaces', spaces: true });
 });

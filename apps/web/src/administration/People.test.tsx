@@ -4,6 +4,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { People } from './People';
 
+/** A button's name as it reads now: the label `ConfirmButton` keeps hidden for its other state does not count. */
+function visibleName(element: Element) {
+    const copy = element.cloneNode(true) as Element;
+    for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+    return copy.textContent;
+}
 let dispose = () => {};
 afterEach(() => {
     dispose();
@@ -54,7 +60,7 @@ it('requires removal confirmation and sends the existing membership removal cont
         )
     );
     async function press(label: string) {
-        const button = [...host.querySelectorAll('button')].find(item => item.textContent === label);
+        const button = [...host.querySelectorAll('button')].find(item => visibleName(item) === label);
         expect(button).toBeDefined();
         await act(async () => button?.click());
     }

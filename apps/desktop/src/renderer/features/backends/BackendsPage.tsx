@@ -124,7 +124,6 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     <span className={styles.address}>
                         {connection.url}
                         {connection.user && ` as ${connection.user.name}`}
-                        {local && ' — Settings on this computer'}
                         {status.detail && (
                             <Text
                                 variant="sm"
@@ -139,12 +138,16 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                 }
             >
                 <div className={styles.actions}>
-                    <ManageAdministration
-                        bridge={bridge}
-                        connectionId={connection.id}
-                        label="Manage backend"
-                        disabled={local || connection.status !== 'connected'}
-                    />
+                    {/* The backend on this computer has no web pages: its settings are the ones in this window. */}
+                    {!local && (
+                        <ManageAdministration
+                            bridge={bridge}
+                            connectionId={connection.id}
+                            label="Manage backend"
+                            disabled={connection.status !== 'connected'}
+                            disabledReason={needsSignIn ? 'Sign in first' : 'Available when the backend is connected'}
+                        />
+                    )}
                     {signingIn && (
                         <SignInWaiting
                             code={pending?.connectionId === connection.id ? pending.verificationCode : undefined}
@@ -153,12 +156,12 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     {needsSignIn && (
                         <>
                             {signingIn && (
-                                <Button variant="filling" color="secondary" size="sm" onPress={cancelSignIn}>
+                                <Button variant="bordered" color="secondary" size="sm" onPress={cancelSignIn}>
                                     Cancel sign-in
                                 </Button>
                             )}
                             <Button
-                                variant="filling"
+                                variant="bordered"
                                 color="secondary"
                                 size="sm"
                                 isPending={signingIn}
@@ -170,7 +173,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     )}
                     {!local && !signedOut && !signingIn && (
                         <Button
-                            variant="filling"
+                            variant="bordered"
                             color="secondary"
                             size="sm"
                             onPress={() => signOut(bridge, connection)}
@@ -180,7 +183,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     )}
                     {!signedOut && connection.status !== 'connected' && connection.status !== 'starting' && (
                         <Button
-                            variant="filling"
+                            variant="bordered"
                             color="secondary"
                             size="sm"
                             isPending={retrying}

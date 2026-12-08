@@ -2,6 +2,12 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
+/** A button's name as it reads now: the label `ConfirmButton` keeps hidden for its other state does not count. */
+function visibleName(element: Element) {
+    const copy = element.cloneNode(true) as Element;
+    for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+    return copy.textContent;
+}
 let dispose = () => {};
 afterEach(() => {
     dispose();
@@ -116,7 +122,7 @@ it('says a wrong code is wrong and keeps the browser signed in', async () => {
             ?.click();
     });
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-        'Wrong code or expired request. Check the code in Clowdy'
+        'Wrong code or expired request. Check the code in Clowdy.'
     );
     expect(host.textContent).toContain('Authorize Clowdy desktop?');
     expect(window.localStorage.getItem('clowdy-session-proof')).toBe('kept-proof');
@@ -126,7 +132,7 @@ it.each([
     ['Sign out', '/auth/logout'],
     ['Revoke browser-session', '/auth/revoke'],
     ['Revoke desktop-credential', '/auth/credential-revoke'],
-    ['Confirm revoke all access', '/auth/revoke-all'],
+    ['Confirm', '/auth/revoke-all'],
 ])('performs the requested access operation: %s', async (label, path) => {
     window.history.replaceState(null, '', '/?page=account');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -159,7 +165,7 @@ it.each([
     });
     const press = async (name: string) => {
         const button = Array.from(host.querySelectorAll('button')).find(
-            element => (element.getAttribute('aria-label') ?? element.textContent) === name
+            element => (element.getAttribute('aria-label') ?? visibleName(element)) === name
         );
         expect(button).toBeDefined();
         await act(async () => {
@@ -167,7 +173,7 @@ it.each([
         });
     };
     if (path === '/auth/revoke-all') {
-        await press('Revoke all access');
+        await press('Sign out everywhere');
         expect(writes).toEqual([]);
     }
     await press(label);

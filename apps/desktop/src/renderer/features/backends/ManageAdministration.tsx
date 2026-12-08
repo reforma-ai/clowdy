@@ -6,18 +6,22 @@ import { reasonOf } from '../remote/remoteActions';
 
 import type { BackendsBridge } from '../../../shared/backends';
 
+/** Opens a page of the backend's web administration in the browser. Bordered, so it reads as a button among the row's text. */
 export function ManageAdministration({
     bridge,
     connectionId,
     scope,
     label,
     disabled = false,
+    disabledReason,
 }: {
     bridge: BackendsBridge;
     connectionId: string;
     scope?: { organizationId: string; spaceId?: string };
     label: string;
     disabled?: boolean;
+    /** Why the action is unavailable, shown while it is disabled. */
+    disabledReason?: string;
 }) {
     const [pending, setPending] = useState(false);
     async function open() {
@@ -32,10 +36,11 @@ export function ManageAdministration({
     }
     return (
         <Button
-            variant="filling"
+            variant="bordered"
             color="secondary"
             size="sm"
             isDisabled={disabled}
+            disabledReason={disabled ? disabledReason : undefined}
             isPending={pending}
             onPress={() => void open()}
         >

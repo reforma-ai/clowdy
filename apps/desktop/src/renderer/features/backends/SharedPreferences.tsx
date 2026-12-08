@@ -129,29 +129,24 @@ function Preferences({ choice }: { choice: SharedSpace }) {
 
     return (
         <SettingsLayout.Page>
-            {backends.bridge && (
+            {/* The backend on this computer has no web pages: the settings below are all there is. */}
+            {backends.bridge && connection.kind !== 'local' && (
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Web administration"
-                        description={
-                            connection.kind === 'local'
-                                ? 'Use the settings on this computer'
-                                : `${connection.name}, ${space.name}`
-                        }
+                        description={`Opens ${connection.name} in your browser`}
                     >
                         <ManageAdministration
                             bridge={backends.bridge}
                             connectionId={connection.id}
                             scope={{ organizationId: space.teamId, spaceId: space.id }}
                             label="Manage Space"
-                            disabled={connection.kind === 'local'}
                         />
                         <ManageAdministration
                             bridge={backends.bridge}
                             connectionId={connection.id}
                             scope={{ organizationId: space.teamId }}
                             label="Manage Organization"
-                            disabled={connection.kind === 'local'}
                         />
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
@@ -177,7 +172,7 @@ function Preferences({ choice }: { choice: SharedSpace }) {
     );
 }
 
-const SOURCE = { default: 'Default', user: 'Your preference', space: 'Space', team: 'Team policy' };
+const SOURCE = { default: 'Default', user: 'Your preference', space: 'Space preference', team: 'Organization policy' };
 
 function PreferenceCard({
     scope,
@@ -215,7 +210,9 @@ function PreferenceCard({
     const boolKey = (value: boolean | undefined) => (value === undefined ? 'inherit' : value ? 'on' : 'off');
     return (
         <SettingsLayout.Section
-            title={scope === 'user' ? 'Your preferences' : scope === 'space' ? 'Space preferences' : 'Team policy'}
+            title={
+                scope === 'user' ? 'Your preferences' : scope === 'space' ? 'Space preferences' : 'Organization policy'
+            }
             aside={
                 readOnly ? (
                     <Text variant="sm" color="secondary">

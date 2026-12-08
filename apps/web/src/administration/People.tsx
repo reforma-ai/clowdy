@@ -1,18 +1,37 @@
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
+import { ConfirmButton } from '@clowdy/components/ConfirmButton';
+import { CopyButton } from '@clowdy/components/CopyButton';
 import { GridList, GridListItem, ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useRef, useState } from 'react';
 
 import { auth, type Session } from '../auth';
+import { formatTime } from '../time';
 import styles from './Administration.module.css';
 
 import type { BackendInvitation, BackendMembership, BackendSpace, BackendUser } from '@clowdy/protocol';
 
 type Scope = { role: 'admin' | 'member'; spaceAccess: 'all' | 'selected'; spaceIds?: string[] };
 const defaults: Scope = { role: 'member', spaceAccess: 'all' };
+
+/** What a role and its Space access come to, in a few words: `Member, 2 Spaces`. */
+function scopeSummary({ role, spaceAccess, spaceIds }: Scope) {
+    if (role === 'admin') return 'Administrator';
+    if (spaceAccess === 'all') return 'Member, all Spaces';
+    const count = spaceIds?.length ?? 0;
+    return `Member, ${count === 0 ? 'no Spaces' : count === 1 ? '1 Space' : `${count} Spaces`}`;
+}
+
+const INVITATION_STATES: Record<BackendInvitation['state'], string> = {
+    pending: 'Pending',
+    accepted: 'Accepted',
+    revoked: 'Revoked',
+    expired: 'Expired',
+};
+
 export function ScopeFields({
     value,
     change,
@@ -25,42 +44,55 @@ export function ScopeFields({
     disabled: boolean;
 }) {
     return (
-        <Box gap="md">
-            <Select
-                label="Role"
-                selectedKey={value.role}
-                isDisabled={disabled}
-                onSelectionChange={(key: unknown) =>
-                    change(key === 'admin' ? { role: 'admin', spaceAccess: 'all' } : { ...value, role: 'member' })
+        <>
+            <SettingsLayout.Row
+                title="Role"
+                description={
+                    value.role === 'admin'
+                        ? 'Manages people and policy, with access to every Space'
+                        : 'Works in the Spaces you choose'
                 }
-                items={[
-                    { id: 'member', name: 'Member' },
-                    { id: 'admin', name: 'Admin' },
-                ]}
+                controlWidth="14rem"
             >
-                {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
-            </Select>
-            {value.role === 'admin' ? (
-                <Text color="secondary">Admins manage people and policy and have access to all Spaces</Text>
-            ) : (
                 <Select
-                    label="Space access"
-                    selectedKey={value.spaceAccess}
+                    selectedKey={value.role}
                     isDisabled={disabled}
                     onSelectionChange={(key: unknown) =>
-                        change({ ...value, spaceAccess: key === 'selected' ? 'selected' : 'all', spaceIds: [] })
+                        change(key === 'admin' ? { role: 'admin', spaceAccess: 'all' } : { ...value, role: 'member' })
                     }
                     items={[
-                        { id: 'all', name: 'All Spaces, including new Spaces' },
-                        { id: 'selected', name: 'Selected Spaces' },
+                        { id: 'member', name: 'Member' },
+                        { id: 'admin', name: 'Administrator' },
                     ]}
                 >
                     {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
                 </Select>
+            </SettingsLayout.Row>
+            {value.role !== 'admin' && (
+                <SettingsLayout.Row
+                    title="Space access"
+                    description={
+                        value.spaceAccess === 'all' ? 'Includes Spaces created later' : 'Only the Spaces checked below'
+                    }
+                    controlWidth="14rem"
+                >
+                    <Select
+                        selectedKey={value.spaceAccess}
+                        isDisabled={disabled}
+                        onSelectionChange={(key: unknown) =>
+                            change({ ...value, spaceAccess: key === 'selected' ? 'selected' : 'all', spaceIds: [] })
+                        }
+                        items={[
+                            { id: 'all', name: 'All Spaces' },
+                            { id: 'selected', name: 'Selected Spaces' },
+                        ]}
+                    >
+                        {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
+                    </Select>
+                </SettingsLayout.Row>
             )}
-            {value.spaceAccess === 'selected' && (
-                <Box gap="sm">
-                    <Text variant="sm">Permitted Spaces</Text>
+            {value.role !== 'admin' && value.spaceAccess === 'selected' && (
+                <SettingsLayout.Block className={styles.form}>
                     {spaces.map(space => (
                         <Checkbox
                             key={space.id}
@@ -78,10 +110,10 @@ export function ScopeFields({
                             {space.name}
                         </Checkbox>
                     ))}
-                    {!spaces.length && <Text color="secondary">No Spaces available</Text>}
-                </Box>
+                    {!spaces.length && <Text color="secondary">This Organization has no Spaces yet</Text>}
+                </SettingsLayout.Block>
             )}
-        </Box>
+        </>
     );
 }
 export function People({
@@ -102,7 +134,6 @@ export function People({
     }>();
     const [scope, setScope] = useState<Scope>(defaults);
     const [editing, setEditing] = useState<string>();
-    const [removing, setRemoving] = useState(false);
     const [issuing, setIssuing] = useState(false);
     const [link, setLink] = useState('');
     const [pending, setPending] = useState(false);
@@ -121,7 +152,7 @@ export function People({
         if (generation === epoch.current) setData({ ...people, invitations });
     }
     useEffect(() => {
-        void load().catch(() => setError('People unavailable'));
+        void load().catch(() => setError('Couldn’t load the people of this Organization'));
         return () => {
             ++epoch.current;
         };
@@ -137,46 +168,62 @@ export function People({
             if (generation !== epoch.current) return;
             setEditing(undefined);
             setIssuing(false);
-            setRemoving(false);
             await load();
         } catch {
             if (generation !== epoch.current) return;
             setData(undefined);
             setLink('');
-            setError('Couldn’t update people. Refresh to check your access');
+            setError('Couldn’t update people. Refresh to check your access.');
         } finally {
             lock.current = false;
             setPending(false);
         }
     }
     const membership = { ...scope, spaceIds: scope.spaceAccess === 'all' ? [] : (scope.spaceIds ?? []) };
+    const editingName = data?.users.find(user => user.id === editing)?.name ?? 'member';
+    if (error)
+        return (
+            <div className={styles.state}>
+                <Text role="alert" color="danger">
+                    {error}
+                </Text>
+                <div>
+                    <Button variant="bordered" size="sm" onPress={unavailable}>
+                        Refresh access
+                    </Button>
+                </div>
+            </div>
+        );
+    if (!data)
+        return (
+            <Text role="status" color="secondary">
+                Loading people…
+            </Text>
+        );
     return (
-        <Box gap="xl">
-            {error && (
-                <Box gap="md">
-                    <Text role="alert">{error}</Text>
-                    <Button onPress={unavailable}>Refresh access</Button>
-                </Box>
-            )}
-            {!data && !error && <Text role="status">Loading people…</Text>}
-            {data && (
-                <>
-                    <Box gap="md">
-                        <div className={styles.actions}>
-                            <Text variant="heading-5">People</Text>
-                            <Button
-                                color="primary"
-                                isDisabled={pending}
-                                onPress={() => {
-                                    setIssuing(true);
-                                    setEditing(undefined);
-                                    setScope(defaults);
-                                    setLink('');
-                                }}
-                            >
-                                Invite person
-                            </Button>
-                        </div>
+        <SettingsLayout.Page>
+            <SettingsLayout.Section
+                title="Members"
+                action={
+                    <div className={styles.end}>
+                        <Button
+                            color="primary"
+                            size="sm"
+                            isDisabled={pending}
+                            onPress={() => {
+                                setIssuing(true);
+                                setEditing(undefined);
+                                setScope(defaults);
+                                setLink('');
+                            }}
+                        >
+                            Invite person
+                        </Button>
+                    </div>
+                }
+            >
+                <SettingsLayout.Card>
+                    <div className={styles.list}>
                         <GridList aria-label="Organization people" keyboardNavigationBehavior="tab">
                             {data.memberships.map(member => {
                                 const user = data.users.find(item => item.id === member.userId);
@@ -186,15 +233,15 @@ export function People({
                                         id={member.userId}
                                         textValue={user?.name ?? member.userId}
                                         text={user?.name ?? member.userId}
-                                        description={`${member.role === 'admin' ? 'Admin' : 'Member'} — ${member.spaceAccess === 'all' ? 'All Spaces' : `${member.spaceIds?.length ?? 0} selected Spaces`}`}
+                                        description={scopeSummary(member)}
                                         endAffix={
                                             <Button
-                                                variant="filling"
+                                                variant="bordered"
+                                                size="sm"
                                                 isDisabled={pending}
                                                 onPress={() => {
                                                     setEditing(member.userId);
                                                     setScope(member);
-                                                    setRemoving(false);
                                                     setIssuing(false);
                                                     setLink('');
                                                 }}
@@ -206,41 +253,64 @@ export function People({
                                 );
                             })}
                         </GridList>
-                    </Box>
-                    {(issuing || editing) && (
-                        <form
-                            className={styles.form}
-                            onSubmit={event => {
-                                event.preventDefault();
-                                void run(async () => {
-                                    if (issuing) {
-                                        const result = await auth<BackendInvitation & { token: string }>(
-                                            'invitations',
-                                            { teamId, ...membership },
-                                            session.csrf
-                                        );
-                                        setLink(
-                                            `${window.location.origin}/#invite=${encodeURIComponent(result.token)}`
-                                        );
-                                    } else await auth('members', { teamId, userId: editing, membership }, session.csrf);
-                                });
-                            }}
-                        >
-                            <Text variant="heading-5">
-                                {issuing
-                                    ? 'Invite a person'
-                                    : `Manage ${data.users.find(user => user.id === editing)?.name ?? 'member'}`}
-                            </Text>
+                    </div>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            {(issuing || editing) && (
+                <SettingsLayout.Section
+                    title={issuing ? 'Invite a person' : `Manage ${editingName}`}
+                    description={
+                        issuing
+                            ? 'The link works once, for 24 hours. Share it privately with the person you invite.'
+                            : undefined
+                    }
+                >
+                    <form
+                        onSubmit={event => {
+                            event.preventDefault();
+                            void run(async () => {
+                                if (issuing) {
+                                    const result = await auth<BackendInvitation & { token: string }>(
+                                        'invitations',
+                                        { teamId, ...membership },
+                                        session.csrf
+                                    );
+                                    setLink(`${window.location.origin}/#invite=${encodeURIComponent(result.token)}`);
+                                } else await auth('members', { teamId, userId: editing, membership }, session.csrf);
+                            });
+                        }}
+                    >
+                        <SettingsLayout.Card divided>
                             <ScopeFields value={scope} change={setScope} spaces={spaces} disabled={pending} />
-                            {issuing && (
-                                <Text color="secondary">
-                                    One person can use this link within 24 hours. Share it privately with the intended
-                                    person.
-                                </Text>
+                            {editing && (
+                                <SettingsLayout.Row
+                                    title="Remove from Organization"
+                                    description="Ends their access here. Their account and history stay."
+                                >
+                                    <ConfirmButton
+                                        variant="bordered"
+                                        size="sm"
+                                        confirmVariant="filled"
+                                        confirmColor="danger"
+                                        confirmLabel="Confirm removal"
+                                        isDisabled={pending}
+                                        onConfirm={() =>
+                                            run(async () => {
+                                                await auth(
+                                                    'members',
+                                                    { teamId, userId: editing, membership: null },
+                                                    session.csrf
+                                                );
+                                            })
+                                        }
+                                    >
+                                        Remove member
+                                    </ConfirmButton>
+                                </SettingsLayout.Row>
                             )}
-                            <div className={styles.actions}>
-                                <Button type="submit" color="primary" isDisabled={pending}>
-                                    {issuing ? 'Issue invitation' : 'Save access'}
+                            <SettingsLayout.Block className={styles.actions}>
+                                <Button type="submit" color="primary" isPending={pending}>
+                                    {issuing ? 'Create invitation link' : 'Save access'}
                                 </Button>
                                 <Button
                                     isDisabled={pending}
@@ -251,64 +321,36 @@ export function People({
                                 >
                                     Cancel
                                 </Button>
+                            </SettingsLayout.Block>
+                        </SettingsLayout.Card>
+                    </form>
+                </SettingsLayout.Section>
+            )}
+            {link && (
+                <SettingsLayout.Section
+                    title="Invitation link"
+                    description="Copy it now: the link is not shown again. It works once, for 24 hours."
+                >
+                    <SettingsLayout.Card>
+                        <SettingsLayout.Block className={styles.form}>
+                            <Text variant="code" className={styles.link}>
+                                {link}
+                            </Text>
+                            <div className={styles.actions}>
+                                <CopyButton value={link} variant="bordered" size="sm">
+                                    Copy link
+                                </CopyButton>
+                                <Button variant="bordered" size="sm" onPress={() => setLink('')}>
+                                    Done
+                                </Button>
                             </div>
-                            {editing && (
-                                <>
-                                    <Button
-                                        color="danger"
-                                        variant="ghost"
-                                        isDisabled={pending}
-                                        onPress={() => setRemoving(true)}
-                                    >
-                                        Remove member
-                                    </Button>
-                                    {removing && (
-                                        <Box gap="md">
-                                            <Text>
-                                                Remove this person’s Organization access? Their account and history are
-                                                retained.
-                                            </Text>
-                                            <Button
-                                                color="danger"
-                                                isDisabled={pending}
-                                                onPress={() =>
-                                                    void run(async () => {
-                                                        await auth(
-                                                            'members',
-                                                            { teamId, userId: editing, membership: null },
-                                                            session.csrf
-                                                        );
-                                                    })
-                                                }
-                                            >
-                                                Confirm removal
-                                            </Button>
-                                        </Box>
-                                    )}
-                                </>
-                            )}
-                        </form>
-                    )}
-                    {link && (
-                        <Box gap="md">
-                            <Text>Invitation ready. This is the only time its link is available.</Text>
-                            <Text className={styles.link}>{link}</Text>
-                            <Button
-                                onPress={() => {
-                                    void navigator.clipboard
-                                        .writeText(link)
-                                        .catch(() => setError('Couldn’t copy the link. Select and copy it above'));
-                                }}
-                            >
-                                Copy invitation link
-                            </Button>
-                            <Button variant="filling" onPress={() => setLink('')}>
-                                Dismiss link
-                            </Button>
-                        </Box>
-                    )}
-                    <Box gap="md">
-                        <Text variant="heading-5">Invitations</Text>
+                        </SettingsLayout.Block>
+                    </SettingsLayout.Card>
+                </SettingsLayout.Section>
+            )}
+            <SettingsLayout.Section title="Invitations">
+                <SettingsLayout.Card>
+                    <div className={styles.list}>
                         <GridList
                             aria-label="Invitations"
                             keyboardNavigationBehavior="tab"
@@ -319,11 +361,14 @@ export function People({
                                     key={invite.id}
                                     id={invite.id}
                                     textValue={invite.id}
-                                    text={`${invite.role === 'admin' ? 'Admin' : 'Member'} invitation`}
-                                    description={`${invite.state} — ${invite.spaceAccess === 'all' ? 'All Spaces' : `${invite.spaceIds?.length ?? 0} selected Spaces`} — expires ${new Date(invite.expiresAt).toLocaleString()}`}
+                                    text={scopeSummary(invite)}
+                                    stacked
+                                    description={`${INVITATION_STATES[invite.state]}${invite.state === 'pending' ? `, expires ${formatTime(invite.expiresAt)}` : ''}`}
                                     endAffix={
                                         invite.state === 'pending' ? (
                                             <Button
+                                                variant="bordered"
+                                                size="sm"
                                                 isDisabled={pending}
                                                 onPress={() =>
                                                     void run(async () => {
@@ -343,9 +388,9 @@ export function People({
                                 />
                             ))}
                         </GridList>
-                    </Box>
-                </>
-            )}
-        </Box>
+                    </div>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+        </SettingsLayout.Page>
     );
 }

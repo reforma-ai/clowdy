@@ -1,7 +1,9 @@
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
+import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem } from '@clowdy/components/List';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { useEffect, useRef, useState } from 'react';
@@ -52,57 +54,87 @@ export function Spaces({
             refresh();
         } catch {
             if (!alive.current) return;
-            setError('Couldn’t create Space. Refresh to check your access');
+            setError('Couldn’t create the Space. Refresh to check your access.');
         } finally {
             lock.current = false;
             if (alive.current) setPending(false);
         }
     }
+    const shown = spaces.filter(space => space.teamId === teamId && !!space.archivedAt === archived);
     return (
-        <Box gap="xl">
-            {admin && (
-                <Box gap="md" className={styles.form}>
-                    <Text variant="heading-5">Create shared Space</Text>
-                    <Text color="secondary">Create in this Organization without a local folder</Text>
-                    <Input
-                        type="text"
-                        aria-label="New Space name"
-                        value={name}
-                        onChange={setName}
-                        maxLength={200}
-                        isDisabled={pending}
-                    />
-                    <div className={styles.actions}>
-                        <Button
-                            color="primary"
-                            isPending={pending}
-                            isDisabled={!name.trim()}
-                            onPress={() => void create()}
-                        >
-                            Create Space
-                        </Button>
+        <SettingsLayout.Page>
+            <SettingsLayout.Section
+                title={archived ? 'Archived' : 'Active'}
+                description={admin ? undefined : 'The Spaces you can open in this Organization'}
+                action={
+                    <div className={styles.end}>
+                        <Switch isSelected={archived} onChange={setArchived}>
+                            Show archived
+                        </Switch>
                     </div>
-                    {error && <Text role="alert">{error}</Text>}
-                </Box>
+                }
+            >
+                <SettingsLayout.Card>
+                    <div className={styles.list}>
+                        <GridList
+                            aria-label={archived ? 'Archived Spaces' : 'Spaces'}
+                            keyboardNavigationBehavior="tab"
+                            renderEmptyState={() => (archived ? 'No archived Spaces' : 'No Spaces yet')}
+                        >
+                            {shown.map(space => (
+                                <GridListItem
+                                    key={space.id}
+                                    id={space.id}
+                                    textValue={space.name}
+                                    text={space.name}
+                                    endAffix={
+                                        <Button variant="bordered" size="sm" onPress={() => open(space.id)}>
+                                            {admin ? 'Manage' : 'View'}
+                                        </Button>
+                                    }
+                                />
+                            ))}
+                        </GridList>
+                    </div>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            {admin && (
+                <SettingsLayout.Section
+                    title="New Space"
+                    description="A shared Space for this Organization. Members open it in Clowdy without a local folder."
+                >
+                    <SettingsLayout.Card>
+                        <SettingsLayout.Block>
+                            <form
+                                className={styles.inline}
+                                onSubmit={event => {
+                                    event.preventDefault();
+                                    void create();
+                                }}
+                            >
+                                <Input
+                                    type="text"
+                                    aria-label="New Space name"
+                                    placeholder="Space name"
+                                    value={name}
+                                    onChange={setName}
+                                    maxLength={200}
+                                    isDisabled={pending}
+                                />
+                                <Button type="submit" color="primary" isPending={pending} isDisabled={!name.trim()}>
+                                    Create Space
+                                </Button>
+                            </form>
+                            {error && (
+                                <Text role="alert" color="danger" variant="sm">
+                                    {error}
+                                </Text>
+                            )}
+                        </SettingsLayout.Block>
+                    </SettingsLayout.Card>
+                </SettingsLayout.Section>
             )}
-            <Switch isSelected={archived} onChange={setArchived}>
-                Show archived Spaces
-            </Switch>
-            <GridList aria-label="Authorized Spaces" renderEmptyState={() => 'No accessible Spaces'}>
-                {spaces
-                    .filter(space => space.teamId === teamId && !!space.archivedAt === archived)
-                    .map(space => (
-                        <GridListItem
-                            key={space.id}
-                            id={space.id}
-                            textValue={space.name}
-                            text={space.name}
-                            description={`${space.archivedAt ? 'Archived: ' : ''}${space.id}`}
-                            onAction={() => open(space.id)}
-                        />
-                    ))}
-            </GridList>
-        </Box>
+        </SettingsLayout.Page>
     );
 }
 
@@ -118,7 +150,6 @@ export function SpacePage({
     refresh: () => void;
 }) {
     const [name, setName] = useState(space.name);
-    const [confirm, setConfirm] = useState(false);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const lock = useRef(false);
@@ -138,98 +169,114 @@ export function SpacePage({
             if (alive.current) refresh();
         } catch {
             if (!alive.current) return;
-            setError('Space changed or access was revoked. Refresh before editing');
+            setError('The Space changed or your access was removed. Refresh before editing.');
         } finally {
             lock.current = false;
             if (alive.current) setPending(false);
         }
     }
+    const archived = !!space.archivedAt;
+    const renamed = name.trim() && name.trim() !== space.name;
+    if (error)
+        return (
+            <div className={styles.state}>
+                <Text role="alert" color="danger">
+                    {error}
+                </Text>
+                <div>
+                    <Button variant="bordered" size="sm" onPress={refresh}>
+                        Refresh access
+                    </Button>
+                </div>
+            </div>
+        );
     return (
-        <Box gap="xl">
-            <Text as="h2" variant="heading-3">
-                {space.name}
-            </Text>
-            <Text variant="sm" color="secondary" className={styles.link}>
-                Space ID: {space.id}
-            </Text>
-            {space.archivedAt && (
-                <Text>Archived — history is retained and new work is paused until this Space is restored</Text>
-            )}
-            {pending && <Text role="status">Updating Space…</Text>}
-            {error ? (
-                <Box gap="md">
-                    <Text role="alert">{error}</Text>
-                    <Button onPress={refresh}>Refresh access</Button>
-                </Box>
-            ) : (
-                admin && (
-                    <Box gap="md" className={styles.form}>
-                        <Input
-                            type="text"
-                            aria-label="Space name"
-                            value={name}
-                            onChange={setName}
-                            maxLength={200}
-                            isDisabled={pending}
-                        />
-                        <div className={styles.actions}>
-                            <Button
-                                isDisabled={pending || !name.trim() || name.trim() === space.name}
-                                onPress={() => void update({ name: name.trim() })}
+        <SettingsLayout.Page>
+            <SettingsLayout.Section
+                title="Space"
+                aside={archived ? <Chip tone="neutral">Archived</Chip> : undefined}
+                description={archived ? 'History is kept. New work is paused until the Space is restored.' : undefined}
+            >
+                <SettingsLayout.Card divided>
+                    {admin && (
+                        <SettingsLayout.Row title="Name" controlWidth="20rem">
+                            <form
+                                className={styles.inline}
+                                onSubmit={event => {
+                                    event.preventDefault();
+                                    if (renamed) void update({ name: name.trim() });
+                                }}
                             >
-                                Rename Space
-                            </Button>
-                            <Button
-                                isDisabled={pending}
-                                onPress={() => (space.archivedAt ? void update({ archived: false }) : setConfirm(true))}
+                                <Input
+                                    type="text"
+                                    aria-label="Space name"
+                                    value={name}
+                                    onChange={setName}
+                                    maxLength={200}
+                                    isDisabled={pending}
+                                />
+                                <Button type="submit" variant="bordered" isDisabled={pending || !renamed}>
+                                    Rename
+                                </Button>
+                            </form>
+                        </SettingsLayout.Row>
+                    )}
+                    {admin &&
+                        (archived ? (
+                            <SettingsLayout.Row
+                                title="Restore Space"
+                                description="Bring it back to Clowdy with its history and access"
                             >
-                                {space.archivedAt ? 'Restore Space' : 'Archive Space'}
-                            </Button>
-                        </div>
-                        {confirm && (
-                            <Box gap="md">
-                                <Text>
-                                    Archive this Space? It will disappear from ordinary navigation and stop accepting
-                                    new work. History and access rules are retained, and an Organization admin can
-                                    restore it.
-                                </Text>
-                                <div className={styles.actions}>
-                                    <Button
-                                        color="danger"
-                                        isPending={pending}
-                                        onPress={() => void update({ archived: true })}
-                                    >
-                                        Confirm archive
-                                    </Button>
-                                    <Button isDisabled={pending} onPress={() => setConfirm(false)}>
-                                        Cancel
-                                    </Button>
-                                </div>
-                            </Box>
-                        )}
-                    </Box>
-                )
-            )}
-            {!error && (
-                <AiProfiles
-                    key={space.id}
-                    spaceId={space.id}
-                    admin={admin}
-                    archived={!!space.archivedAt}
-                    session={session}
-                    refresh={refresh}
-                />
-            )}
-            {!error && (
-                <Policy
-                    key={`${space.id}:${space.archivedAt}`}
-                    spaceId={space.id}
-                    admin={admin}
-                    archived={!!space.archivedAt}
-                    session={session}
-                    unavailable={refresh}
-                />
-            )}
-        </Box>
+                                <Button
+                                    variant="bordered"
+                                    size="sm"
+                                    isPending={pending}
+                                    onPress={() => void update({ archived: false })}
+                                >
+                                    Restore Space
+                                </Button>
+                            </SettingsLayout.Row>
+                        ) : (
+                            <SettingsLayout.Row
+                                title="Archive Space"
+                                description="Hide it in Clowdy and stop new work. History and access stay, and an administrator can restore it."
+                            >
+                                <ConfirmButton
+                                    variant="bordered"
+                                    size="sm"
+                                    confirmVariant="filled"
+                                    confirmColor="danger"
+                                    confirmLabel="Confirm archive"
+                                    isDisabled={pending}
+                                    onConfirm={() => update({ archived: true })}
+                                >
+                                    Archive Space
+                                </ConfirmButton>
+                            </SettingsLayout.Row>
+                        ))}
+                    <SettingsLayout.Row title="Space ID" description="For the server command line and support">
+                        <Text variant="code" className={styles.link}>
+                            {space.id}
+                        </Text>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <AiProfiles
+                key={space.id}
+                spaceId={space.id}
+                admin={admin}
+                archived={archived}
+                session={session}
+                refresh={refresh}
+            />
+            <Policy
+                key={`${space.id}:${space.archivedAt}`}
+                spaceId={space.id}
+                admin={admin}
+                archived={archived}
+                session={session}
+                unavailable={refresh}
+            />
+        </SettingsLayout.Page>
     );
 }
