@@ -70,7 +70,17 @@ export function parseAnnotationCommand(value: unknown): BrowserAnnotationCommand
             throw new Error('Invalid annotation session');
         return { type, owner, tabId, ...(typeof input.sessionId === 'string' ? { sessionId: input.sessionId } : {}) };
     }
-    if (type === 'poll' || type === 'dismiss' || type === 'editor') return { type, owner, tabId };
+    if (type === 'poll' || type === 'dismiss') return { type, owner, tabId };
+    if (type === 'editor') {
+        if (input.annotationId === undefined) return { type, owner, tabId };
+        if (typeof input.annotationId === 'string' && input.annotationId.length > 0 && input.annotationId.length <= 200)
+            return { type, owner, tabId, annotationId: input.annotationId };
+    }
+    if (type === 'select') {
+        if (input.sequence === undefined) return { type, owner, tabId };
+        if (typeof input.sequence === 'number' && Number.isSafeInteger(input.sequence) && input.sequence > 0)
+            return { type, owner, tabId, sequence: input.sequence };
+    }
     if (
         type === 'bind' &&
         typeof input.sequence === 'number' &&
@@ -169,7 +179,8 @@ export class BrowserAnnotationController {
         session: Session,
         code: string,
         onSettled?: () => void,
-        committed = false,
+        // A function decides from the guest's answer that a handle drag changed the open comment's selection.
+        committed: boolean | ((value: unknown) => boolean) = false,
         hoverEpoch?: number,
         onResult?: (value: unknown) => void
     ): void {
@@ -179,14 +190,35 @@ export class BrowserAnnotationController {
                 // All operations accepted before a chat-only switch run before its queued stop.
                 // A changed document or tab can never receive the old native gesture.
                 if (!this.#liveDocument(session)) {
-                    if (committed) this.#publish(session, { active: true, reason: 'capture-changed' });
+                    if (committed === true) this.#publish(session, { active: true, reason: 'capture-changed' });
                     return;
                 }
                 const result = await this.#run(session, code);
                 onResult?.(result);
                 if (hoverEpoch !== undefined && hoverEpoch === (session.hoverEpoch ?? 0))
                     this.#setMarkerHover(session, result);
-                if (committed) {
+                const retarget = typeof committed === 'function';
+                if (retarget && committed(result)) {
+                    session.capturing = true;
+                    try {
+                        const captured = await this.#captureCommitted(session, true);
+                        session.capturing = false;
+                        this.#publish(session, {
+                            ...captured,
+                            ...(session.outsidePending ? { outsideClick: true } : {}),
+                        });
+                    } catch {
+                        // The editor stays open with the selection and screenshot it had before the drag.
+                        session.capturing = false;
+                        await this.#run(session, annotationGuestScript('revert'));
+                        this.#publish(session, {
+                            active: true,
+                            reason: 'retarget-failed',
+                            ...(session.outsidePending ? { outsideClick: true } : {}),
+                        });
+                    }
+                    session.outsidePending = false;
+                } else if (committed === true) {
                     try {
                         const result = await this.#captureCommitted(session);
                         session.capturing = false;
@@ -267,7 +299,7 @@ export class BrowserAnnotationController {
                 y: input.y / scale,
                 visualScale: 1 / scale,
                 button: input.button === 'right' ? 2 : input.button === 'middle' ? 1 : 0,
-                id: session.editingId,
+                id: session.editingId ?? session.pendingId,
             };
             this.#queue(
                 session,
@@ -277,7 +309,8 @@ export class BrowserAnnotationController {
                           session.moveQueued = false;
                       }
                     : undefined,
-                false,
+                // Releasing a handle that changed the selection captures it in this same serialized operation.
+                phase === 'up' ? value => value === 'changed' : false,
                 undefined,
                 value => {
                     if (phase === 'down' && value !== true && session.editor) {
@@ -501,8 +534,18 @@ export class BrowserAnnotationController {
                     session.editor = true;
                     this.#setMarkerHover(session, null);
                     session.suspended = false;
-                    await this.#run(session, annotationGuestScript('editor'));
+                    const id =
+                        command.annotationId && session.markers.has(command.annotationId)
+                            ? command.annotationId
+                            : session.editingId;
+                    session.editingId = id;
+                    await this.#run(session, annotationGuestScript('editor', id));
                     this.#publish(session, { suspended: false });
+                }
+                if (command.type === 'select' && session.editor) {
+                    if (command.sequence !== undefined && !session.captured.has(command.sequence))
+                        throw new Error('Unknown annotation selection');
+                    await this.#run(session, annotationGuestScript('select', command.sequence ?? null));
                 }
                 if (command.type === 'dismiss') {
                     session.editor = false;
@@ -539,7 +582,7 @@ export class BrowserAnnotationController {
     }
 
     /** Runs in the same serialized operation as native pointer-up, before any later guest input. */
-    async #captureCommitted(session: Session): Promise<BrowserAnnotationResult> {
+    async #captureCommitted(session: Session, retarget = false): Promise<BrowserAnnotationResult> {
         if (!this.#liveDocument(session) || !session.visible()) throw new Error('Page changed during capture');
         const result = await this.#run(session, annotationGuestScript('poll'));
         if (!result || typeof result !== 'object') return { active: true };
@@ -556,10 +599,15 @@ export class BrowserAnnotationController {
                 ? { markerId, ...(validPosition(markerAnchor) ? { markerAnchor } : {}) }
                 : {}),
         };
-        session.editor = !!response.markerId || !!selection;
-        session.editingId = response.markerId;
-        if (!selection || typeof selection.sequence !== 'number' || !Number.isSafeInteger(selection.sequence))
+        // A retarget keeps the open editor and the comment it edits.
+        if (!retarget) {
+            session.editor = !!response.markerId || !!selection;
+            session.editingId = response.markerId;
+        }
+        if (!selection || typeof selection.sequence !== 'number' || !Number.isSafeInteger(selection.sequence)) {
+            if (retarget) throw new Error('Selection changed before capture');
             return response;
+        }
         const sequence = selection.sequence;
         const page = {
             url: session.contents.getURL().slice(0, MAX_BROWSER_URL_CHARS),
@@ -601,7 +649,12 @@ export class BrowserAnnotationController {
                 viewport,
                 selected,
                 checkDocument,
-                Math.min(8, session.markers.size + 1),
+                Math.min(
+                    8,
+                    retarget && session.editingId
+                        ? [...session.markers].indexOf(session.editingId) + 1 || session.markers.size + 1
+                        : session.markers.size + 1
+                ),
                 session.accent,
                 typeof selection.scrollX === 'number' &&
                     typeof selection.scrollY === 'number' &&
@@ -625,8 +678,13 @@ export class BrowserAnnotationController {
         if ((await this.#run(session, annotationGuestScript('verify', sequence))) !== true)
             throw new Error('Selection changed during capture');
         checkDocument();
-        const annotationId = (session.pendingId ??= randomUUID());
-        if ((await this.#run(session, annotationGuestScript('bind', { id: annotationId, sequence }))) !== true)
+        // A retarget is bound by the renderer once it accepts it, so a refused change never replaces the anchor.
+        const annotationId = retarget ? (session.editingId ?? session.pendingId) : (session.pendingId ??= randomUUID());
+        if (!annotationId) throw new Error('No open comment to change');
+        if (
+            !retarget &&
+            (await this.#run(session, annotationGuestScript('bind', { id: annotationId, sequence }))) !== true
+        )
             throw new Error('Selection anchor is no longer available');
         checkDocument();
         session.captured.set(sequence, selected);
@@ -643,6 +701,7 @@ export class BrowserAnnotationController {
                 viewport,
                 page,
                 image: `data:image/png;base64,${image.toString('base64')}`,
+                ...(retarget ? { retarget: true } : {}),
             },
         };
     }
