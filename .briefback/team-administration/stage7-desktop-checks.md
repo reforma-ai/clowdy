@@ -89,3 +89,72 @@ and same-named backend tests remain green, but cannot substitute for that flow.
 The running app and real backend data were not touched; all windows had isolated
 temporary user data. Parent must resolve the renderer lazy-payload blocker or
 carry this explicit acceptance gap before marking Stage 7 complete.
+
+## Shared Space Settings renderer: root cause and visual acceptance
+
+Revision `bf84cb48f` on `kachurun/diagnose-shared-space-settings-renderer`, macOS,
+December 8, 2026. No product code changed: the failure came from how the earlier
+checks started Vite, not from Stage 7, the fixture or the shipped builds.
+
+Cause: `vite.config.ts` runs `babel-plugin-observing-components`, whose
+`shouldProcessFile` accepts only files under `process.cwd()`. Started from the
+repository root (`--config apps/desktop/vite.config.ts`), it also processes
+`packages/components`. In `Loader.tsx` the `lazy(async () => …)` factory declares
+the JSX component `Mark` inside it, so the plugin takes the factory for a component
+named `LottieMark` and emits `lazy(observer(async () => …))`. React's lazy payload
+then holds a memo object (`$$typeof`, `type`, `compare`) instead of a factory, and
+`lazyInitializer` throws `ioInfo is not a function` (`r is not a function` when
+minified). Shared Space Settings shows `Waiting` (a `Loader`) until its first read,
+so it was the first screen to mount one; Backends Settings had already loaded.
+`scripts/dev.ts` and `scripts/bundle.ts` (OTA and packaged) run Vite from
+`apps/desktop`, where the plugin skips `packages/`. The user's current
+`dist/renderer` (read only) has the unwrapped `lazy(async () => …)`. `apps/web` is
+built from its own folder by `server-bundle.ts`. The trap is now in
+`apps/desktop/AGENTS.md`.
+
+Evidence, each Vite with its own cache under `/tmp/clo677-diag`, hidden Electron
+through `scripts/screenshot.ts`, `?fixtures=static`, temporary profiles:
+
+- Dev server started from the repository root (port 5344): opening Design team
+  Website exited 1 with `ioInfo is not a function` and an empty root
+- `NODE_ENV=development vite build --mode development --minify false` from the
+  repository root: the chunk reads `LottieMark = lazy(observer(async () => …))`.
+  A disposable copy of React's `lazyInitializer`, instrumented to record
+  invalid payloads, recorded `_status -1` and a memo `_result`. React's
+  `_ioInfo.debugStack` names the `lazy()` call in `PanelStates-*.js:15`
+  (`Loader`). The same build run from `apps/desktop` emits
+  `lazy(async () => …)`, and its preview passed the flow (exit 0, Manage Space
+  shown). Only the working directory differed.
+- Dev server started from `apps/desktop` (port 5341): every flow below exited 0
+  with no page errors. The only console warning is the existing MobX strict-mode
+  note on `UiStore.windowFitsHalf`.
+
+Acceptance on the dev server started from `apps/desktop`. Each flow opened Settings
+> Spaces and pressed the real Configure button of the row. A spy replaced the fixture
+bridge's `openAdministration`, which refuses in fixtures, to record calls:
+
+- Spaces list, 1200×850 light: two rows named Website, This computer and
+  Design team, with distinct Configure labels
+- Design team Website, 1440×900 light and 960×700 dark: key
+  `["team","backend_team","user_max","space_site"]`; Manage Space and Manage
+  Organization enabled; pressing them called
+  `openAdministration('team', {organizationId: 'team_design', spaceId: 'space_site'})`
+  and `openAdministration('team', {organizationId: 'team_design'})`
+- This computer Website, same Space ID, 1440×900 light: key
+  `["local","backend_local","user_max","space_site"]`; both actions disabled with
+  "Use the settings on this computer"; no call
+- Native editors intact on both: AI members, Your preferences, Space preferences
+  (Admin only on the team Space) and Team policy; the dialog holds 3 text fields
+  and 9 selects; a capture scrolled to Space preferences shows them
+- Screenshots, inspected: `/tmp/clo677-diag/accept-list-1200-light.png`,
+  `accept-team-1440-light.png`, `accept-local-1440-light.png`,
+  `accept-team-960-dark.png`, `accept-team-editors-1200-light.png`
+
+Checks at this revision: the seven focused suites (`service`, `ipc`, `signIn`,
+`administration`, `SharedPreferences`, `BackendsPage`, `sharedSpaceDirectory`)
+passed 103 tests (exit 0); `bun run --cwd apps/desktop typecheck` exit 0.
+
+Not checked: the OS browser opening and the web page it reaches, TLS, Windows and
+the packaged app. The whole-interface Opus review remains Stage 8. Note for that
+review: Manage Space, Manage Organization and Configure show as plain text with no
+fill at rest (the `filling` secondary button).
