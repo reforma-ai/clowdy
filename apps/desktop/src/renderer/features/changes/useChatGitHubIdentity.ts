@@ -1,5 +1,5 @@
 import { autorun, runInAction } from 'mobx';
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 
 import { useRootStore } from '../../stores';
 import { backends as windowBackends } from '../backends/backendsStore';
@@ -32,7 +32,8 @@ export function useChatGitHubIdentity(
 
     useEffect(() => identity?.start(), [identity]);
 
-    useEffect(() => {
+    // A layout effect: the gate is on the place before any passive effect of the window reads the place (the facts' first read asks `gh` for its pull request).
+    useLayoutEffect(() => {
         let previous = 'native';
         const key = { projectId, folderId, ...(workspaceId && { workspaceId }) };
         return autorun(() => {

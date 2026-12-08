@@ -2,7 +2,7 @@
 import { Modal } from '@clowdy/components/Modal';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,7 @@ import { ME, machine, mockBackends, TEAM_BACKEND } from '../backends/testing';
 import { ChangesSidebar } from './ChangesSidebar';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
 import { clearGitHubIdentities } from './gitHubIdentity';
-import { clearGitHubGates, guardGitHubIdentity, setGitHubGate } from './gitHubIdentityGate';
+import { clearGitHubGates, gitHubGateOf, guardGitHubIdentity, setGitHubGate } from './gitHubIdentityGate';
 import { GitHubIdentityPreferences, gitHubRepositoryOf } from './gitHubIdentityRules';
 import { type PlaceChanges, placeChangesOf } from './PlaceChanges';
 import { useChatGitHubIdentity } from './useChatGitHubIdentity';
@@ -424,6 +424,48 @@ describe('the GitHub identity of a chat of a Space', () => {
         expect(push).not.toHaveBeenCalled();
         expect(sync).not.toHaveBeenCalled();
         expect(dialogText()).toContain(`Your team has no push access to ${REPOSITORY}`);
+    });
+
+    it('shows the backend’s words for a failed operation instead of calling it a missing grant', async () => {
+        await start({
+            execute: () => ({ ok: false, status: 403, error: 'forbidden', message: 'Team Git operation failed' }),
+        });
+
+        await openMenu(dropdown());
+        await press(item('Push origin'));
+        for (let i = 0; i < 3; i++) await settle();
+
+        expect(dialogText()).toContain('Team Git operation failed');
+        expect(dialogText()).not.toContain('no push access');
+    });
+
+    it('puts the gate on the place before the passive effects that read it', async () => {
+        await start();
+        act(() => root.unmount());
+        clearGitHubGates();
+        const seen: (string | undefined)[] = [];
+        const Probe = () => {
+            const place: Place = {
+                folder: store.selectedProject!.project.folders.find(candidate => candidate.id === KEY.folderId)!,
+                workspace: store.selectedProject!.chats.get(CHAT)!.workspace!,
+            };
+            // Declared before the hook, as the facts' reader is in the Changes tab.
+            useEffect(() => {
+                seen.push(gitHubGateOf(FIXTURE_PROJECT_ID, PLACE)?.kind);
+            }, []);
+            useChatGitHubIdentity(FIXTURE_PROJECT_ID, CHAT, place);
+            return null;
+        };
+        root = createRoot(container);
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Probe />
+                </RootStoreProvider>
+            )
+        );
+
+        expect(seen).toEqual(['team']);
     });
 
     it('shows an offline machine as the backend says', async () => {

@@ -87,7 +87,8 @@ export function teamRefusalWords(
     status: number,
     message: string
 ): string {
-    if (status === 403) {
+    // The backend's own words for a refusal that is not the grant (a Git operation that failed) are shown as they are; the generic refusal means the grant.
+    if (status === 403 && (!message || message === "You don't have access to that")) {
         return operation === 'create_pull_request'
             ? `Your team can't create pull requests in ${repository}`
             : `Your team has no ${operation} access to ${repository}`;
