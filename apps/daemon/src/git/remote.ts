@@ -277,8 +277,9 @@ export class GitRemote {
 
             if (underway !== undefined) return { state: 'conflicts', action: 'update', conflicts: underway };
 
-            const resolveBase = async () => mergeBaseOf(place, { ...(await baseOptions()), syncBase });
-            const base = await resolveBase();
+            let localOnly: string | undefined;
+            const resolveBase = async () => mergeBaseOf(place, { ...(await baseOptions()), syncBase, localOnly });
+            let base = await resolveBase();
 
             if (base.state === 'no_base') throw invalid('There is no branch to update from');
 
@@ -290,7 +291,17 @@ export class GitRemote {
 
             if (branch === baseBranch || branch === base.name) throw invalid(`Already on ${branch}`);
 
-            const baseWarning = syncBase ? await this.#advanceUpdateBase(place, baseBranch, base.commit) : undefined;
+            const sync =
+                syncBase || base.name.startsWith(`${ORIGIN}/`)
+                    ? await this.#advanceUpdateBase(place, baseBranch, base.commit, syncBase)
+                    : undefined;
+            if (sync === 'local') {
+                localOnly = baseBranch;
+                base = await resolveBase();
+                if (base.state !== 'ready' || base.name !== baseBranch)
+                    throw conflict(`${baseBranch} changed while updating; try again`);
+            }
+            const baseWarning = sync === 'local' ? undefined : sync;
 
             const counts = await gitAnswer(place.path, [
                 'rev-list',
@@ -351,12 +362,13 @@ export class GitRemote {
         });
     }
 
-    /** Advance only an unchecked-out local base, and never send its commits to origin. */
+    /** Check the remote base; fall back to an existing local branch on deletion. Only advance an unchecked-out base when sync is enabled. */
     async #advanceUpdateBase(
         place: Place,
         branch: string,
-        selected: string
-    ): Promise<Extract<GitRemoteResult, { state: 'done' }>['baseWarning']> {
+        selected: string,
+        syncBase: boolean
+    ): Promise<Extract<GitRemoteResult, { state: 'done' }>['baseWarning'] | 'local'> {
         const localRef = `${HEADS}${branch}`;
         const remoteRef = `refs/remotes/${ORIGIN}/${branch}`;
         const [local, remote] = await Promise.all([commitAt(place.path, localRef), commitAt(place.path, remoteRef)]);
@@ -368,12 +380,15 @@ export class GitRemote {
             ORIGIN,
             localRef,
         ]);
-        if (advertised.code === 2 && !advertised.timedOut && advertised.error === undefined)
+        if (advertised.code === 2 && !advertised.timedOut && advertised.error === undefined) {
+            if (local) return 'local';
             throw conflict(`${ORIGIN}/${branch} no longer exists`);
+        }
         this.#check(advertised, 'fetch');
         const [tip, ref] = advertised.stdout.trim().split(/\s+/);
         if (ref !== localRef || !remote || tip !== remote)
             throw conflict(`${ORIGIN}/${branch} changed while updating; try again`);
+        if (!syncBase) return undefined;
         if (!local || local === remote) {
             if (selected !== remote) throw conflict(`${ORIGIN}/${branch} changed while updating; try again`);
             return undefined;

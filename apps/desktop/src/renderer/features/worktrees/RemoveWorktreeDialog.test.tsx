@@ -182,9 +182,9 @@ describe('Remove in Manage worktrees', () => {
         await click(item);
         await settle();
         expect(isConfirming()).toBe(true);
-        expect(confirmation().querySelector('[role=status][aria-label="Updating"]')).not.toBeNull();
+        expect(confirmation().querySelector('[role=status][aria-label="Updating"]')).toBeNull();
         expect(confirmation().textContent).toContain('feature/done');
-        expect(textButton(confirmation(), 'Remove worktree')?.disabled).toBe(true);
+        expect(textButton(confirmation(), 'Checking worktree…')?.disabled).toBe(true);
         await act(async () => checkbox()!.click());
         expect(checkbox()!.checked).toBe(false);
         expect(removals()).toEqual([]);

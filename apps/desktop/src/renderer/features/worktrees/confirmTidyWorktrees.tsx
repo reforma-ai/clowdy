@@ -1,4 +1,5 @@
 import { Box } from '@clowdy/components/Box';
+import { Card } from '@clowdy/components/Card';
 import { Checkbox } from '@clowdy/components/Checkbox';
 import { ConfirmModalContent, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
@@ -181,7 +182,7 @@ export function confirmTidyWorktrees({
             const archivedByThisAction = new Set<string>();
             for (const { folderId, row, safe, chats } of removalOrder(previews, deleteBranches)) {
                 try {
-                    const target = { root, projectId, folderId, path: row.path };
+                    const target = { root, projectId, folderId, path: row.path, deferRefresh: true };
                     const read = await readRemoval(target, { worktree: row, chats });
                     if (read.forgotten) throw new Error('Git no longer lists this worktree. Remove it individually');
                     const expectedChats = chats.affected.map(chat =>
@@ -262,13 +263,13 @@ export function confirmTidyWorktrees({
                                         openConfirmModal({
                                             title: 'Tidy up results',
                                             message: (
-                                                <Box gap="sm">
+                                                <Card gap="sm" size="sm">
                                                     {errors.map(error => (
-                                                        <Text key={error} color="warning" variant="sm" wrap="anywhere">
+                                                        <Text key={error} variant="sm" wrap="anywhere">
                                                             {error}
                                                         </Text>
                                                     ))}
-                                                </Box>
+                                                </Card>
                                             ),
                                             confirmLabel: 'OK',
                                             showCancel: false,

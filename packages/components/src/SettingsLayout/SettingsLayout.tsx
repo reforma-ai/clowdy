@@ -295,6 +295,7 @@ function Pane({ paneKey, className, children }: SettingsLayoutPaneProps) {
                     key={paneKey}
                     className={cn(styles.overlay, className)}
                     contentClass={cn(styles.scrollContent, styles.paneContent)}
+                    edgeFade
                     initial={reducedMotion ? false : { opacity: 0, x: SLIDE_IN }}
                     animate={layerRest(covered, reducedMotion)}
                     exit={reducedMotion ? undefined : { opacity: 0, x: SLIDE_IN, pointerEvents: 'none' }}
@@ -344,6 +345,7 @@ function Shell({
                             key={selectedId}
                             className={styles.scroll}
                             contentClass={styles.scrollContent}
+                            edgeFade
                             animate={animate}
                             transition={paneTransition(reducedMotion)}
                             inert={covered}

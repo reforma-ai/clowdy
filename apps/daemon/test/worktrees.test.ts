@@ -1,10 +1,11 @@
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { executeCommandAsync } from '../src/commands';
 import { getChat } from '../src/db/chats';
 import { getWorkspace, insertWorkspace } from '../src/db/workspaces';
+import * as gitReads from '../src/domain/git';
 import { cleanTempDirs, git, makeRepo, ScriptEngine, scriptEngines, startHarness, tempDir, waitFor } from './helpers';
 
 import type {
@@ -298,6 +299,55 @@ test('can reuse a name reserved by an interrupted standalone checkout that never
 });
 
 describe('GET /v1/projects/:id/worktrees', () => {
+    test('fresh targeted inspection reads only the selected tree and observes external edits', async () => {
+        const { h, project, found } = await setup();
+        const paths = Array.from({ length: 12 }, (_, index) => found(`target-${index}`));
+        const read = spyOn(gitReads, 'gitRead');
+        try {
+            await h.fetch(`/v1/projects/${project.id}/worktrees?fresh=1`);
+            const fullStatuses = read.mock.calls.filter(([, args]) => args.includes('status')).length;
+            read.mockClear();
+            writeFileSync(join(paths[0], 'external.txt'), 'changed');
+            const query = new URLSearchParams({ fresh: '1', folderId: project.folders[0].id, path: paths[0] });
+            const response = await h.fetch(`/v1/projects/${project.id}/worktrees?${query}`);
+            expect(response.status).toBe(200);
+            const groups = (await response.json()) as FolderWorktrees[];
+            expect(groups).toHaveLength(1);
+            expect(groups[0].worktrees).toHaveLength(1);
+            expect(groups[0].worktrees[0].path).toBe(real(paths[0]));
+            expect(groups[0].worktrees[0].changes).toBe(1);
+            const targetedStatuses = read.mock.calls.filter(([, args]) => args.includes('status')).length;
+            expect(fullStatuses).toBe(13);
+            expect(targetedStatuses).toBe(1);
+            console.log(`Worktree inspection status calls: full=${fullStatuses}, targeted=${targetedStatuses}`);
+            read.mockClear();
+            await h.fetch(`/v1/projects/${project.id}/worktrees`);
+            expect(read.mock.calls.filter(([, args]) => args.includes('status'))).toHaveLength(0);
+            const invalid = await h.fetch(`/v1/projects/${project.id}/worktrees?folderId=${project.folders[0].id}`);
+            expect(invalid.status).toBe(400);
+        } finally {
+            read.mockRestore();
+        }
+    });
+
+    test('targeted inspection still locates a workspace when its preview path changed', async () => {
+        const { h, project, start } = await setup();
+        const chat = await start();
+        const workspace = chat.workspace!;
+        const query = new URLSearchParams({
+            fresh: '1',
+            folderId: project.folders[0].id,
+            path: '/stale-preview',
+            workspaceId: workspace.id,
+        });
+        const response = await h.fetch(`/v1/projects/${project.id}/worktrees?${query}`);
+        expect(response.status).toBe(200);
+        const groups = (await response.json()) as FolderWorktrees[];
+        expect(groups[0].worktrees).toHaveLength(1);
+        expect(groups[0].worktrees[0].workspaceId).toBe(workspace.id);
+        expect(groups[0].worktrees[0].path).toBe(real(workspace.path));
+    });
+
     test("lists the folder's own checkout first, with its branch, clean, and nothing to remove or to compare with a base", async () => {
         const { rows, folder } = await setup();
         const [main, ...others] = await rows();

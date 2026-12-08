@@ -813,9 +813,21 @@ export function createRoutes(context: RouteContext): Route[] {
                 context.keepOpen(request);
 
                 // A read a removal acts on (the confirmation, the check before it) asks for the trees as they are now, not as the lists kept them a few seconds ago.
-                if (url.searchParams.get('fresh') === '1') forgetTreeReads();
-
-                return json(await projectWorktrees(store, project));
+                const fresh = url.searchParams.get('fresh') === '1';
+                const folderId = url.searchParams.get('folderId');
+                const path = url.searchParams.get('path');
+                if ((folderId === null) !== (path === null))
+                    throw invalid('folderId and path must be provided together');
+                if (fresh && folderId === null) forgetTreeReads();
+                return json(
+                    await projectWorktrees(
+                        store,
+                        project,
+                        folderId !== null && path !== null
+                            ? { folderId, path, workspaceId: url.searchParams.get('workspaceId') ?? undefined, fresh }
+                            : undefined
+                    )
+                );
             },
         },
         {

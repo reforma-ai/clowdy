@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
 import { lazy, Suspense } from 'react';
@@ -55,7 +56,9 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
                         size="xs"
                         iconOnly
                         aria-label={expanded ? 'Restore side panel' : 'Expand side panel'}
-                        tooltip={expanded ? 'Restore side panel' : 'Expand side panel'}
+                        tooltip={tooltipWithHotkey(expanded ? 'Restore side panel' : 'Expand side panel', [
+                            'Double click',
+                        ])}
                         onPress={() => setSize(expanded ? 'half' : 'wide')}
                     >
                         {expanded ? <ArrowRight size={12} /> : <ArrowLeft size={12} />}

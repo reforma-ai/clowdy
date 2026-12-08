@@ -765,11 +765,18 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitMerge(projectId), { ...place, ...request });
     }
 
-    getProjectWorktrees(projectId: ProjectId, options: { fresh?: boolean } = {}): Promise<FolderWorktrees[]> {
+    getProjectWorktrees(
+        projectId: ProjectId,
+        options: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string } = {}
+    ): Promise<FolderWorktrees[]> {
         // A fresh read is one a removal acts on: never one that was under way before it was asked.
-        return options.fresh
-            ? this.#get(`${ROUTES.projectWorktrees(projectId)}?fresh=1`)
-            : this.#shared(ROUTES.projectWorktrees(projectId));
+        const query = new URLSearchParams();
+        if (options.fresh) query.set('fresh', '1');
+        if (options.folderId !== undefined) query.set('folderId', options.folderId);
+        if (options.path !== undefined) query.set('path', options.path);
+        if (options.workspaceId !== undefined) query.set('workspaceId', options.workspaceId);
+        if (query.size) return this.#get(`${ROUTES.projectWorktrees(projectId)}?${query}`);
+        return this.#shared(ROUTES.projectWorktrees(projectId));
     }
 
     getGitPullRequest(projectId: ProjectId, place: PlaceRef): Promise<GitPullRequestInfo> {
