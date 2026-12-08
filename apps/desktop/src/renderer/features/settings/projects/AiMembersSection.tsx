@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRootStore } from '../../../stores';
 import { backends } from '../../backends/backendsStore';
 
-import type { AiMember, Project } from '@clowdy/protocol';
+import type { AiMember, BackendResolvedSettings, Project } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../../shared/backends';
 
 type SaveMember = (member: AiMember) => Promise<void>;
@@ -70,6 +70,8 @@ export const SharedAiMembers = observer(function SharedAiMembers({
 
 function RemoteMembers({ connection, spaceId }: { connection: BackendConnection; spaceId: string }) {
     const [members, setMembers] = useState<AiMember[]>();
+    const [canManage, setCanManage] = useState(false);
+    const authority = useRef(false);
     const [failure, setFailure] = useState(false);
     const mounted = useRef(false);
     const reads = useRef(0);
@@ -88,12 +90,23 @@ function RemoteMembers({ connection, spaceId }: { connection: BackendConnection;
             if (writing.current) return;
             const read = ++reads.current;
             try {
-                const value = await backends.request<AiMember[]>(connection.id, 'GET', path);
+                const [value, policy] = await Promise.all([
+                    backends.request<AiMember[]>(connection.id, 'GET', path),
+                    backends.request<BackendResolvedSettings>(
+                        connection.id,
+                        'GET',
+                        `/v1/spaces/${encodeURIComponent(spaceId)}/settings/resolved`
+                    ),
+                ]);
                 if (!mounted.current || read !== reads.current || !current()) return;
+                authority.current = policy.canEditPolicy === true;
+                setCanManage(authority.current);
                 setMembers(value);
                 setFailure(false);
             } catch {
                 if (!mounted.current || read !== reads.current) return;
+                authority.current = false;
+                setCanManage(false);
                 setMembers(undefined);
                 setFailure(true);
             }
@@ -102,6 +115,7 @@ function RemoteMembers({ connection, spaceId }: { connection: BackendConnection;
         const timer = setInterval(refresh, 10_000);
         return () => {
             mounted.current = false;
+            authority.current = false;
             ++reads.current;
             clearInterval(timer);
         };
@@ -115,15 +129,34 @@ function RemoteMembers({ connection, spaceId }: { connection: BackendConnection;
     return (
         <MembersSection
             members={members}
+            canManage={canManage}
             save={async member => {
                 if (!mounted.current || !current()) throw new Error('The Space backend changed');
+                if (!authority.current) throw new Error('Only Organization administrators can manage AI members');
                 if (writing.current) throw new Error('AI members are being updated');
                 writing.current = true;
                 ++reads.current;
                 try {
+                    const policy = await backends.request<BackendResolvedSettings>(
+                        connection.id,
+                        'GET',
+                        `/v1/spaces/${encodeURIComponent(spaceId)}/settings/resolved`
+                    );
+                    authority.current = policy.canEditPolicy === true;
+                    if (mounted.current) setCanManage(authority.current);
+                    if (!mounted.current || !current() || !authority.current)
+                        throw new Error('AI member management unavailable');
                     const saved = await backends.request<AiMember>(connection.id, 'POST', path, member);
                     if (mounted.current && current())
                         setMembers(previous => [...(previous ?? []).filter(item => item.id !== saved.id), saved]);
+                } catch (error) {
+                    authority.current = false;
+                    if (mounted.current) {
+                        setCanManage(false);
+                        setMembers(undefined);
+                        setFailure(true);
+                    }
+                    throw error;
                 } finally {
                     writing.current = false;
                 }
@@ -132,9 +165,28 @@ function RemoteMembers({ connection, spaceId }: { connection: BackendConnection;
     );
 }
 
-function MembersSection({ members, save }: { members: readonly AiMember[]; save: SaveMember }) {
-    const edit = (member?: AiMember) =>
-        openFormDialog({ width: 480, component: <MemberForm member={member} save={save} /> });
+function MembersSection({
+    members,
+    save,
+    canManage = true,
+}: {
+    members: readonly AiMember[];
+    save: SaveMember;
+    canManage?: boolean;
+}) {
+    const dialog = useRef<ReturnType<typeof openFormDialog> | undefined>(undefined);
+    const profiles = JSON.stringify(members);
+    useEffect(() => {
+        // A changed profile or authority invalidates any draft opened under the previous state.
+        return () => {
+            dialog.current?.cancel();
+            dialog.current = undefined;
+        };
+    }, [canManage, profiles]);
+    const edit = (member?: AiMember) => {
+        if (!canManage) return;
+        dialog.current = openFormDialog({ width: 480, component: <MemberForm member={member} save={save} /> });
+    };
     return (
         <SettingsLayout.Section title="AI members">
             <SettingsLayout.Card divided>
@@ -146,13 +198,18 @@ function MembersSection({ members, save }: { members: readonly AiMember[]; save:
                             title={member.name}
                             description={member.archived ? `${member.role} (archived)` : member.role}
                         >
-                            <Button size="sm" onPress={() => edit(member)} aria-label={`Edit ${member.name}`}>
+                            <Button
+                                isDisabled={!canManage}
+                                size="sm"
+                                onPress={() => edit(member)}
+                                aria-label={`Edit ${member.name}`}
+                            >
                                 Edit
                             </Button>
                         </SettingsLayout.Row>
                     ))}
                 <div>
-                    <Button variant="filling" size="md" fullWidth onPress={() => edit()}>
+                    <Button isDisabled={!canManage} variant="filling" size="md" fullWidth onPress={() => edit()}>
                         <Plus aria-hidden="true" /> Add member
                     </Button>
                 </div>

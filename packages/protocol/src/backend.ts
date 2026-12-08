@@ -682,6 +682,8 @@ export interface BackendBrowserDirectory {
     spaces: BackendSpace[];
 }
 export interface BackendAuthRoutes {
+    'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
+    'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
     'POST /auth/spaces': { body: { teamId: string; name: string }; response: BackendSpace };
     'POST /auth/spaces/update': {
         body: { teamId: string; spaceId: string; name?: string; archived?: boolean };

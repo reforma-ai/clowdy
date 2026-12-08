@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectState } from '../../stores/ProjectState';
+import { assigneeName, assigneeOptions } from '../tasks/taskAssignees';
 import { Backends } from './backendsStore';
 import { BackendTaskSource, CHANGED_MEANWHILE, POLL_INTERVAL_MS } from './taskSource';
 import { type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
@@ -265,6 +266,39 @@ describe('BackendTaskSource board', () => {
 });
 
 describe('BackendTaskSource polling', () => {
+    it('refreshes web-renamed and archived profile labels without a task revision change', async () => {
+        await setup();
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.path === `${SPACE}/assignees`
+                ? ok([{ id: 'ai_marketing', name: 'Renamed profile', kind: 'ai', archived: true }])
+                : answer(request)
+        );
+
+        await source.poll();
+
+        expect(assigneeName('ai_marketing', source)).toBe('Renamed profile');
+        expect(assigneeOptions(source).map(option => option.id)).toEqual(['__unassigned']);
+        expect(state.tasks.size).toBe(2);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(1);
+    });
+
+    it('drops stale assignment data and refuses edits when a side read loses Space access', async () => {
+        await setup();
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.path === `${SPACE}/assignees` ? refused('forbidden', 'Access revoked', 403) : answer(request)
+        );
+
+        await source.poll();
+
+        expect(source.assignees).toEqual([]);
+        expect(state.tasks.size).toBe(0);
+        expect(
+            await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: 'user_max' })
+        ).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    });
+
     it('reads the board again only when the revision moves, and keeps the tasks that did not change', async () => {
         await setup();
 

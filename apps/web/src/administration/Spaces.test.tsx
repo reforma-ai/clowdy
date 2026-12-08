@@ -78,6 +78,7 @@ it('requires archive confirmation and targets stable Space and Organization IDs'
     const writes: unknown[] = [];
     vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
         if (init.method === 'POST') writes.push(JSON.parse(init.body as string));
+        if (_path.startsWith('/auth/ai-members')) return Response.json([]);
         return Response.json(
             init.method === 'POST'
                 ? { ...space, archivedAt: 1 }
@@ -94,6 +95,7 @@ it('hides lifecycle writes from ordinary members and keeps archived settings rea
     const writes: string[] = [];
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
         if (init.method === 'POST') writes.push(path);
+        if (path.startsWith('/auth/ai-members')) return Response.json([]);
         return Response.json({
             space: { values: {}, revision: 0 },
             values: { branchPrefix: 'org-prefix' },
