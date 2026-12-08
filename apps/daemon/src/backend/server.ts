@@ -146,6 +146,19 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const machines = new BackendMachines(store);
     const hub = new WorkerHub(machines);
     const routes: [method: string, pattern: RegExp, route: Route][] = [
+        [
+            'POST',
+            /^\/v1\/github\/installations$/,
+            ({ actor, body }) => {
+                if (
+                    Object.keys(body).some(key => !['installationId', 'teamId'].includes(key)) ||
+                    !(body.teamId === null || typeof body.teamId === 'string')
+                )
+                    throw new BackendError('invalid');
+                github.bindInstallation(actor, body.installationId as number, body.teamId);
+                return { ok: true };
+            },
+        ],
         ['GET', /^\/v1\/spaces\/([^/]+)\/github$/, ({ actor, params: [space] }) => github.get(actor, space)],
         [
             'PUT',

@@ -13,6 +13,11 @@ let path: string;
 let body: unknown;
 let method: string | undefined;
 switch (command) {
+    case 'github-installation-bind':
+    case 'github-installation-revoke':
+        path = '/v1/github/installations';
+        body = { installationId: Number(args[0]), teamId: command === 'github-installation-bind' ? args[1] : null };
+        break;
     case 'users':
         path = '/v1/users';
         break;
@@ -56,7 +61,7 @@ switch (command) {
         break;
     default:
         throw new Error(
-            'Expected users, teams, memberships <team>, user-create <name>, team-create <name>, member-set <team> <user> <admin|member>, member-remove <team> <user>, machines, pairing-create <owner user>, machine-grant <machine> <space>, machine-revoke <machine> <space>, machine-remove <machine>'
+            'Expected github-installation-bind <installation> <team>, github-installation-revoke <installation>, users, teams, memberships <team>, user-create <name>, team-create <name>, member-set <team> <user> <admin|member>, member-remove <team> <user>, machines, pairing-create <owner user>, machine-grant <machine> <space>, machine-revoke <machine> <space>, machine-remove <machine>'
         );
 }
 const response = await fetch(`${endpoint.url ?? `http://127.0.0.1:${endpoint.port}`}${path}`, {
