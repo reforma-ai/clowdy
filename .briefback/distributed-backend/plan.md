@@ -219,7 +219,7 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** Change member preferences once and observe them on two machines; Team/Space policy cannot be overridden by unprivileged members; Machine-specific paths, tokens and installed models remain local.
 **Verify:** Settings precedence and isolation tests; two worker clients with different models and paths.
-**Commits:** None yet.
+**Commits:** `aa35bb457` — scoped settings API and worker resolution; parent checked 8 tests / 29 assertions exit 0. Actual execution and desktop integration remain Stages 5/7; Review.
 
 ## Stage 7 — Deliver one desktop across backends and machines
 
