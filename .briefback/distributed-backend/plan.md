@@ -311,5 +311,6 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** Local first-run needs no network or account setup; Self-hosted backend and Linux/macOS/Windows execution roles can connect independently; direct IP/Tailscale works with authenticated transport; Thin-client harness reads tasks/history, selects an authorized machine and continues a chat; Document actual tested platforms and failure behavior; no compatibility layer for prior DB.
 **Verify:** Integrated scenario matrix with real packaged desktop and headless host(s), thin harness, provider smoke, outage and access tests; full gate only with project-required approval.
+**Headless slice (`CLO-650`):** Linux server package runs `daemon` and/or `backend` roles (`install --roles`, `roles set`), each with its own unit, settings file and data folder; fixed backend port; backend backups, role-aware upgrade/rollback, `backend admin` and `machine pair` wrappers; macOS/Windows headless instructions in `apps/daemon/server/README.md` (not run there). Docker Ubuntu 24.04 arm64 smoke covered install, pairing, restart reconnect, backups, upgrade, broken-backend rollback, role changes and purge. Remaining for this stage: thin-client harness, desktop packaged run with Stage 7, TLS/Tailscale remote worker, x64 host, outage/access matrix.
 **Commits:** None yet.
 

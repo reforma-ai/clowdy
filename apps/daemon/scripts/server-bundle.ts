@@ -9,7 +9,9 @@
  *   VERSION, ARCH, PROTOCOL, BUILD.json   what it is, for the installer and `clowdy-server status`
  *   install.sh, bin/clowdy-server         the installer and the control script
  *   bun/bun                               the Bun the repository pins (the x64 build is the baseline one, which runs on CPUs without AVX2)
- *   daemon/                               `main.js`, `mcp-stdio.js`, `clowdy.js` (`scripts/bundle.ts`), reporting `version` as `Health.version`
+ *   daemon/                               `main.js`, `mcp-stdio.js`, `clowdy.js` (`scripts/bundle.ts`), reporting `version` as `Health.version`;
+ *                                         and the roles' entries: `backend.js` (the collaboration backend), `backend-admin.js` (its
+ *                                         administrative CLI) and `machine.js` (pairing this host's daemon with backends)
  *   system-skills/                        the system skills plugin
  *   rg                                    ripgrep, a static build
  *   lib/ctl.js                            the helper the control script runs with that Bun (`server/ctl.ts`)
@@ -75,6 +77,31 @@ async function copyFile(from: string, to: string, mode: number): Promise<void> {
     await chmod(to, mode);
 }
 
+/**
+ * The entries of the package's other roles, beside `main.js` (`server/README.md`, Roles). `backend.js` is left alone when `bundleDaemon`
+ * wrote it already (the desktop bundle ships it as well), so the two never disagree.
+ */
+export const ROLE_ENTRIES = [
+    { name: 'backend.js', source: 'src/backend/main.ts' },
+    { name: 'backend-admin.js', source: 'src/backend/admin.ts' },
+    { name: 'machine.js', source: 'src/backend/worker/cli.ts' },
+] as const;
+
+async function bundleRoles(outdir: string): Promise<void> {
+    for (const { name, source } of ROLE_ENTRIES) {
+        if (await Bun.file(path.join(outdir, name)).exists()) continue;
+
+        const result = await Bun.build({
+            entrypoints: [path.join(daemonRoot, source)],
+            outdir,
+            naming: name,
+            target: 'bun',
+        });
+
+        if (!result.success) throw new AggregateError(result.logs, `${source} failed to bundle`);
+    }
+}
+
 /** Lays out the package in `folder`. */
 async function layOut(folder: string, version: string, target: ServerTarget): Promise<void> {
     const runtime = await fetchRuntime(target);
@@ -99,6 +126,7 @@ async function layOut(folder: string, version: string, target: ServerTarget): Pr
     }
 
     await bundleDaemon(path.join(folder, 'daemon'), version);
+    await bundleRoles(path.join(folder, 'daemon'));
 
     // The plugin is its manifest and its skills; the package's scripts and configs stay behind.
     await cp(path.join(systemSkills, '.claude-plugin'), path.join(folder, 'system-skills/.claude-plugin'), {

@@ -2,7 +2,7 @@
 
 The Clowdy daemon as a per-user service on a Linux host you control. It keeps your chats, tasks, agents and terminals running when your laptop is closed. The desktop app reaches it through an SSH tunnel; the daemon listens on `127.0.0.1` by default. An optional direct listener can also bind a trusted network address.
 
-Everything here installs for one account, without root. The package is a tarball with the daemon, the Bun it runs on, ripgrep, the system skills, an installer and the `clowdy-server` command.
+Everything here installs for one account, without root. The package is a tarball with the daemon, the collaboration backend, the Bun they run on, ripgrep, the system skills, an installer and the `clowdy-server` command.
 
 ## What the host needs
 
@@ -32,7 +32,42 @@ The installer puts the `clowdy-server` command in `~/.local/bin`. If that folder
 
 The installer is idempotent. It copies the release to `~/.local/share/clowdy/server/releases/<version>/`, points `current` at it, links `~/.local/bin/clowdy-server`, writes `~/.config/systemd/user/clowdy-daemon.service`, starts the service, and waits until the daemon answers `/v1/health`.
 
+## Roles
+
+A host runs one or both roles, each as its own systemd user service with its own data folder and settings file:
+
+| Role | Service | What it does | Data | Settings |
+| --- | --- | --- | --- | --- |
+| `daemon` (the default) | `clowdy-daemon.service` | Runs agents, terminals and worktrees. It is also the execution machine: it connects out to every backend it is paired with | `~/.local/share/clowdy/daemon` | `~/.config/clowdy/server.env` |
+| `backend` | `clowdy-backend.service` | Holds users, teams, Spaces, tasks and machine pairings for a team (`src/backend/README.md`). Runs no agents and needs no provider | `~/.local/share/clowdy/backend` | `~/.config/clowdy/backend.env` |
+
+```sh
+./clowdy-server-<version>-linux-<arch>/install.sh --roles daemon,backend   # both on one host
+./clowdy-server-<version>-linux-<arch>/install.sh --roles backend          # a backend host with no agents
+clowdy-server roles                       # the roles and their services
+clowdy-server roles set daemon,backend    # start the roles added, stop and disable those left out
+```
+
+`install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
+
+The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. A backend database from an earlier schema is refused at start, never migrated (see Upgrade below), and nothing moves between a daemon's database and a backend's.
+
+The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
+
+Administration and pairing, on the host:
+
+```sh
+clowdy-server backend admin users                     # also user-create, team-create, member-set, machines, machine-grant, ...
+clowdy-server backend admin pairing-create <user-id>  # a one-time code, 10 minutes
+clowdy-server machine pair <backend-url> <code> 'build host' [--ca cert.pem]
+clowdy-server machine memberships
+```
+
+`backend admin` signs in with the administrator credential from the backend's own folder (and `CLOWDY_BACKEND_CA` from `backend.env` for a self-signed certificate); it never opens the database. `machine` pairs this host's daemon with a backend, on this host or another one; the running daemon connects within seconds.
+
 ## Commands
+
+Commands without a role name act on the daemon, and refuse on a host whose roles leave it out.
 
 | Command | What it does |
 | --- | --- |
@@ -43,7 +78,11 @@ The installer is idempotent. It copies the release to `~/.local/share/clowdy/ser
 | `clowdy-server upgrade <tarball> [--force]` | Install a newer package beside this one and switch to it. See below. |
 | `clowdy-server rollback [--restore-backup] [--force]` | Switch to the previous release. |
 | `clowdy-server backup [<file>]` | A consistent copy of the database (`VACUUM INTO`), while the daemon runs. |
-| `clowdy-server uninstall [--purge]` | Remove the service and the releases. |
+| `clowdy-server uninstall [--purge]` | Remove the services and the releases. |
+| `clowdy-server roles`, `roles set <list> [--force]` | The roles of this host; start the roles added and stop those left out. |
+| `clowdy-server backend status\|start\|stop\|restart\|run\|logs\|backup [<file>]` | The same for the backend service. `backend backup` copies `backend.sqlite` into `<backend data>/backups/`. |
+| `clowdy-server backend admin <command>` | The backend's administrative CLI. |
+| `clowdy-server machine pair\|memberships\|leave\|link\|unlink` | This daemon's pairings with backends, and project links to Spaces. |
 | `clowdy-server --version`, `help` | The version of this package; the command list. |
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back, 5 the old version did not start either.
@@ -62,6 +101,8 @@ If a `.sha256` file sits beside the tarball, it is checked first. Then:
 4. `current` moves to the new release in one step, the unit is rewritten if the new release changes it, and the service restarts.
 5. The daemon has 30 seconds to answer as the new version. If it does not, `current` goes back, the old release restarts, and the command exits 4. If the old release cannot start either, the copy from step 3 is put back and it is tried once more (exit 5 if that fails too).
 6. The previous release and the two newest pre-upgrade backups are kept. Backups you made with `backup` are never deleted.
+
+The steps above are the daemon's. With the backend role, `upgrade` also copies `backend.sqlite` to `<backend data>/backups/pre-upgrade-*.db` before the switch, restarts the backend if it was running, and waits for a new backend process to answer. If it does not, the old release is put back as in step 5 and the command exits 4. A release whose backend schema differs refuses the existing database rather than migrating it, so such an upgrade always rolls back: moving to it means a new, empty backend data folder, and the old one stays as it is. The same refusal stops a `rollback` to a release of an older backend schema, which then exits 1 with the backend down. The backend's database is therefore never changed by an upgrade; its pre-upgrade copy is for recovery by hand, and `rollback --restore-backup` restores the daemon's database only. A host without the daemon role skips the daemon's checks and copy.
 
 `clowdy-server rollback` switches to the previous release and restarts. A newer release may have migrated the database in a way the older one cannot read; `rollback --restore-backup` puts back the copy taken before the last upgrade (what is in the database now is saved first as `before-rollback-*.db`), and loses the changes made since the upgrade. A plain `rollback` keeps the record of that copy, so when the release it went back to cannot open the database, running `rollback --restore-backup` next puts the copy back under that release without switching again.
 
@@ -124,9 +165,11 @@ If restart fails, check `clowdy-server logs`: the IP must be assigned to this ho
 | `~/.local/share/clowdy/server/current` | The release the service runs |
 | `~/.local/share/clowdy/server/state` | The previous release, and the last upgrade's database copy with the release it was taken under, for `rollback` |
 | `~/.local/share/clowdy/server/.lock` | The lock of the commands above |
-| `~/.local/share/clowdy/daemon/` | The daemon's data: `clowdy.db`, `daemon.json` (port and token, 0600), `backups/` |
-| `~/.config/systemd/user/clowdy-daemon.service` | The unit |
-| `~/.config/clowdy/server.env` | Your settings |
+| `~/.local/share/clowdy/server/roles` | The roles of this host |
+| `~/.local/share/clowdy/daemon/` | The daemon's data: `clowdy.db`, `daemon.json` (port and token, 0600), `backend-worker.sqlite` (pairings, 0600), `backups/` |
+| `~/.local/share/clowdy/backend/` | The backend's data: `backend.sqlite`, `endpoint.json`, `local-credentials.json` (0600), `backups/` |
+| `~/.config/systemd/user/clowdy-daemon.service`, `clowdy-backend.service` | The units |
+| `~/.config/clowdy/server.env`, `backend.env` | Your settings, one file per role |
 
 ## What it exposes
 
@@ -136,7 +179,7 @@ The service runs in the account's cgroup: stopping or restarting it ends its age
 
 ## Uninstall
 
-`clowdy-server uninstall` stops and disables the service (and warns when that interrupts runs) and deletes the unit, the link and the releases. It removes the server folder only when it holds a `releases` folder or a `current` link, and refuses one that holds your home folder or, without `--purge`, the data folder. The data folder, the settings file and your projects stay, so installing again picks them up. `uninstall --purge` also deletes the data folder and the settings file; it asks you to type `purge`, or takes `--yes` when there is no terminal. Lingering is left as it is: `loginctl disable-linger <user>` switches it off.
+`clowdy-server uninstall` stops and disables the services (and warns when that interrupts runs) and deletes the units, the link and the releases. It removes the server folder only when it holds a `releases` folder or a `current` link, and refuses one that holds your home folder or, without `--purge`, the data folder. The data folder, the settings file and your projects stay, so installing again picks them up. `uninstall --purge` also deletes the data folders and the settings files, the backend's included when its folder holds a backend; it asks you to type `purge`, or takes `--yes` when there is no terminal. Lingering is left as it is: `loginctl disable-linger <user>` switches it off.
 
 ## Build and release
 
@@ -152,4 +195,18 @@ The files of the package:
 | `unit.ts` | The systemd unit as text, with the escaping systemd needs |
 | `test-host/` | A Docker host with systemd and sshd for trying all of this, see `test-host/host.sh` |
 
-Tests: `bun test server` in `apps/daemon`.
+The package's `daemon/` folder also holds the roles' entries: `backend.js`, `backend-admin.js` and `machine.js` (`scripts/server-bundle.ts`).
+
+Tests: `bun test server` in `apps/daemon`. `test-host/host.sh` gives a Docker host on which the whole cycle of both roles has been run (install, pairing, backend restart, backups, upgrade, a release whose backend does not start, rollback, role changes, purge): Ubuntu 24.04 on arm64 only. x64 hosts and other distributions have not been run with the backend role.
+
+## macOS and Windows
+
+There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network (Stage 7 of `.briefback/distributed-backend/plan.md`; not merged at the time of writing). A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
+
+```sh
+bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine
+CLOWDY_BACKEND_DATA_DIR=<folder> bun apps/daemon/src/backend/main.ts  # the backend role
+bun apps/daemon/src/backend/worker/cli.ts pair <url> <code> '<name>'  # pair the daemon with a backend
+```
+
+The daemon's data folder is `~/Library/Application Support/Clowdy/daemon` on macOS and `%LOCALAPPDATA%\Clowdy\daemon` on Windows (`CLOWDY_DATA_DIR` moves it). Give the backend a folder of its own beside it, `…/Clowdy/backend`, which is where the desktop app keeps its local backend, and a fixed `CLOWDY_BACKEND_PORT`. Do not start a second daemon or backend on the folders of a desktop app that runs on the same account: each role takes a lock on its folder, and the second one refuses to start. Back up with SQLite's `VACUUM INTO` (`sqlite3 clowdy.db "VACUUM INTO 'copy.db'"`, likewise for `backend.sqlite`) while the role runs. None of this has been run on macOS or Windows as a headless host.

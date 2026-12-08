@@ -5,6 +5,16 @@
 import { join } from 'node:path';
 
 export const UNIT_NAME = 'clowdy-daemon.service';
+/** The collaboration backend role (`daemon/backend.js`), a unit of its own beside the daemon's. */
+export const BACKEND_UNIT_NAME = 'clowdy-backend.service';
+
+/**
+ * Where the backend role keeps its data when its settings file names no `CLOWDY_BACKEND_DATA_DIR`: a `backend` folder beside the daemon's
+ * default one, as the desktop app's local backend does (`backendDataDir` in `packages/protocol`). Never the daemon's own folder.
+ */
+export function backendDataDefault(home: string): string {
+    return join(home, '.local/share/clowdy/backend');
+}
 
 export interface UnitOptions {
     /** The home folder of the account that runs the service. */
@@ -90,6 +100,44 @@ export function renderUnit({ home, serverDir, envFile }: UnitOptions): string {
         // The daemon gives its runs 10 s to stop and each agent 5 s more, then exits; systemd kills what is left after this.
         'TimeoutStopSec=45',
         'SyslogIdentifier=clowdy-daemon',
+        '',
+        '[Install]',
+        'WantedBy=default.target',
+    ].join('\n')}\n`;
+}
+
+export interface BackendUnitOptions {
+    home: string;
+    serverDir: string;
+    /** The backend's own `KEY=value` file (`CLOWDY_BACKEND_DATA_DIR`, host, TLS), separate from the daemon's: the two roles share no settings. */
+    envFile: string;
+}
+
+/**
+ * The backend role's unit. It runs no agents, so it gets no tool `PATH`, system skills or ripgrep. `prepare-data` must succeed: it refuses a
+ * data folder that is the daemon's own, the home folder or `/`, and the backend does not start on one.
+ */
+export function renderBackendUnit({ home, serverDir, envFile }: BackendUnitOptions): string {
+    const current = join(serverDir, 'current');
+
+    return `${[
+        '# Written by clowdy-server (install, roles and every upgrade): keep your own settings in the environment file below, not here.',
+        '[Unit]',
+        'Description=Clowdy collaboration backend',
+        'StartLimitIntervalSec=120',
+        'StartLimitBurst=10',
+        '',
+        '[Service]',
+        'Type=simple',
+        `ExecStartPre=${systemdWord(join(current, 'bin/clowdy-server'))} backend prepare-data`,
+        `ExecStart=${systemdWord(join(current, 'bun/bun'))} ${systemdWord(join(current, 'daemon/backend.js'))}`,
+        `Environment=${systemdWord(`CLOWDY_BACKEND_DATA_DIR=${backendDataDefault(home)}`)}`,
+        `EnvironmentFile=-${systemdPath(envFile)}`,
+        `WorkingDirectory=${systemdPath(home)}`,
+        'Restart=on-failure',
+        'RestartSec=2',
+        'TimeoutStopSec=15',
+        'SyslogIdentifier=clowdy-backend',
         '',
         '[Install]',
         'WantedBy=default.target',
