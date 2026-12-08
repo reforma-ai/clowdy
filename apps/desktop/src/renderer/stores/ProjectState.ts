@@ -356,12 +356,13 @@ export class ProjectState implements TaskHost {
             const held = this.backendExtras.get(task.id);
             this.archivedKnown.delete(task.id);
 
-            if (this.tasks.has(task.id) && held?.revision === extras.revision) {
+            if (
+                this.tasks.has(task.id) &&
+                held?.revision === extras.revision &&
+                held.assigneeUserId === extras.assigneeUserId
+            ) {
                 // A claim moves without the task's revision: the extras follow it, and the task stays the object it was.
-                if (
-                    JSON.stringify(held.claim) !== JSON.stringify(extras.claim) ||
-                    held.assigneeUserId !== extras.assigneeUserId
-                )
+                if (JSON.stringify(held.claim) !== JSON.stringify(extras.claim))
                     this.backendExtras.set(task.id, extras);
 
                 continue;

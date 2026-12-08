@@ -137,6 +137,7 @@ export class BackendTaskSource {
     #watchers = 0;
     #timer: ReturnType<typeof setTimeout> | undefined;
     #reads = 0;
+    #sideReads = 0;
     #reading: Promise<void> | undefined;
     #stopReaction: (() => void) | undefined;
     #ready = false;
@@ -282,6 +283,7 @@ export class BackendTaskSource {
 
     /** The folders (names for references) and the people who may be assigned; a failure leaves them as they were. */
     async #readSideLists(): Promise<void> {
+        const read = ++this.#sideReads;
         const connection = this.connection;
         const [folders, assignees, machines] = await Promise.allSettled([
             this.#request<BackendFolder[]>('GET', '/folders'),
@@ -293,6 +295,7 @@ export class BackendTaskSource {
 
         if (
             this.#disposed ||
+            read !== this.#sideReads ||
             this.connection?.id !== connection?.id ||
             this.connection?.user?.id !== connection?.user?.id
         )
@@ -474,6 +477,8 @@ export class BackendTaskSource {
         if (input.parentId !== undefined) body.parent = input.parentId;
 
         if (input.title !== undefined) body.title = input.title;
+
+        if (input.assigneeUserId !== undefined) body.assigneeUserId = input.assigneeUserId;
 
         return body;
     }
@@ -693,20 +698,5 @@ export class BackendTaskSource {
 
                 return refusal(requestId, 'unavailable', 'This is not available in a shared Space yet');
         }
-    }
-
-    /** Puts a member of the Space on the task, or takes the assignee off with `null`. */
-    assign(taskId: string, userId: string | null): Promise<CommandResult> {
-        const requestId = crypto.randomUUID();
-        const revision = this.host?.backendExtras.get(taskId)?.revision;
-
-        return this.#write(requestId, async () => {
-            const task = await this.#request<BackendTask>('PATCH', `/tasks/${encodeURIComponent(taskId)}`, {
-                assigneeUserId: userId,
-                ...(revision !== undefined && { expectedRevision: revision }),
-            });
-
-            return { ok: true, requestId, data: { task: this.#accept(task) } };
-        });
     }
 }

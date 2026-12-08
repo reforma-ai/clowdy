@@ -48,6 +48,7 @@ export function mapTask(task: BackendTask, uiProjectId: string): Task {
             references: task.references.map(({ folderId, path }) => ({ folderId, path })),
         }),
         ...(task.labelIds.length > 0 && { labelIds: task.labelIds }),
+        ...(task.assigneeUserId != null && { assigneeUserId: task.assigneeUserId }),
         createdBy: mapActor(task.createdBy),
         createdAt: task.createdAt,
         updatedAt: task.updatedAt,

@@ -3,6 +3,7 @@ import { FoldButton } from '@clowdy/components/Panel';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@clowdy/components/Table';
 
 import { AgentChip } from '../../shared';
+import { TaskAssigneeChip } from './AssigneeSection';
 import { TaskLabelChips } from './LabelChips';
 import { StatusPill } from './status';
 import { ChecklistChip, RollUpChip } from './TaskChips';
@@ -65,6 +66,9 @@ export function TaskList({
                     <TableHead id="status" className={styles.statusColumn}>
                         Status
                     </TableHead>
+                    <TableHead id="assignee" className={styles.assigneeColumn}>
+                        Assignee
+                    </TableHead>
                     <TableHead id="agents" className={styles.agentsColumn}>
                         Agents
                     </TableHead>
@@ -120,6 +124,9 @@ export function TaskList({
                                 </TableCell>
                                 <TableCell>
                                     <StatusPill status={statuses.find(status => status.id === task.statusId)} />
+                                </TableCell>
+                                <TableCell>
+                                    <TaskAssigneeChip task={task} />
                                 </TableCell>
                                 <TableCell>
                                     <RowControls className={styles.agents} data-task-control="">

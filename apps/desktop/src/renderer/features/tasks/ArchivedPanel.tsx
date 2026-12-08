@@ -9,6 +9,7 @@ import { Markdown } from '../../stream/Markdown';
 import { type StreamLinks, StreamLinksContext } from '../../stream/StreamLinks';
 import { openRun as openRunInAgents } from '../chats/archiveChat';
 import styles from './ArchivedPanel.module.css';
+import { AssigneeSection } from './AssigneeSection';
 import { restoreTask } from './archiveActions';
 import { offersRestore } from './archiveBatches';
 import { CommentsSection } from './CommentsSection';
@@ -102,6 +103,7 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                 </div>
 
                 <LabelsSection task={task} isReadOnly />
+                <AssigneeSection task={task} source={project.source} />
 
                 <Section title="Parent">
                     {task.parentId === undefined && <None>No parent</None>}

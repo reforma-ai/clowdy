@@ -566,6 +566,9 @@ export interface TaskLocation {
     prUrl?: string;
 }
 
+/** The single human identity of a Space that still uses the local task store. */
+export const LOCAL_TASK_ASSIGNEE_ID = 'local-user';
+
 export interface Task {
     id: TaskId;
     projectId: ProjectId;
@@ -584,6 +587,8 @@ export interface Task {
     locations?: TaskLocation[];
     /** The labels the task carries (`TaskLabel.id` of its project), in the order they were put on; absent when it has none. Archiving or closing the task keeps them. */
     labelIds?: TaskLabelId[];
+    /** Human assignee. Local Spaces use LOCAL_TASK_ASSIGNEE_ID; backend Spaces use their member id. */
+    assigneeUserId?: string;
     createdBy: Actor;
     external?: TaskExternalRef;
     createdAt: number;

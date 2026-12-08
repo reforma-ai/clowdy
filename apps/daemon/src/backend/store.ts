@@ -163,10 +163,18 @@ export class BackendStore {
                 .immediate();
         else {
             if (role !== 'admin' && role !== 'member') throw new BackendError('invalid');
-            this.db.run(
-                'INSERT INTO memberships VALUES (?,?,?) ON CONFLICT(teamId,userId) DO UPDATE SET role=excluded.role',
-                [teamId, userId, role]
-            );
+            this.db
+                .transaction(() => {
+                    this.db.run(
+                        'INSERT INTO memberships VALUES (?,?,?) ON CONFLICT(teamId,userId) DO UPDATE SET role=excluded.role',
+                        [teamId, userId, role]
+                    );
+                    this.db.run(
+                        'UPDATE task_spaces SET revision=revision+1 WHERE spaceId IN (SELECT id FROM spaces WHERE teamId=?)',
+                        [teamId]
+                    );
+                })
+                .immediate();
         }
     }
     isMember(teamId: string, userId: string): boolean {

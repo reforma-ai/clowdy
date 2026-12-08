@@ -21,6 +21,7 @@ interface TaskRow {
     updated_at: number;
     closed_at: number | null;
     archived_at: number | null;
+    assignee_user_id: string | null;
 }
 
 const SELECT = 'SELECT t.*, p.task_prefix FROM tasks t JOIN projects p ON p.id = t.project_id';
@@ -39,6 +40,7 @@ const toTask = (row: TaskRow, dependsOn: string[], labelIds: string[], locations
         references: parseJson(row.refs),
         locations: locations.length > 0 ? locations : undefined,
         labelIds: labelIds.length > 0 ? labelIds : undefined,
+        assigneeUserId: row.assignee_user_id,
         createdBy: JSON.parse(row.created_by),
         external: parseJson(row.external),
         createdAt: row.created_at,
@@ -177,11 +179,11 @@ function withDependencies(db: Database, projectId: string, rows: TaskRow[]): Tas
 
 export function upsertTask(db: Database, task: Task): void {
     db.query(`
-        INSERT INTO tasks (id, project_id, number, title, description, status_id, parent_id, refs, created_by, external, created_at, updated_at, closed_at, archived_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO tasks (id, project_id, number, title, description, status_id, parent_id, refs, created_by, external, created_at, updated_at, closed_at, archived_at, assignee_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
             status_id = excluded.status_id, parent_id = excluded.parent_id, refs = excluded.refs, external = excluded.external, updated_at = excluded.updated_at,
-            closed_at = excluded.closed_at, archived_at = excluded.archived_at
+            closed_at = excluded.closed_at, archived_at = excluded.archived_at, assignee_user_id = excluded.assignee_user_id
     `).run(
         task.id,
         task.projectId,
@@ -196,7 +198,8 @@ export function upsertTask(db: Database, task: Task): void {
         task.createdAt,
         task.updatedAt,
         task.closedAt ?? null,
-        task.archivedAt ?? null
+        task.archivedAt ?? null,
+        task.assigneeUserId ?? null
     );
     db.query('DELETE FROM task_deps WHERE task_id = ?').run(task.id);
 

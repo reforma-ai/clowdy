@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { UNASSIGNED_ID } from './taskAssignees';
 import {
     activeExecutors,
     adjacentStatus,
@@ -171,6 +172,17 @@ describe('filters', () => {
         expect(keysOf({ runIds: ['a'] })).toEqual(['CAR-1']);
         expect(keysOf({ runIds: ['a', 'b'], statusIds: ['todo'] })).toEqual(['CAR-3']);
         expect(keysOf({ query: 'booking', statusIds: ['review'] })).toEqual([]);
+    });
+
+    it('filters human assignment independently of an active agent', () => {
+        const assigned = [{ ...tasks[0], assigneeUserId: 'human' }, tasks[1], tasks[2]];
+        expect(filterTasks(assigned, { ...NO_FILTER, assigneeIds: ['human'] }, byTask).map(item => item.key)).toEqual([
+            'CAR-1',
+        ]);
+        expect(
+            filterTasks(assigned, { ...NO_FILTER, assigneeIds: [UNASSIGNED_ID] }, byTask).map(item => item.key)
+        ).toEqual(['CAR-2', 'CAR-3']);
+        expect(facetCount({ ...NO_FILTER, assigneeIds: ['human'] })).toBe(1);
     });
 
     it('knows when the list is narrowed', () => {

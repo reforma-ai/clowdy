@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+
+import { LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -262,6 +264,19 @@ describe('the Parent field of the New task dialog', () => {
         await open();
 
         expect(field().textContent).toContain('No parent');
+    });
+
+    it('creates a task assigned to Me from the new task form', async () => {
+        await open();
+        await press(container.querySelector<HTMLButtonElement>('button[aria-label="Assignee"]')!);
+        await settle();
+        await press(option('Me'));
+        await settle();
+        await submit('Owned by me');
+        expect(sent[0]).toMatchObject({ type: 'task.create', assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
+        expect(root.selectedProject!.taskList.find(task => task.title === 'Owned by me')?.assigneeUserId).toBe(
+            LOCAL_TASK_ASSIGNEE_ID
+        );
     });
 
     it('lists "No parent" first and then every task that has room for another level, whichever level it is on', async () => {

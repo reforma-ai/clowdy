@@ -57,7 +57,7 @@ export interface DetailPanelProps {
 type TaskChanges = Partial<
     Pick<
         Extract<CommandInput, { type: 'task.update' }>,
-        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId' | 'references' | 'labelIds'
+        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId' | 'references' | 'labelIds' | 'assigneeUserId'
     >
 >;
 
@@ -181,13 +181,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     canAdminister={source?.supports('labelAdmin') ?? true}
                 />
 
-                {source && (
-                    <AssigneeSection
-                        task={task}
-                        assigneeUserId={project.backendExtras.get(task.id)?.assigneeUserId ?? null}
-                        source={source}
-                    />
-                )}
+                <AssigneeSection task={task} source={source} onChange={assigneeUserId => update({ assigneeUserId })} />
 
                 <ParentRow
                     task={task}

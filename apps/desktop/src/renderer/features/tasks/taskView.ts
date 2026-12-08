@@ -1,5 +1,7 @@
 import { isClosedCategory, isTerminalRunStatus } from '@clowdy/protocol';
 
+import { UNASSIGNED_ID } from './taskAssignees';
+
 import type {
     Actor,
     Artifact,
@@ -68,13 +70,17 @@ export interface TaskFilter {
     statusIds: string[];
     /** Empty means any agent; otherwise a task needs a run among these. */
     runIds: RunId[];
+    /** Empty means any human assignee. */
+    assigneeIds?: string[];
 }
 
 export const NO_FILTER: TaskFilter = { query: '', statusIds: [], runIds: [] };
 
 /** How many of the popover's facets (status, agent) are narrowing the list. The search box is not one of them. */
 export function facetCount(filter: TaskFilter): number {
-    return Number(filter.statusIds.length > 0) + Number(filter.runIds.length > 0);
+    return (
+        Number(filter.statusIds.length > 0) + Number(filter.runIds.length > 0) + Number(!!filter.assigneeIds?.length)
+    );
 }
 
 export function isFiltering(filter: TaskFilter): boolean {
@@ -92,6 +98,9 @@ export function filterTasks(
         if (query && !`${task.key} ${task.title} ${task.description}`.toLowerCase().includes(query)) return false;
 
         if (filter.statusIds.length > 0 && !filter.statusIds.includes(task.statusId)) return false;
+
+        if (filter.assigneeIds?.length && !filter.assigneeIds.includes(task.assigneeUserId ?? UNASSIGNED_ID))
+            return false;
 
         return (
             filter.runIds.length === 0 || (runsOfTask.get(task.id) ?? []).some(run => filter.runIds.includes(run.id))

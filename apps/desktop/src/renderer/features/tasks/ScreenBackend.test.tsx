@@ -164,6 +164,21 @@ describe('Tasks screen of a linked Space', () => {
         expect(project().tasks.get('task_2')?.statusId).toBe('st_doing');
         expect(sent).toEqual([]);
     });
+
+    it('offers Me and team members and shows the assigned person on the board', async () => {
+        await mountLinked();
+        await draw(() => ui().openTask('task_1'));
+        const assignee = () => buttonNamed('Change assignee');
+        await click(assignee());
+        await wait(100);
+        const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
+        expect(options().map(item => item.textContent)).toEqual(expect.arrayContaining(['Unassigned', 'Me', 'Ana']));
+        await click(options().find(item => item.textContent === 'Ana'));
+        await wait();
+        expect(project().tasks.get('task_1')?.assigneeUserId).toBe('user_ana');
+        expect(itemOf('task_1')?.querySelector('[aria-label="Assignee Ana"]')).not.toBeNull();
+        expect(sent).toEqual([]);
+    });
 });
 
 describe('Tasks screen of an unlinked project', () => {

@@ -73,7 +73,8 @@ async function setup(connection = TEAM_BACKEND) {
         [`GET ${SPACE}/folders`]: ok([{ id: 'folder_1', spaceId: 'space_site', name: 'website', git: null }]),
         [`GET ${SPACE}/assignees`]: ok([{ id: 'user_max', name: 'Max' }]),
         [`POST ${SPACE}/tasks`]: request => {
-            const created = task(3, { title: (request.body as { title: string }).title });
+            const input = request.body as { title: string; assigneeUserId?: string };
+            const created = task(3, { title: input.title, assigneeUserId: input.assigneeUserId ?? null });
 
             tasks = [...tasks, created];
 
@@ -91,7 +92,14 @@ async function setup(connection = TEAM_BACKEND) {
 
             // Names the backend resolves are not the ids the board holds: the fixture keeps the fields it knows.
             tasks = [
-                { ...tasks[0], ...(fields.title !== undefined && { title: fields.title as string }), revision: 2 },
+                {
+                    ...tasks[0],
+                    ...(fields.title !== undefined && { title: fields.title as string }),
+                    ...(fields.assigneeUserId !== undefined && {
+                        assigneeUserId: fields.assigneeUserId as string | null,
+                    }),
+                    revision: tasks[0].revision + 1,
+                },
                 ...tasks.slice(1),
             ];
             revision++;
@@ -420,10 +428,32 @@ describe('BackendTaskSource writes', () => {
         expect(added).toMatchObject({ ok: true, data: { comment: { id: 'c2', body: 'New' } } });
         expect(calls('POST', `${SPACE}/tasks/task_1/comments`)[0][0].body).toEqual({ body: 'New' });
 
-        await source.assign('task_1', 'user_max');
+        const assigned = await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: 'user_max' });
+        expect(assigned).toMatchObject({ ok: true, data: { task: { assigneeUserId: 'user_max' } } });
         expect(calls('PATCH', `${SPACE}/tasks/task_1`)[0][0].body).toEqual({
             assigneeUserId: 'user_max',
             expectedRevision: 1,
+        });
+        const cleared = await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: null });
+        expect(cleared).toMatchObject({ ok: true });
+        expect(calls('PATCH', `${SPACE}/tasks/task_1`)[1][0].body).toEqual({
+            assigneeUserId: null,
+            expectedRevision: 2,
+        });
+    });
+
+    it('creates an assigned task on the backend without a local task write', async () => {
+        await setup();
+        const result = await source.command({
+            type: 'task.create',
+            projectId: 'p-car',
+            title: 'Assigned',
+            assigneeUserId: 'user_max',
+        });
+        expect(result).toMatchObject({ ok: true, data: { task: { title: 'Assigned', assigneeUserId: 'user_max' } } });
+        expect(calls('POST', `${SPACE}/tasks`)[0][0].body).toMatchObject({
+            title: 'Assigned',
+            assigneeUserId: 'user_max',
         });
     });
 

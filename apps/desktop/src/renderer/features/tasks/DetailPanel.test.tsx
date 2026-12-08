@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { toast } from '@clowdy/components/Toast';
+import { LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -167,6 +168,25 @@ const closePicker = () =>
                 .querySelector('input[type="text"]')
                 ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     );
+
+describe('human assignee', () => {
+    it('assigns a local task to Me and clears it through the same picker', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
+        const section = () => sectionOf('CAR-28', 'Assignee');
+        expect(section().textContent).toContain('Unassigned');
+        await click(buttonNamed('Change assignee', section()));
+        await wait(100);
+        await pick('Me');
+        expect(updates().at(-1)).toMatchObject({ assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
+        expect(task('t-28').assigneeUserId).toBe(LOCAL_TASK_ASSIGNEE_ID);
+        expect(section().textContent).toContain('Me');
+        await click(buttonNamed('Change assignee', section()));
+        await wait(100);
+        await pick('Unassigned');
+        expect(updates().at(-1)).toMatchObject({ assigneeUserId: null });
+        expect(task('t-28').assigneeUserId).toBeUndefined();
+    });
+});
 
 describe('the Parent picker', () => {
     it('lists "No parent" first and then the tasks it may go under, never itself or a task inside it, and marks the present parent', async () => {

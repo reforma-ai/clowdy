@@ -8,7 +8,7 @@
 
 .table {
     /* Fixed columns, and a title that gets the rest: below this width the table scrolls instead of squeezing the title. */
-    min-width: 42rem;
+    min-width: 48rem;
     table-layout: fixed;
 }
 
@@ -18,6 +18,10 @@
 
 .statusColumn {
     width: 9.5rem;
+}
+
+.assigneeColumn {
+    width: 7rem;
 }
 
 .agentsColumn {

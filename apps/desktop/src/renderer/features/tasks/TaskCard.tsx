@@ -1,6 +1,7 @@
 import { Box } from '@clowdy/icons/14';
 
 import { AgentChip } from '../../shared';
+import { TaskAssigneeChip } from './AssigneeSection';
 import { LabelChips, useTaskLabels } from './LabelChips';
 import styles from './TaskCard.module.css';
 import { ChecklistChip, RollUpChip } from './TaskChips';
@@ -66,11 +67,12 @@ export function TaskCard({
             <button type="button" className={styles.title} aria-pressed={isSelected} aria-current={isOpen || undefined}>
                 {task.title}
             </button>
-            {(checklist || rollUp || labels.length > 0) && (
+            {(checklist || rollUp || labels.length > 0 || task.assigneeUserId) && (
                 <div className={styles.chips}>
                     {checklist && <ChecklistChip checklist={checklist} />}
                     {rollUp && <RollUpChip rollUp={rollUp} taskKey={task.key} onPress={onOpenScope} />}
                     <LabelChips labels={labels} />
+                    <TaskAssigneeChip task={task} />
                 </div>
             )}
             {executors.length > 0 && (

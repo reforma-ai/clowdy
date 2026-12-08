@@ -1,5 +1,5 @@
 import { parseChecklist } from '@clowdy/lib/checklist';
-import { BLOCKED_LABEL, labelKey, MAX_TASK_DEPTH, shownRunStatus } from '@clowdy/protocol';
+import { BLOCKED_LABEL, LOCAL_TASK_ASSIGNEE_ID, labelKey, MAX_TASK_DEPTH, shownRunStatus } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { taskIdsOfChat } from '../db/chats';
@@ -40,6 +40,14 @@ const MAX_CHILDREN = 50;
 /** How many comments `task_get` shows, the newest ones, and how many characters of each: `task_comments` reads the rest, whole. */
 const LATEST_COMMENTS = 3;
 const COMMENT_PREVIEW_CHARS = 300;
+
+const LOCAL_ASSIGNEE = { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' };
+
+function assigneeId(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined;
+    if (value === LOCAL_TASK_ASSIGNEE_ID || value.trim().toLowerCase() === 'me') return LOCAL_TASK_ASSIGNEE_ID;
+    throw invalid('The only member of this local Space is Me');
+}
 
 const statusField = z
     .string()
@@ -203,6 +211,7 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
         ...(checklist && { checklist }),
         status: statusName(task),
         category: categoryOf(store, task),
+        ...(task.assigneeUserId === LOCAL_TASK_ASSIGNEE_ID && { assignee: LOCAL_ASSIGNEE }),
         ...(task.archivedAt !== undefined && { archived: true as const, archivedAt: isoTime(task.archivedAt) }),
         ...(parent && { parent: { key: parent.key, title: parent.title } }),
         ...(task.locations && { locations: task.locations }),
@@ -225,6 +234,13 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
     const { store, runs } = deps;
 
     return [
+        defineTool(
+            'task_assignees',
+            'Lists the eligible human assignees of this Space',
+            z.strictObject({}),
+            () => ({ users: [LOCAL_ASSIGNEE] }),
+            { cli: {} }
+        ),
         defineTool(
             'task_get',
             'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), its declared work locations, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks that depend on it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
@@ -286,6 +302,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                         `Only open tasks with an unfinished dependency; the dependency does not block startup (a task waiting for the user carries the ${BLOCKED_LABEL} label: use label)`
                     ),
                 running: z.boolean().optional().describe('Only tasks a run is working on now'),
+                assignee: z.string().optional().describe('Only tasks assigned to this member, by name or id'),
                 label: z
                     .array(z.string())
                     .optional()
@@ -342,6 +359,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                               )
                             : undefined,
                         labelIds: input.label?.length ? new Set(labelsFiltered(labels, input.label)) : undefined,
+                        assigneeUserId: assigneeId(input.assignee),
                         updatedSince: input.updatedSince === undefined ? undefined : parseSince(input.updatedSince),
                     }
                 );
@@ -558,6 +576,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                 references: referencesField,
                 labels: labelsField,
                 status: statusField,
+                assignee: z.string().optional().describe('A human assignee by name or id'),
             }),
             input =>
                 store.tx(() => {
@@ -572,6 +591,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         dependsOn: idsOf(store, run, input.dependsOn),
                         references: referencesOf(store, run, input.references),
                         labelIds: labelsNamed(store, run.projectId, input.labels ?? []).map(label => label.id),
+                        assigneeUserId: assigneeId(input.assignee),
                         parentId:
                             input.parent === undefined ? undefined : resolveTask(store, run.projectId, input.parent).id,
                         createdBy: { kind: 'run', runId: run.id },
@@ -638,9 +658,13 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .optional()
                     .describe('Labels to take off the task, by name in any case; one it does not carry is skipped'),
                 status: statusField,
+                assignee: z.string().optional().describe('A human assignee by name or id'),
+                unassign: z.boolean().optional().describe('Remove the human assignee'),
             }),
             input =>
                 store.tx(() => {
+                    if (input.assignee !== undefined && input.unassign)
+                        throw invalid('Give assignee or unassign, not both');
                     if (
                         input.dependsOn !== undefined &&
                         (input.addDependsOn !== undefined || input.removeDependsOn !== undefined)
@@ -686,6 +710,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         dependsOn: dependenciesAfter(store, run, task, input),
                         references: referencesAfter(store, run, task, input),
                         labelIds: labelsAfter(store, run, task, input),
+                        assigneeUserId: input.unassign ? null : assigneeId(input.assignee),
                         parentId: input.clearParent
                             ? null
                             : input.parent === undefined

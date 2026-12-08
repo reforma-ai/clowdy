@@ -1,5 +1,5 @@
 import { parseChecklist } from '@clowdy/lib/checklist';
-import { isClosedCategory } from '@clowdy/protocol';
+import { isClosedCategory, LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 
 import { invalid } from '../errors';
 import { sameArchiveSide, TaskTree } from './taskTree';
@@ -46,6 +46,7 @@ export interface TaskQuery {
     mine?: boolean;
     /** The ids of the labels to match: a task that carries any of them. */
     labelIds?: ReadonlySet<string>;
+    assigneeUserId?: string;
     /** Changed at or after this time (epoch milliseconds). */
     updatedSince?: number;
     sort?: TaskSort;
@@ -76,6 +77,7 @@ export interface TaskRow {
     dependsOn: string[];
     /** The names of the labels it carries; absent when it has none. */
     labels?: string[];
+    assignee?: { id: string; name: string };
     /** The dependencies that are not closed yet; absent when there are none. */
     blockedBy?: string[];
     /** The tasks directly inside it, counted by category (only the categories that have any); absent when there are none. An archived task counts its archived tasks. */
@@ -271,6 +273,7 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
             (!query.blocked || (open && unfinished(task).length > 0)) &&
             (!query.mine || context.linkedToChat(task.id)) &&
             (!query.labelIds || (task.labelIds ?? []).some(id => query.labelIds?.has(id))) &&
+            (query.assigneeUserId === undefined || task.assigneeUserId === query.assigneeUserId) &&
             (!query.running || context.isRunning(task.id))
         );
     });
@@ -297,6 +300,9 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
                 ...(parent && { parent: parent.key }),
                 dependsOn: task.dependsOn.flatMap(id => byId.get(id)?.key ?? []),
                 ...(task.labelIds && { labels: task.labelIds.flatMap(id => labelNames.get(id) ?? []) }),
+                ...(task.assigneeUserId === LOCAL_TASK_ASSIGNEE_ID && {
+                    assignee: { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' },
+                }),
                 ...(blockedBy.length > 0 && { blockedBy }),
                 ...(children.length > 0 && { children: countByCategory(children.map(categoryOf)) }),
                 ...(checklist && { checklist }),

@@ -140,6 +140,13 @@ test('two clients share one task board, Spaces stay isolated, and assignees are 
     expect(
         (await call(alice.token, 'PATCH', `spaces/${space.id}/tasks/CLO-1`, { assigneeUserId: bob.user.id })).status
     ).toBe(400);
+    const removed = (await call(alice.token, 'GET', `spaces/${space.id}/revision`)).body.revision;
+    store.setMembership(admin.principal, team.id, bob.user.id, 'member');
+    expect((await call(alice.token, 'GET', `spaces/${space.id}/revision`)).body.revision).toBeGreaterThan(removed);
+    expect(
+        (await call(alice.token, 'PATCH', `spaces/${space.id}/tasks/CLO-1`, { assigneeUserId: null })).body
+            .assigneeUserId
+    ).toBeNull();
 });
 
 test('graph rules hold on the backend: no cycles, no self parent, depth limit', async () => {

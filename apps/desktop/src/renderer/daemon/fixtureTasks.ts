@@ -4,6 +4,7 @@ import {
     BLOCKED_LABEL_COLOR,
     isBlockedLabel,
     isClosedCategory,
+    LOCAL_TASK_ASSIGNEE_ID,
     labelKey,
     MAX_TASK_DEPTH,
     MAX_TASK_LABEL_NAME,
@@ -436,6 +437,12 @@ export class FixtureTasks {
 
             if (labelIds.length > 0) task.labelIds = labelIds;
 
+            if (command.assigneeUserId != null) {
+                if (command.assigneeUserId !== LOCAL_TASK_ASSIGNEE_ID)
+                    throw invalid('The assignee must be a member of this Space');
+                task.assigneeUserId = command.assigneeUserId;
+            }
+
             this.data.tasks.push(task);
             // Only a task that was made takes its number, as the daemon's counter is part of the transaction that makes it.
             this.#nextNumbers.set(project.id, number + 1);
@@ -488,12 +495,20 @@ export class FixtureTasks {
                 else delete next.labelIds;
             }
 
+            if (command.assigneeUserId === null) delete next.assigneeUserId;
+            else if (command.assigneeUserId !== undefined) {
+                if (command.assigneeUserId !== LOCAL_TASK_ASSIGNEE_ID)
+                    throw invalid('The assignee must be a member of this Space');
+                next.assigneeUserId = command.assigneeUserId;
+            }
+
             if (
                 next.title === task.title &&
                 next.description === task.description &&
                 next.statusId === task.statusId &&
                 next.dependsOn.join() === task.dependsOn.join() &&
                 next.parentId === task.parentId &&
+                next.assigneeUserId === task.assigneeUserId &&
                 JSON.stringify(next.references ?? []) === JSON.stringify(task.references ?? []) &&
                 (next.labelIds ?? []).join() === (task.labelIds ?? []).join()
             ) {

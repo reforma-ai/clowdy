@@ -5,8 +5,10 @@ import { Sliders } from '@clowdy/icons/14';
 
 import { commandTooltip } from '../../hotkeys';
 import { RunStatusPill, useRunLabel } from '../../shared';
+import { useProjectState } from '../../stores';
 import styles from './FilterPopover.module.css';
 import { StatusIcon } from './status';
+import { assigneeOptions } from './taskAssignees';
 import { facetCount, NO_FILTER, type TaskFilter } from './taskView';
 
 import type { Run, TaskStatus } from '@clowdy/protocol';
@@ -30,6 +32,7 @@ function toggle<T>(list: readonly T[], value: T): T[] {
 export function FilterPopover({ filter, onChange, statuses, agents, isOpen, onOpenChange }: FilterPopoverProps) {
     const facets = facetCount(filter);
     const labelOf = useRunLabel();
+    const { source } = useProjectState();
 
     return (
         <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
@@ -59,6 +62,22 @@ export function FilterPopover({ filter, onChange, statuses, agents, isOpen, onOp
                                     <StatusIcon category={status.category} />
                                     {status.name}
                                 </span>
+                            </Checkbox>
+                        ))}
+                    </div>
+
+                    <div className={styles.group}>
+                        <span className={styles.heading}>Assignee</span>
+                        {assigneeOptions(source).map(person => (
+                            <Checkbox
+                                key={person.id}
+                                size="sm"
+                                isSelected={filter.assigneeIds?.includes(person.id) ?? false}
+                                onChange={() =>
+                                    onChange({ ...filter, assigneeIds: toggle(filter.assigneeIds ?? [], person.id) })
+                                }
+                            >
+                                {person.label}
                             </Checkbox>
                         ))}
                     </div>

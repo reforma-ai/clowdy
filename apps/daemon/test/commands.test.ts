@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 
 import { getTask } from '../src/db/tasks';
 import { cleanTempDirs, git, Harness, makeRepo, startHarness, tempDir } from './helpers';
@@ -292,6 +293,20 @@ describe('tasks', () => {
         expect(h.store.headCursor()).toBe(cursor + 1);
         expect(failure(h.send('task.update', { taskId: task.id, statusId: 'sts_nope' })).code).toBe('invalid');
         expect(projectId).toBeTruthy();
+    });
+
+    test('local task assignment persists, can be cleared, and rejects a foreign member', () => {
+        const { projectId } = setup();
+        const { task } = h.ok('task.create', { projectId, title: 'Assigned', assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
+        expect(getTask(h.store.db, task.id)?.assigneeUserId).toBe(LOCAL_TASK_ASSIGNEE_ID);
+        expect(failure(h.send('task.update', { taskId: task.id, assigneeUserId: 'unknown-user' })).code).toBe(
+            'invalid'
+        );
+        h.ok('task.update', { taskId: task.id, title: 'Renamed' });
+        expect(getTask(h.store.db, task.id)?.assigneeUserId).toBe(LOCAL_TASK_ASSIGNEE_ID);
+        const updated = h.ok('task.update', { taskId: task.id, assigneeUserId: null }).task;
+        expect(updated.assigneeUserId).toBeUndefined();
+        expect(getTask(h.store.db, task.id)?.assigneeUserId).toBeUndefined();
     });
 
     test('task.delete removes the links and the dependency edges, and publishes each removal', () => {

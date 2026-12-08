@@ -11,6 +11,12 @@
     gap: var(--spacing-xs);
 }
 
+.pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-lg);
+}
+
 .heading {
     display: flex;
     flex-direction: column;

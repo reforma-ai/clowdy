@@ -740,6 +740,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         parentId: z.string().optional(),
         /** The labels the new task carries, by id (`TaskLabel`); refused (`invalid`) for a label of another project. */
         labelIds: z.array(z.string()).optional(),
+        assigneeUserId: z.string().nullable().optional(),
         /** Link the new task to this chat, as if the orchestrator had created it there. */
         chatId: z.string().optional(),
     }),
@@ -762,6 +763,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         parentId: z.string().nullable().optional(),
         /** The whole new list of the task's labels, by id (`TaskLabel`), in order: `[]` takes them all off, absent leaves them. Refused (`invalid`) for a label of another project. */
         labelIds: z.array(z.string()).optional(),
+        assigneeUserId: z.string().nullable().optional(),
     }),
     /** Deletes the task; the tasks inside it move up to its own parent (a root's become roots). */
     z.object({ ...base, type: z.literal('task.delete'), taskId: z.string() }),
