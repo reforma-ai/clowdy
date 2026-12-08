@@ -28,16 +28,22 @@ The existing configured direct listener retains its previous behavior when no de
 - [x] Show status and copyable host and port only for an existing listener.
 - [x] Turn off an existing listener after local confirmation.
 - [ ] Desktop activation and key management.
-- [ ] Visual acceptance in a running desktop fixture.
+- [x] Visual acceptance of the existing Add machine dialog; current Machine settings controls are covered by the renderer test.
 
 ## Stage 3 — Acceptance (CLO-665)
 
-- [ ] Two isolated desktop instances, including denied and revoked access, restart and disconnect.
-- [ ] macOS and Windows checks.
-- [ ] Finish desktop documentation after the actual connection setup is available.
+- [x] Two independent desktop connection clients against a disposable loopback health fixture: valid and invalid credentials, restart and disconnect.
+- [x] Existing daemon credential isolation, rotation, revocation and restart on disposable loopback fixtures.
+- [x] Document the supported Linux and desktop flows and explicitly identify unavailable incoming desktop setup.
+- [ ] Two installed desktop instances using the incoming-access setup UI, after Stages 1–2 implement it.
+- [ ] Windows and actual macOS-to-macOS acceptance. The macOS arm64 fixture checks are not an installed-host test.
 
 ## Checks
 
 The credential isolation and metadata changes passed 18 daemon tests and 74 desktop tests, both package typechecks, and scoped Biome. The tests use disposable fixtures; they do not establish that two installed desktops can connect. No running installation was changed or restarted.
 
 The revocation follow-up passed 19 daemon tests (129 assertions), 75 desktop tests, both package typechecks and scoped Biome. It verifies that an existing event stream closes, a remote credential cannot reach the local revocation route, and restart does not restore the revoked key. The desktop test verifies the confirmation and trusted-window restriction. Incoming activation and key issuance remain unimplemented.
+
+### Acceptance update (CLO-665)
+
+On macOS arm64, the desktop connection, proxy, secret-storage, service, daemon probe, IPC and renderer suites passed 165 tests (exit 0). The daemon direct, server control and installer suites passed 67 tests with one existing platform skip (exit 0). The new client integration tests use actual loopback sockets with a health-only fixture and test restart and disconnection in addition to the existing mock-based state tests. Hidden Electron rendered the Direct dialog at 1100 × 800 (`/tmp/clo665-add-machine.png`, exit 0, existing `windowFitsHalf` warning). No real desktop credentials, network listener on a non-loopback interface, installed desktop pair or Windows host was used.

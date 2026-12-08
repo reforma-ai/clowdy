@@ -213,7 +213,7 @@ function EnvironmentForm({
             )}
             <Text variant="sm" color="secondary">
                 {direct
-                    ? 'Connect to an existing Clowdy instance on a trusted network. This connection does not encrypt traffic or verify server identity. '
+                    ? 'Connect to a configured server on a trusted network. This connection does not encrypt traffic or verify server identity. '
                     : 'Install Clowdy on a Linux machine over SSH. '}
                 <SetupGuide direct={direct} />
             </Text>

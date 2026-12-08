@@ -1,7 +1,9 @@
+import { createServer, type Server } from 'node:http';
 import { PROTOCOL_VERSION } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DirectConnection } from './directConnection';
+import { getLoopback } from './probe';
 
 import type { ConnectionDeps } from './connection';
 
@@ -115,4 +117,87 @@ describe('direct connection', () => {
         expect(disable).toHaveBeenCalledOnce();
         await connection.stop();
     });
+});
+
+/** A disposable, health-only server. No execution endpoints or installed daemon are involved. */
+async function healthServer(startedAt: number, port = 0) {
+    const server = createServer((request, response) => {
+        if (request.url !== '/v1/health') {
+            response.writeHead(404).end();
+            return;
+        }
+        if (request.headers.authorization !== `Bearer ${token}`) {
+            response.writeHead(401).end();
+            return;
+        }
+        response.writeHead(200, { 'content-type': 'application/json' }).end(
+            JSON.stringify({
+                ok: true,
+                protocol: PROTOCOL_VERSION,
+                version: 'test',
+                pid: 1,
+                startedAt,
+            })
+        );
+    });
+    await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No fixture address');
+    return { server, port: address.port };
+}
+
+function closeServer(server: Server) {
+    return new Promise<void>(resolve => server.close(() => resolve()));
+}
+
+describe('direct connection over disposable loopback sockets', () => {
+    it('authenticates independent clients and disconnects without leaving a listener', async () => {
+        const { server, port } = await healthServer(1);
+        const target = { ...environment, port };
+        const accepted = new DirectConnection(target, token, deps(getLoopback), listener());
+        const refused = new DirectConnection(target, 'b'.repeat(64), deps(getLoopback), listener());
+        try {
+            expect(await accepted.start()).toMatchObject({ state: 'connected' });
+            expect(await refused.start()).toMatchObject({ state: 'failed', failure: 'auth' });
+            expect(refused.address).toBeUndefined();
+            const localPort = Number(new URL(accepted.address!.url).port);
+            await accepted.stop();
+            expect(accepted.address).toBeUndefined();
+            expect(await getLoopback(localPort, '/v1/health', { timeoutMs: 1000 })).toEqual({ kind: 'refused' });
+        } finally {
+            await Promise.all([accepted.stop(), refused.stop()]);
+            await closeServer(server);
+        }
+    });
+
+    it('recovers on the same local address after a health server restarts', async () => {
+        const first = await healthServer(1);
+        let server: Server | undefined = first.server;
+        const connection = new DirectConnection(
+            { ...environment, port: first.port },
+            token,
+            deps(getLoopback),
+            listener()
+        );
+        try {
+            expect(await connection.start()).toMatchObject({ state: 'connected' });
+            const address = connection.address;
+            await closeServer(server);
+            server = undefined;
+            await vi.waitFor(() => expect(connection.status.state).toBe('reconnecting'), {
+                timeout: 7500,
+                interval: 100,
+            });
+            server = (await healthServer(2, first.port)).server;
+            await vi.waitFor(() => expect(connection.status.state).toBe('connected'), { timeout: 7500, interval: 100 });
+            expect(connection.address).toEqual(address);
+            expect(connection.daemonRestarted).toBe(true);
+        } finally {
+            await connection.stop();
+            if (server) await closeServer(server);
+        }
+    }, 20000);
 });

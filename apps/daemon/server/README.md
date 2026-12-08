@@ -4,12 +4,6 @@ The Clowdy daemon as a per-user service on a Linux host you control. It keeps yo
 
 Everything here installs for one account, without root. The package is a tarball with the daemon, the collaboration backend, the Bun they run on, ripgrep, the system skills, an installer and the `clowdy-server` command.
 
-## What the host needs
-
-- Linux with glibc and a systemd user manager: Ubuntu 22.04+ or Debian 12+ on x64 or arm64. Musl distributions (Alpine) and hosts without systemd are not tested; `clowdy-server run` starts the daemon in the foreground there, under whatever supervisor you have.
-- `tar`, `git` and coreutils. Agents (`claude`, `codex` and the rest) are installed, updated and signed in from the app's Providers page, on this host and as the same account (see Agents on the server); you can also install them yourself. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders.
-- Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
-
 ## Install
 
 The easiest way is from Clowdy:
@@ -36,7 +30,13 @@ Download a matching Linux package from [Releases](https://github.com/reforma-ai/
 
 To build a package yourself, use `./clowdy server build [linux-x64|linux-arm64]`; the packages appear in `apps/daemon/dist/server`. Use `--tarball <file> --version <v>` with the install command to install a previously built package.
 
-For direct access, see [Direct connections on a trusted network](#direct-connections-on-a-trusted-network).
+For direct access to an already configured server, see [Direct connections on a trusted network](#direct-connections-on-a-trusted-network).
+
+## What the host needs
+
+- Linux with glibc and a systemd user manager: Ubuntu 22.04+ or Debian 12+ on x64 or arm64. Musl distributions (Alpine) and hosts without systemd are not tested; `clowdy-server run` starts the daemon in the foreground there, under whatever supervisor you have.
+- `tar`, `git` and coreutils. Agents (`claude`, `codex` and the rest) are installed, updated and signed in from the app's Providers page, on this host and as the same account (see Agents on the server); you can also install them yourself. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders.
+- Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
 
 ## Roles
 
@@ -124,7 +124,7 @@ The unit is rewritten at every install and upgrade, so keep your own settings in
 
 ## Agents on the server
 
-With the app connected to this host (Settings > Environments), Settings > Providers lists the agents found on the host and works on them there: Install, Update and Sign in run on the host, as the account that runs the service. What the host needs for each button:
+With the app connected to this host (Settings > Machines), Settings > Providers lists the agents found on the host and works on them there: Install, Update and Sign in run on the host, as the account that runs the service. What the host needs for each button:
 
 | Button | What it runs | What the host needs |
 | --- | --- | --- |
@@ -147,7 +147,9 @@ An agent that has an API key variable can also use it: put it in `~/.config/clow
 
 ## Direct connections on a trusted network
 
-Direct access is optional. Set up and administer Tailscale, OpenVPN or another trusted network yourself. The daemon does not detect a VPN or encrypt this connection: HTTP and WebSocket traffic, including the bearer token, is plaintext. Anyone with the token has full daemon access, including terminals and files. Restrict the network and firewall to trusted clients; do not bind a public interface.
+Direct access is optional and intended for an already configured server. Use SSH for a new Linux installation. The desktop app can connect to a configured server, but it cannot enable incoming access or issue a connection token on another Mac or Windows computer from Settings yet.
+
+Set up and administer Tailscale, OpenVPN or another trusted network yourself. The daemon does not detect a VPN or encrypt this connection: HTTP and WebSocket traffic, including the bearer token, is plaintext. Anyone with the token has full daemon access, including terminals and files. Restrict the network and firewall to trusted clients; do not bind a public interface.
 
 After installing the package on the host, find the host's IP address on that network and use a fixed unused port. For example, replace the address and port below with your own:
 
@@ -157,9 +159,9 @@ clowdy-server restart
 clowdy-server token-show
 ```
 
-The command creates a random token in `~/.config/clowdy/server.env` (mode 0600), or keeps an existing valid token. It refuses a malformed existing token; use `clowdy-server token-rotate` to replace it. `token-show` intentionally prints the secret: copy it securely to the desktop and keep it out of logs and shared terminals. The direct address is `http://<IP>:<port>` (put IPv6 addresses in brackets, as in `http://[fd00::1]:49152`); authenticated HTTP requests use `Authorization: Bearer <token>`. Terminal WebSockets use the existing Clowdy token subprotocol. The Host header must name the configured IP or a loopback host; a local desktop splice can use its own loopback port. The normal loopback endpoint and SSH tunnel remain available with the same token.
+The command creates a random token in `~/.config/clowdy/server.env` (mode 0600), or keeps an existing valid token. It refuses a malformed existing token; use `clowdy-server token-rotate` to replace it. `token-show` intentionally prints the secret: copy it securely to the desktop and keep it out of logs and shared terminals. The direct address is `http://<IP>:<port>` (put IPv6 addresses in brackets, as in `http://[fd00::1]:49152`); authenticated HTTP requests use `Authorization: Bearer <token>`. Terminal WebSockets use the existing Clowdy token subprotocol. The Host header must name the configured IP or a loopback host; a local desktop splice can use its own loopback port. The normal loopback endpoint and SSH tunnel remain available. A separately configured direct credential is independent of local access; the server token commands below manage only the legacy shared credential.
 
-To revoke a token, run `clowdy-server token-rotate`, then `clowdy-server restart` and securely copy the new token with `clowdy-server token-show`. Existing connections close at restart. To disable direct access, run `clowdy-server direct-disable` and restart. The old token remains for loopback until rotated. These settings commands do not restart the daemon themselves; a restart interrupts active work.
+For a legacy shared credential, run `clowdy-server token-rotate`, then `clowdy-server restart` and securely copy the new token with `clowdy-server token-show`. Existing connections close at restart. To disable direct access, run `clowdy-server direct-disable` and restart. The old token remains for loopback until rotated. These settings commands do not restart the daemon themselves; a restart interrupts active work.
 
 If restart fails, check `clowdy-server logs`: the IP must be assigned to this host and the port must be free. Disable direct access and restart to restore loopback-only operation. With `clowdy-server run`, stop and restart the foreground process instead. The daemon refuses incomplete settings, wildcard addresses, invalid ports and missing or malformed tokens. Direct health requires the token too.
 
@@ -228,7 +230,7 @@ At integrated revision `a68e715d8`, all three phases passed in Docker on Ubuntu 
 
 ## macOS and Windows
 
-There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network (Stage 7 of `.briefback/distributed-backend/plan.md`; not merged at the time of writing). A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
+There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network. Open Settings → Machines to inspect this computer. A configured direct listener shows its host and port and can be turned off there. The app does not yet offer incoming access setup or token management on desktop hosts. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
 
 ```sh
 bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine
