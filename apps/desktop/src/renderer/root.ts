@@ -4,6 +4,7 @@ import { TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { backends, desktopBackends } from './features/backends';
+import { guardGitHubIdentity } from './features/changes/gitHubIdentityGate';
 import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
@@ -41,7 +42,8 @@ const remote = remoteEnvironments.start(window.desktop?.remote ?? fixtureBridge)
 
 await remote.loaded;
 
-const transport = await createTransport(config);
+// Every move to GitHub of a place follows the GitHub identity of the chat shown there (`gitHubIdentityGate.ts`); a local chat's passes straight through.
+const transport = guardGitHubIdentity(await createTransport(config));
 
 // A daemon that was replaced listens elsewhere: the transport follows it and its feed resumes where it was. A window that
 // loaded without one (the running daemon spoke another protocol) is handed the new one by a reload.

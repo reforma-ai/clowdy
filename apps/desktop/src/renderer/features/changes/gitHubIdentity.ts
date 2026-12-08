@@ -1,0 +1,241 @@
+import { makeAutoObservable, runInAction } from 'mobx';
+
+import { reasonOf } from '../remote/remoteActions';
+import {
+    CHOOSE_IDENTITY,
+    type GitHubIdentityChoice,
+    GitHubIdentityPreferences,
+    gitHubRepositoryOf,
+    grantOf,
+    NOT_OWNER,
+    TEAM_OPERATIONS,
+    type TeamGitHubOperation,
+    teamOperationReason,
+    teamRefusalWords,
+    teamUnavailable,
+} from './gitHubIdentityRules';
+
+import type { BackendFolder, BackendGitHubGrant, WorkerBackendChatLink } from '@clowdy/protocol';
+import type { Backends } from '../backends/backendsStore';
+import type { GitHubGate, TeamPullRequest } from './gitHubIdentityGate';
+
+type Read<T> = { state: 'loading' } | { state: 'ready'; value: T } | { state: 'failed'; error: string };
+
+/** One choice of the selector: whether it can be picked, and why not. */
+export interface GitHubIdentityOption {
+    id: GitHubIdentityChoice;
+    disabledReason?: string;
+}
+
+/** One operation of the team's grant for the repository, and why it cannot run when it cannot. */
+export interface TeamOperationView {
+    operation: TeamGitHubOperation;
+    reason?: string;
+}
+
+/**
+ * The GitHub identity of one chat of a Space that this computer runs: the repository of the chat's Space folder, the identity it was created with, whether
+ * this computer's signed-in member owns the machine, and the team's grant for that repository. It reads what it needs from the backend through the main
+ * process (no credential reaches the page) and gives the place's gate.
+ */
+export class GitHubIdentity {
+    folders: Read<BackendFolder[]> = { state: 'loading' };
+    grants: Read<BackendGitHubGrant[]> = { state: 'loading' };
+    /** What the person picked on this device, over the creation identity. */
+    picked: GitHubIdentityChoice | undefined;
+    #started = false;
+
+    constructor(
+        readonly link: WorkerBackendChatLink,
+        private readonly backends: Backends,
+        private readonly preferences: GitHubIdentityPreferences = new GitHubIdentityPreferences()
+    ) {
+        this.picked = preferences.read(link.backendId, link.chatId);
+        makeAutoObservable<GitHubIdentity, 'backends' | 'preferences'>(this, {
+            link: false,
+            backends: false,
+            preferences: false,
+        });
+    }
+
+    get connection() {
+        return this.backends.connectionOfBackend(this.link.backendId);
+    }
+
+    get spaceId(): string | undefined {
+        return this.backends.linkOf(this.link.projectId)?.spaceId;
+    }
+
+    /** This computer's machine on that backend: the one that runs the chat. */
+    get machineId(): string | undefined {
+        return this.backends.worker.memberships.find(membership => membership.backendId === this.link.backendId)
+            ?.machineId;
+    }
+
+    /** `owner/name` of the chat's folder on github.com; undefined until the folders are read, and for a folder that is no GitHub repository. */
+    get repository(): string | undefined {
+        if (this.folders.state !== 'ready') return undefined;
+        const folder = this.folders.value.find(candidate => candidate.id === this.link.folderId);
+        return gitHubRepositoryOf(folder?.git?.url);
+    }
+
+    /** Whether the selector applies: the chat's folder is a GitHub repository. Unknown while the folders are read. */
+    get applies(): boolean | undefined {
+        if (!this.link.folderId) return false;
+        if (this.folders.state === 'loading') return undefined;
+        if (this.folders.state === 'failed') return true;
+        return this.repository !== undefined;
+    }
+
+    /** Whether the member signed in on this computer owns the machine that runs the chat; undefined until the machines are read. */
+    get owner(): boolean | undefined {
+        const { connection, machineId } = this;
+        if (!connection?.user || !machineId) return false;
+        const directory = this.backends.directories.get(connection.id);
+        if (!directory) return undefined;
+        const machine = directory.machines.find(candidate => candidate.id === machineId);
+        return machine !== undefined && machine.ownerUserId === connection.user.id;
+    }
+
+    get grant(): BackendGitHubGrant | undefined {
+        const { repository } = this;
+        return repository && this.grants.state === 'ready' ? grantOf(this.grants.value, repository) : undefined;
+    }
+
+    get selected(): GitHubIdentityChoice | null {
+        return this.picked ?? this.link.gitIdentity;
+    }
+
+    get options(): GitHubIdentityOption[] {
+        const { repository } = this;
+        const team =
+            this.grants.state === 'loading'
+                ? 'Loading the team access'
+                : this.grants.state === 'failed'
+                  ? `Couldn't read the team access: ${this.grants.error}`
+                  : repository
+                    ? teamUnavailable(repository, this.grant)
+                    : 'Not a GitHub repository';
+        const personal = this.owner === undefined ? 'Loading the machine' : this.owner ? undefined : NOT_OWNER;
+        return [
+            { id: 'personal', ...(personal && { disabledReason: personal }) },
+            { id: 'team', ...(team && { disabledReason: team }) },
+        ];
+    }
+
+    /** The team's operations for the repository, each with why it cannot run when the grant leaves it out. */
+    get teamOperations(): TeamOperationView[] {
+        const { repository, grant } = this;
+        return TEAM_OPERATIONS.map(operation => {
+            const reason = repository ? teamOperationReason(operation, repository, grant) : undefined;
+            return { operation, ...(reason && { reason }) };
+        });
+    }
+
+    /** How the place reaches GitHub under this chat; undefined for Git and `gh` on this computer. */
+    get gate(): GitHubGate | undefined {
+        if (this.applies === false) return undefined;
+        if (!this.connection || !this.spaceId) return { kind: 'blocked', reason: 'Connect to the team backend first' };
+        if (this.folders.state === 'failed') {
+            return { kind: 'blocked', reason: `Couldn't read the Space folder: ${this.folders.error}` };
+        }
+        const { selected, repository } = this;
+        if (this.applies === undefined || !repository)
+            return { kind: 'blocked', reason: 'Loading the GitHub identity' };
+        if (selected === null) return { kind: 'blocked', reason: CHOOSE_IDENTITY };
+        const reason = this.options.find(option => option.id === selected)?.disabledReason;
+        // A choice that stopped being allowed stays chosen: the actions say why, and the other identity is never used in its place.
+        if (reason) return { kind: 'blocked', reason };
+        if (selected === 'personal') return undefined;
+        return {
+            kind: 'team',
+            repository,
+            reasons: Object.fromEntries(
+                this.teamOperations.flatMap(({ operation, reason }) => (reason ? [[operation, reason]] : []))
+            ),
+            execute: (operation, pullRequest) => this.execute(operation, pullRequest),
+        };
+    }
+
+    /** Picks an identity the person may use now; one that is not allowed is not taken. */
+    select(choice: GitHubIdentityChoice): void {
+        if (this.options.find(option => option.id === choice)?.disabledReason) return;
+        this.picked = choice;
+        this.preferences.write(this.link.backendId, this.link.chatId, choice);
+    }
+
+    /** Reads the folders, the grants and the machines once, then again on `refresh`. */
+    start(): void {
+        if (this.#started) return;
+        this.#started = true;
+        void this.refresh();
+    }
+
+    async refresh(): Promise<void> {
+        const { connection, spaceId } = this;
+        if (!connection || !spaceId) return;
+        const space = encodeURIComponent(spaceId);
+        const read = <T>(path: string): Promise<Read<T>> =>
+            this.backends.request<T>(connection.id, 'GET', path).then(
+                value => ({ state: 'ready', value }),
+                error => ({ state: 'failed', error: reasonOf(error) })
+            );
+        const [folders, grants] = await Promise.all([
+            read<BackendFolder[]>(`/v1/spaces/${space}/folders`),
+            read<BackendGitHubGrant[]>(`/v1/spaces/${space}/github`),
+            this.backends.directories.has(connection.id) ? undefined : this.backends.refreshDirectory(connection),
+        ]);
+        runInAction(() => {
+            this.folders = folders;
+            this.grants = grants;
+        });
+    }
+
+    /** One request to the backend; a refusal becomes the words to show and is never repeated, nor run with this computer's account. */
+    async execute(operation: TeamGitHubOperation, pullRequest?: TeamPullRequest): Promise<void> {
+        const { connection, spaceId, machineId, repository } = this;
+        if (!connection || !spaceId || !machineId || !repository || !this.link.folderId)
+            throw new Error('Connect to the team backend first');
+        try {
+            await this.backends.request(
+                connection.id,
+                'POST',
+                `/v1/spaces/${encodeURIComponent(spaceId)}/github/execute`,
+                {
+                    identity: 'team',
+                    repository,
+                    machineId,
+                    operation,
+                    chatId: this.link.chatId,
+                    folderId: this.link.folderId,
+                    ...(pullRequest && { pullRequest }),
+                }
+            );
+        } catch (error) {
+            const status =
+                typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : -1;
+            throw new Error(teamRefusalWords(operation, repository, status, reasonOf(error)));
+        } finally {
+            // A refusal may come from a grant that changed: read it again so the selector shows what is true now.
+            void this.refresh();
+        }
+    }
+}
+
+const identities = new Map<string, GitHubIdentity>();
+
+/** The identity of a routed chat, kept for the window as long as the chat's link is the same. */
+export function gitHubIdentityOf(link: WorkerBackendChatLink, backends: Backends): GitHubIdentity {
+    const key = `${link.backendId}\u0000${link.chatId}`;
+    let identity = identities.get(key);
+    if (!identity || identity.link.folderId !== link.folderId || identity.link.gitIdentity !== link.gitIdentity) {
+        identity = new GitHubIdentity(link, backends);
+        identities.set(key, identity);
+    }
+    return identity;
+}
+
+/** For tests: forgets every identity. */
+export function clearGitHubIdentities(): void {
+    identities.clear();
+}

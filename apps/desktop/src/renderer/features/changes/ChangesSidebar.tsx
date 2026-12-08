@@ -19,14 +19,18 @@ import { CommitBox } from './CommitBox';
 import { CreatePullRequest } from './CreatePullRequest';
 import { createRepositoryButton } from './changesActions';
 import { GitHubAccessCard } from './GitHubAccessCard';
+import { GitHubIdentityPicker } from './GitHubIdentityPicker';
 import { GitHubSetup } from './GitHubSetup';
 import { gitFactsOf, placeRef } from './gitFacts';
+import { gitHubGateOf } from './gitHubIdentityGate';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
+import { TeamPullRequest } from './TeamPullRequest';
 
 import type { GitStatus } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Place } from '../sidePanel/currentPlace';
+import type { GitHubIdentity } from './gitHubIdentity';
 import type { PlaceChanges } from './PlaceChanges';
 
 /** How the checked-out head is named: the branch, or the commit a detached head is at. Nothing until the status has been read, and for a folder that is no repository. */
@@ -48,11 +52,14 @@ export function ChangesSidebar({
     place,
     projectId,
     toggle,
+    gitHubIdentity,
 }: {
     model: PlaceChanges;
     place: Place;
     projectId: string;
     toggle: ReactNode;
+    /** The GitHub identity of the open chat, when it is a chat of a Space on a GitHub repository. */
+    gitHubIdentity?: GitHubIdentity;
 }) {
     const { facts } = model;
     const git = useFolderGit(projectId, place.folder.id, place.workspace);
@@ -78,8 +85,10 @@ export function ChangesSidebar({
             histories.rememberWorkspaceBranch(projectId, workspaceId, git.detached ? null : (git.branch ?? null));
         }
     }, [histories, projectId, workspaceId, git]);
+    // Under another GitHub identity than this computer's own, `gh` is not asked for the branch's pull requests.
+    const gate = gitHubGateOf(projectId, placeRef(facts.key));
     const history = useBranchPullRequests(
-        historyBranch ? { projectId, folderId: place.folder.id, branch: historyBranch } : undefined
+        historyBranch && !gate ? { projectId, folderId: place.folder.id, branch: historyBranch } : undefined
     );
     const pr = currentBranch && facts.pr?.head === currentBranch ? facts.pr : undefined;
     const repo = facts.repo;
@@ -102,7 +111,7 @@ export function ChangesSidebar({
         projectId,
         place: placeRef(facts.key),
         onAccessChanged: refreshAccess,
-        enabled: provider === 'GitHub' && !git?.gone,
+        enabled: provider === 'GitHub' && !git?.gone && !gate,
     });
 
     const priorRead = useRef({ history, generation: facts.generation });
@@ -164,6 +173,9 @@ export function ChangesSidebar({
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
                 {(rows.length > 0 || hint || status?.isRepository === true || offersRepository) && (
                     <div className={styles.facts}>
+                        {!git?.gone && gitHubIdentity && gitHubIdentity.applies !== false && (
+                            <GitHubIdentityPicker identity={gitHubIdentity} />
+                        )}
                         {!git?.gone && (
                             <RemoteMenu
                                 facts={facts}
@@ -173,9 +185,13 @@ export function ChangesSidebar({
                                 github={provider === 'GitHub' ? github : undefined}
                             />
                         )}
-                        {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
+                        {!git?.gone &&
+                            !offersRepository &&
+                            !pr &&
+                            !hasOpen &&
+                            (gate ? <TeamPullRequest facts={facts} /> : <CreatePullRequest facts={facts} />)}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
-                        {!git?.gone && provider === 'GitHub' && (
+                        {!git?.gone && provider === 'GitHub' && !gate && (
                             <GitHubAccessCard facts={facts} controller={github}>
                                 {(facts.access === 'no_gh' || facts.access === 'not_signed_in') && (
                                     <GitHubSetup facts={facts} />

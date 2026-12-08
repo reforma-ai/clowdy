@@ -1,0 +1,79 @@
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
+import { Text } from '@clowdy/components/Text';
+import { Check } from '@clowdy/icons/14';
+import { Github } from '@clowdy/icons/logo';
+
+import { ChipTrigger } from '../agents/ChipTrigger';
+import { IDENTITY_LABELS, TEAM_OPERATION_LABELS } from './gitHubIdentityRules';
+
+import type { GitHubIdentity } from './gitHubIdentity';
+
+/** What the team choice says it can do in the repository: the operations its grant allows. */
+function teamGrantWords(identity: GitHubIdentity): string {
+    const granted = identity.teamOperations.filter(operation => !operation.reason);
+    const words = granted.map(({ operation }) => TEAM_OPERATION_LABELS[operation]).join(', ');
+    return `${identity.repository ?? ''}: ${words || 'nothing granted'}`;
+}
+
+/**
+ * Which GitHub identity a chat of a Space uses for Fetch, Push and pull requests: this computer's own account (Git and `gh`, the machine owner's only) or the
+ * team's GitHub App for the chat's repository. A choice that cannot be used shows why; a chosen one that stopped being allowed stays chosen, and the actions say why.
+ */
+export function GitHubIdentityPicker({ identity }: { identity: GitHubIdentity }) {
+    const { selected, options, gate } = identity;
+    const label = selected ? IDENTITY_LABELS[selected] : 'Choose an identity';
+    const reasonOf = (id: 'personal' | 'team') => options.find(option => option.id === id)?.disabledReason;
+    const reason = gate?.kind === 'blocked' && (
+        <Text variant="xs" color={selected === null ? 'secondary' : 'warning'} role="note">
+            {gate.reason}
+        </Text>
+    );
+
+    // Until the chat's folder is known to be a GitHub repository there is nothing to pick, only why the moves to GitHub wait.
+    if (identity.applies !== true) return reason || null;
+
+    return (
+        <>
+            <MenuTrigger>
+                <ChipTrigger
+                    icon={<Github size={14} aria-hidden="true" />}
+                    lead="GitHub"
+                    label={label}
+                    aria-label={`GitHub identity: ${label}`}
+                    missing={gate?.kind === 'blocked' && selected !== null}
+                />
+                <Popover placement="bottom start" spacing="xs" width={280}>
+                    <Menu
+                        aria-label="GitHub identity"
+                        size="md"
+                        selectionMode="single"
+                        selectedKeys={selected ? [selected] : []}
+                        onSelectionChange={keys => {
+                            const next = keys === 'all' ? undefined : [...keys][0];
+                            if (next === 'personal' || next === 'team') identity.select(next);
+                        }}
+                    >
+                        <MenuItem
+                            id="personal"
+                            text={IDENTITY_LABELS.personal}
+                            description={reasonOf('personal') ?? 'Git and gh on this computer'}
+                            stacked
+                            isDisabled={reasonOf('personal') !== undefined}
+                            endAffix={selected === 'personal' ? <Check aria-hidden="true" /> : undefined}
+                        />
+                        <MenuItem
+                            id="team"
+                            text={IDENTITY_LABELS.team}
+                            description={reasonOf('team') ?? teamGrantWords(identity)}
+                            stacked
+                            isDisabled={reasonOf('team') !== undefined}
+                            endAffix={selected === 'team' ? <Check aria-hidden="true" /> : undefined}
+                        />
+                    </Menu>
+                </Popover>
+            </MenuTrigger>
+            {reason}
+        </>
+    );
+}

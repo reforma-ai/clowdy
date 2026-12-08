@@ -15,6 +15,7 @@ import { CHANGES_READING_MIN_WIDTH, CHANGES_SIDEBAR_MIN_WIDTH } from './layout';
 import { placeChangesOf } from './PlaceChanges';
 import { changesSidebarLayout } from './sidebarLayout';
 import { useBoxWidth } from './useBoxWidth';
+import { useChatGitHubIdentity } from './useChatGitHubIdentity';
 import { useGitFacts } from './useGitFacts';
 
 import type { Chat, ProjectId } from '@clowdy/protocol';
@@ -111,6 +112,8 @@ export function ChangesView({
     const scope = model?.effectiveScope;
     // What the open chat's latest run changed is one of the scopes: the tab is told which, since the place's view is shared by the chats that work in it.
     const { id: chatId, lastRun } = chat ?? {};
+    // A chat of a Space reaches GitHub with the identity picked for it, which the sidebar shows and every move to GitHub of the place follows.
+    const gitHubIdentity = useChatGitHubIdentity(projectId, chatId, place);
     const runScope = lastRun && turnScope(lastRun.startTree, lastRun.endTree);
     const wanted = model?.revealRequest;
     const listed = model?.changes?.files;
@@ -181,6 +184,7 @@ export function ChangesView({
                                 model={model}
                                 place={place}
                                 projectId={projectId}
+                                gitHubIdentity={gitHubIdentity}
                                 toggle={<ClosePanelButton />}
                             />
                         </Sidebar>

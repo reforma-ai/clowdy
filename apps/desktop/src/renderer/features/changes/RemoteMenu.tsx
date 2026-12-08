@@ -32,6 +32,9 @@ import {
 } from './changesActions';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { GitHubModeMenu } from './GitHubModeMenu';
+import { placeRef } from './gitFacts';
+import { gitHubGateOf } from './gitHubIdentityGate';
+import { NOT_WITH_TEAM } from './gitHubIdentityRules';
 import { openPublishRepositoryDialog } from './PublishRepositoryDialog';
 import styles from './RemoteMenu.module.css';
 import { useCreateRepository } from './useCreateRepository';
@@ -166,6 +169,37 @@ export function RemoteMenu({
               ? { ...normalView, label: 'Merge into main worktree…', action: undefined }
               : normalView;
 
+    // A chat on a GitHub identity other than this computer's own Git: what each move to origin may do, and why not.
+    const gate = gitHubGateOf(facts.key.projectId, placeRef(facts.key));
+    const gatedOff = (id: 'fetch' | 'pull' | 'push' | 'update' | 'sync'): string | undefined =>
+        !gate
+            ? undefined
+            : gate.kind === 'blocked'
+              ? gate.reason
+              : id === 'fetch'
+                ? gate.reasons.fetch
+                : id === 'push'
+                  ? gate.reasons.push
+                  : NOT_WITH_TEAM;
+    // The team identity pushes the checked-out branch: the button that only pushes (or publishes) it does that.
+    const teamPush =
+        gate?.kind === 'team' &&
+        view?.action === 'sync' &&
+        (view?.kind === 'push' || view?.kind === 'publish') &&
+        !view?.behind;
+    const mainGated =
+        !gate || mergePrimary || view?.action === undefined || view?.action === 'init'
+            ? undefined
+            : view?.action === 'fetch'
+              ? gatedOff('fetch')
+              : teamPush
+                ? gatedOff('push')
+                : view?.action === 'publish_repository'
+                  ? gate.kind === 'blocked'
+                      ? gate.reason
+                      : NOT_WITH_TEAM
+                  : gatedOff(view?.action === 'update' ? 'update' : 'sync');
+
     const failure = remote.failure;
     useEffect(() => {
         if (!failure || remote.failure !== failure) return;
@@ -191,14 +225,15 @@ export function RemoteMenu({
         running === undefined &&
         !initializing &&
         !facts.changingBase &&
-        (creating || (!mergePrimary && view.action === undefined) || facts.switching);
+        (creating || (!mergePrimary && view.action === undefined) || facts.switching || mainGated !== undefined);
     const offHint = creating
         ? 'A pull request is being created'
         : facts.switching
           ? 'The branch is being changed'
-          : view.title;
+          : (mainGated ?? view.title);
     const hasOrigin = status?.isRepository === true && status.origin;
-    const updateBlocked = !hasOrigin || facts.switching || creating || remote.isPending('update');
+    const updateBlocked =
+        !hasOrigin || facts.switching || creating || remote.isPending('update') || gatedOff('update') !== undefined;
     const tip = off || running !== undefined ? undefined : view.title;
     const detail = off ? undefined : (tip ?? view.line);
     const base = model.base;
@@ -237,6 +272,7 @@ export function RemoteMenu({
             }
         } else if (key === 'push') {
             if (
+                gatedOff('push') === undefined &&
                 !facts.creatingPullRequest &&
                 !facts.status.loading &&
                 !facts.status.stale &&
@@ -245,7 +281,7 @@ export function RemoteMenu({
             )
                 void remote.push({ branch: status.head.name, commit: status.head.commit });
         } else if (key === 'fetch' || key === 'pull' || key === 'update') {
-            void remote.run(key);
+            if (gatedOff(key) === undefined) void remote.run(key);
         }
     };
 
@@ -279,6 +315,8 @@ export function RemoteMenu({
                             openSettings: () => root.ui.openSettings('source-control'),
                         });
                     else if (mergePrimary) run('merge-into-checkout');
+                    else if (mainGated !== undefined) return;
+                    else if (teamPush) run('push');
                     else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}
@@ -296,6 +334,7 @@ export function RemoteMenu({
                                 id={action.id}
                                 icon={ICONS[action.id]}
                                 text={action.label}
+                                {...(gatedOff(action.id) && { description: gatedOff(action.id), stacked: true })}
                                 endAffix={
                                     action.count !== undefined ? (
                                         <Text variant="xs" color="secondary">
@@ -306,6 +345,7 @@ export function RemoteMenu({
                                 isDisabled={
                                     action.disabled ||
                                     creating ||
+                                    gatedOff(action.id) !== undefined ||
                                     (action.id === 'push'
                                         ? remote.busy || facts.status.loading || facts.status.stale
                                         : remote.isPending(action.id))
@@ -324,7 +364,7 @@ export function RemoteMenu({
                                 </Text>
                             }
                         />
-                        {github && hasOrigin && (
+                        {github && hasOrigin && !gate && (
                             <GitHubModeMenu controller={github} disabled={remote.busy || creating} />
                         )}
                         <MenuSeparator />
@@ -341,7 +381,13 @@ export function RemoteMenu({
                             isDisabled={current === undefined || facts.switching || creating}
                         />
                         {update && (
-                            <MenuItem id="update" icon={<Merge />} text={update.label} isDisabled={updateBlocked} />
+                            <MenuItem
+                                id="update"
+                                icon={<Merge />}
+                                text={update.label}
+                                isDisabled={updateBlocked}
+                                {...(gatedOff('update') && { description: gatedOff('update'), stacked: true })}
+                            />
                         )}
                         {destination && (
                             <MenuItem
