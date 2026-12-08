@@ -327,3 +327,5 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 ## Integrated verification and remaining work
 
 At `a39391939`, parent daemon typecheck and 126 backend/provisioning/server role tests passed (865 assertions, exit 0). Desktop typecheck and 178 focused tests passed (one skipped, exit 0). Package smoke and thin-client tests were run on disposable Ubuntu arm64 Docker hosts by the Stage 9 thread; the final desktop package, full repository suite, live provider and live GitHub were not run. No changes to the running app or main checkout. The epic is incomplete: desktop has collaboration and read-only history, not the full distributed execution flow; default local Spaces have not switched wholesale to the new canonical backend. Remaining stages are in Review, with the exact gaps on the tasks.
+
+**Follow-up:** [Remaining work and tracker tasks](remaining.md). This list records the UI and acceptance gaps, rather than reopening completed foundation work.
