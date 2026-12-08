@@ -1,5 +1,6 @@
 import { makeAutoObservable, observable, observableRef, reaction, runInAction } from 'mobx';
 
+import { prepareLocalSpace } from '../features/backends/backendActions';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
@@ -61,6 +62,7 @@ export interface RootStoreOptions {
     initialUi?: InitialProjectUi;
     /** The collaboration backends: a project of this computer linked to a backend Space shows that Space's tasks. */
     backends?: Backends;
+    canonicalLocalSpaces?: boolean;
 }
 
 /** The app's state: the daemon connection, the project list, and the loaded projects. */
@@ -186,13 +188,22 @@ export class RootStore {
     disposed = false;
     readonly #disposeCallbacks = new Set<() => void>();
     readonly #backends: Backends | undefined;
+    readonly #canonicalLocalSpaces: boolean;
     #spaceSwitch: ((apply: () => void) => void) | undefined;
 
     constructor(
         readonly transport: Transport,
-        { storage = browserStorage(), notify, initialUi, activityEvent, backends }: RootStoreOptions = {}
+        {
+            storage = browserStorage(),
+            notify,
+            initialUi,
+            activityEvent,
+            backends,
+            canonicalLocalSpaces = false,
+        }: RootStoreOptions = {}
     ) {
         this.#backends = backends;
+        this.#canonicalLocalSpaces = canonicalLocalSpaces;
         this.#storage = storage;
         this.#notify = notify;
         this.#activityEvent = activityEvent;
@@ -554,8 +565,37 @@ export class RootStore {
         input: { name?: string; folders: string[] },
         { select = true }: { select?: boolean } = {}
     ): Promise<CommandResult<AddedProject>> {
+        let backend: { backendId: string; spaceId: string } | undefined;
+        const known =
+            input.folders.length > 0 &&
+            this.projects.find(
+                project =>
+                    project.folders.length === input.folders.length &&
+                    project.folders.every(folder => input.folders.includes(folder.path))
+            );
+        if (this.#canonicalLocalSpaces && this.#backends?.available && known) {
+            if (select) this.selectProject(known.id);
+            return { ok: true, requestId: 'existing', data: { project: known, existing: true } };
+        }
+        if (this.#canonicalLocalSpaces && this.#backends?.available) {
+            try {
+                const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
+                if (!name) throw new Error('Enter a Space name');
+                backend = await prepareLocalSpace(this.#backends, name);
+            } catch (error) {
+                return {
+                    ok: false,
+                    requestId: 'unsent',
+                    error: {
+                        code: 'unavailable',
+                        message: error instanceof Error ? error.message : 'Local backend unavailable',
+                    },
+                };
+            }
+        }
         const result = await this.command({
             type: 'project.add',
+            ...(backend && { backend }),
             ...(input.name && { name: input.name }),
             ...(input.folders.length > 0 && { folders: input.folders }),
         });
@@ -563,6 +603,7 @@ export class RootStore {
         if (!result.ok) return result;
 
         const { project, existing } = result.data as { project: Project; existing?: boolean };
+        if (backend) await this.#backends?.refreshWorker();
 
         try {
             const { projects } = await this.transport.getRootSnapshot();

@@ -5,10 +5,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buttonNamed, press, settle, watching } from '../remote/testing';
-import { SPACE_BACKEND_LINKING_ENABLED, SpaceBackendSection } from './SpaceBackendSection';
+import { SpaceBackendSection } from './SpaceBackendSection';
 import { LOCAL, type MockBackends, type MockDaemon, mockBackends, mockDaemon, ok, TEAM_BACKEND } from './testing';
 
-import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { Backends } from './backendsStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -88,7 +87,7 @@ describe('Space backend section', () => {
         await draw();
 
         expect(text()).toContain('This computer only');
-        expect(text()).toContain('nothing is moved or deleted');
+        expect(text()).toContain('leaves existing tasks where they are');
         expect(buttonNamed(container, 'Use this computer only')).toBeUndefined();
     });
 
@@ -104,38 +103,13 @@ describe('Space backend section', () => {
         expect(text()).toContain('This computer only');
     });
 
-    it('offers no way to create a link while linking is off', async () => {
+    it('opens the change flow with the connected backends to pick from', async () => {
         await draw();
+        await press(buttonNamed(container, 'Change backend'));
+        await settle();
 
-        expect(SPACE_BACKEND_LINKING_ENABLED).toBe(false);
-        expect(buttonNamed(container, 'Change backend')).toBeUndefined();
-    });
-
-    it.skipIf(!SPACE_BACKEND_LINKING_ENABLED)(
-        'opens the change flow with the connected backends to pick from',
-        async () => {
-            await draw();
-            await press(buttonNamed(container, 'Change backend'));
-            await settle();
-
-            expect(Modal.opened).toHaveLength(1);
-            expect(document.body.textContent).toContain('Tasks of this Space will live on the backend you choose');
-            expect(document.body.querySelector('[aria-label="Backend"]')).not.toBeNull();
-        }
-    );
-
-    it('asks before it unlinks, removes only the link, and touches nothing on the backend', async () => {
-        await draw([{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }]);
-        bridge.request.mockClear();
-        await press(buttonNamed(container, 'Use this computer only'));
-
-        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
-
-        expect(daemon.unlinkProjectFromBackend).not.toHaveBeenCalled();
-
-        await options.onConfirm();
-
-        expect(daemon.unlinkProjectFromBackend).toHaveBeenCalledWith('p1');
-        expect(bridge.request).not.toHaveBeenCalled();
+        expect(Modal.opened).toHaveLength(1);
+        expect(document.body.textContent).toContain('Tasks of this Space will live on the backend you choose');
+        expect(document.body.querySelector('[aria-label="Backend"]')).not.toBeNull();
     });
 });

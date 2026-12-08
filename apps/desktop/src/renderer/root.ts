@@ -59,6 +59,7 @@ export const root = new RootStore(transport, {
     activityEvent: notifyActivity,
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
     backends,
+    canonicalLocalSpaces: config.kind !== 'fixtures' && !remoteEnvironments.active,
 });
 const stopWatchingLinks = root.watchLinks();
 
