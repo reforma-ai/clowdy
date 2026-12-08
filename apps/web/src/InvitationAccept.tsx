@@ -1,10 +1,8 @@
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { Card } from '@clowdy/components/Card';
-import { Input } from '@clowdy/components/Input';
 import { Text } from '@clowdy/components/Text';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
+import { AuthCard, AuthField, authStyles } from './AuthCard';
 import { auth, type Session } from './auth';
 
 interface Invitation {
@@ -18,7 +16,9 @@ interface Invitation {
 export function InvitationAccept({
     token,
     session,
+    accountName,
     pending,
+    feedback,
     run,
     refresh,
     accepted,
@@ -26,10 +26,15 @@ export function InvitationAccept({
 }: {
     token: string;
     session: Session | null;
+    /** Who accepts when someone is signed in: the account's name, or its ID until the name is known. */
+    accountName: string;
     pending: boolean;
+    /** The page's errors and notices. */
+    feedback: ReactNode;
     run: (action: () => Promise<void>) => Promise<void>;
     refresh: () => Promise<void>;
-    accepted: () => void;
+    /** Called with the Organization's name once the account is a member. */
+    accepted: (organization: string) => void;
     dismiss: () => void;
 }) {
     const [invitation, setInvitation] = useState<Invitation | null>(null);
@@ -53,130 +58,155 @@ export function InvitationAccept({
             active = false;
         };
     }, [token]);
+    const dismissButton = (
+        <Button fullWidth isDisabled={pending} onPress={dismiss}>
+            Dismiss invitation
+        </Button>
+    );
+    if (unavailable)
+        return (
+            <AuthCard title="Invitation unavailable">
+                <Text role="alert">This invitation has expired, was withdrawn or was already used</Text>
+                <Text color="secondary">Ask the person who invited you for a new link</Text>
+                <div className={authStyles.actions}>{dismissButton}</div>
+            </AuthCard>
+        );
+    if (!invitation)
+        return (
+            <AuthCard title="Invitation">
+                <Text role="status" color="secondary">
+                    Checking the invitation…
+                </Text>
+            </AuthCard>
+        );
+    const organization = invitation.organization.name;
     return (
-        <Card variant="filled" padding="lg" gap="md">
-            <Text as="h2" variant="heading-5">
-                Join an Organization
-            </Text>
-            {unavailable ? (
-                <Text role="alert">Invitation unavailable or expired</Text>
-            ) : !invitation ? (
-                <Text role="status">Checking invitation…</Text>
+        <AuthCard title={`Join ${organization}`}>
+            <dl className={authStyles.facts}>
+                <Text as="dt" color="secondary">
+                    Role
+                </Text>
+                <Text as="dd">{invitation.role === 'admin' ? 'Administrator' : 'Member'}</Text>
+                <Text as="dt" color="secondary">
+                    Spaces
+                </Text>
+                <Text as="dd">
+                    {invitation.spaceAccess === 'all'
+                        ? 'All Spaces, including new ones'
+                        : invitation.spaces.map(space => space.name).join(', ') || 'None yet'}
+                </Text>
+                {session && (
+                    <>
+                        <Text as="dt" color="secondary">
+                            Account
+                        </Text>
+                        <Text as="dd">{accountName}</Text>
+                    </>
+                )}
+            </dl>
+            {feedback}
+            {session ? (
+                <div className={authStyles.actions}>
+                    <Button
+                        color="primary"
+                        fullWidth
+                        isPending={pending}
+                        onPress={() =>
+                            void run(async () => {
+                                await auth('invitations/accept', { token }, session.csrf);
+                                accepted(organization);
+                                await refresh();
+                            })
+                        }
+                    >
+                        Accept invitation
+                    </Button>
+                    {dismissButton}
+                </div>
             ) : (
-                <>
-                    <Text>
-                        Organization: {invitation.organization.name} ({invitation.organization.id})
-                    </Text>
-                    <Text>Role: {invitation.role === 'admin' ? 'Administrator' : 'Member'}</Text>
-                    <Text>
-                        {invitation.spaceAccess === 'all'
-                            ? 'All Spaces, including future Spaces'
-                            : `Selected Spaces: ${invitation.spaces.map(space => space.name).join(', ') || 'None'}`}
-                    </Text>
-                    {session ? (
-                        <>
-                            <Text>Accept as account {session.userId}</Text>
-                            <Button
-                                color="primary"
-                                isDisabled={pending}
-                                onPress={() =>
-                                    void run(async () => {
-                                        await auth('invitations/accept', { token }, session.csrf);
-                                        accepted();
-                                        await refresh();
-                                    })
+                <form
+                    className={authStyles.form}
+                    onSubmit={event => {
+                        event.preventDefault();
+                        void run(async () => {
+                            try {
+                                if (register) {
+                                    await auth('invitations/register', { token, name, login, password });
+                                    setCreated(true);
+                                    setRegister(false);
+                                } else {
+                                    await auth('login', { login, password });
+                                    await refresh();
+                                    if (created) accepted(organization);
                                 }
-                            >
-                                Accept invitation
-                            </Button>
-                        </>
-                    ) : (
-                        <form
-                            onSubmit={event => {
-                                event.preventDefault();
-                                void run(async () => {
-                                    try {
-                                        if (register) {
-                                            await auth('invitations/register', { token, name, login, password });
-                                            setCreated(true);
-                                            setRegister(false);
-                                        } else {
-                                            await auth('login', { login, password });
-                                            await refresh();
-                                            if (created) accepted();
-                                        }
-                                    } finally {
-                                        setPassword('');
-                                    }
-                                });
-                            }}
-                        >
-                            <Box gap="md">
-                                <Text>
-                                    {created
-                                        ? 'Account created and Organization joined. Sign in to continue.'
-                                        : register
-                                          ? 'Create your individual backend account'
-                                          : 'Sign in with your existing backend account to accept'}
-                                </Text>
-                                {register && (
-                                    <Input
-                                        type="text"
-                                        aria-label="Name"
-                                        placeholder="Name"
-                                        value={name}
-                                        onChange={setName}
-                                        isRequired
-                                        maxLength={200}
-                                        isDisabled={pending}
-                                    />
-                                )}
-                                <Input
-                                    type="text"
-                                    aria-label="Login"
-                                    placeholder="Login"
-                                    value={login}
-                                    onChange={setLogin}
-                                    isRequired
-                                    minLength={3}
-                                    maxLength={64}
-                                    autoComplete="username"
-                                    isDisabled={pending}
-                                />
-                                <Input
-                                    type="password"
-                                    aria-label="Password"
-                                    placeholder="Password (12–256 characters)"
-                                    value={password}
-                                    onChange={setPassword}
-                                    isRequired
-                                    minLength={12}
-                                    maxLength={256}
-                                    autoComplete={register ? 'new-password' : 'current-password'}
-                                    isDisabled={pending}
-                                />
-                                <Button type="submit" color="primary" isDisabled={pending}>
-                                    {register ? 'Create account and join' : 'Sign in'}
-                                </Button>
-                                {!created && (
-                                    <Button
-                                        isDisabled={pending}
-                                        onPress={() => {
-                                            setRegister(!register);
-                                            setPassword('');
-                                        }}
-                                    >
-                                        {register ? 'Use existing account' : 'Create an account'}
-                                    </Button>
-                                )}
-                            </Box>
-                        </form>
+                            } finally {
+                                setPassword('');
+                            }
+                        });
+                    }}
+                >
+                    <Text>
+                        {created
+                            ? 'Account created and invitation accepted. Sign in to continue.'
+                            : register
+                              ? 'Create an account on this backend'
+                              : 'Sign in to accept, or create an account if you don’t have one here'}
+                    </Text>
+                    {register && (
+                        <AuthField
+                            type="text"
+                            label="Name"
+                            description="How others in the Organization see you"
+                            value={name}
+                            onChange={setName}
+                            isRequired
+                            maxLength={200}
+                            isDisabled={pending}
+                        />
                     )}
-                </>
+                    <AuthField
+                        type="text"
+                        label="Login"
+                        value={login}
+                        onChange={setLogin}
+                        isRequired
+                        minLength={3}
+                        maxLength={64}
+                        autoComplete="username"
+                        isDisabled={pending}
+                    />
+                    <AuthField
+                        type="password"
+                        label="Password"
+                        description={register ? '12 to 256 characters' : undefined}
+                        value={password}
+                        onChange={setPassword}
+                        isRequired
+                        minLength={12}
+                        maxLength={256}
+                        autoComplete={register ? 'new-password' : 'current-password'}
+                        isDisabled={pending}
+                    />
+                    <div className={authStyles.actions}>
+                        <Button type="submit" color="primary" fullWidth isPending={pending}>
+                            {register ? 'Create account and join' : 'Sign in'}
+                        </Button>
+                        {!created && (
+                            <Button
+                                fullWidth
+                                isDisabled={pending}
+                                onPress={() => {
+                                    setRegister(!register);
+                                    setPassword('');
+                                }}
+                            >
+                                {register ? 'Use existing account' : 'Create an account'}
+                            </Button>
+                        )}
+                        {dismissButton}
+                    </div>
+                </form>
             )}
-            <Button isDisabled={pending} onPress={dismiss}>
-                Dismiss invitation
-            </Button>
-        </Card>
+        </AuthCard>
     );
 }

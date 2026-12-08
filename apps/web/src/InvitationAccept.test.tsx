@@ -46,7 +46,9 @@ async function render(signedIn: boolean, reject = false) {
             <InvitationAccept
                 token="secret"
                 session={signedIn ? { backendId: 'backend', userId: 'existing', csrf: 'csrf', expiresAt: 1 } : null}
+                accountName="Existing person"
                 pending={false}
+                feedback={null}
                 run={async action => {
                     await action();
                 }}
@@ -78,7 +80,8 @@ it('accepts only after explicit consent as the authenticated account with CSRF',
     expect(flow.host.querySelector('img')).toBeNull();
     await flow.press('Accept invitation');
     expect(flow.calls[1]).toEqual({ path: '/auth/invitations/accept', body: { token: 'secret' }, csrf: 'csrf' });
-    expect(flow.accepted).toHaveBeenCalledOnce();
+    expect(flow.accepted).toHaveBeenCalledExactlyOnceWith('<img src=x>');
+    expect(flow.host.textContent).toContain('Existing person');
 });
 it('offers invitation-only creation and signs in after successful registration', async () => {
     const flow = await render(false);

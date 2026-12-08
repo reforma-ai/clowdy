@@ -1,21 +1,33 @@
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
-import { Card } from '@clowdy/components/Card';
-import { Input } from '@clowdy/components/Input';
+import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { GridList, GridListItem } from '@clowdy/components/List';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import styles from './App.module.css';
+import { AuthCard, AuthField, authStyles } from './AuthCard';
 import { Administration } from './administration/Administration';
+import adminStyles from './administration/Administration.module.css';
+import { Policy } from './administration/Policy';
 import { type Access, AuthError, auth, readEntry, type Session } from './auth';
 import { InvitationAccept } from './InvitationAccept';
+import { formatTime } from './time';
+
+import type { BackendBrowserDirectory } from '@clowdy/protocol';
 
 /** Chrome compiles `pattern` with the `v` flag, where a bare `-` at the end of a class is a syntax error: escape it. */
 export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
 
 // Capture once outside React: StrictMode must not consume the fragment twice.
 const entry = readEntry(window.location, window.history);
+
+/** Drops the desktop request from the address, so a reload does not ask again. */
+function forgetDesktopRequest() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('desktop');
+    url.searchParams.delete('state');
+    window.history.replaceState(null, '', `${url.pathname}${url.search}`);
+}
 
 export function App() {
     const [invitation, setInvitation] = useState(entry.invitation);
@@ -27,13 +39,17 @@ export function App() {
     const [login, setLogin] = useState('');
     const [password, setPassword] = useState('');
     const [pending, setPending] = useState(true);
+    const [loaded, setLoaded] = useState(false);
     const busy = useRef(false);
     const epoch = useRef(0);
     const recheck = useRef(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
-    const [confirmAll, setConfirmAll] = useState(false);
+    /** A step that ended the page's errand: the desktop is authorized, an invitation accepted. */
+    const [finished, setFinished] = useState<{ title: string; message: string } | null>(null);
     const [code, setCode] = useState('');
+    /** The signed-in account's name, for the pages that ask the person to confirm who they are. */
+    const [named, setNamed] = useState<{ userId: string; name: string } | null>(null);
     async function refresh() {
         const generation = ++epoch.current;
         setSession(null);
@@ -85,7 +101,7 @@ export function App() {
         else void run(refresh);
     }, []);
     useEffect(() => {
-        void run(refresh);
+        void run(refresh).finally(() => setLoaded(true));
         const revalidate = accountChanged;
         window.addEventListener('storage', revalidate);
         window.addEventListener('focus', revalidate);
@@ -94,310 +110,354 @@ export function App() {
             window.removeEventListener('focus', revalidate);
         };
     }, []);
+    const userId = session?.userId;
+    useEffect(() => {
+        if (!userId || (!desktop && !invitation)) return;
+        let active = true;
+        void auth<BackendBrowserDirectory>('directory')
+            .then(directory => {
+                if (active && directory.account.id === userId) setNamed({ userId, name: directory.account.name });
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    }, [userId, desktop, invitation]);
+    const accountName = session && named?.userId === session.userId ? named.name : (session?.userId ?? '');
     const write = (path: string, body = {}) => auth(path, body, session?.csrf);
     function cancelDesktop() {
         setDesktop(null);
-        const url = new URL(window.location.href);
-        url.searchParams.delete('desktop');
-        url.searchParams.delete('state');
-        window.history.replaceState(null, '', `${url.pathname}${url.search}`);
-        setNotice('Desktop request dismissed. Return to Clowdy to cancel or start again.');
+        forgetDesktopRequest();
+        setFinished({
+            title: 'Request dismissed',
+            message: 'Return to Clowdy to cancel the sign-in or start it again',
+        });
     }
-    const account = (
-        <main className={styles.page}>
-            <Card variant="bordered" className={styles.card}>
-                <Box gap="lg" padding="xl">
-                    <Text variant="heading-4" as="h1">
-                        Clowdy account
+    const feedback = (
+        <>
+            {error && (
+                <Text role="alert" color="danger">
+                    {error}
+                </Text>
+            )}
+            {notice && <Text role="status">{notice}</Text>}
+            {entry.invalidDesktop && (
+                <Text role="alert" color="danger">
+                    Incomplete desktop request. Start again from Clowdy.
+                </Text>
+            )}
+        </>
+    );
+    if (!loaded)
+        return (
+            <AuthCard title="Clowdy">
+                <Text role="status" color="secondary">
+                    Contacting the backend…
+                </Text>
+            </AuthCard>
+        );
+    if (finished)
+        return (
+            <AuthCard title={finished.title}>
+                <Text>{finished.message}</Text>
+                <div className={authStyles.actions}>
+                    <Button fullWidth onPress={() => setFinished(null)}>
+                        {session ? 'Continue to administration' : 'Continue'}
+                    </Button>
+                </div>
+            </AuthCard>
+        );
+    if (invitation && !token)
+        return (
+            <InvitationAccept
+                token={invitation}
+                session={session}
+                accountName={accountName}
+                pending={pending}
+                feedback={feedback}
+                run={run}
+                refresh={refresh}
+                accepted={organization => {
+                    setInvitation('');
+                    entry.invitation = '';
+                    setFinished({ title: `You joined ${organization}`, message: 'Its Spaces are now in Clowdy' });
+                }}
+                dismiss={() => {
+                    setInvitation('');
+                    entry.invitation = '';
+                }}
+            />
+        );
+    if (token || !session) {
+        const setup = !!token;
+        return (
+            <AuthCard title={setup ? 'Set up your account' : desktop ? 'Sign in to authorize Clowdy' : 'Sign in'}>
+                {setup && (
+                    <Text>
+                        Choose a login and password. If the account already had one, its sessions and desktop sign-ins
+                        end.
                     </Text>
-                    <Text as="p" color="secondary">
-                        {window.location.origin}
-                    </Text>
-                    {pending && <Text role="status">Contacting backend…</Text>}
-                    {error && <Text role="alert">{error}</Text>}
-                    {notice && <Text role="status">{notice}</Text>}
-                    {entry.invalidDesktop && (
-                        <Text role="alert">Incomplete desktop request. Start again from Clowdy.</Text>
-                    )}
-                    {invitation && !token && (
-                        <InvitationAccept
-                            token={invitation}
-                            session={session}
-                            pending={pending}
-                            run={run}
-                            refresh={refresh}
-                            accepted={() => {
-                                setInvitation('');
-                                entry.invitation = '';
-                                setNotice('Organization joined');
-                            }}
-                            dismiss={() => {
-                                setInvitation('');
-                                entry.invitation = '';
-                            }}
-                        />
-                    )}
-                    {token ? (
-                        <>
-                            <Text as="h2" variant="heading-5">
-                                Set up or recover your account
-                            </Text>
-                            <Text as="p">
-                                Choose a login and password. Recovery signs out existing sessions and revokes
-                                credentials.
-                            </Text>
-                        </>
-                    ) : null}
-                    {(token || (!session && !invitation)) && (
-                        <form
-                            onSubmit={event => {
-                                event.preventDefault();
-                                void run(async () => {
-                                    try {
-                                        if (token) {
-                                            await auth('setup', { token, login, password });
-                                            setToken('');
-                                            entry.token = '';
-                                            setSession(null);
-                                            setNotice('Password saved. Sign in to continue.');
-                                        } else {
-                                            setSession(await auth<Session>('login', { login, password }));
-                                            await refresh();
-                                        }
-                                    } finally {
-                                        setPassword('');
-                                    }
-                                });
-                            }}
-                        >
-                            <Box gap="md">
-                                <Input
-                                    type="text"
-                                    aria-label="Login"
-                                    placeholder="Login"
-                                    value={login}
-                                    onChange={setLogin}
-                                    isRequired
-                                    minLength={3}
-                                    maxLength={64}
-                                    pattern={LOGIN_PATTERN}
-                                    autoComplete="username"
-                                    isDisabled={pending}
-                                />
-                                <Input
-                                    type="password"
-                                    aria-label="Password"
-                                    placeholder="Password (12–256 characters)"
-                                    value={password}
-                                    onChange={setPassword}
-                                    isRequired
-                                    minLength={12}
-                                    maxLength={256}
-                                    autoComplete={token ? 'new-password' : 'current-password'}
-                                    isDisabled={pending}
-                                />
-                                <Button type="submit" color="primary" isDisabled={pending}>
-                                    {token ? 'Save password' : 'Sign in'}
-                                </Button>
-                                {token && (
-                                    <Button
-                                        isDisabled={pending}
-                                        onPress={() => {
-                                            setToken('');
-                                            entry.token = '';
-                                            setPassword('');
-                                        }}
-                                    >
-                                        Cancel setup
-                                    </Button>
-                                )}
-                                {!token && (
-                                    <Text color="secondary">
-                                        Ask your backend administrator for a setup or recovery link
-                                    </Text>
-                                )}
-                            </Box>
-                        </form>
-                    )}
-                    {session && !token && (
-                        <>
-                            <Text>Backend: {session.backendId}</Text>
-                            <Text>Account: {session.userId}</Text>
-                            {desktop && (
-                                <Card variant="filled" padding="lg" gap="md">
-                                    <Text as="h2" variant="heading-5">
-                                        Authorize Clowdy desktop?
-                                    </Text>
-                                    <Text>
-                                        Only continue if you started this request in Clowdy. This grants desktop access
-                                        as the account shown above.
-                                    </Text>
-                                    <Text>Type the code Clowdy shows next to this sign-in</Text>
-                                    <form
-                                        onSubmit={event => {
-                                            event.preventDefault();
-                                            void run(async () => {
-                                                try {
-                                                    await write('desktop/authorize', {
-                                                        ...desktop,
-                                                        consent: true,
-                                                        code,
-                                                    });
-                                                } catch (cause) {
-                                                    // 409: wrong code, missing request, or five wrong codes dropped it. The session is fine.
-                                                    if (cause instanceof AuthError && cause.status === 409)
-                                                        throw new AuthError(
-                                                            0,
-                                                            'Wrong code or expired request. Check the code in Clowdy'
-                                                        );
-                                                    throw cause;
-                                                }
-                                                setDesktop(null);
-                                                setCode('');
-                                                setNotice('Desktop authorized. Return to Clowdy.');
-                                                await refresh();
-                                            });
-                                        }}
-                                    >
-                                        <Box gap="md">
-                                            <Input
-                                                type="text"
-                                                aria-label="Verification code"
-                                                placeholder="XXXX-XXXX"
-                                                value={code}
-                                                onChange={setCode}
-                                                isRequired
-                                                maxLength={16}
-                                                autoComplete="off"
-                                                autoCapitalize="characters"
-                                                isDisabled={pending}
-                                            />
-                                            <Button type="submit" color="primary" isDisabled={pending || !code.trim()}>
-                                                Authorize desktop
-                                            </Button>
-                                        </Box>
-                                    </form>
-                                    <Button isDisabled={pending} onPress={cancelDesktop}>
-                                        Cancel desktop request
-                                    </Button>
-                                </Card>
-                            )}
-                            <Button isDisabled={pending} onPress={() => void run(refresh)}>
-                                Refresh session
-                            </Button>
-                            <Text as="h2" variant="heading-5">
-                                Browser sessions
-                            </Text>
-                            <AccessList
-                                items={sessions}
-                                pending={pending}
-                                label="Browser sessions"
-                                revoke={id =>
-                                    void run(async () => {
-                                        await write('revoke', { id });
-                                        await refresh();
-                                    })
+                )}
+                {feedback}
+                <form
+                    className={authStyles.form}
+                    onSubmit={event => {
+                        event.preventDefault();
+                        void run(async () => {
+                            try {
+                                if (token) {
+                                    await auth('setup', { token, login, password });
+                                    setToken('');
+                                    entry.token = '';
+                                    setSession(null);
+                                    setNotice('Password saved. Sign in to continue.');
+                                } else {
+                                    setSession(await auth<Session>('login', { login, password }));
+                                    await refresh();
                                 }
-                            />
-                            <Text as="h2" variant="heading-5">
-                                Desktop credentials
-                            </Text>
-                            <AccessList
-                                items={credentials}
-                                pending={pending}
-                                label="Desktop credentials"
-                                revoke={id =>
-                                    void run(async () => {
-                                        await write('credential-revoke', { id });
-                                        await refresh();
-                                    })
-                                }
-                            />
+                            } finally {
+                                setPassword('');
+                            }
+                        });
+                    }}
+                >
+                    <AuthField
+                        type="text"
+                        label="Login"
+                        value={login}
+                        onChange={setLogin}
+                        isRequired
+                        minLength={3}
+                        maxLength={64}
+                        pattern={LOGIN_PATTERN}
+                        autoComplete="username"
+                        isDisabled={pending}
+                    />
+                    <AuthField
+                        type="password"
+                        label="Password"
+                        description={setup ? '12 to 256 characters' : undefined}
+                        value={password}
+                        onChange={setPassword}
+                        isRequired
+                        minLength={12}
+                        maxLength={256}
+                        autoComplete={setup ? 'new-password' : 'current-password'}
+                        isDisabled={pending}
+                    />
+                    <div className={authStyles.actions}>
+                        <Button type="submit" color="primary" fullWidth isPending={pending}>
+                            {setup ? 'Save password' : 'Sign in'}
+                        </Button>
+                        {setup && (
                             <Button
+                                fullWidth
                                 isDisabled={pending}
-                                onPress={() =>
-                                    void run(async () => {
-                                        await write('logout');
-                                        setSession(null);
-                                    })
-                                }
+                                onPress={() => {
+                                    setToken('');
+                                    entry.token = '';
+                                    setPassword('');
+                                }}
                             >
-                                Sign out
+                                Cancel setup
                             </Button>
-                            {confirmAll ? (
-                                <>
-                                    <Text>This signs out every browser and revokes all your desktop credentials</Text>
-                                    <Button
-                                        color="danger"
-                                        isDisabled={pending}
-                                        onPress={() =>
-                                            void run(async () => {
-                                                await write('revoke-all');
-                                                setSession(null);
-                                                setConfirmAll(false);
-                                            })
-                                        }
-                                    >
-                                        Confirm revoke all access
-                                    </Button>
-                                    <Button isDisabled={pending} onPress={() => setConfirmAll(false)}>
-                                        Cancel
-                                    </Button>
-                                </>
-                            ) : (
-                                <Button isDisabled={pending} onPress={() => setConfirmAll(true)}>
-                                    Revoke all access
-                                </Button>
-                            )}
-                        </>
-                    )}
-                    {desktop && !session && (
-                        <Button isDisabled={pending} onPress={cancelDesktop}>
+                        )}
+                        {desktop && !setup && (
+                            <Button fullWidth isDisabled={pending} onPress={cancelDesktop}>
+                                Cancel desktop request
+                            </Button>
+                        )}
+                    </div>
+                </form>
+                {!setup && (
+                    <Text variant="sm" color="secondary">
+                        Ask your administrator for a setup or recovery link
+                    </Text>
+                )}
+            </AuthCard>
+        );
+    }
+    if (desktop)
+        return (
+            <AuthCard title="Authorize Clowdy desktop?">
+                <Text>
+                    Clowdy desktop will sign in as <strong>{accountName}</strong>. Continue only if you started this
+                    request in Clowdy.
+                </Text>
+                {feedback}
+                <form
+                    className={authStyles.form}
+                    onSubmit={event => {
+                        event.preventDefault();
+                        void run(async () => {
+                            try {
+                                await write('desktop/authorize', { ...desktop, consent: true, code });
+                            } catch (cause) {
+                                // 409: wrong code, missing request, or five wrong codes dropped it. The session is fine.
+                                if (cause instanceof AuthError && cause.status === 409)
+                                    throw new AuthError(0, 'Wrong code or expired request. Check the code in Clowdy');
+                                throw cause;
+                            }
+                            setDesktop(null);
+                            setCode('');
+                            forgetDesktopRequest();
+                            setFinished({
+                                title: 'Clowdy desktop is signed in',
+                                message: 'You can close this page and return to Clowdy',
+                            });
+                            await refresh();
+                        });
+                    }}
+                >
+                    <AuthField
+                        type="text"
+                        label="Verification code"
+                        description="The code Clowdy shows next to this sign-in"
+                        placeholder="XXXX-XXXX"
+                        value={code}
+                        onChange={setCode}
+                        isRequired
+                        maxLength={16}
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        isDisabled={pending}
+                    />
+                    <div className={authStyles.actions}>
+                        <Button type="submit" color="primary" fullWidth isDisabled={pending || !code.trim()}>
+                            Authorize desktop
+                        </Button>
+                        <Button fullWidth isDisabled={pending} onPress={cancelDesktop}>
                             Cancel desktop request
                         </Button>
-                    )}
-                </Box>
-            </Card>
-        </main>
-    );
-    return session && !token && !desktop && !invitation ? (
+                    </div>
+                </form>
+            </AuthCard>
+        );
+    return (
         <Administration
             key={`${session.backendId}:${session.userId}`}
             session={session}
-            account={account}
+            account={(name, reload) => (
+                <SettingsLayout.Page>
+                    {feedback}
+                    <SettingsLayout.Section title="Account">
+                        <SettingsLayout.Card divided>
+                            <SettingsLayout.Row title={name} description={`Signed in to ${window.location.host}`}>
+                                <Button
+                                    variant="bordered"
+                                    size="sm"
+                                    isDisabled={pending}
+                                    onPress={() =>
+                                        void run(async () => {
+                                            await write('logout');
+                                            setSession(null);
+                                        })
+                                    }
+                                >
+                                    Sign out
+                                </Button>
+                            </SettingsLayout.Row>
+                            <SettingsLayout.Row
+                                title="All browsers and desktops"
+                                description="Ends every browser session and desktop sign-in, including this one"
+                            >
+                                <ConfirmButton
+                                    variant="bordered"
+                                    size="sm"
+                                    confirmVariant="filled"
+                                    confirmColor="danger"
+                                    confirmLabel="Confirm"
+                                    isDisabled={pending}
+                                    onConfirm={() =>
+                                        run(async () => {
+                                            await write('revoke-all');
+                                            setSession(null);
+                                        })
+                                    }
+                                >
+                                    Sign out everywhere
+                                </ConfirmButton>
+                            </SettingsLayout.Row>
+                        </SettingsLayout.Card>
+                    </SettingsLayout.Section>
+                    <SettingsLayout.Section title="Browser sessions" description="Browsers signed in to this account">
+                        <AccessList
+                            items={sessions}
+                            kind="Browser session"
+                            empty="No browser sessions"
+                            pending={pending}
+                            revoke={id =>
+                                void run(async () => {
+                                    await write('revoke', { id });
+                                    await refresh();
+                                })
+                            }
+                        />
+                    </SettingsLayout.Section>
+                    <SettingsLayout.Section
+                        title="Desktop sign-ins"
+                        description="Clowdy desktop apps signed in to this account"
+                    >
+                        <AccessList
+                            items={credentials}
+                            kind="Desktop sign-in"
+                            empty="No desktop sign-ins"
+                            pending={pending}
+                            revoke={id =>
+                                void run(async () => {
+                                    await write('credential-revoke', { id });
+                                    await refresh();
+                                })
+                            }
+                        />
+                    </SettingsLayout.Section>
+                    <Policy personal admin session={session} unavailable={reload} />
+                </SettingsLayout.Page>
+            )}
             onAccountChange={accountChanged}
         />
-    ) : (
-        account
     );
 }
 function AccessList({
     items,
+    kind,
+    empty,
     pending,
-    label,
     revoke,
 }: {
     items: Access[];
+    kind: string;
+    empty: string;
     pending: boolean;
-    label: string;
     revoke: (id: string) => void;
 }) {
     return (
-        <GridList aria-label={label} keyboardNavigationBehavior="tab" renderEmptyState={() => 'No active access'}>
-            {items.map(item => (
-                <GridListItem
-                    key={item.id}
-                    id={item.id}
-                    textValue={item.id}
-                    text={item.id}
-                    description={item.expiresAt ? `Expires ${new Date(item.expiresAt).toLocaleString()}` : 'No expiry'}
-                    endAffix={
-                        <Button isDisabled={pending} aria-label={`Revoke ${item.id}`} onPress={() => revoke(item.id)}>
-                            Revoke
-                        </Button>
-                    }
-                />
-            ))}
-        </GridList>
+        <SettingsLayout.Card>
+            <div className={adminStyles.list}>
+                <GridList aria-label={kind} keyboardNavigationBehavior="tab" renderEmptyState={() => empty}>
+                    {items.map(item => (
+                        <GridListItem
+                            key={item.id}
+                            id={item.id}
+                            textValue={kind}
+                            text={kind}
+                            stacked
+                            description={item.expiresAt ? `Until ${formatTime(item.expiresAt)}` : 'No expiry'}
+                            endAffix={
+                                <Button
+                                    variant="bordered"
+                                    size="sm"
+                                    isDisabled={pending}
+                                    aria-label={`Revoke ${item.id}`}
+                                    onPress={() => revoke(item.id)}
+                                >
+                                    Revoke
+                                </Button>
+                            }
+                        />
+                    ))}
+                </GridList>
+            </div>
+        </SettingsLayout.Card>
     );
 }

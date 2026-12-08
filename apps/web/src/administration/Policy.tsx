@@ -1,4 +1,3 @@
-import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
@@ -62,7 +61,7 @@ export function Policy({
                 }
             })
             .catch(() => {
-                if (generation === epoch.current) setError('Settings unavailable');
+                if (generation === epoch.current) setError('Couldn’t load these settings');
             });
         return () => {
             ++epoch.current;
@@ -112,8 +111,8 @@ export function Policy({
                 setValues({});
                 setError(
                     cause instanceof AuthError && cause.status === 409
-                        ? 'Policy changed in another session. Refresh before editing'
-                        : 'Couldn’t save policy. Refresh to check your access'
+                        ? 'These settings changed in another session. Refresh before editing'
+                        : 'Couldn’t save these settings. Refresh to check your access'
                 );
             }
         } finally {
@@ -123,198 +122,206 @@ export function Policy({
     }
     const disabled = !admin || archived || pending;
     const delegation = values.delegation;
+    if (error)
+        return (
+            <div className={styles.state}>
+                <Text role="alert" color="danger">
+                    {error}
+                </Text>
+                <div>
+                    <Button variant="bordered" size="sm" onPress={unavailable}>
+                        Refresh access
+                    </Button>
+                </div>
+            </div>
+        );
+    if (!document)
+        return (
+            <Text role="status" color="secondary">
+                Loading settings…
+            </Text>
+        );
+    const scope = personal
+        ? 'Used wherever your Organization and Spaces set nothing'
+        : spaceId
+          ? 'Used by everyone in this Space wherever the Organization sets nothing'
+          : 'Used in every Space of this Organization, ahead of Space and personal preferences';
     return (
-        <Box gap="xl">
-            {error && (
-                <Box gap="md">
-                    <Text role="alert">{error}</Text>
-                    <Button onPress={unavailable}>Refresh access</Button>
-                </Box>
-            )}
-            {!document && !error && <Text role="status">Loading policy…</Text>}
-            {document && (
-                <SettingsLayout.Page description="Organization policy takes precedence over Space and account preferences">
-                    {archived && <Text>Restore this Space before changing its settings</Text>}
-                    {effective && (
-                        <Box gap="xs">
-                            <Text variant="heading-5">Effective settings</Text>
-                            {(Object.keys(effective.values) as (keyof BackendSettings)[]).map(key => (
-                                <Text key={key} variant="sm">
-                                    {settingNames[key]}: {settingValue(key, effective.values[key])} (
-                                    {effective.sources[key] === 'team'
-                                        ? 'Organization policy'
-                                        : effective.sources[key] === 'space'
-                                          ? 'Space override'
-                                          : effective.sources[key] === 'user'
-                                            ? 'Account preference'
-                                            : 'Default'}
-                                    )
-                                </Text>
-                            ))}
-                        </Box>
-                    )}
-                    <SettingsLayout.Section
-                        title={
-                            personal
-                                ? 'Personal backend preferences'
-                                : spaceId
-                                  ? 'Space overrides'
-                                  : 'Organization policy'
-                        }
-                        description={
-                            admin
-                                ? 'Use Default to clear an override'
-                                : 'Read only — Organization admins manage this policy'
-                        }
-                    >
-                        <SettingsLayout.Card divided>
-                            <SettingsLayout.Row
-                                title="Branch prefix"
-                                description={
-                                    branchPrefixProblem(values.branchPrefix ?? '') ??
-                                    (personal
-                                        ? 'Default: clowdy'
-                                        : spaceId
-                                          ? 'Default: account preference'
-                                          : 'Default: Space or account preference')
-                                }
-                                controlWidth="14rem"
-                            >
-                                <Input
-                                    type="text"
-                                    value={values.branchPrefix ?? ''}
-                                    placeholder="Default"
-                                    maxLength={500}
-                                    isDisabled={disabled}
-                                    onChange={value => change('branchPrefix', value || undefined)}
-                                />
-                            </SettingsLayout.Row>
-                            <SettingsLayout.Row
-                                title="Pull request attribution"
-                                description="Include Clowdy attribution on commits and pull requests"
-                                controlWidth="14rem"
-                            >
-                                <Choice
-                                    disabled={disabled}
-                                    selected={
-                                        values.pullRequestAttribution === undefined
-                                            ? 'default'
-                                            : String(values.pullRequestAttribution)
-                                    }
-                                    items={[
-                                        { id: 'true', name: 'On' },
-                                        { id: 'false', name: 'Off' },
-                                    ]}
-                                    change={key =>
-                                        change('pullRequestAttribution', key === 'default' ? undefined : key === 'true')
-                                    }
-                                />
-                            </SettingsLayout.Row>
-                            <SettingsLayout.Row
-                                title="Delete archived chats"
-                                description="Default: 30 days"
-                                controlWidth="14rem"
-                            >
-                                <Choice
-                                    disabled={disabled}
-                                    selected={String(values.archiveRetention ?? 'default')}
-                                    items={[
-                                        { id: 'never', name: 'Never' },
-                                        ...ARCHIVE_RETENTION_DAYS.map(days => ({
-                                            id: String(days),
-                                            name: `${days} days`,
-                                        })),
-                                    ]}
-                                    change={key =>
-                                        change(
-                                            'archiveRetention',
-                                            key === 'default'
-                                                ? undefined
-                                                : key === 'never'
-                                                  ? 'never'
-                                                  : ARCHIVE_RETENTION_DAYS.find(days => String(days) === key)
-                                        )
-                                    }
-                                />
-                            </SettingsLayout.Row>
-                            <SettingsLayout.Row
-                                title="Delegation"
-                                description="Default: workflows on, reduce usage at 80%, stop at 100%"
-                                controlWidth="14rem"
-                            >
-                                <Choice
-                                    disabled={disabled}
-                                    selected={delegation ? 'override' : 'default'}
-                                    items={[{ id: 'override', name: 'Override' }]}
-                                    change={key => change('delegation', key === 'default' ? undefined : {})}
-                                />
-                            </SettingsLayout.Row>
-                            {delegation && (
-                                <>
-                                    <SettingsLayout.Row title="Clowdy workflows">
-                                        <Switch
-                                            isDisabled={disabled}
-                                            isSelected={delegation.clowdyWorkflows !== false}
-                                            onChange={value =>
-                                                change('delegation', { ...delegation, clowdyWorkflows: value })
-                                            }
-                                        />
-                                    </SettingsLayout.Row>
-                                    <SettingsLayout.Row title="Reduce model usage at" controlWidth="14rem">
-                                        <Input
-                                            type="number"
-                                            suffix="%"
-                                            value={delegation.reduceUsageAt ?? 80}
-                                            minValue={0}
-                                            maxValue={(delegation.stopUsageAt ?? 100) - 1}
-                                            isDisabled={disabled}
-                                            onChange={value =>
-                                                change('delegation', { ...delegation, reduceUsageAt: value })
-                                            }
-                                        />
-                                    </SettingsLayout.Row>
-                                    <SettingsLayout.Row title="Stop model usage at" controlWidth="14rem">
-                                        <Input
-                                            type="number"
-                                            suffix="%"
-                                            value={delegation.stopUsageAt ?? 100}
-                                            minValue={(delegation.reduceUsageAt ?? 80) + 1}
-                                            maxValue={100}
-                                            isDisabled={disabled}
-                                            onChange={value =>
-                                                change('delegation', { ...delegation, stopUsageAt: value })
-                                            }
-                                        />
-                                    </SettingsLayout.Row>
-                                </>
-                            )}
-                        </SettingsLayout.Card>
-                    </SettingsLayout.Section>
-                    {admin && !archived && (
-                        <Box gap="md">
-                            {confirmation && (
-                                <Text role="alert">
-                                    Archived chats and their files may be permanently deleted in affected Spaces.
-                                    Worktrees and branches stay.
-                                </Text>
-                            )}
-                            <div className={styles.actions}>
-                                <Button
-                                    color={confirmation ? 'danger' : 'primary'}
-                                    isPending={pending}
-                                    isDisabled={pending || !backendSettingsSchema.safeParse(values).success}
-                                    onPress={() => void save()}
+        <SettingsLayout.Page>
+            {effective && (
+                <SettingsLayout.Section
+                    title="In effect"
+                    description="What this Space uses now, and which setting it comes from"
+                >
+                    <SettingsLayout.Card divided>
+                        {(Object.keys(settingNames) as (keyof BackendSettings)[])
+                            .filter(key => key in effective.values)
+                            .map(key => (
+                                <SettingsLayout.Row
+                                    key={key}
+                                    title={settingNames[key]}
+                                    description={SOURCES[effective.sources[key] ?? 'default'] ?? 'Default'}
                                 >
-                                    {confirmation ? 'Confirm retention and save' : 'Save settings'}
-                                </Button>
-                                {confirmation && <Button onPress={() => setConfirmation(false)}>Cancel</Button>}
-                            </div>
-                            {saved && <Text role="status">Settings saved</Text>}
-                        </Box>
-                    )}
-                </SettingsLayout.Page>
+                                    <Text variant="sm">{settingValue(key, effective.values[key])}</Text>
+                                </SettingsLayout.Row>
+                            ))}
+                    </SettingsLayout.Card>
+                </SettingsLayout.Section>
             )}
-        </Box>
+            <SettingsLayout.Section
+                title={personal ? 'Your preferences' : spaceId ? 'Space preferences' : 'Organization policy'}
+                description={
+                    archived
+                        ? 'Restore this Space to change its preferences'
+                        : admin
+                          ? scope
+                          : `${scope}. Only Organization administrators can change them.`
+                }
+            >
+                <SettingsLayout.Card divided>
+                    <SettingsLayout.Row
+                        title="Branch prefix"
+                        description={
+                            branchPrefixProblem(values.branchPrefix ?? '') ??
+                            (personal
+                                ? 'Default: clowdy'
+                                : spaceId
+                                  ? 'Inherited: each person’s preference'
+                                  : 'Inherited: the Space or each person’s preference')
+                        }
+                        controlWidth="14rem"
+                    >
+                        <Input
+                            type="text"
+                            value={values.branchPrefix ?? ''}
+                            placeholder="Inherited"
+                            maxLength={500}
+                            isDisabled={disabled}
+                            onChange={value => change('branchPrefix', value || undefined)}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Pull request attribution"
+                        description="Include Clowdy attribution on commits and pull requests"
+                        controlWidth="14rem"
+                    >
+                        <Choice
+                            disabled={disabled}
+                            selected={
+                                values.pullRequestAttribution === undefined
+                                    ? 'default'
+                                    : String(values.pullRequestAttribution)
+                            }
+                            items={[
+                                { id: 'true', name: 'On' },
+                                { id: 'false', name: 'Off' },
+                            ]}
+                            change={key =>
+                                change('pullRequestAttribution', key === 'default' ? undefined : key === 'true')
+                            }
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Delete archived chats"
+                        description="Default: 30 days"
+                        controlWidth="14rem"
+                    >
+                        <Choice
+                            disabled={disabled}
+                            selected={String(values.archiveRetention ?? 'default')}
+                            items={[
+                                { id: 'never', name: 'Never' },
+                                ...ARCHIVE_RETENTION_DAYS.map(days => ({
+                                    id: String(days),
+                                    name: `${days} days`,
+                                })),
+                            ]}
+                            change={key =>
+                                change(
+                                    'archiveRetention',
+                                    key === 'default'
+                                        ? undefined
+                                        : key === 'never'
+                                          ? 'never'
+                                          : ARCHIVE_RETENTION_DAYS.find(days => String(days) === key)
+                                )
+                            }
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Delegation"
+                        description="Default: workflows on, reduce usage at 80%, stop at 100%"
+                        controlWidth="14rem"
+                    >
+                        <Choice
+                            disabled={disabled}
+                            selected={delegation ? 'override' : 'default'}
+                            items={[{ id: 'override', name: 'Override' }]}
+                            change={key => change('delegation', key === 'default' ? undefined : {})}
+                        />
+                    </SettingsLayout.Row>
+                    {delegation && (
+                        <>
+                            <SettingsLayout.Row title="Clowdy workflows">
+                                <Switch
+                                    isDisabled={disabled}
+                                    isSelected={delegation.clowdyWorkflows !== false}
+                                    onChange={value => change('delegation', { ...delegation, clowdyWorkflows: value })}
+                                />
+                            </SettingsLayout.Row>
+                            <SettingsLayout.Row title="Reduce model usage at" controlWidth="14rem">
+                                <Input
+                                    type="number"
+                                    suffix="%"
+                                    value={delegation.reduceUsageAt ?? 80}
+                                    minValue={0}
+                                    maxValue={(delegation.stopUsageAt ?? 100) - 1}
+                                    isDisabled={disabled}
+                                    onChange={value => change('delegation', { ...delegation, reduceUsageAt: value })}
+                                />
+                            </SettingsLayout.Row>
+                            <SettingsLayout.Row title="Stop model usage at" controlWidth="14rem">
+                                <Input
+                                    type="number"
+                                    suffix="%"
+                                    value={delegation.stopUsageAt ?? 100}
+                                    minValue={(delegation.reduceUsageAt ?? 80) + 1}
+                                    maxValue={100}
+                                    isDisabled={disabled}
+                                    onChange={value => change('delegation', { ...delegation, stopUsageAt: value })}
+                                />
+                            </SettingsLayout.Row>
+                        </>
+                    )}
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            {admin && !archived && (
+                <div className={styles.state}>
+                    {confirmation && (
+                        <Text role="alert" color="danger">
+                            Archived chats and their files may be permanently deleted in affected Spaces. Worktrees and
+                            branches stay.
+                        </Text>
+                    )}
+                    <div className={styles.actions}>
+                        <Button
+                            color={confirmation ? 'danger' : 'primary'}
+                            isPending={pending}
+                            isDisabled={pending || !backendSettingsSchema.safeParse(values).success}
+                            onPress={() => void save()}
+                        >
+                            {confirmation ? 'Confirm retention and save' : 'Save settings'}
+                        </Button>
+                        {confirmation && <Button onPress={() => setConfirmation(false)}>Cancel</Button>}
+                    </div>
+                    {saved && (
+                        <Text role="status" color="secondary">
+                            Settings saved
+                        </Text>
+                    )}
+                </div>
+            )}
+        </SettingsLayout.Page>
     );
 }
 function Choice({
@@ -333,13 +340,19 @@ function Choice({
             selectedKey={selected}
             isDisabled={disabled}
             onSelectionChange={(key: unknown) => change(String(key))}
-            items={[{ id: 'default', name: 'Default' }, ...items]}
+            items={[{ id: 'default', name: 'Inherited' }, ...items]}
         >
             {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
         </Select>
     );
 }
 
+const SOURCES: Record<string, string> = {
+    team: 'Organization policy',
+    space: 'Space preference',
+    user: 'Your preference',
+    default: 'Default',
+};
 const settingNames = {
     branchPrefix: 'Branch prefix',
     pullRequestAttribution: 'Pull request attribution',
