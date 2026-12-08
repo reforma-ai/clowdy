@@ -322,11 +322,19 @@ describe('replacing a backend an older bundle left running', () => {
         expect(calls).toEqual([]);
     });
 
-    test('a run from the sources has no version and never replaces one', async () => {
+    test('a retry from the sources reuses a healthy backend', async () => {
         const { host, calls } = staleHost({ version: '7' });
 
         expect(await ensureLocalBackend(context(host))).toMatchObject({ kind: 'running', launched: false });
         expect(calls).toEqual([]);
+    });
+
+    test('the initial source launch replaces a verified backend without a bundle version', async () => {
+        const { host, calls } = staleHost({ launches: 'starts' });
+        const result = await ensureLocalBackend({ ...context(host), restartOnStartup: true });
+
+        expect(calls).toEqual([`terminate ${ENDPOINT.pid}`, 'launch']);
+        expect(result).toMatchObject({ kind: 'running', launched: true, endpoint: { pid: 100 } });
     });
 
     test('a newer backend than this app stays', async () => {

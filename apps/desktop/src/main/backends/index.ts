@@ -55,8 +55,11 @@ export async function createBackendService({
     // One pairing at a time: two at once each spend a code, and the backend drops the credential of the first while the
     // daemon may keep that one.
     let pairing: Promise<void> = Promise.resolve();
+    let restartOnStartup = runtime !== undefined && path.basename(runtime.entry) === 'main.ts';
     const startLocal = async (): Promise<LocalBackendResult> => {
-        const result = await ensureLocalBackend(context);
+        const restart = restartOnStartup;
+        restartOnStartup = false;
+        const result = await ensureLocalBackend({ ...context, restartOnStartup: restart });
 
         if (result.kind === 'running') {
             log(`The local backend ${result.launched ? 'started' : 'is running'} at ${result.endpoint.url}`);
