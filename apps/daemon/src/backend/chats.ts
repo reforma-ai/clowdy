@@ -338,11 +338,20 @@ export class BackendChats {
                         WHERE chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='create' AND chats.spaceId=?`
                     )
                     .get(userId, commandId, spaceId) as ChatRow | null;
-                if (prior)
+                if (prior) {
+                    if (
+                        prior.machineId !== machineId ||
+                        prior.visibility !== visibility ||
+                        prior.folderId !== folder.id ||
+                        prior.workspace !== JSON.stringify(workspace) ||
+                        (text !== null && text !== this.createText(prior))
+                    )
+                        throw new BackendError('conflict', 'The command ID was used for another chat');
                     return {
                         chat: this.chat(prior),
                         command: this.route(prior, actor, userId, commandId, 'create', {}, this.createText(prior)),
                     };
+                }
                 const task = taskRef ? this.tasks.startable(spaceId, taskRef) : null;
                 if (task && text === null)
                     text = `Work on task ${task.key}: ${task.title}${task.description ? `\n\n${task.description}` : ''}`;
@@ -482,10 +491,20 @@ export class BackendChats {
                         now,
                         row.id,
                     ]);
-                    const { changes } = this.db.run(
-                        "UPDATE task_claims SET state=?, reason=?, updatedAt=? WHERE chatId=? AND state='pending'",
-                        [ready ? 'accepted' : 'failed', error, now, row.id]
-                    );
+                    // Only the claim the creation made (a member's task start); an agent's own claims settle themselves. A task
+                    // closed meanwhile does not get an accepted claim.
+                    const mine = "chatId=? AND state='pending' AND json_extract(actor,'$.kind')='user'";
+                    let changes = 0;
+                    if (ready)
+                        changes += this.db.run(
+                            `UPDATE task_claims SET state='accepted', updatedAt=? WHERE ${mine} AND taskId IN (SELECT tasks.id FROM tasks
+                            JOIN task_statuses ON task_statuses.id=tasks.statusId WHERE task_statuses.category NOT IN ('done','canceled'))`,
+                            [now, row.id]
+                        ).changes;
+                    changes += this.db.run(
+                        `UPDATE task_claims SET state='failed', reason=?, updatedAt=? WHERE ${mine}`,
+                        [error ?? 'The task was closed before the chat started', now, row.id]
+                    ).changes;
                     if (changes)
                         this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [row.spaceId]);
                 }

@@ -194,6 +194,16 @@ test('two members continue one team chat on its machine, in order, without dupli
         text: 'first from alice',
     });
     expect(retried.body.chat.id).toBe(chatId);
+    // The same command ID for another chat is a conflict, not a silent answer.
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+                commandId: 'c1',
+                machineId: f.machineB.id,
+                text: 'first from alice',
+            })
+        ).status
+    ).toBe(409);
 
     await until(async () => (await f.chatOf(f.alice.token, chatId)).chat.state === 'ready', 'chat ready');
     await until(async () => f.gate.isStarted('first from alice'), 'first turn');
