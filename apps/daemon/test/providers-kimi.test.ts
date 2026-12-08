@@ -202,7 +202,12 @@ describe('Kimi Code update and install', () => {
         const done = await settle();
 
         expect(done.version).toBe('2.9.0');
-        expect(done.maintenance).toEqual({ state: 'done', action: 'update', message: 'Updated from 2.8.1 to 2.9.0' });
+        expect(done.maintenance).toEqual({
+            state: 'done',
+            action: 'update',
+            message: 'Updated from 2.8.1 to 2.9.0',
+            log: 'Updated @moonshot-ai/kimi-code to 2.9.0. Restart the CLI to use the new version.\n',
+        });
         expect(s.log()).toContain('kimi update --yes');
         maintenance.stop();
     });
@@ -216,6 +221,7 @@ describe('Kimi Code update and install', () => {
             state: 'done',
             action: 'update',
             message: 'Kimi Code is already up to date (v2.8.1).',
+            log: 'Kimi Code is already up to date (v2.8.1).\n',
         });
         maintenance.stop();
     });

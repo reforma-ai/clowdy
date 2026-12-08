@@ -462,7 +462,8 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('/work/cars');
         expect(prompt).toContain('CAR-<number>');
         expect(prompt).not.toContain('repository');
-        expect(prompt.length).toBeLessThan(900);
+        // The budget includes the one-line rtk hint every run carries.
+        expect(prompt.length).toBeLessThan(1000);
         // Autopilot has no one to ask: it is told to report its assumptions instead.
         expect(systemPrompt('autopilot', project)).not.toContain('ask_user');
         expect(systemPrompt('autopilot', project)).toContain('assumption');
@@ -587,7 +588,7 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('`clowdy chat read <id>`');
         expect(chat).toContain('`chat:<id>`');
         expect(chat).not.toContain('clowdy thread tell');
-        expect(chat.length).toBeLessThan(2150);
+        expect(chat.length).toBeLessThan(2250);
 
         // A thread's run is told whose it is and whom to ask, before the project facts, and has the paragraph on threads as well.
         expect(thread).toContain('"Plan the release"');

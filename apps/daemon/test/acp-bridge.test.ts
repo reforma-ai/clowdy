@@ -161,7 +161,11 @@ describe('the MCP server an agent starts', () => {
             actions: [...BROWSER_ACTION_TYPES],
         });
         const runs = { approveSite: async () => true } as unknown as Parameters<typeof browserTools>[2];
-        const tools = [...browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run, runs), computerCleanupTool()];
+        // With the computer-use skill installed, the first call carries no guide ahead of its result.
+        const tools = [
+            ...browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run, runs, undefined, true),
+            computerCleanupTool(),
+        ];
         const access = bridge.register(tools, new AbortController().signal);
         access.setImageCapability(true);
         const mcp = pipe(access);
@@ -202,11 +206,12 @@ describe('the MCP server an agent starts', () => {
                     },
                 }),
             });
+            // getApp reads the app's accessibility state, which the call shows after its result.
             expect(await response.json()).toEqual({
                 isError: false,
-                text: 'hello',
+                text: 'hello\nFixture',
                 content: [
-                    { type: 'text', text: 'hello' },
+                    { type: 'text', text: 'hello\nFixture' },
                     { type: 'image', mimeType: 'image/png', data },
                 ],
             });
