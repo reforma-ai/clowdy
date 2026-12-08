@@ -183,17 +183,19 @@ The independent package smoke can proceed first. The identity and Space access f
 **Tasks:** `CLO-676`.
 **Depends on:** Stages 1 and 4. Domain work can proceed independently.
 
-- [ ] Complete
-  - [ ] An Organization administrator creates a backend-only Space, renames, archives and restores it in the web interface. Organization association is explicit and stable; no local folder is needed.
-  - [ ] Shared Space web settings expose Space overrides and effective organization policy. Personal backend preferences live on the account page. Do not create a second policy store.
-  - [ ] Hide archived Spaces from ordinary desktop navigation while keeping historical records and restore controls under the same authorization rules. No cross-organization access or cross-backend moves.
-  - [ ] Keep the existing native Space folder and worktree behavior intact. Existing native shared editors remain available in MVP.
+- [x] Complete
+  - [x] An Organization administrator creates a backend-only Space, renames, archives and restores it in the web interface. Organization association is explicit and stable; no local folder is needed.
+  - [x] Shared Space web settings expose Space overrides and effective organization policy. Personal backend preferences live on the account page. Do not create a second policy store.
+  - [x] Hide archived Spaces from ordinary desktop navigation while keeping historical records and restore controls under the same authorization rules. No cross-organization access or cross-backend moves.
+  - [x] Keep the existing native Space folder and worktree behavior intact. Existing native shared editors remain available in MVP.
 
 **Read / files:** `apps/daemon/src/backend/{store,server}.ts`, `packages/protocol/src/backend.ts`, `apps/desktop/src/renderer/features/backends/{sharedSpaceDirectory.ts,SpaceBackendDialog.tsx,SharedPreferences.tsx}` and existing Space navigation. New shared Space page belongs in the web administration app.
 
 **Done when:** An administrator can create, rename, archive and restore a shared Space from its backend web page; members see the current authorized Space list in the desktop. Local Spaces still work.
 **Verify:** Focused backend and browser/desktop navigation fixtures for two organizations/backends and historical state.
-**Commits:** None yet.
+**Commits:** `e6327dd73` shared Space lifecycle, archived visibility and scoped preferences; `932707118` verification record; integrated at `b31fbf26e`.
+
+**Checks:** Independent review passed after fixes. At `e6327dd73`, 59 backend tests, 27 web tests, 2 desktop navigation tests, affected types/lint/build and synthetic real-Chrome administration/member flows passed. The v12 source refused the populated v13 data; current source reopened it. Integrated candidate `b31fbf26e`: the same 59 backend, 27 web and 2 desktop tests plus daemon/web types passed (exit 0). See `stage5-checks.md` for archive semantics and evidence. Packaged migration and old binaries, TLS, native Electron visuals, Windows and OS-process races remain unverified.
 
 ## Stage 6 — Shared AI member web administration
 
@@ -235,7 +237,7 @@ The independent package smoke can proceed first. The identity and Space access f
 
 - [ ] Complete
   - [ ] Disposable packaged Linux backend serves the admin web and sign-in independently of the desktop. Initialize an administrator, sign in, configure an Organization, invite another person, create a shared Space, adjust policy, add a Marketing AI member and assign a task in the desktop. Remove membership and verify access is denied.
-  - [ ] Verify browser and real Electron desktop sign-in/logout and protected credential storage, including authenticated TLS; account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the populated packaged schema-9/10/11-to-12 upgrades and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
+  - [ ] Verify browser and real Electron desktop sign-in/logout and protected credential storage, including authenticated TLS; account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the populated packaged schema-9/10/11/12-to-13 upgrades and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
   - [ ] Visually review organization and Space pages, authentication and native Manage links. Verify packaged service assets and record platform coverage separately.
   - [ ] Document a short self-hosted setup flow in the existing server guide. Distinguish initial provisioning, web administration and desktop sign-in. Record verified and unsupported behavior.
 
