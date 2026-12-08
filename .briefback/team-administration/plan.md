@@ -164,17 +164,19 @@ The independent package smoke can proceed first. The identity and Space access f
 **Tasks:** `CLO-675`.
 **Depends on:** Stages 0, 1, 2 and 3. Fixture UI can start earlier.
 
-- [ ] Complete
-  - [ ] Build the administration shell with organization navigation, account identity and sign-in/out after Stage 0. Do not add an empty server settings page.
-  - [ ] Organization detail shows name, people, roles, invitations, All/Selected Space access and organization policy. Reuse settings semantics and browser-compatible design components. Only administrators see invitation management and administrative controls. Shared machine information is deferred.
-  - [ ] Users see their permitted Organizations; initial Organization creation follows the confirmed provisioning decision. Handle loading, unavailable state and changed membership without stale private data.
-  - [ ] Design for a browser first: responsive layout, existing design tokens. No separate desktop Organizations screen or dedicated machine page in the web MVP.
+- [x] Complete
+  - [x] Build the administration shell with organization navigation, account identity and sign-in/out after Stage 0. Do not add an empty server settings page.
+  - [x] Organization detail shows name, people, roles, invitations, All/Selected Space access and organization policy. Reuse settings semantics and browser-compatible design components. Only administrators see invitation management and administrative controls. Shared machine information is deferred.
+  - [x] Users see their permitted Organizations; initial Organization creation follows the confirmed provisioning decision. Handle loading, unavailable state and changed membership without stale private data.
+  - [x] Design for a browser first: responsive layout, existing design tokens. No separate desktop Organizations screen or dedicated machine page in the web MVP.
 
 **Read / files:** Existing UI in `apps/desktop/src/renderer/features/backends/{BackendsPage.tsx,SharedPreferences.tsx}` and `packages/{components,styles,icons}`. Create a web app/feature under `apps/` and update backend static asset delivery and package build scripts; keep collaboration APIs in the backend.
 
 **Done when:** An Organization administrator can manage people and policy in a standalone browser with no desktop running; members see appropriate read-only information. The same frontend build runs on an isolated self-hosted backend.
 **Verify:** Browser component and integration tests, visual review at desktop/narrow sizes and both themes, package asset smoke.
-**Commits:** None yet.
+**Commits:** `0adeea8ef` browser directory and policy APIs, `34aa4a8ff` Organization administration shell; integrated at `dd3ff4233`.
+
+**Checks:** Independent review passed after fixes. At `34aa4a8ff`, 17 backend tests, 21 web tests, affected types/lint/build and disposable production-browser admin/member flows passed, including 1440/390 px and light/dark screenshots. Integrated candidate `dd3ff4233`: frozen install, 17 backend tests, 21 web tests, web typecheck and production build passed (exit 0). Main JS bundle is 887 kB minified; build reports a nonfatal chunk-size warning. See `web-shell-contract.md`. Packaged service, TLS, native desktop, clipboard OS delivery and full suite remain unverified.
 
 ## Stage 5 — Shared Space web administration
 
