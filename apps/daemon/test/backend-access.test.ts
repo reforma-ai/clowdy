@@ -292,6 +292,8 @@ test('disabled accounts stop everywhere at once and come back; recovery rotates 
     expect(audit.events.map((event: { action: string }) => event.action)).toEqual([
         'organization.created',
         'membership.set',
+        'space.created',
+        'space.created',
         'membership.set',
         'membership.set',
         // Account events reach the administrators of the account's Organizations.
@@ -301,7 +303,7 @@ test('disabled accounts stop everywhere at once and come back; recovery rotates 
         'user.enabled',
         'credential.reset',
     ]);
-    expect(audit.events[2]).toMatchObject({
+    expect(audit.events[4]).toMatchObject({
         actor: { kind: 'admin' },
         userId: sam.user.id,
         detail: { role: 'member', spaceAccess: 'selected', spaceIds: [web.id] },

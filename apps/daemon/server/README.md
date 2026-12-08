@@ -234,6 +234,27 @@ returns a one-use token, valid for 30 minutes. Give the intended person a link t
 fragment immediately and asks for a login and a password of 12–256 characters.
 There is no public registration. Existing token-only users use the same setup path.
 
+After signing in at the backend address:
+
+1. Select the Organization provisioned by the CLI. Open People to invite a person,
+   choose Member with All or Selected Spaces, or Admin with access to all Spaces,
+   then deliver the one-use invitation link privately. An existing account accepts while signed in;
+   a new person creates an individual login and password, then signs in.
+2. Create a Space from the Organization page. Organization administrators create
+   shared Spaces and edit Organization policy; members cannot create them. Selected
+   access includes only the named Spaces, including when another Space is created later.
+3. Open the Space to edit its policy overrides and AI members. Add a Marketing
+   profile with its role and instructions. Another authorized member can assign it
+   from the desktop Tasks UI; assignment does not start an agent.
+4. Remove a membership from People to withdraw that Organization's access. The
+   account and memberships in other Organizations remain. Archive a Space to hide
+   it from ordinary navigation; turn on Show archived Spaces in administration,
+   open it and choose Restore Space to use it again.
+
+The browser works without a desktop running. Organization creation and initial
+administrator provisioning remain server CLI operations. Each backend has its own
+accounts and sign-in sessions, even when display names match.
+
 For recovery, run `account-recover <user-id>` and deliver the new link in the same
 way. Saving the password consumes the link and revokes existing browser sessions
 and member credentials. Both commands replace outstanding links for that account.
