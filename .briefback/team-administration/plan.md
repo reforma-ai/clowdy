@@ -117,7 +117,9 @@ The independent package smoke can proceed first. The identity and Space access f
 **Read / files:** `apps/daemon/src/backend/{store,server,admin,tasks,settings,chats,machines,github}.ts`, `packages/protocol/src/backend.ts`, desktop `sharedSpaceDirectory.ts`, `taskSource.ts` and Space navigation. One writer for the schema and authorization contract.
 **Done when:** A disposable populated v9 fixture preserves data through the confirmed upgrade, and two Organizations on one backend demonstrate independent roles and Space visibility, immediate revocation, private chat isolation, final-admin protection and no cross-Organization access or assignment. Selected Space access is not widened by older binaries or existing grants.
 **Verify:** Focused backend and desktop scope/authorization tests, populated upgrade and compatibility tests, protocol and daemon typechecks.
-**Commits:** None yet.
+**Commits (partial; package recovery check still in flight):** `8b7f4883b` identity, Space access and schema upgrade; `9dbb16b69` scoped people directory; `ed4c3f0a2` review fixes; `d66360645` Organization audit scope. Integrated with Stage 0 at `f17ab0596`.
+
+**Checks:** On `d66360645`, independent review passed after fixes; 101 backend tests, daemon/protocol/desktop typechecks, 45 focused desktop tests and scoped lint passed. The real v9 code from `35b159d19` populated a disposable database; v10 upgraded it, v9 refused it, and the backup restored v9 compatibility. On the integrated merge candidate (the tree committed as `f17ab0596`), all 16 backend test files ran separately with 104 passing, 45 desktop scope tests passed, daemon and protocol typechecks passed. The installer migration/recovery contract and Linux package acceptance remain in progress. Separate OS-process migration races, HTTP connection closure on account disablement, and the desktop visually were not checked.
 
 ## Stage 2 — Browser authentication and desktop sign-in
 
