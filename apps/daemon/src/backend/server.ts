@@ -387,13 +387,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     throw new BackendError('invalid');
                 const machineId = body.machineId;
                 const identities = chats.preflightCreate(actor, space, body);
-                if (
-                    body.workspace &&
-                    typeof body.workspace === 'object' &&
-                    (body.workspace as { mode?: unknown }).mode === 'worktree' &&
-                    Object.values(identities).includes('team')
-                )
-                    throw new BackendError('invalid', 'Team Git worktrees are not supported yet');
                 const prior = store.db
                     .query(
                         "SELECT 1 FROM chat_commands JOIN chats ON chats.id=chat_commands.chatId WHERE chats.spaceId=? AND chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='create'"
@@ -417,6 +410,21 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         });
                         return { folder, lease };
                     });
+                const selectedFolderId = body.folderId ?? folders[0]?.id;
+                const selected = team.find(item => item.folder.id === selectedFolderId);
+                const worktree =
+                    body.workspace &&
+                    typeof body.workspace === 'object' &&
+                    (body.workspace as { mode?: unknown }).mode === 'worktree';
+                const fetchLease =
+                    worktree && selected
+                        ? github.authorize(actor, space, {
+                              identity: 'team',
+                              machineId,
+                              repository: selected.lease.repository,
+                              operation: 'fetch',
+                          })
+                        : undefined;
                 if (team.length) {
                     const socket = hub.sockets.get(machineId);
                     if (!githubIssuer || !socket?.data.ready || !socket.data.git)
@@ -446,6 +454,33 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         });
                     }
                 }
+                if (fetchLease && selected) {
+                    const socket = hub.sockets.get(machineId);
+                    if (!githubIssuer || !socket?.data.ready || !socket.data.git) throw new BackendError('conflict');
+                    const channel = socket.data.git;
+                    const worker = { backendId: store.backendId, kind: 'worker' as const, machineId };
+                    await github.execute(worker, fetchLease.authorization, githubIssuer, (token, context) => {
+                        if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
+                        chats.initialIdentities(actor, space, machineId, identities);
+                        const current = chats.folders(actor, space).find(item => item.id === selected.folder.id);
+                        if (JSON.stringify(current?.git) !== JSON.stringify(selected.folder.git))
+                            throw new BackendError('conflict');
+                        return channel.execute(
+                            {
+                                backendId: store.backendId,
+                                machineId,
+                                spaceId: space,
+                                actorUserId: actor.userId,
+                                chatId: body.commandId as string,
+                                folderId: selected.folder.id,
+                                repository: context.repository,
+                                operation: 'fetch',
+                                initial: true,
+                            },
+                            token
+                        );
+                    });
+                }
                 if (
                     JSON.stringify(chats.folders(actor, space).map(folder => ({ id: folder.id, git: folder.git }))) !==
                     JSON.stringify(folders.map(folder => ({ id: folder.id, git: folder.git })))
@@ -458,6 +493,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         machineId,
                         repository: lease.repository,
                         operation: 'clone',
+                    });
+                if (fetchLease)
+                    github.authorize(actor, space, {
+                        identity: 'team',
+                        machineId,
+                        repository: fetchLease.repository,
+                        operation: 'fetch',
                     });
                 const created = chats.create(actor, space, body);
                 hub.flush(created.chat.machineId);

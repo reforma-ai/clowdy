@@ -165,3 +165,60 @@ test('backend PR consumes repository authorization, uses fixed REST path, return
     await expect(create()).rejects.toMatchObject({ code: 'forbidden' });
     expect(calls).toBe(1);
 });
+
+test('team fetch removes a deleted remote base instead of leaving a stale worktree target', async () => {
+    const source = directory();
+    git(source, 'init', '-b', 'main');
+    git(
+        source,
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.test',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'fixture'
+    );
+    git(source, 'branch', 'deleted');
+    const parent = directory();
+    const cwd = join(parent, 'clone');
+    git(parent, 'clone', source, cwd);
+    git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/org/repo.git');
+    git(source, 'branch', '-D', 'deleted');
+    let localResult: { code: number; stderr: string } | undefined;
+    const program: typeof runProgram = async (name, args, options) => {
+        expect(args).toContain('--prune');
+        const local = args.map(arg =>
+            arg.startsWith('remote.clowdy-github-') && arg.includes('.url=') ? arg.replace(/=.*/, `=${source}`) : arg
+        );
+        const result = Bun.spawnSync([name, '-c', 'protocol.file.allow=always', ...local], {
+            cwd: options.cwd,
+            env: { ...options.env, GIT_ALLOW_PROTOCOL: 'file' },
+        });
+        localResult = { code: result.exitCode, stderr: result.stderr.toString() };
+        return {
+            code: result.exitCode,
+            stdout: result.stdout.toString(),
+            stderr: result.stderr.toString(),
+            timedOut: false,
+        };
+    };
+    await runTeamGit(
+        {
+            operation: 'fetch',
+            repository: 'org/repo',
+            token: 'fixture-secret',
+            mapping: { cwd },
+            credentialDirectory: join(parent, 'credentials'),
+        },
+        program
+    ).catch(error => {
+        expect(localResult).toBeDefined();
+        expect(localResult).toMatchObject({ code: 0 });
+        throw error;
+    });
+    expect(Bun.spawnSync(['git', 'show-ref', '--verify', 'refs/remotes/origin/deleted'], { cwd }).exitCode).not.toBe(0);
+});

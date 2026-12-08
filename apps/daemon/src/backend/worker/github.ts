@@ -24,6 +24,31 @@ export function workerGitResolver(
     managedRoot = join(credentialDirectory, 'managed')
 ) {
     return async (scope: EphemeralGitScope) => {
+        if (scope.initial) {
+            if (scope.initial !== true || scope.operation !== 'fetch') throw new BackendError('forbidden');
+            const mappedInitial = () => {
+                const membership = worker.membership(scope.backendId);
+                const roots = worker
+                    .folderLinks(scope.backendId, scope.spaceId)
+                    .filter(link => link.folderId === scope.folderId);
+                if (!membership || membership.machineId !== scope.machineId || roots.length !== 1)
+                    throw new BackendError('forbidden');
+                return realpathSync(roots[0].rootPath);
+            };
+            const cwd = mappedInitial();
+            return async (token: string, signal: AbortSignal) => {
+                signal.throwIfAborted();
+                if (mappedInitial() !== cwd) throw new BackendError('forbidden');
+                await execute({
+                    repository: scope.repository,
+                    operation: 'fetch',
+                    token,
+                    mapping: { cwd },
+                    credentialDirectory,
+                    signal,
+                });
+            };
+        }
         const mapped = () => {
             const pinned = scope as EphemeralGitScope & { chatId: string; folderId: string };
             if (scope.operation === 'clone')

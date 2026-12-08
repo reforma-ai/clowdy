@@ -11,6 +11,8 @@ export interface EphemeralGitScope {
     actorUserId: string;
     repository: string;
     operation: 'clone' | 'fetch' | 'push';
+    /** Backend-only pre-chat fetch into the explicitly mapped portable folder */
+    initial?: true;
 }
 export interface EphemeralGitRequest extends EphemeralGitScope {
     type: 'github.git';
@@ -38,7 +40,8 @@ function validScope(input: EphemeralGitScope): boolean {
         typeof input.repository === 'string' &&
         /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(input.repository) &&
         !['.', '..'].includes(input.repository.split('/')[1]) &&
-        ['clone', 'fetch', 'push'].includes(input.operation)
+        ['clone', 'fetch', 'push'].includes(input.operation) &&
+        (input.initial === undefined || (input.initial === true && input.operation === 'fetch'))
     );
 }
 /** One already-authenticated socket session. Never persist send payloads, queue offline, retry, or copy them into durable envelopes. */
@@ -148,6 +151,7 @@ export class EphemeralGitReceiver {
                         'repository',
                         'operation',
                         'token',
+                        'initial',
                     ].includes(key)
             )
         )
@@ -167,6 +171,7 @@ export class EphemeralGitReceiver {
                 actorUserId,
                 repository,
                 operation,
+                ...(input.initial && { initial: true as const }),
             });
             this.stop.signal.throwIfAborted();
             await run(input.token, this.stop.signal);

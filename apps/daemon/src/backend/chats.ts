@@ -372,8 +372,6 @@ export class BackendChats {
         if (body.visibility !== undefined && !['private', 'team'].includes(body.visibility as string))
             throw invalid('Invalid visibility');
         const workspace = workspaceOf(body.workspace);
-        if (workspace.mode === 'worktree' && Object.values(identities).includes('team'))
-            throw invalid('Team Git worktrees are not supported yet');
         const folders = this.foldersOf(spaceId);
         const folderId = body.folderId === undefined ? folders[0]?.id : printable(body.folderId, 'folderId');
         const folder = folders.find(item => item.id === folderId);
@@ -406,8 +404,6 @@ export class BackendChats {
         const visibility = body.visibility ?? 'team';
         if (visibility !== 'private' && visibility !== 'team') throw invalid("visibility is 'private' or 'team'");
         const workspace = workspaceOf(body.workspace);
-        if (workspace.mode === 'worktree' && Object.values(gitIdentities).includes('team'))
-            throw invalid('Team Git worktrees are not supported yet');
         const folders = this.foldersOf(spaceId);
         const folderId = body.folderId === undefined ? (folders[0]?.id ?? null) : printable(body.folderId, 'folderId');
         if (!folders.length) throw invalid('The Space has no folders yet');

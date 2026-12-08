@@ -10,6 +10,7 @@ import { requireChat } from '../../domain/chats';
 import { requireProject } from '../../domain/projects';
 import { WorkspaceProvisioner } from '../../workspace-provisioning';
 import { settingsForProject } from './settings';
+import { teamWorktreeBase } from './teamBase';
 
 import type {
     ArchiveRetention,
@@ -202,8 +203,6 @@ export class WorkerChats {
                 throw new Error('Personal Git requires the machine owner');
             if (identity === 'team' && !links.some(link => link.folderId === folder.id))
                 throw new Error('Team repository must be provisioned through scoped Git access');
-            if (identity === 'team' && payload.workspace?.mode === 'worktree')
-                throw new Error('Team worktree provisioning requires scoped fetch support');
         }
         // One preparation per Space at a time: the provisioner refuses a second one on the same folder as busy.
         const key = `${backendId}:${spaceId}`;
@@ -223,7 +222,11 @@ export class WorkerChats {
             const settings = await settingsForProject(this.services.config.dataDir, projectId).catch(() => undefined);
             workspace = {
                 mode: 'new',
-                ...(payload.workspace.base && { base: payload.workspace.base }),
+                ...(payload.gitIdentities?.[payload.folderId] === 'team'
+                    ? { base: await teamWorktreeBase(folder.path, payload.workspace.base) }
+                    : payload.workspace.base
+                      ? { base: payload.workspace.base }
+                      : {}),
                 ...(settings?.values.branchPrefix && { branchPrefix: settings.values.branchPrefix }),
             };
         }

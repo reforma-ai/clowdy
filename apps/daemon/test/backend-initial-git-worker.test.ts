@@ -3,6 +3,9 @@ import { existsSync } from 'node:fs';
 
 import { WorkerChats } from '../src/backend/worker/chats';
 import { WorkerStore } from '../src/backend/worker/store';
+import { teamWorktreeBase } from '../src/backend/worker/teamBase';
+import { getWorkspace } from '../src/db/workspaces';
+import { requireChat } from '../src/domain/chats';
 import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
 
 const cleanup: (() => unknown)[] = [];
@@ -61,7 +64,7 @@ test('shared member creates first local chat from scoped preprovisioned team map
     expect(f.worker.chatLink('backend', 'chat')?.localChatId).toBeTruthy();
     expect(existsSync(`${f.managed}/folders`)).toBe(false);
 });
-test('team worktree rejects before domain worktree creation can fetch with ambient credentials', async () => {
+test('team worktree rejects an unavailable remote base without native fetch', async () => {
     const f = await fixture();
     const root = makeRepo(tempDir('initial-git-worktree'), 'prepared');
     f.worker.mapFolder('backend', 'space', 'folder', root);
@@ -92,4 +95,22 @@ test('owner explicit personal identity may clone its selected repository', async
         )
     ).resolves.toEqual({ chatId: 'chat' });
     expect(f.worker.chatLink('backend', 'chat')?.localChatId).toBeTruthy();
+});
+
+test('team worktree pins a locally available base commit instead of retaining a remote fetch target', async () => {
+    const f = await fixture();
+    const root = makeRepo(tempDir('initial-git-team-worktree'), 'prepared');
+    f.worker.mapFolder('backend', 'space', 'folder', root);
+    await f.create({ ...f.payload, workspace: { mode: 'worktree', base: 'main' }, gitIdentities: { folder: 'team' } });
+    const link = f.worker.chatLink('backend', 'chat');
+    expect(link).toBeDefined();
+    const chat = requireChat(f.h.store, link!.localChatId);
+    expect(chat.workspace).toBeDefined();
+    expect(getWorkspace(f.h.store.db, chat.workspace!.id)?.base).toMatch(/^[a-f0-9]{40}$/);
+});
+
+test('team base rejects another remote that was not authenticated by initial origin fetch', async () => {
+    const root = makeRepo(tempDir('initial-team-unfetched-remote'), 'repo');
+    expect(Bun.spawnSync(['git', 'update-ref', 'refs/remotes/upstream/main', 'HEAD'], { cwd: root }).exitCode).toBe(0);
+    await expect(teamWorktreeBase(root, 'upstream/main')).rejects.toMatchObject({ code: 'forbidden' });
 });

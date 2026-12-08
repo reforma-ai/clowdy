@@ -84,7 +84,7 @@ export async function runTeamGit(
                 operation === 'clone'
                     ? ['clone', '--', remote, mapping.cloneDestination!]
                     : operation === 'fetch'
-                      ? ['fetch', '--no-recurse-submodules', '--', remote]
+                      ? ['fetch', '--prune', '--no-recurse-submodules', '--', remote]
                       : ['push', '--no-verify', '--', remote, `HEAD:refs/heads/${mapping.pushBranch}`];
             const result = await program('git', [...config, ...args], {
                 cwd: mapping.cwd,
