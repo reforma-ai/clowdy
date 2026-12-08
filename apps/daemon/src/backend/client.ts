@@ -66,6 +66,11 @@ export class BackendTaskClient {
         return this.link.spaceId;
     }
 
+    /** The chat this client acts for as the backend knows it (the backend chat of a routed one). */
+    get chatId(): string | undefined {
+        return this.execution.chatId;
+    }
+
     async request<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
         let response: Response;
         try {

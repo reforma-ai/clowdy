@@ -325,7 +325,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
             z.strictObject({ taskId: taskRef, failed: z.string().optional().describe('Why the work failed') }),
             async input => {
                 const { task } = await detail(input.taskId);
-                if (!task.claim || task.claim.chatId !== run.chatId)
+                if (!task.claim || task.claim.chatId !== client.chatId)
                     throw invalid(`This chat holds no claim on ${task.key}`);
                 return {
                     claim: await client.request<BackendTaskClaim>('POST', `/claims/${task.claim.id}`, {
