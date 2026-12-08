@@ -1227,30 +1227,51 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             }
         );
 
-        test.each([true, false])('refuses a deleted origin base, local branch exists: %s', async keepLocal => {
-            class WithPullRequestBase extends PullRequests {
-                override async baseHint(): Promise<string> {
-                    return 'next';
+        test.each([
+            [true, true],
+            [true, false],
+            [false, true],
+            [false, false],
+        ])(
+            'updates from a deleted origin base only when local exists (local: %s, sync: %s)',
+            async (keepLocal, syncBase) => {
+                class WithPullRequestBase extends PullRequests {
+                    override async baseHint(): Promise<string> {
+                        return 'next';
+                    }
                 }
-            }
-            const pullRequests = new WithPullRequestBase({ github: new FakeGitHub().tokens });
-            const h = await startHarness({}, { gitEnvironment: isolated(), pullRequests });
-            harnesses.push(h);
-            const { path, origin } = repository();
-            git(path, 'branch', 'next');
-            git(path, 'push', '-q', 'origin', 'next');
-            git(path, 'fetch', '-q', 'origin');
-            git(path, 'switch', '-q', '-c', 'feature');
-            if (!keepLocal) git(path, 'branch', '-D', 'next');
-            git(origin, 'update-ref', '-d', 'refs/heads/next');
-            const before = git(path, 'rev-parse', 'HEAD');
-            const { failure } = await open(path, h);
+                const pullRequests = new WithPullRequestBase({ github: new FakeGitHub().tokens });
+                const h = await startHarness({}, { gitEnvironment: isolated(), pullRequests });
+                harnesses.push(h);
+                const { path, origin } = repository();
+                git(path, 'branch', 'feature');
+                git(path, 'switch', '-q', '-c', 'next');
+                const local = commitFile(path, 'local-base.txt');
+                git(path, 'push', '-q', 'origin', 'next');
+                const stale = commitFile(path, 'remote-only.txt');
+                git(path, 'push', '-q', 'origin', 'next');
+                git(path, 'switch', '-q', 'feature');
+                if (keepLocal) {
+                    git(path, 'update-ref', 'refs/heads/next', local);
+                    git(path, 'worktree', 'add', '-q', join(tempDir('local-base'), 'next'), 'next');
+                } else git(path, 'branch', '-D', 'next');
+                git(origin, 'update-ref', '-d', 'refs/heads/next');
+                const before = git(path, 'rev-parse', 'HEAD');
+                const { failure, result } = await open(path, h);
 
-            expect((await failure('update', 409, { syncBase: true })).message).toContain('no longer exists');
-            expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
-            expect(git(path, 'rev-parse', 'refs/remotes/origin/next')).toBe(before);
-            pullRequests.stop();
-        });
+                if (keepLocal) {
+                    expect(await result('update', { syncBase })).toMatchObject({ state: 'done', pulled: 1 });
+                    expect(git(path, 'rev-parse', 'HEAD')).toBe(local);
+                    expect(git(path, 'rev-parse', 'next')).toBe(local);
+                    expect(await result('update', { syncBase })).toMatchObject({ state: 'done', pulled: 0 });
+                } else {
+                    expect((await failure('update', 409, { syncBase })).message).toContain('no longer exists');
+                    expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
+                }
+                expect(git(path, 'rev-parse', 'refs/remotes/origin/next')).toBe(stale);
+                pullRequests.stop();
+            }
+        );
 
         test('refuses when the origin base moves after fetching', async () => {
             const { path, origin } = repository();

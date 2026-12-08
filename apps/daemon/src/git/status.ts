@@ -27,6 +27,8 @@ export interface BaseOptions {
     base?: string;
     /** During base sync, resolve origin branch names against their local counterparts too. */
     syncBase?: boolean;
+    /** An update confirmed this origin branch was deleted; ignore its stale tracking ref. */
+    localOnly?: string;
 }
 
 /**
@@ -120,8 +122,11 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
 
     if (!head) return { state: 'unborn' };
 
-    const resolveBase = (name: string) =>
-        resolveRef(cwd, options.syncBase ? name.replace(/^(?:refs\/remotes\/)?origin\//, '') : name);
+    const resolveBase = (name: string) => {
+        const branch = name.replace(/^(?:refs\/remotes\/)?origin\//, '');
+        if (branch === options.localOnly) return resolveRef(cwd, `refs/heads/${branch}`);
+        return resolveRef(cwd, options.syncBase ? branch : name);
+    };
     const explicit = place.workspace?.comparisonBase;
     if (explicit) {
         const base = await resolveBase(explicit);
