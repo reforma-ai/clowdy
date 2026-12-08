@@ -44,7 +44,7 @@ test('backend persists local identity and independent credentials', () => {
         });
         expect(reopened.users(bootstrap.admin.principal)).toEqual([bootstrap.user]);
         expect(reopened.memberships(bootstrap.admin.principal, bootstrap.team.id)).toEqual([
-            { teamId: bootstrap.team.id, userId: bootstrap.user.id, role: 'admin' },
+            { teamId: bootstrap.team.id, userId: bootstrap.user.id, role: 'admin', spaceAccess: 'all' },
         ]);
         expect(bootstrap.admin.token).not.toBe(bootstrap.client.token);
     } finally {
@@ -75,8 +75,11 @@ test('admin provisions users and membership removal revokes Space and assignee a
             })
         ).status
     ).toBe(200);
-    expect(await (await request(second.credential.token, 'teams')).json()).toEqual([team]);
-    expect(await (await request(bootstrap.client.token, 'teams')).json()).toContainEqual(bootstrap.team);
+    expect(await (await request(second.credential.token, 'teams')).json()).toEqual([{ ...team, role: 'member' }]);
+    expect(await (await request(bootstrap.client.token, 'teams')).json()).toContainEqual({
+        ...bootstrap.team,
+        role: 'admin',
+    });
     const space = await (await request(bootstrap.client.token, 'spaces', { teamId: team.id, name: 'Shared' })).json();
     expect((await request(second.credential.token, `spaces/${space.id}`)).status).toBe(200);
     expect((await (await request(second.credential.token, `users?teamId=${team.id}`)).json()).length).toBe(2);

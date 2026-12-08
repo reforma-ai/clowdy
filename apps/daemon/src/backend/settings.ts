@@ -23,13 +23,7 @@ export class BackendSettingsService {
         if (!id) throw new BackendError('invalid');
         const teamId = scope === 'space' ? this.store.spaceFor(actor, id).space.teamId : id;
         this.store.assertTeam(actor, teamId);
-        if (
-            write &&
-            (actor.kind !== 'client' ||
-                !this.store.db
-                    .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
-                    .get(teamId, actor.userId))
-        )
+        if (write && (actor.kind !== 'client' || !this.store.access.isAdmin(teamId, actor.userId)))
             throw new BackendError('forbidden');
         return id;
     }
@@ -97,11 +91,7 @@ export class BackendSettingsService {
                 Object.assign(values, document.values);
                 for (const key of Object.keys(document.values)) sources[key as keyof typeof sources] = scope;
             }
-            const canEditPolicy =
-                actor.kind === 'client' &&
-                !!this.store.db
-                    .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
-                    .get(space.teamId, actor.userId);
+            const canEditPolicy = actor.kind === 'client' && this.store.access.isAdmin(space.teamId, actor.userId);
             return { values, sources, user, team, space: overrides, canEditPolicy };
         })();
     }

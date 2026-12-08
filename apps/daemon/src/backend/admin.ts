@@ -35,9 +35,36 @@ switch (command) {
         path = '/v1/teams';
         body = { name: args[0] };
         break;
-    case 'member-set':
+    case 'org-create':
+        // An Organization with its first administrator, in one write.
+        path = '/v1/teams';
+        body = { name: args[0], adminUserId: args[1] };
+        break;
+    case 'member-set': {
+        // Optional fourth argument: `all`, or comma-separated Space IDs for Selected Spaces. Without it the scope stays.
         path = '/v1/memberships';
-        body = { teamId: args[0], userId: args[1], role: args[2] };
+        const scope = args[3];
+        body = {
+            teamId: args[0],
+            userId: args[1],
+            role: args[2],
+            ...(scope === 'all' && { spaceAccess: 'all' }),
+            ...(scope !== undefined &&
+                scope !== 'all' && { spaceAccess: 'selected', spaceIds: scope.split(',').filter(Boolean) }),
+        };
+        break;
+    }
+    case 'user-disable':
+    case 'user-enable':
+        path = `/v1/users/${encodeURIComponent(args[0] ?? '')}/state`;
+        body = { disabled: command === 'user-disable' };
+        break;
+    case 'credential-reset':
+        path = `/v1/users/${encodeURIComponent(args[0] ?? '')}/credentials`;
+        method = 'POST';
+        break;
+    case 'audit':
+        path = `/v1/audit${args[0] ? `?teamId=${encodeURIComponent(args[0])}` : ''}`;
         break;
     case 'member-remove':
         path = '/v1/memberships';
@@ -61,7 +88,7 @@ switch (command) {
         break;
     default:
         throw new Error(
-            'Expected github-installation-bind <installation> <team>, github-installation-revoke <installation>, users, teams, memberships <team>, user-create <name>, team-create <name>, member-set <team> <user> <admin|member>, member-remove <team> <user>, machines, pairing-create <owner user>, machine-grant <machine> <space>, machine-revoke <machine> <space>, machine-remove <machine>'
+            'Expected github-installation-bind <installation> <team>, github-installation-revoke <installation>, users, teams, memberships <team>, user-create <name>, team-create <name>, org-create <name> <admin user>, member-set <org> <user> <admin|member> [all|<space>,<space>...], member-remove <org> <user>, user-disable <user>, user-enable <user>, credential-reset <user>, audit [org], machines, pairing-create <owner user>, machine-grant <machine> <space>, machine-revoke <machine> <space>, machine-remove <machine>'
         );
 }
 const response = await fetch(`${endpoint.url ?? `http://127.0.0.1:${endpoint.port}`}${path}`, {

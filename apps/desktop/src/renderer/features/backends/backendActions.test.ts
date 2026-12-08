@@ -231,7 +231,11 @@ describe('leaving a link and a machine', () => {
 describe('canonical task backend choice', () => {
     it('provisions only the automatically paired local backend', async () => {
         bridge = mockBackends([LOCAL, TEAM_BACKEND], {
-            'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
+            // Only the Organization the local user administers takes the new Space.
+            'GET /v1/teams': ok([
+                { id: 'personal', name: 'Personal', role: 'admin' },
+                { id: 'joined', name: 'Joined', role: 'member' },
+            ]),
             'POST /v1/spaces': ok({ id: 'new', name: 'New', teamId: 'personal' }),
             'POST /v1/machines/local_machine/spaces': ok({}),
         });
@@ -242,6 +246,10 @@ describe('canonical task backend choice', () => {
         store = new Backends();
         await store.start(bridge, daemon.transport).loaded;
         expect(await prepareLocalSpace(store, 'New')).toEqual({ backendId: 'backend_local', spaceId: 'new' });
+        expect(bridge.request.mock.calls.find(([request]) => request.method === 'POST')?.[0].body).toEqual({
+            teamId: 'personal',
+            name: 'New',
+        });
         expect(bridge.request.mock.calls.every(([request]) => request.connectionId === 'local')).toBe(true);
         expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
     });
