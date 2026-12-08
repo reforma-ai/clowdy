@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { BackendAuth } from '../src/backend/auth';
-import { BackendStore } from '../src/backend/store';
+import { BackendStore, digest } from '../src/backend/store';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -38,8 +38,8 @@ test('desktop authorization requires independent proof and consent and can only 
     const flow = auth.start(state);
     expect(auth.poll(flow.id, flow.pollSecret, state)).toEqual({ status: 'pending' });
     expect(() => auth.poll(flow.id, 'incorrect', state)).toThrow();
-    expect(() => auth.authorize(local.user.id, flow.id, state, false)).toThrow();
-    auth.authorize(local.user.id, flow.id, state, true);
+    expect(() => auth.authorize(local.user.id, flow.id, state, false, flow.verificationCode)).toThrow();
+    auth.authorize(local.user.id, flow.id, state, true, flow.verificationCode);
     const result = auth.poll(flow.id, flow.pollSecret, state);
     expect(result.status).toBe('complete');
     if (result.status !== 'complete') throw new Error('Expected completed authorization');
@@ -47,7 +47,7 @@ test('desktop authorization requires independent proof and consent and can only 
     expect(() => auth.poll(flow.id, flow.pollSecret, state)).toThrow();
     const canceled = auth.start(state);
     auth.poll(canceled.id, canceled.pollSecret, state, true);
-    expect(() => auth.authorize(local.user.id, canceled.id, state, true)).toThrow();
+    expect(() => auth.authorize(local.user.id, canceled.id, state, true, canceled.verificationCode)).toThrow();
     auth.revokeAll(local.user.id);
     expect(() => store.authenticate(result.credential.token)).toThrow();
 });
@@ -133,7 +133,7 @@ test('expiry and individual credential revocation deny access independently', as
     const { store, local, auth } = fixture();
     const state = 'x'.repeat(43);
     const first = auth.start(state);
-    auth.authorize(local.user.id, first.id, state, true);
+    auth.authorize(local.user.id, first.id, state, true, first.verificationCode);
     const completed = auth.poll(first.id, first.pollSecret, state);
     if (completed.status !== 'complete') throw new Error('Expected complete');
     const credentials = auth.credentials(local.user.id) as { id: string }[];
@@ -204,4 +204,113 @@ test('throttled logins and desktop starts return 429 without naming accounts and
         clock.mockRestore();
     }
     expect((store.db.query('SELECT count(*) AS n FROM desktop_authorizations').get() as { n: number }).n).toBe(1);
+});
+
+// Break: authorize without the code, keep the code in plain text, or let wrong codes go on without a bound.
+test('desktop consent needs the verification code and drops the request after five wrong codes', async () => {
+    const { store, local, auth } = fixture();
+    const state = 'v'.repeat(43);
+    const flow = auth.start(state);
+    expect(flow.verificationCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    const stored = store.db.query('SELECT code FROM desktop_authorizations WHERE id=?').get(flow.id) as {
+        code: string;
+    };
+    expect(stored.code).not.toContain(flow.verificationCode.replace('-', ''));
+    const wrong = flow.verificationCode.startsWith('A') ? 'BBBB-BBBB' : 'AAAA-AAAA';
+    for (const code of [undefined, '', wrong, 'x'.repeat(40)])
+        expect(() => auth.authorize(local.user.id, flow.id, state, true, code)).toThrow();
+    // Four wrong so far: the right one, typed loosely, still works.
+    auth.authorize(local.user.id, flow.id, state, true, ` ${flow.verificationCode.toLowerCase().replace('-', ' ')} `);
+    expect(auth.poll(flow.id, flow.pollSecret, state).status).toBe('complete');
+
+    const guessed = auth.start(state);
+    for (let i = 0; i < 5; i++) expect(() => auth.authorize(local.user.id, guessed.id, state, true, wrong)).toThrow();
+    expect(() => auth.authorize(local.user.id, guessed.id, state, true, guessed.verificationCode)).toThrow();
+    expect(() => auth.poll(guessed.id, guessed.pollSecret, state)).toThrow();
+});
+
+// Break: let a credential revoke another one, let admin or worker credentials use it, or accept a browser Origin.
+test('a member credential revokes only itself; admin, worker and browser requests are refused', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    const call = (path: string, token: string, method = 'GET', headers: Record<string, string> = {}) =>
+        fetch(origin + path, {
+            method,
+            headers: { authorization: `Bearer ${token}`, 'x-clowdy-backend-protocol': '1', ...headers },
+        }).then(response => response.status);
+    const revoke = (token: string, headers?: Record<string, string>) =>
+        call('/v1/session/revoke', token, 'POST', headers);
+    const other = store.issue({ backendId: store.backendId, kind: 'client', userId: local.user.id });
+    const worker = store.issue({ backendId: store.backendId, kind: 'worker', machineId: 'synthetic-machine' });
+
+    expect(await revoke(local.client.token, { origin })).toBe(403);
+    expect(await revoke(local.admin.token)).toBe(403);
+    expect(await revoke(worker.token)).toBe(403);
+    expect(await call('/v1/identity', local.client.token)).toBe(200);
+
+    expect(await revoke(local.client.token)).toBe(200);
+    expect(await call('/v1/identity', local.client.token)).toBe(401);
+    expect(await revoke(local.client.token)).toBe(401);
+    expect(await call('/v1/identity', other.token)).toBe(200);
+    expect(await call('/v1/identity', local.admin.token)).toBe(200);
+    expect(await call('/v1/identity', worker.token)).toBe(200);
+    expect(
+        store.db.query('SELECT count(*) AS n FROM credential_lifecycle WHERE hash=?').get(digest(local.client.token))
+    ).toEqual({ n: 0 });
+    expect(
+        await fetch(origin + '/v1/session/revoke', {
+            method: 'POST',
+            headers: { 'x-clowdy-backend-protocol': '1' },
+        }).then(r => r.status)
+    ).toBe(401);
+});
+
+// Break: answer a refused consent with 401, which the page reads as a lost session.
+test('a refused desktop consent answers 409 and the browser session stays valid', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const login = await fetch(`${origin}/auth/login`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ login: 'alice', password: 'a long synthetic password' }),
+    });
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const { proof } = (await login.json()) as { csrf: string; proof: string };
+    const headers = { origin, cookie, 'x-clowdy-proof': proof };
+    let csrf = '';
+    const authorize = (body: object) =>
+        fetch(`${origin}/auth/desktop/authorize`, {
+            method: 'POST',
+            headers: { ...headers, 'x-clowdy-csrf': csrf, 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        }).then(response => response.status);
+    csrf = ((await (await fetch(`${origin}/auth/session`, { headers })).json()) as { csrf: string }).csrf;
+    const state = 's'.repeat(43);
+    const live = auth.start(state);
+    const cancelled = auth.start(state);
+    auth.poll(cancelled.id, cancelled.pollSecret, state, true);
+
+    expect(
+        await authorize({
+            id: live.id,
+            state,
+            consent: true,
+            code: 'AAAA-AAAA' === live.verificationCode ? 'BBBB-BBBB' : 'AAAA-AAAA',
+        })
+    ).toBe(409);
+    expect(await authorize({ id: live.id, state, consent: false, code: live.verificationCode })).toBe(409);
+    expect(await authorize({ id: cancelled.id, state, consent: true, code: cancelled.verificationCode })).toBe(409);
+    expect(await authorize({ id: 'missing', state, consent: true, code: live.verificationCode })).toBe(409);
+    // Still signed in: the session answers, and its fresh CSRF value authorizes with the right code.
+    const session = await fetch(`${origin}/auth/session`, { headers });
+    expect(session.status).toBe(200);
+    csrf = ((await session.json()) as { csrf: string }).csrf;
+    expect(await authorize({ id: live.id, state, consent: true, code: live.verificationCode })).toBe(200);
 });

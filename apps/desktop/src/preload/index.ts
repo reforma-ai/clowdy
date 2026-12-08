@@ -1,7 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 import { ANNOTATION_SURFACE } from '../shared/annotationSurface';
-import { BACKEND_CHANNELS, type BackendConnection, type BackendsBridge } from '../shared/backends';
+import {
+    BACKEND_CHANNELS,
+    type BackendConnection,
+    type BackendSignInPending,
+    type BackendsBridge,
+} from '../shared/backends';
 import {
     type DesktopBridge,
     type FindCommand,
@@ -55,6 +60,20 @@ const backends: BackendsBridge = {
     remove: id => ipcRenderer.invoke(BACKEND_CHANNELS.remove, id),
     retry: id => ipcRenderer.invoke(BACKEND_CHANNELS.retry, id),
     request: request => ipcRenderer.invoke(BACKEND_CHANNELS.request, request),
+    signIn: input => ipcRenderer.invoke(BACKEND_CHANNELS.signIn, input),
+    cancelSignIn: () => ipcRenderer.invoke(BACKEND_CHANNELS.cancelSignIn),
+    signOut: id => ipcRenderer.invoke(BACKEND_CHANNELS.signOut, id),
+    pendingSignIn: () => ipcRenderer.invoke(BACKEND_CHANNELS.pendingSignIn),
+    onSignInChange: listener => {
+        const handler = (_event: unknown, value: unknown) => {
+            if (value === null || (typeof value === 'object' && value !== null))
+                listener(value as BackendSignInPending | null);
+        };
+
+        ipcRenderer.on(BACKEND_CHANNELS.signInChanged, handler);
+
+        return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.signInChanged, handler);
+    },
     onChange: listener => {
         const handler = (_event: unknown, value: unknown) => {
             if (Array.isArray(value)) listener(value as BackendConnection[]);

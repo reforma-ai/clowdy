@@ -18,15 +18,19 @@ export function readEntry(location: Pick<Location, 'href'>, history: Pick<Histor
     return { token, desktop: id && state ? { id, state } : null, invalidDesktop: !!(id || state) && !(id && state) };
 }
 export class AuthError extends Error {
-    constructor(readonly status: number) {
+    constructor(
+        readonly status: number,
+        message?: string
+    ) {
         super(
-            status === 403
-                ? 'Session changed or request denied. Refresh your session and try again.'
-                : status === 401
-                  ? 'Not signed in or credentials were rejected'
-                  : status === 429
-                    ? 'Too many attempts. Wait before trying again.'
-                    : 'Couldn’t complete the request. Check your connection and try again.'
+            message ??
+                (status === 403
+                    ? 'Session changed or request denied. Refresh your session and try again.'
+                    : status === 401
+                      ? 'Not signed in or credentials were rejected'
+                      : status === 429
+                        ? 'Too many attempts. Wait before trying again.'
+                        : 'Couldn’t complete the request. Check your connection and try again.')
         );
     }
 }
@@ -48,7 +52,8 @@ export async function auth<T>(path: string, body?: object, csrf?: string): Promi
         body: body ? JSON.stringify(body) : undefined,
     });
     if (!response.ok) {
-        if (response.status === 401) window.localStorage.removeItem(PROOF);
+        // Only the session check says the session is gone: a refused write (a wrong desktop code) keeps the proof.
+        if (response.status === 401 && path === 'session') window.localStorage.removeItem(PROOF);
         throw new AuthError(response.status);
     }
     const result = (await response.json()) as T & { proof?: string };

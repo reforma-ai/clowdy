@@ -47,15 +47,35 @@ desktop authorizations. Disabled accounts cannot authenticate or consume links.
 
 Native POST `/auth/desktop/start` has no Origin, requires protocol header `1`,
 and sends `{state}` (32–128 random base64url characters). Returns
-`{id,pollSecret,state,backendId,expiresAt}`. Open the selected backend web page
-with only transaction ID and state; no poll secret or credential in navigation.
-The browser displays backend/account and asks explicit consent, then POSTs
-`/auth/desktop/authorize` with `{id,state,consent:true}` under session/CSRF.
+`{id,pollSecret,state,verificationCode,backendId,expiresAt}`. The verification
+code is `XXXX-XXXX`, eight symbols from 32 letters and digits without 0, O, 1 and
+I (40 bits); the backend stores only the digest of its normalized form. The
+desktop shows the code next to its pending sign-in and opens the selected backend
+web root with only `?desktop=<id>&state=<state>`. The poll secret, the code and
+credentials never appear in navigation.
+
+The browser displays backend/account, asks explicit consent and asks the person to
+type the code (input labelled `Verification code`; case, spaces and dashes are
+ignored). It POSTs `/auth/desktop/authorize` with `{id,state,consent:true,code}`
+under session, proof and CSRF. A wrong or missing code counts against the
+transaction, and the fifth wrong code deletes it. Because the browser session is
+already authenticated at that point, every refusal of the transaction (missing,
+expired, cancelled, already authorized, wrong code, `consent` not `true`) answers
+409 `{error:'conflict'}`, never 401, so the page keeps its session and proof. A
+disabled account still answers 401.
+
 Native POST `/auth/desktop/poll` with `{id,pollSecret,state}` returns pending or
 one newly issued client credential, once. POST `/auth/desktop/cancel` uses the
 same proof. Transactions expire after five minutes. No callback URL is accepted;
 the native consumer polls, verifies backendId/state and saves the credential in
 protected storage. Machine enrollment is independent.
+
+Native POST `/v1/session/revoke` (bearer, protocol header, no Origin, no body)
+revokes the calling client credential and nothing else: 200 `{ok:true}`, then 401
+for that credential. Other credentials of the same member are untouched;
+administrator and worker credentials get 403, and a request with an Origin gets
+403. The desktop uses it to sign out and to drop a credential it replaced or
+refused.
 
 ## Storage and upgrade
 
@@ -129,3 +149,15 @@ fixtures currently model generic schema-change recovery using v9→v10; their
 success is not a packaged v10→v11 smoke. No full suite, real account/database,
 external host or running app was used. GET session refresh rotates its CSRF
 proof, so consumers must refresh after another tab refreshes the session.
+
+## Desktop lifecycle pass
+
+Base `df73fef62`, uncommitted, on `kachurun/backend-account-and-browser-sign-in`.
+It added the verification code (schema 11 is unreleased, so
+`desktop_authorizations` gained `code` and `attempts` in place), the 409 answer for
+refused consent, `POST /v1/session/revoke` tests, and the web consent field. On
+the web side it also escaped the hyphen in the login `pattern`, which Chrome
+compiles with the `v` flag and refused, and the page now drops its proof only when
+`GET /auth/session` answers 401. Earlier text in this file and in
+`desktop-auth-checks.md` saying that a desktop cannot revoke its own credential is
+superseded. Checks are recorded in `desktop-auth-checks.md`.

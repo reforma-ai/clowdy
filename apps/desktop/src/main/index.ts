@@ -681,14 +681,19 @@ function start(): void {
             daemon: context,
             remoteActive: () => remote.source() !== 'local',
             storage: safeStorage,
+            // The sign-in page is an app action: it always opens in the system browser, never the browser panel.
+            openBrowser: url => shell.openExternal(url),
             log: message => console.info(`[backends] ${message}`),
         });
 
-        backends.onChange(connections =>
+        // Only the app's own page hears the backends, and of a sign-in only its code: no poll secret, state or credential.
+        const toAppWindows = (channel: string, value: unknown) =>
             BrowserWindow.getAllWindows()
                 .filter(window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin))
-                .forEach(window => window.webContents.send(BACKEND_CHANNELS.changed, connections))
-        );
+                .forEach(window => window.webContents.send(channel, value));
+
+        backends.onChange(connections => toAppWindows(BACKEND_CHANNELS.changed, connections));
+        backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const nativeComputer = new NativeComputer();

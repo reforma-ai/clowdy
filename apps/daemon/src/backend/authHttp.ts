@@ -122,7 +122,7 @@ export class BackendAuthHttp {
                 setCookie('', 0);
             } else if (path === '/auth/credential-revoke') this.auth.revokeCredential(session.userId, string('id'));
             else if (path === '/auth/desktop/authorize')
-                this.auth.authorize(session.userId, string('id'), string('state'), body.consent === true);
+                this.auth.authorize(session.userId, string('id'), string('state'), body.consent === true, body.code);
             else throw new BackendError('not_found');
             return reply({ ok: true });
         }

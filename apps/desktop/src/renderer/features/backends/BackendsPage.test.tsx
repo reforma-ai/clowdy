@@ -157,10 +157,15 @@ describe('Backends page', () => {
 });
 
 describe('Add backend', () => {
-    const open = async (bridge = mockBackends([LOCAL])) => {
+    const open = async (bridge = mockBackends([LOCAL]), mode: 'browser' | 'credential' = 'credential') => {
         await draw(bridge);
         await press(buttonNamed(container, 'Add backend'));
         await settle();
+
+        if (mode === 'credential') {
+            await press(buttonNamed(document.body, 'Use a member credential instead'));
+            await settle();
+        }
 
         return bridge;
     };
@@ -228,5 +233,128 @@ describe('Add backend', () => {
 
         expect(alerts).toContain('Credential refused');
         expect(Modal.opened).toHaveLength(1);
+    });
+
+    it('signs in with the browser by default, with no credential field, and closes once it is approved', async () => {
+        const bridge = await open(mockBackends([LOCAL]), 'browser');
+
+        expect(field('Member credential')).toBeNull();
+
+        await type(field('URL'), ' https://backend.example:8443/ ');
+        await submit();
+        await settle();
+
+        expect(bridge.signIn).toHaveBeenCalledWith({
+            name: 'backend.example:8443',
+            url: 'https://backend.example:8443',
+        });
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+        expect(Modal.opened).toHaveLength(0);
+    });
+
+    it('says it waits for the browser, and Cancel sign-in ends it without an error', async () => {
+        const bridge = mockBackends([LOCAL]);
+        let reject: (error: Error) => void = () => undefined;
+
+        bridge.signIn.mockImplementationOnce(() => new Promise((_resolve, fail) => (reject = fail)));
+        bridge.cancelSignIn.mockImplementationOnce(async () => {
+            reject(
+                new Error("Error invoking remote method 'desktop:backends-sign-in': Error: The sign-in was cancelled")
+            );
+
+            return true;
+        });
+        await open(bridge, 'browser');
+        await type(field('URL'), 'https://backend.example');
+        await submit();
+        await settle();
+
+        expect(text(document.body)).toContain('Opening your browser');
+
+        // Main has the code: the dialog shows it, and ignores one for another connection's sign-in.
+        act(() =>
+            bridge.sendSignIn({ connectionId: 'team', url: 'https://x', verificationCode: 'ZZZZ-9999', expiresAt: 1 })
+        );
+        expect(text(document.body)).not.toContain('ZZZZ-9999');
+        act(() =>
+            bridge.sendSignIn({
+                connectionId: null,
+                url: 'https://backend.example',
+                verificationCode: 'ABCD-2345',
+                expiresAt: 1,
+            })
+        );
+        expect(text(document.body)).toContain('Type this code in your browser: ABCD-2345');
+
+        await press(buttonNamed(document.body, 'Cancel sign-in'));
+        await settle();
+
+        expect(bridge.cancelSignIn).toHaveBeenCalledOnce();
+        expect(document.body.querySelector('[role="alert"]')).toBeNull();
+        expect(text(document.body)).not.toContain('ABCD-2345');
+        expect(Modal.opened).toHaveLength(1);
+    });
+
+    it('cancels a waiting sign-in when the dialog closes', async () => {
+        const bridge = mockBackends([LOCAL]);
+
+        bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
+        await open(bridge, 'browser');
+        await type(field('URL'), 'https://backend.example');
+        await submit();
+        await settle();
+        await act(async () => Modal.opened.at(-1)!.close(false));
+        await settle();
+
+        expect(bridge.cancelSignIn).toHaveBeenCalledOnce();
+    });
+});
+
+describe('Sign in and sign out', () => {
+    const SIGNED_OUT = { ...TEAM_BACKEND, status: 'signedOut' as const, detail: 'Sign in to use this backend' };
+
+    it('offers Sign in, not Retry or Sign out, on a signed-out connection, and signs that connection in', async () => {
+        const bridge = mockBackends([LOCAL, SIGNED_OUT]);
+
+        await draw(bridge);
+
+        expect(text(row('Design team'))).toContain('Signed out');
+        expect(buttonNamed(row('Design team'), 'Retry')).toBeUndefined();
+        expect(buttonNamed(row('Design team'), 'Sign out')).toBeUndefined();
+        expect(buttonNamed(row('This computer'), 'Sign in')).toBeUndefined();
+        expect(buttonNamed(row('This computer'), 'Sign out')).toBeUndefined();
+
+        bridge.signIn.mockImplementationOnce(() => new Promise(() => undefined));
+        await press(buttonNamed(row('Design team'), 'Sign in'));
+
+        expect(bridge.signIn).toHaveBeenCalledWith({ connectionId: 'team' });
+
+        act(() =>
+            bridge.sendSignIn({
+                connectionId: 'team',
+                url: TEAM_BACKEND.url,
+                verificationCode: 'QRST-6789',
+                expiresAt: 1,
+            })
+        );
+        expect(text(row('Design team'))).toContain('Type this code in your browser: QRST-6789');
+    });
+
+    it('asks before it signs out, and says the sign-in is revoked and the machine kept', async () => {
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND]);
+
+        await draw(bridge);
+        await press(buttonNamed(row('Design team'), 'Sign out'));
+
+        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+
+        expect(options.title).toBe('Sign out of Design team?');
+        expect(options.message).toContain('revokes this sign-in on the backend');
+        expect(options.message).toContain('Machine enrollment is kept');
+        expect(bridge.signOut).not.toHaveBeenCalled();
+
+        await options.onConfirm();
+
+        expect(bridge.signOut).toHaveBeenCalledWith('team');
     });
 });

@@ -583,6 +583,11 @@ export interface BackendRoutes {
         body: BackendMembershipInput | { teamId: BackendTeamId; userId: BackendUserId; role: null };
         response: { ok: true };
     };
+    /**
+     * A member (client) credential revokes itself: a desktop signing out, or dropping a credential it replaced or refused.
+     * Another credential of the same member is untouched; administrator and worker credentials are refused (403).
+     */
+    'POST /v1/session/revoke': { response: { ok: true } };
     /** Administrator: every change, or one Organization's with `teamId`. An Organization administrator: that Organization's. */
     'GET /v1/audit': {
         query: { teamId?: BackendTeamId; after?: number; limit?: number };
@@ -644,6 +649,11 @@ export interface BackendDesktopAuthorization {
     id: string;
     pollSecret: string;
     state: string;
+    /**
+     * `XXXX-XXXX` from 32 unambiguous symbols. The desktop shows it, and the person types it on the consent page; it never
+     * goes into a URL. Five wrong codes drop the transaction.
+     */
+    verificationCode: string;
     backendId: BackendId;
     expiresAt: number;
 }
@@ -671,7 +681,10 @@ export interface BackendAuthRoutes {
     'GET /auth/credentials': { response: { id: string; expiresAt: number | null }[] };
     'POST /auth/credential-revoke': { body: { id: string }; response: { ok: true } };
     'POST /auth/desktop/start': { body: { state: string }; response: BackendDesktopAuthorization };
-    'POST /auth/desktop/authorize': { body: { id: string; state: string; consent: true }; response: { ok: true } };
+    'POST /auth/desktop/authorize': {
+        body: { id: string; state: string; consent: true; code: string };
+        response: { ok: true };
+    };
     'POST /auth/desktop/poll': {
         body: { id: string; pollSecret: string; state: string };
         response: BackendDesktopPoll;

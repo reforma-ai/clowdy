@@ -9,6 +9,9 @@ import { useEffect, useRef, useState } from 'react';
 import styles from './App.module.css';
 import { type Access, AuthError, auth, readEntry, type Session } from './auth';
 
+/** Chrome compiles `pattern` with the `v` flag, where a bare `-` at the end of a class is a syntax error: escape it. */
+export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
+
 // Capture once outside React: StrictMode must not consume the fragment twice.
 const entry = readEntry(window.location, window.history);
 
@@ -25,6 +28,7 @@ export function App() {
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [confirmAll, setConfirmAll] = useState(false);
+    const [code, setCode] = useState('');
     async function refresh() {
         try {
             const current = await auth<Session>('session');
@@ -127,7 +131,7 @@ export function App() {
                                     isRequired
                                     minLength={3}
                                     maxLength={64}
-                                    pattern="[a-zA-Z0-9._-]+"
+                                    pattern={LOGIN_PATTERN}
                                     autoComplete="username"
                                     isDisabled={pending}
                                 />
@@ -179,20 +183,51 @@ export function App() {
                                         Only continue if you started this request in Clowdy. This grants desktop access
                                         as the account shown above.
                                     </Text>
-                                    <Button
-                                        color="primary"
-                                        isDisabled={pending}
-                                        onPress={() =>
+                                    <Text>Type the code Clowdy shows next to this sign-in</Text>
+                                    <form
+                                        onSubmit={event => {
+                                            event.preventDefault();
                                             void run(async () => {
-                                                await write('desktop/authorize', { ...desktop, consent: true });
+                                                try {
+                                                    await write('desktop/authorize', {
+                                                        ...desktop,
+                                                        consent: true,
+                                                        code,
+                                                    });
+                                                } catch (cause) {
+                                                    // 409: wrong code, missing request, or five wrong codes dropped it. The session is fine.
+                                                    if (cause instanceof AuthError && cause.status === 409)
+                                                        throw new AuthError(
+                                                            0,
+                                                            'Wrong code or expired request. Check the code in Clowdy'
+                                                        );
+                                                    throw cause;
+                                                }
                                                 setDesktop(null);
+                                                setCode('');
                                                 setNotice('Desktop authorized. Return to Clowdy.');
                                                 await refresh();
-                                            })
-                                        }
+                                            });
+                                        }}
                                     >
-                                        Authorize desktop
-                                    </Button>
+                                        <Box gap="md">
+                                            <Input
+                                                type="text"
+                                                aria-label="Verification code"
+                                                placeholder="XXXX-XXXX"
+                                                value={code}
+                                                onChange={setCode}
+                                                isRequired
+                                                maxLength={16}
+                                                autoComplete="off"
+                                                autoCapitalize="characters"
+                                                isDisabled={pending}
+                                            />
+                                            <Button type="submit" color="primary" isDisabled={pending || !code.trim()}>
+                                                Authorize desktop
+                                            </Button>
+                                        </Box>
+                                    </form>
                                     <Button isDisabled={pending} onPress={cancelDesktop}>
                                         Cancel desktop request
                                     </Button>

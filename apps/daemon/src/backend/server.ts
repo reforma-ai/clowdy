@@ -817,6 +817,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                 if (!token) throw new BackendError('unauthorized');
                 const actor = store.authenticate(token);
+                if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
+                    if (actor.kind !== 'client') throw new BackendError('forbidden');
+                    auth.revokeToken(actor.userId, token);
+                    return Response.json({ ok: true });
+                }
                 const setup = /^\/v1\/users\/([^/]+)\/setup$/.exec(url.pathname);
                 if (setup && request.method === 'POST')
                     return Response.json({ token: auth.setupLink(actor, decodeURIComponent(setup[1]!)) });

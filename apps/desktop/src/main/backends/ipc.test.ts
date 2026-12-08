@@ -13,6 +13,11 @@ function setup(trusted: boolean) {
         remove: vi.fn(),
         retry: vi.fn(),
         request: vi.fn(),
+        signIn: vi.fn(),
+        cancelSignIn: vi.fn(),
+        signOut: vi.fn(),
+        pendingSignIn: vi.fn(),
+        onSignInChange: vi.fn(),
         onChange: vi.fn(),
     } satisfies BackendsBridge;
 
@@ -30,7 +35,9 @@ function setup(trusted: boolean) {
 describe('backends IPC', () => {
     test('registers every request channel, and each one refuses an untrusted sender', () => {
         const { handlers, service } = setup(false);
-        const channels = Object.entries(BACKEND_CHANNELS).filter(([name]) => name !== 'changed');
+        const channels = Object.entries(BACKEND_CHANNELS).filter(
+            ([name]) => name !== 'changed' && name !== 'signInChanged'
+        );
 
         expect([...handlers.keys()].sort()).toEqual(channels.map(([, channel]) => channel).sort());
 
@@ -56,5 +63,29 @@ describe('backends IPC', () => {
 
         expect(service.request).toHaveBeenCalledWith({ connectionId: 'a', method: 'GET', path: '/v1/x' });
         expect(service.addRemote).not.toHaveBeenCalled();
+    });
+
+    test('passes the sign-in input by its fields only, and never a token', () => {
+        const { handlers, service } = setup(true);
+        const signIn = handlers.get(BACKEND_CHANNELS.signIn)!;
+
+        expect(() => signIn({}, null)).toThrow();
+        expect(() => signIn({}, { name: 'Team', url: 1 })).toThrow();
+        expect(() => signIn({}, { connectionId: 5 })).toThrow();
+
+        signIn({}, { name: 'Team', url: 'https://b.example', token: 'secret', state: 'x' });
+        signIn({}, { connectionId: 'bk_0123456789abcdef', url: 'https://elsewhere.example' });
+
+        expect(service.signIn.mock.calls).toEqual([
+            [{ name: 'Team', url: 'https://b.example' }],
+            [{ connectionId: 'bk_0123456789abcdef' }],
+        ]);
+
+        expect(() => handlers.get(BACKEND_CHANNELS.signOut)!({}, { id: 'a' })).toThrow();
+        handlers.get(BACKEND_CHANNELS.signOut)!({}, 'a');
+        handlers.get(BACKEND_CHANNELS.cancelSignIn)!({});
+
+        expect(service.signOut).toHaveBeenCalledWith('a');
+        expect(service.cancelSignIn).toHaveBeenCalledOnce();
     });
 });

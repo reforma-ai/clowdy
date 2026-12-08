@@ -511,6 +511,43 @@ export function fixtureBackends(): BackendsBridge {
         retry: async id => connections.find(connection => connection.id === id)!,
         leave: async id => connections.find(connection => connection.id === id)!,
         request,
+        signIn: async input => {
+            if ('connectionId' in input) {
+                connections = connections.map(connection =>
+                    connection.id === input.connectionId ? { ...connection, status: 'connected' } : connection
+                );
+                emit();
+
+                return connections.find(connection => connection.id === input.connectionId)!;
+            }
+
+            const added: BackendConnection = {
+                id: `backend_${connections.length}`,
+                kind: 'remote',
+                name: input.name,
+                url: input.url,
+                backendId: null,
+                user: null,
+                ca: input.ca ?? null,
+                status: 'starting',
+            };
+
+            connections = [...connections, added];
+            emit();
+
+            return added;
+        },
+        cancelSignIn: async () => false,
+        pendingSignIn: async () => null,
+        onSignInChange: () => () => undefined,
+        signOut: async id => {
+            connections = connections.map(connection =>
+                connection.id === id ? { ...connection, status: 'signedOut' } : connection
+            );
+            emit();
+
+            return connections.find(connection => connection.id === id)!;
+        },
         onChange: listener => {
             listeners.add(listener);
 

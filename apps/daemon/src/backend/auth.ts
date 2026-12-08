@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { BackendError, digest } from './store';
 
@@ -6,6 +6,22 @@ import type { BackendPrincipal } from '@clowdy/protocol';
 import type { BackendStore } from './store';
 
 const secret = () => randomBytes(32).toString('base64url');
+/** Letters and digits without 0/O and 1/I: 32 symbols, so a byte modulo 32 is uniform. */
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CODE_LENGTH = 8;
+/** Wrong verification codes a desktop authorization tolerates before it is dropped. */
+export const DESKTOP_CODE_ATTEMPTS = 5;
+/** `XXXX-XXXX`: shown by the desktop, typed in the browser; never in a URL. */
+function verificationCode(): string {
+    const symbols = [...randomBytes(CODE_LENGTH)].map(byte => CODE_ALPHABET[byte % CODE_ALPHABET.length]).join('');
+    return `${symbols.slice(0, 4)}-${symbols.slice(4)}`;
+}
+/** The typed code without case, spaces or dashes; `undefined` when it cannot be a code. */
+export function normalizeVerificationCode(value: unknown): string | undefined {
+    if (typeof value !== 'string' || value.length > 32) return undefined;
+    const code = value.toUpperCase().replace(/[\s-]/g, '');
+    return code.length === CODE_LENGTH && [...code].every(c => CODE_ALPHABET.includes(c)) ? code : undefined;
+}
 const DAY = 86400000;
 interface Session {
     id: string;
@@ -19,7 +35,10 @@ interface Desktop {
     state: string;
     expiresAt: number;
     userId: string | null;
+    code: string;
+    attempts: number;
 }
+const sameDigest = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const deny = (): never => {
     throw new BackendError('unauthorized');
 };
@@ -201,6 +220,17 @@ export class BackendAuth {
         this.store.db.run('DELETE FROM browser_sessions WHERE userId=? AND id=?', [userId, id]);
         this.audit('session.revoked', userId);
     }
+    revokeToken(userId: string, token: string): void {
+        this.store.db
+            .transaction(() => {
+                this.store.db.run(
+                    "DELETE FROM credentials WHERE hash=? AND json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=?",
+                    [digest(token), userId]
+                );
+                this.audit('credential.revoked', userId);
+            })
+            .immediate();
+    }
     credentials(userId: string) {
         return this.store.db.query('SELECT id,expiresAt FROM credential_lifecycle WHERE userId=?').all(userId);
     }
@@ -215,6 +245,7 @@ export class BackendAuth {
         if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(state)) throw new BackendError('invalid');
         const id = crypto.randomUUID();
         const pollSecret = secret();
+        const code = verificationCode();
         const expiresAt = Date.now() + 300000;
         this.store.db
             .transaction(() => {
@@ -223,25 +254,48 @@ export class BackendAuth {
                     n: number;
                 };
                 if (count.n >= 1000) throw new BackendError('rate_limited');
-                this.store.db.run('INSERT INTO desktop_authorizations VALUES (?,?,?,?,NULL)', [
-                    id,
-                    digest(pollSecret),
-                    digest(state),
-                    expiresAt,
-                ]);
+                this.store.db.run(
+                    'INSERT INTO desktop_authorizations (id,hash,state,expiresAt,userId,code) VALUES (?,?,?,?,NULL,?)',
+                    [id, digest(pollSecret), digest(state), expiresAt, digest(normalizeVerificationCode(code)!)]
+                );
                 this.audit('desktop.started');
             })
             .immediate();
-        return { id, pollSecret, state, expiresAt, backendId: this.store.backendId };
+        return { id, pollSecret, state, verificationCode: code, expiresAt, backendId: this.store.backendId };
     }
-    authorize(userId: string, id: string, state: string, consent: boolean): void {
-        if (consent !== true || !this.store.isActiveUser(userId)) deny();
-        const changed = this.store.db.run(
-            'UPDATE desktop_authorizations SET userId=? WHERE id=? AND state=? AND expiresAt>? AND userId IS NULL',
-            [userId, id, digest(state), Date.now()]
-        );
-        if (!changed.changes) deny();
-        this.audit('desktop.authorized', userId);
+    /**
+     * The person typed the code the desktop shows. A wrong code counts against the transaction, and the last allowed one
+     * drops it, so a page opened by someone else cannot guess its way in. Every failure answers the same.
+     */
+    /**
+     * The session is already authenticated here, so a request that is gone, a wrong code or missing consent answers 409
+     * (`conflict`), never 401: the browser must not take it for a lost session and sign out.
+     */
+    authorize(userId: string, id: string, state: string, consent: boolean, code: unknown): void {
+        if (!this.store.isActiveUser(userId)) deny();
+        if (consent !== true) throw new BackendError('conflict');
+        const typed = normalizeVerificationCode(code);
+        const authorized = this.store.db
+            .transaction(() => {
+                const row = this.store.db
+                    .query(
+                        'SELECT * FROM desktop_authorizations WHERE id=? AND state=? AND expiresAt>? AND userId IS NULL'
+                    )
+                    .get(id, digest(state), Date.now()) as Desktop | null;
+                if (!row) return false;
+                if (typed !== undefined && sameDigest(digest(typed), row.code)) {
+                    this.store.db.run('UPDATE desktop_authorizations SET userId=? WHERE id=?', [userId, id]);
+                    this.audit('desktop.authorized', userId);
+                    return true;
+                }
+                if (row.attempts + 1 >= DESKTOP_CODE_ATTEMPTS) {
+                    this.store.db.run('DELETE FROM desktop_authorizations WHERE id=?', [id]);
+                    this.audit('desktop.cancelled', userId);
+                } else this.store.db.run('UPDATE desktop_authorizations SET attempts=attempts+1 WHERE id=?', [id]);
+                return false;
+            })
+            .immediate();
+        if (!authorized) throw new BackendError('conflict');
     }
     poll(id: string, pollSecret: string, state: string, cancel = false) {
         return this.store.db
