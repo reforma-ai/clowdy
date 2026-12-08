@@ -112,7 +112,11 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
                                 key={comment.id}
                                 comment={comment}
                                 author={authorOf(comment.author)}
-                                isOwn={!isReadOnly && comment.author.kind === 'user'}
+                                isOwn={
+                                    !isReadOnly &&
+                                    comment.author.kind === 'user' &&
+                                    (project.source?.supports('commentEdit') ?? true)
+                                }
                                 onEdit={body => edit(comment, body)}
                                 onDelete={() => remove(comment)}
                             />

@@ -58,7 +58,9 @@ export const root = new RootStore(transport, {
     notify: showNotice,
     activityEvent: notifyActivity,
     initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
+    backends,
 });
+const stopWatchingLinks = root.watchLinks();
 
 // The collaboration backends, from the desktop's bridge (or in memory on a development page with fixtures). Their lists are read in the background.
 let fixtureBackendsBridge: BackendsBridge | undefined;
@@ -114,5 +116,6 @@ import.meta.hot?.dispose(() => {
     stopWatchingInstallation?.();
     remote.stop();
     backendsStarted.stop();
+    stopWatchingLinks();
     root.dispose();
 });

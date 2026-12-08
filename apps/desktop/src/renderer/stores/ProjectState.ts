@@ -1,6 +1,7 @@
 import { makeAutoObservable, observable, observableRef, observableShallow, runInAction } from 'mobx';
 
 import { TransportError } from '../daemon/transport';
+import { type BackendTaskExtras, claimRun, type MappedBoard } from '../features/backends/taskMapping';
 
 import type {
     Chat,
@@ -10,6 +11,7 @@ import type {
     EventData,
     FolderId,
     Project,
+    ProjectFolder,
     ProjectId,
     ProjectSnapshot,
     Run,
@@ -22,6 +24,7 @@ import type {
     TaskStatus,
 } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
+import type { BackendTaskSource, TaskHost } from '../features/backends/taskSource';
 
 export type LoadStatus = 'loading' | 'ready' | 'failed';
 
@@ -56,7 +59,7 @@ const byCreatedAt = (a: Run, b: Run) => a.createdAt - b.createdAt || a.id.locale
  * One loaded project: its snapshot, kept current by the event feed. Entities are replaced whole, never edited,
  * so the maps hold them by reference. Stream items live in `StreamStore`.
  */
-export class ProjectState {
+export class ProjectState implements TaskHost {
     readonly id: ProjectId;
     project: Project;
     statuses: TaskStatus[] = [];
@@ -67,6 +70,13 @@ export class ProjectState {
     runs = new Map<RunId, Run>();
     chatTaskLinks = new Map<string, ChatTaskLink>();
     runTaskLinks = new Map<string, RunTaskLink>();
+    /**
+     * Where the tasks come from when the Space is linked to a collaboration backend: its board replaces the daemon's tasks, statuses and labels (the snapshot's chats and
+     * runs stay). Absent for a project of this computer only, which is read and written through the daemon.
+     */
+    source: BackendTaskSource | undefined;
+    /** What the backend knows of each task on the board that `Task` has no field for: revision, assignee, claim. Empty without a source. */
+    backendExtras = new Map<TaskId, BackendTaskExtras>();
     status: LoadStatus = 'loading';
     error = '';
     /** Cursor of the last event this project has taken in: the snapshot's, then each applied event's. */
@@ -130,6 +140,8 @@ export class ProjectState {
             chatTaskLinks: observableShallow,
             runTaskLinks: observableShallow,
             commentsRevisions: observableShallow,
+            backendExtras: observableShallow,
+            source: observableRef,
             archivedKnown: observableShallow,
         });
     }
@@ -166,15 +178,20 @@ export class ProjectState {
 
     applySnapshot(snapshot: ProjectSnapshot): void {
         this.project = snapshot.project;
-        this.statuses = snapshot.statuses;
-        this.labels = snapshot.labels;
         this.chats = new Map(snapshot.chats.map(chat => [chat.id, chat]));
-        this.tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
-        // A task that is on the board is not archived any more, whatever the memory says: it was restored while the feed was away.
-        snapshot.tasks.forEach(task => this.archivedKnown.delete(task.id));
-        this.#taskIdsByKey.replace(
-            [...this.tasks.values(), ...this.archivedKnown.values()].map(task => [task.key, task.id])
-        );
+
+        // A Space of a backend has its tasks, statuses and labels from the backend's board: the daemon's own are not shown.
+        if (!this.source) {
+            this.statuses = snapshot.statuses;
+            this.labels = snapshot.labels;
+            this.tasks = new Map(snapshot.tasks.map(task => [task.id, task]));
+            // A task that is on the board is not archived any more, whatever the memory says: it was restored while the feed was away.
+            snapshot.tasks.forEach(task => this.archivedKnown.delete(task.id));
+            this.#taskIdsByKey.replace(
+                [...this.tasks.values(), ...this.archivedKnown.values()].map(task => [task.key, task.id])
+            );
+        }
+
         this.archiveRevision++;
         // The feed may have missed what makes a key a task now, and a daemon that failed may be back: every key is asked again when something shows it.
         this.#unresolvedKeys.clear();
@@ -213,7 +230,9 @@ export class ProjectState {
         switch (data.type) {
             case 'project.upserted':
                 this.project = data.project;
-                this.statuses = data.statuses;
+
+                if (!this.source) this.statuses = data.statuses;
+
                 break;
             case 'task.label.upserted': {
                 const known = this.labels.some(label => label.id === data.label.id);
@@ -312,6 +331,96 @@ export class ProjectState {
             case 'notice':
                 break;
         }
+    }
+
+    /** The board of the backend, taken in whole. A task whose revision did not move stays the object it was, so what shows it does not draw again. */
+    applyBoard(board: MappedBoard): void {
+        if (JSON.stringify(board.statuses) !== JSON.stringify(this.statuses)) this.statuses = board.statuses;
+
+        if (JSON.stringify(board.labels) !== JSON.stringify(this.labels)) this.labels = board.labels;
+
+        const ids = new Set(board.tasks.map(task => task.id));
+        let moved = false;
+
+        for (const task of board.tasks) {
+            const extras = board.extras.get(task.id)!;
+
+            if (this.tasks.has(task.id) && this.backendExtras.get(task.id)?.revision === extras.revision) continue;
+
+            this.tasks.set(task.id, task);
+            this.backendExtras.set(task.id, extras);
+            this.#taskIdsByKey.set(task.key, task.id);
+            moved = true;
+        }
+
+        for (const task of [...this.tasks.values()]) {
+            if (ids.has(task.id)) continue;
+
+            this.tasks.delete(task.id);
+            this.backendExtras.delete(task.id);
+            this.#forgetKey(task);
+            moved = true;
+        }
+
+        // The comments of a task are read from the backend: a Space that moved may have new ones.
+        if (moved || !this.source?.loaded) this.commentsReload++;
+
+        if (this.status !== 'ready') this.status = 'ready';
+    }
+
+    /** A task the backend just answered with (a write of this window), taken in before the next board read brings it. */
+    upsertBackendTask(task: Task, extras: BackendTaskExtras): void {
+        const held = this.backendExtras.get(task.id);
+
+        if (held && held.revision > extras.revision) return;
+
+        this.tasks.set(task.id, task);
+        this.backendExtras.set(task.id, extras);
+        this.#taskIdsByKey.set(task.key, task.id);
+    }
+
+    /**
+     * Takes the tasks from a backend Space (or back from the daemon with `undefined`). The daemon's tasks leave the board at once and the backend's arrive with its
+     * first read; going back reads the snapshot again.
+     */
+    useSource(source: BackendTaskSource | undefined): void {
+        this.source?.dispose();
+        this.source = source;
+        this.tasks.clear();
+        this.backendExtras.clear();
+        this.archivedKnown.clear();
+        this.#taskIdsByKey.clear();
+        this.statuses = [];
+        this.labels = [];
+
+        if (source) source.attach(this);
+        else void this.load();
+    }
+
+    /** Whether the board runs on a backend: the daemon refuses its task commands, and the archive and the other local features are off. */
+    get isBackendSpace(): boolean {
+        return this.source !== undefined;
+    }
+
+    /** The live claims of the backend's tasks as the runs the board's "working" chips draw, by task. */
+    get claimRunsByTask(): Map<TaskId, Run[]> {
+        const runs = new Map<TaskId, Run[]>();
+
+        for (const [taskId, extras] of this.backendExtras) {
+            if (extras.claim && ['pending', 'accepted'].includes(extras.claim.state))
+                runs.set(taskId, [claimRun(this.id, extras.claim)]);
+        }
+
+        return runs;
+    }
+
+    /** The folders of the backend Space as the references of its tasks name them, for reading: the Space has them by name, not by a path on this computer. */
+    get referenceFolders(): ProjectFolder[] {
+        return [...(this.source?.folderNames ?? [])].map(([id, name]) => ({ id, path: name }));
+    }
+
+    bumpComments(taskId: TaskId): void {
+        this.#bumpComments(taskId);
     }
 
     #bumpComments(taskId: TaskId): void {
@@ -472,9 +581,12 @@ export class ProjectState {
         const snapshots = this.#snapshots;
 
         try {
-            const { task } = await this.transport.getTaskDetailByKey(this.id, key);
+            // A backend Space has no archive: a key it does not hold stays text.
+            if (!this.source) {
+                const { task } = await this.transport.getTaskDetailByKey(this.id, key);
 
-            if (task.projectId === this.id) this.rememberArchived([task]);
+                if (task.projectId === this.id) this.rememberArchived([task]);
+            }
         } catch {
             // No such task, or a daemon out of reach: both are settled below, and a key that is not a task stays text.
         }
@@ -520,6 +632,8 @@ export class ProjectState {
 
     async #fetchTask(taskId: TaskId): Promise<Task | undefined> {
         try {
+            if (this.source) return await this.source.task(taskId);
+
             const { task } = await this.transport.getTaskDetail(taskId);
 
             if (task.projectId !== this.id) return undefined;

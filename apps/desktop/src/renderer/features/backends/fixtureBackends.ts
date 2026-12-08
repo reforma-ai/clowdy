@@ -1,4 +1,12 @@
-import type { BackendMachineView, BackendSpace, BackendTeam } from '@clowdy/protocol';
+import type {
+    BackendMachineView,
+    BackendSpace,
+    BackendTask,
+    BackendTaskBoard,
+    BackendTaskComment,
+    BackendTaskInput,
+    BackendTeam,
+} from '@clowdy/protocol';
 import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge } from '../../../shared/backends';
 
 /** A development page (`?fixtures`) has backends in memory: this computer's, and a team's with machines in each state. */
@@ -67,11 +75,171 @@ const CONNECTIONS: BackendConnection[] = [
     },
 ];
 
+const ME_ACTOR = { kind: 'user', userId: 'user_max' } as const;
+const STATUSES = [
+    { id: 'st_todo', name: 'Todo', category: 'todo' },
+    { id: 'st_doing', name: 'In progress', category: 'active' },
+    { id: 'st_done', name: 'Done', category: 'done' },
+] as const;
+
+function fixtureTask(number: number, title: string, statusId: string, patch: Partial<BackendTask> = {}): BackendTask {
+    return {
+        id: `task_${number}`,
+        backendId: 'backend_team',
+        spaceId: 'space_site',
+        number,
+        key: `WEB-${number}`,
+        title,
+        description: '',
+        statusId,
+        parentId: null,
+        dependsOn: [],
+        labelIds: [],
+        references: [],
+        assigneeUserId: null,
+        createdBy: ME_ACTOR,
+        createdAt: NOW,
+        updatedAt: NOW,
+        closedAt: null,
+        revision: 1,
+        claim: null,
+        locations: [],
+        ...patch,
+    };
+}
+
+/** The tasks of the fixture Space `space_site`, with the routes of the backend that read and write them. Answers `undefined` for a path it has no route for. */
+function fixtureBoard() {
+    let revision = 1;
+    const labels = [{ id: 'label_design', name: 'Design', color: '#5e6ad2' }];
+    const tasks: BackendTask[] = [
+        fixtureTask(1, 'Redesign the landing page', 'st_doing', {
+            labelIds: ['label_design'],
+            assigneeUserId: 'user_max',
+        }),
+        fixtureTask(2, 'Write the release notes', 'st_todo'),
+        fixtureTask(3, 'Fix the footer links', 'st_todo', {
+            claim: {
+                id: 'claim_1',
+                taskId: 'task_3',
+                state: 'accepted',
+                actor: ME_ACTOR,
+                createdAt: NOW,
+                updatedAt: NOW,
+                machineId: 'machine_mac',
+                chatId: 'chat_1',
+            } as unknown as BackendTask['claim'],
+        }),
+    ];
+    const comments: BackendTaskComment[] = [];
+    const base = '/v1/spaces/space_site';
+    const find = (id: string) => tasks.find(task => task.id === id || task.key === id);
+    const apply = (task: BackendTask, body: BackendTaskInput & { expectedRevision?: number }) => {
+        if (body.title !== undefined) task.title = body.title;
+
+        if (body.description !== undefined) task.description = body.description;
+
+        if (body.status !== undefined)
+            task.statusId = STATUSES.find(status => status.id === body.status)?.id ?? task.statusId;
+
+        if (body.parent !== undefined) task.parentId = body.parent;
+
+        if (body.dependsOn !== undefined) task.dependsOn = body.dependsOn;
+
+        if (body.assigneeUserId !== undefined) task.assigneeUserId = body.assigneeUserId;
+
+        if (body.labels !== undefined) {
+            task.labelIds = body.labels.map(name => {
+                const known = labels.find(label => label.name.toLowerCase() === name.toLowerCase());
+
+                if (known) return known.id;
+
+                labels.push({ id: `label_${labels.length + 1}`, name, color: '#26b5ce' });
+
+                return labels.at(-1)!.id;
+            });
+        }
+
+        task.revision++;
+        task.updatedAt = Date.now();
+        revision++;
+    };
+
+    return (method: string, path: string, body: unknown): unknown => {
+        const taskPath = new RegExp(`^${base}/tasks/([^/]+)(/comments)?$`).exec(path);
+
+        if (method === 'GET' && path === `${base}/revision`) return { revision };
+
+        if (method === 'GET' && path === `${base}/tasks`)
+            return {
+                space: SPACES[0],
+                prefix: 'WEB',
+                revision,
+                statuses: [...STATUSES],
+                labels,
+                tasks,
+            } satisfies BackendTaskBoard;
+
+        if (method === 'GET' && path === `${base}/folders`)
+            return [{ id: 'folder_site', spaceId: 'space_site', name: 'website', git: null }];
+
+        if (method === 'GET' && path === `${base}/assignees`) return [{ id: 'user_max', name: 'Max' }];
+
+        if (method === 'POST' && path === `${base}/tasks`) {
+            const input = body as BackendTaskInput & { title: string };
+            const task = fixtureTask(tasks.length + 1, input.title, 'st_todo');
+
+            tasks.push(task);
+            apply(task, { ...input, title: input.title });
+            task.revision = 1;
+
+            return task;
+        }
+
+        if (taskPath) {
+            const task = find(taskPath[1]);
+
+            if (!task) return undefined;
+
+            if (method === 'GET' && !taskPath[2])
+                return { task, comments: comments.filter(c => c.taskId === task.id), children: [], dependents: [] };
+
+            if (method === 'PATCH' && !taskPath[2]) {
+                const input = body as BackendTaskInput & { expectedRevision?: number };
+
+                if (input.expectedRevision !== undefined && input.expectedRevision !== task.revision) return 'conflict';
+
+                apply(task, input);
+
+                return task;
+            }
+
+            if (method === 'POST' && taskPath[2]) {
+                const comment = {
+                    id: `comment_${comments.length + 1}`,
+                    taskId: task.id,
+                    author: ME_ACTOR,
+                    body: (body as { body: string }).body,
+                    createdAt: Date.now(),
+                };
+
+                comments.push(comment);
+                revision++;
+
+                return comment;
+            }
+        }
+
+        return undefined;
+    };
+}
+
 export function fixtureBackends(): BackendsBridge {
+    const board = fixtureBoard();
     let connections = CONNECTIONS;
     const listeners = new Set<(connections: BackendConnection[]) => void>();
     const emit = () => listeners.forEach(listener => listener(connections));
-    const request = async <T>({ method, path }: BackendRequest): Promise<BackendResponse<T>> => {
+    const request = async <T>({ method, path, body }: BackendRequest): Promise<BackendResponse<T>> => {
         const answer = (body: unknown) => ({ ok: true as const, status: 200, body: body as T });
 
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
@@ -79,6 +247,12 @@ export function fixtureBackends(): BackendsBridge {
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);
         if (method === 'POST' && path === '/v1/pairings')
             return answer({ code: 'K7QX-92MD', expiresAt: NOW + 10 * 60_000 });
+
+        const answered = board(method, path, body);
+
+        if (answered === 'conflict') return { ok: false, status: 409, error: 'conflict' };
+
+        if (answered !== undefined) return answer(answered);
 
         return { ok: false, status: 404, error: 'not_found' };
     };

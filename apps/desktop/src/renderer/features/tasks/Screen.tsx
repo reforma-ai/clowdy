@@ -22,6 +22,7 @@ import { ScopeHeader } from './ScopeHeader';
 import styles from './Screen.module.css';
 import { TaskList } from './TaskList';
 import { TasksHeader } from './TasksHeader';
+import { TasksUnavailable } from './TasksUnavailable';
 import { focusZoneOf, TASK_CONTROL, TASKS_SCOPE, taskCommands } from './taskCommands';
 import { DEPTH_LIMIT_HINT } from './taskTree';
 import { sendWithUndo } from './taskUndo';
@@ -91,12 +92,15 @@ export function Screen() {
     // The title is being edited after `Shift+R`, and the key that ends the edit hands the keyboard back to the list.
     const renaming = useRef(false);
 
-    const runsOfTask = runsByTask(project.runTaskLinks.values(), project.runs);
+    const { source } = project;
+    // The agents on a task of a backend Space are its claims: the runs of this computer are not its.
+    const runsOfTask = source ? project.claimRunsByTask : runsByTask(project.runTaskLinks.values(), project.runs);
     const tasks = project.taskList;
     const { isArchive, scope, ancestors, tree, view, content, notesOf, open, setView, commandDeps, nav } =
         useTasksScope({ cursor, filter, runsOfTask });
 
     // The panel's task is the board's, or an archived one (read from the daemon when the window does not know it, a task that is archived or deleted meanwhile follows the events).
+    const unavailable = source?.unavailable;
     const selected = ui.taskId ? project.tasks.get(ui.taskId) : undefined;
     const { reading: opened, retry: retryOpened } = useTaskById(selected ? null : ui.taskId);
 
@@ -104,6 +108,14 @@ export function Screen() {
         if (project.tasks.get(taskId)?.statusId !== statusId)
             void sendWithUndo(root, project, [{ type: 'task.update', taskId, statusId }]);
     };
+
+    // Follows the Space's revision while its tasks are on show and the window is visible.
+    useEffect(() => source?.watch(), [source]);
+
+    // A Space of a backend has no archive: a view of it that was left on before the link is closed.
+    useEffect(() => {
+        if (source && ui.tasksArchive) ui.setTasksArchive(false);
+    }, [source, ui]);
 
     // The cursor follows the open task, also one that has not reached the project yet (the daemon's event can come after the dialog that made it closed).
     useEffect(() => {
@@ -211,7 +223,10 @@ export function Screen() {
             tasks: () => project.taskList,
             statuses: () => project.statuses,
             startBlocked: taskId =>
-                startBlockedReason(runsByTask(project.runTaskLinks.values(), project.runs).get(taskId), labelOf),
+                source
+                    ? (source.whyNot('start') ?? null)
+                    : startBlockedReason(runsByTask(project.runTaskLinks.values(), project.runs).get(taskId), labelOf),
+            supports: capability => source?.supports(capability) ?? true,
             send: inputs => sendWithUndo(root, project, inputs),
             // Only this project's changes: the stack is the window's, an entry belongs to the project it was made in.
             undo: { canUndo: () => undoStack.canUndo(project.id), undoLatest: () => undoStack.undoLatest(project.id) },
@@ -301,7 +316,8 @@ export function Screen() {
     const onContextMenu = (event: MouseEvent) => {
         const taskId = taskIdOf(event.target);
 
-        if (taskId !== null && !isTaskControl(event.target)) taskMenu.open(event, taskId);
+        if (taskId !== null && !isTaskControl(event.target) && source?.supports('archive') !== false)
+            taskMenu.open(event, taskId);
     };
 
     // Only real movement moves the cursor: a resting pointer under a list that scrolls to the keyboard cursor must not take it back.
@@ -337,7 +353,7 @@ export function Screen() {
                     showSubtasks={ui.tasksSubtasks}
                     onSubtasksChange={show => ui.setTasksSubtasks(show)}
                     inTask={scope !== undefined}
-                    createHint={isFull ? DEPTH_LIMIT_HINT : undefined}
+                    createHint={isFull ? DEPTH_LIMIT_HINT : unavailable}
                     onCreate={createTask}
                     filter={filter}
                     onFilterChange={setFilter}
@@ -349,7 +365,10 @@ export function Screen() {
                     onFilterOpenChange={onFilterOpenChange}
                     isArchive={isArchive}
                     onArchiveChange={showArchive}
+                    canArchive={source?.supports('archive') ?? true}
                 />
+
+                {unavailable !== undefined && <TasksUnavailable reason={unavailable} />}
 
                 {/* Keyed by the project: the screen stays mounted when the person switches between two projects that both show their archive, and the list of one must not stand under the other. */}
                 {isArchive && (
@@ -411,7 +430,7 @@ export function Screen() {
                                     openId={selected?.id ?? null}
                                     selectedIds={cursor.selected}
                                     onMove={move}
-                                    onArchive={archiveDropped}
+                                    onArchive={source?.supports('archive') === false ? undefined : archiveDropped}
                                 />
                             )}
                         </div>

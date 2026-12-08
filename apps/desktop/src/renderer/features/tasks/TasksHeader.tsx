@@ -47,6 +47,8 @@ export interface TasksHeaderProps {
     /** The screen shows the project's archive in place of the scope. The scope's path, the view, the search and the filter and the new-task button are for the scope, so they leave. */
     isArchive: boolean;
     onArchiveChange: (isArchive: boolean) => void;
+    /** The project has an archive to show: a Space of a backend has none yet. On when absent. */
+    canArchive?: boolean;
 }
 
 /**
@@ -73,6 +75,7 @@ export function TasksHeader({
     onFilterOpenChange,
     isArchive,
     onArchiveChange,
+    canArchive = true,
 }: TasksHeaderProps) {
     // One key switches the view, so both items carry its hint. A hint on the other item alone would move between them on every switch and rebuild the button that was just pressed.
     const switchView = commandTooltip('Switch view', 'tasks.view.toggle');
@@ -178,18 +181,20 @@ export function TasksHeader({
                 )}
 
                 {/* One item that is on or off, like the sub-tasks: the archive in place of the scope, and the scope as it was when it is off. */}
-                <ToggleButtonGroup
-                    aria-label="Archive"
-                    size="sm"
-                    disallowEmptySelection={false}
-                    selectedKeys={isArchive ? ['archive'] : []}
-                    onSelectionChange={keys => onArchiveChange(keys.has('archive'))}
-                >
-                    <ToggleButtonGroupItem value="archive" tooltip="Show the archived tasks">
-                        <Archive />
-                        Archive
-                    </ToggleButtonGroupItem>
-                </ToggleButtonGroup>
+                {canArchive && (
+                    <ToggleButtonGroup
+                        aria-label="Archive"
+                        size="sm"
+                        disallowEmptySelection={false}
+                        selectedKeys={isArchive ? ['archive'] : []}
+                        onSelectionChange={keys => onArchiveChange(keys.has('archive'))}
+                    >
+                        <ToggleButtonGroupItem value="archive" tooltip="Show the archived tasks">
+                            <Archive />
+                            Archive
+                        </ToggleButtonGroupItem>
+                    </ToggleButtonGroup>
+                )}
 
                 {!isArchive && (
                     <Button

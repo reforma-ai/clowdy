@@ -59,6 +59,13 @@ export function startTask(project: ProjectState, ui: ProjectUi, taskId: TaskId):
 
     if (!task) return false;
 
+    // The chat of a task of a shared Space is started on a machine of the backend, which the chat slice brings.
+    if (project.source && !project.source.supports('start')) {
+        toast.error({ message: project.source.whyNot('start')! });
+
+        return false;
+    }
+
     ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' });
 
     return true;

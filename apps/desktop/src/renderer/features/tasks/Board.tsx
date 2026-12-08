@@ -30,7 +30,7 @@ export interface BoardProps {
     /** A card was dropped on a column. Called also when the card is already there. */
     onMove: (taskId: TaskId, statusId: string) => void;
     /** A card was dropped on the Archive target, which is there only while a card is dragged. */
-    onArchive: (taskId: TaskId) => void;
+    onArchive?: (taskId: TaskId) => void;
 }
 
 /**
@@ -126,11 +126,11 @@ export function Board({
                 ))}
             </div>
 
-            {dragging !== null && (
+            {dragging !== null && onArchive && (
                 <ArchiveDropTarget
                     onDropTask={taskId => {
                         endDrag();
-                        onArchive(taskId);
+                        onArchive?.(taskId);
                     }}
                 />
             )}
