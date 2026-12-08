@@ -283,6 +283,8 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Commits:** `64f89837` — backend installation binding, repository grants, scoped worker authorization and trusted execution hook. Independently reviewed; 14 GitHub/settings tests and 97 native Git/PR tests passed, daemon/protocol typechecks and scoped Biome passed. See service handoff for execution and UI gaps.
 
+**Execution follow-up:** `75bf7a1d` adds real ephemeral worker Git and backend PR execution; `9be21272` integrates the authorized Stage 5 contracts; `4948fbe9` binds execution to private-chat access, pinned machine/workspace and portable folder mapping, and wires the production worker resolver. Independent safety review completed. Integrated eight-suite run passed 57 tests/441 assertions; daemon typecheck, scoped Biome and whitespace checks passed. Reviewer separate run had one Git signing-agent fixture failure, while the integrated run passed it. No live GitHub/full suite. Initial team clone still needs explicit identity gating before Stage 5 native chat provisioning; Changes selection and live acceptance remain open.
+
 ## Stage 9 — Package and verify the integrated architecture
 
 **Depends on:** Stage 7, Stage 8
