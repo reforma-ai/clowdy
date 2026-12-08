@@ -95,7 +95,18 @@ const editor = () => (field() as HTMLElement & { editor: Editor }).editor;
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const tiles = () => [...container.querySelectorAll('[data-slot="attachments"] > *')];
 /** The line in the card that says why the message is not going. */
-const status = () => container.querySelector('[role="status"]:not([hidden])')?.textContent ?? '';
+const status = async () => {
+    const trigger =
+        container.querySelector<HTMLElement>('[role="button"][aria-disabled][aria-label="Send"]') ?? button('Send')!;
+    await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+        trigger.focus();
+    });
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    const text = document.querySelector('[role="tooltip"]')?.textContent;
+    act(() => trigger.blur());
+    return text;
+};
 
 function drag(type: string, transfer: DataTransfer, clientX = 0): DragEvent {
     const event = new DragEvent(type, { bubbles: true, cancelable: true, clientX });
@@ -273,7 +284,7 @@ describe('Composer files', () => {
             'Keep this message',
         ]);
         expect(button('Send')!.disabled).toBe(true);
-        expect(status()).toBe('Retry or remove the file that did not upload');
+        expect(await status()).toBe('Retry or remove the file that did not upload');
         await act(async () => button('Retry a.txt')!.click());
         await act(async () => button('Send')!.click());
         expect(sent[0]).toMatchObject({ text: 'Keep this message', attachmentIds: ['a-a.txt'] });
@@ -294,7 +305,7 @@ describe('Composer files', () => {
         expect(deletions).not.toHaveBeenCalled();
         // Nothing to upload it from again: the tile can only be removed, and the box says so.
         expect(button('Retry missing.txt')).toBeNull();
-        expect(status()).toBe('Remove the file that is no longer available, or attach it again');
+        expect(await status()).toBe('Remove the file that is no longer available, or attach it again');
         await act(async () => button('Remove missing.txt')!.click());
         await act(async () => button('Send')!.click());
         expect(sent[0]).toMatchObject({ attachmentIds: ['present'] });

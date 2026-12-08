@@ -62,6 +62,7 @@ const links: ConversationLinks = { attachmentBlob: async () => new Blob(), onOpe
 beforeEach(async () => {
     store = new RootStore(new FixtureTransport({ data: createFixtureData() }), { storage: memoryStorage() });
     await store.load();
+    await store.refreshAgents();
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -281,6 +282,16 @@ describe('ConversationView, the live line', () => {
 describe('ConversationView, the idle line', () => {
     const MINUTE = 60_000;
     const idle = () => container.querySelector<HTMLElement>('[data-slot="idle-notice"]');
+
+    beforeEach(async () => {
+        const data = createFixtureData();
+        // The default fixture ends with compaction, which deliberately suppresses the idle notice.
+        data.items['r-orch-2'] = data.items['r-orch-2'].slice(0, 6);
+        store.dispose();
+        store = new RootStore(new FixtureTransport({ data }), { storage: memoryStorage() });
+        await store.load();
+        await store.refreshAgents();
+    });
 
     afterEach(() => vi.useRealTimers());
 

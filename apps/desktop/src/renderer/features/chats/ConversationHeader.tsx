@@ -126,7 +126,9 @@ function ChatTitle({ chat, label }: { chat: Chat; label: string }) {
     return isRenaming ? (
         <TitleField chat={chat} onDone={() => setIsRenaming(false)} />
     ) : (
-        <span onDoubleClick={() => setIsRenaming(true)}>{label}</span>
+        <span title={label} onDoubleClick={() => setIsRenaming(true)}>
+            {label}
+        </span>
     );
 }
 

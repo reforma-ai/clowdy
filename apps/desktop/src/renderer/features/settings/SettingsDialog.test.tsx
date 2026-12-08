@@ -77,6 +77,7 @@ describe('the Settings window', () => {
             'Providers',
             'Delegation',
             'Skills',
+            'System Access',
             'About',
         ]);
         expect(windowEl()?.querySelector('nav [aria-current="page"]')?.textContent).toBe('Shortcuts');

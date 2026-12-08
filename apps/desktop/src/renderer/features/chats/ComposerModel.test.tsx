@@ -1083,7 +1083,7 @@ describe('in a chat', () => {
         // A chat from before models were stored: it ran on the agent's own default.
         const bare = (rest: Partial<Chat> = {}) => chatOn({ model: undefined, effort: undefined, ...rest });
 
-        it('reads the provider on the pill and "Default model" on the face, with the line that says what that means', async () => {
+        it('reads the provider on the pill and the default model on the face', async () => {
             await mount({ chat: bare(), run: runOf({ model: undefined, effort: undefined }) });
 
             expect(trigger()!.getAttribute('aria-label')).toBe('Model: Claude Code');
@@ -1091,7 +1091,7 @@ describe('in a chat', () => {
             await openPicker();
 
             expect(selectModel().textContent).toBe('Default model');
-            expect(dialog()!.textContent).toContain("Runs on Claude Code's own default until you pick a model");
+            expect(dialog()!.querySelectorAll('[role="option"][aria-selected="true"]')).toHaveLength(0);
             expect(slider()).toBeNull();
             expect(dialog()!.textContent).not.toContain('Reasoning effort');
         });

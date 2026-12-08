@@ -110,6 +110,13 @@ describe('GitHub access of a repository in the Changes tab', () => {
         expect(container.textContent).toContain('Connect the GitHub App');
     });
 
+    it('keeps the initial and unchanged granted reads from refreshing git facts', async () => {
+        await render({ state: 'granted', ...app });
+        expect(mocks.refresh).not.toHaveBeenCalled();
+        await act(async () => window.dispatchEvent(new Event('focus')));
+        expect(mocks.refresh).not.toHaveBeenCalled();
+    });
+
     it('rechecks on return and hides the card once the app repository is granted', async () => {
         await render({ state: 'grant_required', ...app });
         mocks.access.mockResolvedValue({ state: 'granted', ...app });

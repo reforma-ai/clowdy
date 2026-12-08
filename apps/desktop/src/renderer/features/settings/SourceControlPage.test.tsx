@@ -36,8 +36,8 @@ describe('the branch prefix of a new worktree', () => {
 
     it('is clowdy at first, with a line that says what it does and no period after it', () => {
         expect(prefixField().value).toBe('clowdy');
-        expect(container.textContent).toContain('Branches of new worktrees are named like clowdy/ab12cd34');
-        expect(container.textContent).not.toContain('such as clowdy/ab12cd34.');
+        expect(container.textContent).toContain('Branches of new worktrees are named like clowdy/feature');
+        expect(container.textContent).not.toContain('such as clowdy/feature.');
         expect(prefixNote()).toBeUndefined();
     });
 
@@ -46,7 +46,7 @@ describe('the branch prefix of a new worktree', () => {
 
         expect(branchPrefix.value).toBe('max');
         expect(localStorage.getItem('clowdy:branch-prefix')).toBe('"max"');
-        expect(container.textContent).toContain('named like max/ab12cd34');
+        expect(container.textContent).toContain('named like max/feature');
         expect(prefixNote()).toBeUndefined();
 
         type('team/max');

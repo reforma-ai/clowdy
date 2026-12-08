@@ -2255,6 +2255,9 @@ describe('Create PR in the sidebar', () => {
             ...original,
             head: { kind: 'branch', name: 'feature/switched', commit: 'f'.repeat(40) },
         });
+        vi.spyOn(transport, 'getGitHead').mockImplementation(async () =>
+            exists ? { branch: 'feature/switched' } : {}
+        );
 
         await act(async () => {
             refreshFolderGit(FIXTURE_PROJECT_ID, WORKTREE.folderId);

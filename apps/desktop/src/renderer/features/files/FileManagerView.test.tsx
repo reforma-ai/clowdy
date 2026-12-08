@@ -176,7 +176,7 @@ describe('the button that shows and hides the file tree', () => {
         expect(buttons()).toHaveLength(0);
     });
 
-    it("is one button, pressed in the sidebar's header while the tree shows, and in the editor's strip while it is hidden", async () => {
+    it('keeps the tree toggle in the editor strip and reflects whether the tree is shown', async () => {
         const onSidebarToggle = vi.fn();
 
         await manager.open('a.ts');
@@ -185,7 +185,7 @@ describe('the button that shows and hides the file tree', () => {
 
         expect(buttons()).toHaveLength(1);
         expect(buttons()[0]!.getAttribute('aria-pressed')).toBe('true');
-        expect(buttons()[0]!.closest('aside')).not.toBeNull();
+        expect(buttons()[0]!.closest('aside')).toBeNull();
 
         await press(buttons()[0]!);
 
@@ -343,7 +343,7 @@ describe('the filter in the header of the file tree', () => {
         });
     }
 
-    it("is the header's title, in place of a name for it, with the button that hides the tree after it", async () => {
+    it('is the sidebar header while the tree toggle stays in the editor', async () => {
         await manager.open('a.ts');
         draw({ onSidebarToggle: () => undefined });
         await settle();
@@ -352,7 +352,7 @@ describe('the filter in the header of the file tree', () => {
 
         expect(field().closest('aside')).not.toBeNull();
         expect(field().placeholder).toBe('Filter files');
-        expect(field().compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(toggle.closest('aside')).toBeNull();
         expect(container.querySelector('aside [role="tablist"]')).toBeNull();
     });
 
