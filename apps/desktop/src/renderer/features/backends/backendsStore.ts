@@ -28,10 +28,13 @@ export class BackendRequestError extends Error {
     }
 }
 
+/** What a backend's `forbidden` refusal says when it gives no words of its own. */
+export const NO_ACCESS = "You don't have access to that";
+
 const REFUSALS: Record<string, string> = {
     unreachable: "Can't reach the backend",
     unauthorized: 'The backend refused the credential',
-    forbidden: "You don't have access to that",
+    forbidden: NO_ACCESS,
     not_found: 'The backend does not know it',
 };
 
@@ -50,6 +53,11 @@ export class Backends {
     /** This computer's memberships and the Spaces its projects are linked to. */
     worker: WorkerBackendState = EMPTY_WORKER;
     workerFailed = false;
+    /**
+     * Whether the routed chats of this computer are known: `ready` once a read answered with them, `failed` when the read failed before that or the daemon
+     * answered without them. Until `ready`, a place of a project linked to a Space cannot tell which GitHub identity it may use.
+     */
+    workerChats: 'loading' | 'ready' | 'failed' = 'loading';
     directories = new Map<string, BackendDirectory>();
     /** When the last read ended: relative times ("last seen") are counted from it. */
     now = Date.now();
@@ -95,6 +103,7 @@ export class Backends {
         this.readFailed = false;
         this.worker = EMPTY_WORKER;
         this.workerFailed = false;
+        this.workerChats = 'loading';
         this.directories = new Map();
 
         if (!bridge) return { stop: () => undefined, loaded: Promise.resolve() };
@@ -142,27 +151,32 @@ export class Backends {
         return current !== undefined && isConnected(current) && current.backendId === connection.backendId;
     }
 
-    /** Reads what this computer is paired with. A failure keeps the last answer and says so. */
-    async refreshWorker(): Promise<void> {
+    /** Reads what this computer is paired with. A failure keeps the last answer and says so. Answers whether this read's answer is the one now kept. */
+    async refreshWorker(): Promise<boolean> {
         const { transport } = this;
 
-        if (!transport) return;
+        if (!transport) return false;
 
         const read = ++this.#workerReads;
 
         try {
             const worker = await transport.getBackendWorker();
 
-            runInAction(() => {
-                if (read !== this.#workerReads) return;
+            return runInAction(() => {
+                if (read !== this.#workerReads) return false;
 
                 this.worker = worker;
                 this.workerFailed = false;
+                this.workerChats = Array.isArray(worker.chats) ? 'ready' : 'failed';
+                return true;
             });
         } catch {
             runInAction(() => {
-                if (read === this.#workerReads) this.workerFailed = true;
+                if (read !== this.#workerReads) return;
+                this.workerFailed = true;
+                if (this.workerChats !== 'ready') this.workerChats = 'failed';
             });
+            return false;
         }
     }
 

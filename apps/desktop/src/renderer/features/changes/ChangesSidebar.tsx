@@ -17,16 +17,23 @@ import styles from './ChangesSidebar.module.css';
 import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
 import { CreatePullRequest } from './CreatePullRequest';
-import { createRepositoryButton } from './changesActions';
+import { createRepositoryButton, trackingOf } from './changesActions';
 import { GitHubAccessCard } from './GitHubAccessCard';
+import { GitHubGateNote } from './GitHubGateNote';
+import { GitHubIdentityPicker } from './GitHubIdentityPicker';
 import { GitHubSetup } from './GitHubSetup';
 import { gitFactsOf, placeRef } from './gitFacts';
+import { gitHubLookupBlock } from './gitHubIdentityGate';
+import { TEAM_PR_STATUS, TEAM_UPSTREAM } from './gitHubIdentityRules';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
+import { TeamPullRequest } from './TeamPullRequest';
+import { useActionGate } from './useChatGitHubIdentity';
 
 import type { GitStatus } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Place } from '../sidePanel/currentPlace';
+import type { GitHubIdentity } from './gitHubIdentity';
 import type { PlaceChanges } from './PlaceChanges';
 
 /** How the checked-out head is named: the branch, or the commit a detached head is at. Nothing until the status has been read, and for a folder that is no repository. */
@@ -48,11 +55,14 @@ export function ChangesSidebar({
     place,
     projectId,
     toggle,
+    gitHubIdentity,
 }: {
     model: PlaceChanges;
     place: Place;
     projectId: string;
     toggle: ReactNode;
+    /** The GitHub identity of the open chat, when it is a chat of a Space on a GitHub repository. */
+    gitHubIdentity?: GitHubIdentity;
 }) {
     const { facts } = model;
     const git = useFolderGit(projectId, place.folder.id, place.workspace);
@@ -78,9 +88,20 @@ export function ChangesSidebar({
             histories.rememberWorkspaceBranch(projectId, workspaceId, git.detached ? null : (git.branch ?? null));
         }
     }, [histories, projectId, workspaceId, git]);
+    // The open chat's own identity governs its actions; the reads shared by the folder's chats ask `gh` only when every chat there is local or on this
+    // computer's own account (`gitHubGateOf`).
+    const chatGate = useActionGate(facts);
+    const gate = chatGate?.kind === 'personal' ? undefined : chatGate;
+    const folderGate = gitHubLookupBlock(projectId, place.folder.id);
+    const lookupsOff = folderGate !== undefined;
     const history = useBranchPullRequests(
-        historyBranch ? { projectId, folderId: place.folder.id, branch: historyBranch } : undefined
+        historyBranch && !lookupsOff ? { projectId, folderId: place.folder.id, branch: historyBranch } : undefined
     );
+    const untracked =
+        status?.isRepository === true &&
+        status.head.kind === 'branch' &&
+        ['none', 'gone'].includes(trackingOf(status).kind);
+    const note = gate?.kind === 'blocked' && !gitHubIdentity ? gate : !gate ? folderGate : undefined;
     const pr = currentBranch && facts.pr?.head === currentBranch ? facts.pr : undefined;
     const repo = facts.repo;
     const prStale = facts.pullRequest.stale;
@@ -102,7 +123,7 @@ export function ChangesSidebar({
         projectId,
         place: placeRef(facts.key),
         onAccessChanged: refreshAccess,
-        enabled: provider === 'GitHub' && !git?.gone,
+        enabled: provider === 'GitHub' && !git?.gone && !gate && !lookupsOff,
     });
 
     const priorRead = useRef({ history, generation: facts.generation });
@@ -164,6 +185,9 @@ export function ChangesSidebar({
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
                 {(rows.length > 0 || hint || status?.isRepository === true || offersRepository) && (
                     <div className={styles.facts}>
+                        {!git?.gone && gitHubIdentity && gitHubIdentity.applies !== false && (
+                            <GitHubIdentityPicker identity={gitHubIdentity} />
+                        )}
                         {!git?.gone && (
                             <RemoteMenu
                                 facts={facts}
@@ -173,9 +197,19 @@ export function ChangesSidebar({
                                 github={provider === 'GitHub' ? github : undefined}
                             />
                         )}
-                        {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
+                        {!git?.gone &&
+                            !offersRepository &&
+                            !pr &&
+                            !hasOpen &&
+                            (gate ? <TeamPullRequest facts={facts} /> : <CreatePullRequest facts={facts} />)}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
-                        {!git?.gone && provider === 'GitHub' && (
+                        {!git?.gone && note && <GitHubGateNote gate={note} />}
+                        {!git?.gone && gate?.kind === 'team' && (
+                            <Text variant="xs" color="secondary" role="note">
+                                {untracked ? `${TEAM_PR_STATUS}. ${TEAM_UPSTREAM}.` : TEAM_PR_STATUS}
+                            </Text>
+                        )}
+                        {!git?.gone && provider === 'GitHub' && !gate && !lookupsOff && (
                             <GitHubAccessCard facts={facts} controller={github}>
                                 {(facts.access === 'no_gh' || facts.access === 'not_signed_in') && (
                                     <GitHubSetup facts={facts} />

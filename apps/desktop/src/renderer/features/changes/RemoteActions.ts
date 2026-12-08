@@ -4,6 +4,7 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 import { type Transport, TransportError } from '../../daemon/transport';
 import { type RemoteActionId, remoteNotice, syncBlock } from './changesActions';
 import { type PlaceFacts, placeRef } from './gitFacts';
+import { issuingChat, withIssuingChat } from './gitHubIdentityGate';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type { GitRemoteResult, GitSyncProgress, GitSyncResult, GitSyncTarget } from '@clowdy/protocol';
@@ -97,9 +98,12 @@ export class RemoteActions {
     run(id: DirectAction, { report = true }: { report?: boolean } = {}): Promise<RemoteOutcome> {
         if (this.facts.switching || this.facts.creatingPullRequest) return Promise.resolve(this.#switching(id));
 
+        // The chat that asked: every move to GitHub of this action is gated by it, also the ones after an `await`.
+        const chat = issuingChat();
+
         if (id === 'update') {
             const phase = observable.box<GitSyncProgress['phase'] | undefined>(undefined);
-            return this.#track({ id, phase }, this.#update(phase, report));
+            return this.#track({ id, phase }, this.#update(phase, report, chat));
         }
 
         if (id === 'fetch') {
@@ -114,6 +118,7 @@ export class RemoteActions {
             request,
             this.#perform(
                 id,
+                chat,
                 () => {
                     switch (id) {
                         case 'fetch':
@@ -136,19 +141,21 @@ export class RemoteActions {
         if (this.busy) return Promise.resolve(this.#switching('push'));
 
         const { key } = this.facts;
+        const chat = issuingChat();
         return this.#track(
             { id: 'push' },
-            this.#perform('push', () => this.transport.pushGit(key.projectId, placeRef(key), target), true)
+            this.#perform('push', chat, () => this.transport.pushGit(key.projectId, placeRef(key), target), true)
         );
     }
 
     /** An update that changed the local branch can sync exactly that result. Keep both steps under one UI pending state. */
-    async #update(phase: SyncPhase, report: boolean): Promise<RemoteOutcome> {
+    async #update(phase: SyncPhase, report: boolean, chat: string | undefined): Promise<RemoteOutcome> {
         const { key, status } = this.facts;
         const place = placeRef(key);
         const autoSync = sourceControlPreferences.autoSync && syncBlock(status.value) === undefined;
         const outcome = await this.#perform(
             'update',
+            chat,
             () => this.transport.updateGit(key.projectId, place, autoSync),
             report
         );
@@ -167,6 +174,7 @@ export class RemoteActions {
 
         const synced = await this.#perform(
             'sync',
+            chat,
             () =>
                 this.transport.syncGit(key.projectId, place, target, progress =>
                     runInAction(() => phase.set(progress.phase))
@@ -196,6 +204,7 @@ export class RemoteActions {
         if (this.facts.switching || this.facts.creatingPullRequest) return Promise.resolve(this.#switching('sync'));
 
         const { key } = this.facts;
+        const chat = issuingChat();
         const request = {
             id: 'sync' as const,
             phase: observable.box<GitSyncProgress['phase'] | undefined>(undefined),
@@ -204,6 +213,7 @@ export class RemoteActions {
             request,
             this.#perform(
                 'sync',
+                chat,
                 () =>
                     this.transport.syncGit(key.projectId, placeRef(key), target, progress => {
                         runInAction(() => request.phase.set(progress.phase));
@@ -237,6 +247,7 @@ export class RemoteActions {
 
     async #perform<T extends GitRemoteResult | GitSyncResult>(
         id: RemoteActionId,
+        chat: string | undefined,
         perform: () => Promise<T>,
         report: boolean,
         syncBranch?: string
@@ -244,7 +255,7 @@ export class RemoteActions {
         runInAction(() => this.#forget());
 
         try {
-            const result = await perform();
+            const result = await withIssuingChat(chat, perform);
             const notice = report ? remoteNotice(result) : undefined;
 
             if (notice) runInAction(() => this.#say(notice));
