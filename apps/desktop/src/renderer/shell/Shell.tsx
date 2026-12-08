@@ -6,6 +6,8 @@ import { useEffect } from 'react';
 import { Screen as AgentsScreen } from '../features/agents';
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { SharedHistory } from '../features/backends/SharedHistory';
+import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BrowserDownloads } from '../features/browser/BrowserDownloads';
 import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
@@ -13,12 +15,10 @@ import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
-import { Screen as TasksScreen } from '../features/tasks/Screen';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { useRootStore } from '../stores';
 import { FindBar } from './FindBar';
 import { NoProject } from './NoProject';
-import { ProjectSelect } from './ProjectSelect';
 import styles from './Shell.module.css';
 import { SyncBanner } from './SyncBanner';
 import { shellCommands } from './shellCommands';
@@ -113,22 +113,10 @@ function Outlet() {
 
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
 
-    if (project.backendOnly)
-        return (
-            <div className={styles.sharedSpace}>
-                {spaceSwitcher.mode === 'rail' && (
-                    <div className={styles.sharedSpaceTitle}>
-                        <Text variant="heading-4">{project.project.name}</Text>
-                    </div>
-                )}
-                {spaceSwitcher.mode !== 'rail' && (
-                    <div className={styles.sharedSpaceTitle}>
-                        <ProjectSelect />
-                    </div>
-                )}
-                <TasksScreen key={project.id} />
-            </div>
-        );
+    if (project.backendOnly) {
+        const choice = root.sharedSpaces.find(choice => keyOf(choice) === project.id);
+        return choice ? <SharedHistory choice={choice} /> : null;
+    }
     return <ProjectScreen />;
 }
 

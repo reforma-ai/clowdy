@@ -1,12 +1,13 @@
 import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
 import { ArrowUpRight, Globe } from '@clowdy/icons/14';
-import { useId } from 'react';
+import { use, useId } from 'react';
 
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { useRootStore } from '../stores';
 import { useBrowserEnabled } from '../stores/useBrowserEnabled';
 import styles from './BrowserSitePreview.module.css';
+import { StreamLinksContext } from './StreamLinks';
 
 import type { ReactNode } from 'react';
 
@@ -18,6 +19,7 @@ import type { ReactNode } from 'react';
 export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; url: string; title?: string }) {
     const root = useRootStore();
     const enabled = useBrowserEnabled();
+    const { machineContentUnavailable } = use(StreamLinksContext);
     const addressId = useId();
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
@@ -30,12 +32,19 @@ export function BrowserSitePreview({ image, url, title }: { image?: ReactNode; u
             host === '0.0.0.0' ||
             /^127(?:\.\d{1,3}){3}$/.test(host) ||
             /^\[::ffff:7f[0-9a-f]{2}:/i.test(host));
-    const unavailable = enabled
-        ? !window.desktop?.browser || !root.selectedProjectId || remoteLoopback
-        : remoteLoopback;
+    const unavailable =
+        machineContentUnavailable ||
+        (enabled ? !window.desktop?.browser || !root.selectedProjectId || remoteLoopback : remoteLoopback);
     const name = title || parsed.hostname;
     const action = enabled ? 'Open in Browser' : 'Open in system browser';
+    if (machineContentUnavailable)
+        return (
+            <span title={url}>
+                {name} — {url}
+            </span>
+        );
     const open = () => {
+        if (unavailable) return;
         if (!enabled) {
             window.open(url, '_blank', 'noopener');
             return;
