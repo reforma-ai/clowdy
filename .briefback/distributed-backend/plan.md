@@ -287,6 +287,8 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Initial onboarding follow-up:** `42448c70` closes native-before-team root clone: exact per-folder `gitIdentities` required before provisioning, owner-only explicit personal mode, all team grants checked before scoped clone, durable chat creation afterward, worker refuses native team clones. Root first-clone fixture uses real worker resolver/provisioner and WorkerChats with local Git only; retries reuse mappings. Independent review complete. Final 9-suite run: 52 tests/377 assertions passed; daemon/protocol typechecks, scoped Biome, whitespace checks passed. Team worktree creation explicitly fails closed until scoped worktree fetch is wired; Changes UI and live GitHub acceptance remain Review.
 
+**Team worktree follow-up:** `32f17c06` integrates `clowdy/dev` at `e5f65c859`; `2e46fe3e` supersedes the previous team-worktree restriction. Initial worktree selected repository requires clone+fetch grants before any network; scoped origin fetch precedes durable create, local base is pinned to a verified full commit, and actual first-turn checkout does not use native fetch. Scoped fetch prunes stale remote bases; hash/branch-name collisions cannot retarget the checkout. Independent review and integrated 12-suite rerun passed 112 tests/793 assertions; daemon/protocol typechecks, scoped Biome and whitespace checks passed. Earlier combined prune fixture failed once (mechanism unestablished); isolated and combined rerun passed with safe local diagnostics. No live GitHub. UI/live deployment acceptance remain Review.
+
 ## Stage 9 — Package and verify the integrated architecture
 
 **Depends on:** Stage 7, Stage 8

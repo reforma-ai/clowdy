@@ -82,14 +82,26 @@ same commandId and unchanged choices; changing choices requires a fresh commandI
 No credential or installation token is supplied by the UI. Existing prepared-chat
 Changes operations continue to use the explicit `/github/execute` contract above.
 
-Team `workspace.mode: "worktree"` is explicitly rejected before provisioning.
-The existing worktree creation path can fetch with native credentials; scoped
-worktree fetch wiring is required before enabling this combination. Team root
-checkout onboarding and personal owner-only worktree provisioning remain separate
-explicit choices. Agent-shell credential isolation is not implied.
+Team `workspace.mode: "worktree"` now uses the same selector and initial creation
+endpoint. The selected team folder requires both clone and fetch grants before
+any provisioning begins. After team clones, the backend sends an internal
+`initial: true` fetch to the authenticated worker, scoped to the exact portable
+folder/repository. Public Changes requests cannot set this internal field.
+The worker fetches through the existing hardened transport, then resolves the
+requested local/remote base to a full immutable commit hash. Durable chat creation
+contains policy and base choice, never credentials. The machine's workspace row
+pins the verified hash; first-turn worktree creation resolves that commit locally
+and performs no native network fetch. Missing base or denied/unavailable fetch
+fails rather than using an old ref or personal credentials.
+
+Selector API: send `workspace: {mode: "worktree", base: "origin/main"}` together
+with the exact `gitIdentities` map. Omitting base selects the mapped checkout's
+HEAD commit after scoped fetch. Local branch and full commit bases are resolved
+locally; remote bases must use origin tracking refs. The owning user can instead
+choose explicit personal identity, retaining existing native worktree behavior.
 
 Live GitHub granted/denied, remote TLS deployment, Windows physical execution,
-desktop selection and scoped team worktree creation remain Review gaps. Tests use mocked
+desktop selection remain Review gaps. Tests use mocked
 GitHub HTTP, local Git fixtures and real local backend/worker WebSockets only.
 The full suite has not been run.
 
@@ -109,3 +121,16 @@ real first-clone/provisioner/WorkerChats fixture with local Git and no GitHub
 configuration. Daemon/protocol typechecks, scoped Biome and whitespace checks
 passed. Independent review confirmed root first-clone ordering, no-selection and
 denial gates, idempotent retry and owner-only personal mode.
+
+Team-worktree implementation `2e46fe3e`, based on authorized integration
+`32f17c06` of `clowdy/dev` `e5f65c859`, supersedes prior unsupported-worktree notes.
+Real onboarding fixture creates an actual ready worktree whose HEAD equals the
+remote commit added after clone and fetched through scoped authorization. Tests
+also cover denied fetch before clone, unavailable/unauthenticated remote bases,
+deleted remote refs and a branch colliding with a full commit hash.
+
+Independent integrated rerun: 12 backend/task/chat/GitHub/provisioning/worktree
+suites, 112 tests/793 assertions passed, exit 0. Daemon/protocol typechecks, scoped
+Biome and whitespace checks passed. One earlier combined prune fixture failed
+without an established cause; isolated and combined rerun passed, with safe local
+Git diagnostics added for recurrence. No full workspace suite or live GitHub run.
