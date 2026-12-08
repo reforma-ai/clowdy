@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { EnvironmentsPage } from '../remote/EnvironmentsPage';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
-import { connectionName, groupMachines, isThisComputer } from './backendsView';
+import { isThisComputer } from './backendsView';
 import { MachineRow } from './MachineRow';
 import { PairMachine } from './PairMachine';
 import { Waiting } from './Waiting';
@@ -43,63 +43,53 @@ export function useMachinesPolling(store: Backends, intervalMs = MACHINES_POLL_M
 function BackendMachines({ store, connection }: { store: Backends; connection: BackendConnection }) {
     const directory = store.directories.get(connection.id);
     const { memberships } = store.worker;
-    const groups = directory ? groupMachines(directory.machines, directory.teams) : [];
+    const machines = directory?.machines ?? [];
 
     return (
-        <SettingsLayout.Section
-            title={connectionName(connection)}
-            description={connection.user ? `Signed in as ${connection.user.name}` : undefined}
-        >
-            <div className={styles.list}>
-                <PairMachine store={store} connection={connection} />
-                {!directory && <Waiting />}
-                {directory?.error && (
-                    <Text variant="sm" color="danger" role="alert">
-                        {directory.error}
-                    </Text>
-                )}
-                {directory && groups.length === 0 && !directory.error && (
-                    <Text variant="sm" color="secondary">
-                        No machines yet
-                    </Text>
-                )}
-                {directory &&
-                    groups.map(group => (
-                        <SettingsLayout.Card
-                            key={group.teamId ?? 'personal'}
-                            as="section"
-                            aria-label={group.title}
-                            divided
-                        >
-                            <SettingsLayout.Block>
-                                <Text variant="label">{group.title}</Text>
-                            </SettingsLayout.Block>
-                            {group.machines.map(machine => (
-                                <MachineRow
-                                    key={machine.id}
-                                    store={store}
-                                    connection={connection}
-                                    machine={machine}
-                                    teams={directory.teams}
-                                    isThisComputer={isThisComputer(machine, connection.backendId, memberships)}
-                                    now={store.now}
-                                />
-                            ))}
-                        </SettingsLayout.Card>
-                    ))}
-            </div>
-        </SettingsLayout.Section>
+        <div className={styles.list}>
+            <PairMachine store={store} connection={connection} />
+            {!directory && <Waiting />}
+            {directory?.error && (
+                <Text variant="sm" color="danger" role="alert">
+                    {directory.error}
+                </Text>
+            )}
+            {directory && machines.length === 0 && !directory.error && (
+                <Text variant="sm" color="secondary">
+                    No machines yet
+                </Text>
+            )}
+            {machines.map(machine => (
+                <SettingsLayout.Card key={machine.id} as="section" aria-label={machine.name}>
+                    <MachineRow
+                        store={store}
+                        connection={connection}
+                        machine={machine}
+                        teams={directory?.teams ?? []}
+                        isThisComputer={isThisComputer(machine, connection.backendId, memberships)}
+                        now={store.now}
+                    />
+                </SettingsLayout.Card>
+            ))}
+        </div>
     );
 }
 
 /**
- * Settings > Machines: for each connected backend, the machines the person can see, grouped by who they are shared with, and the ways to
+ * Settings > Machines: for each connected backend, the machines the person can see, and the ways to
  * add one. Personal machines are only ever the person's own. The page reads the lists again every few seconds while it is open.
  */
 export function MachinesPage() {
+    const hasLocalMachine = backends.connected.some(
+        connection =>
+            connection.kind === 'local' &&
+            backends.directories
+                .get(connection.id)
+                ?.machines.some(machine => isThisComputer(machine, connection.backendId, backends.worker.memberships))
+    );
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
-            <EnvironmentsPage />
+            <EnvironmentsPage hideLocal={hasLocalMachine} />
             <BackendMachineSections />
         </SettingsLayout.Page>
     );

@@ -124,22 +124,22 @@ describe('Machines page', () => {
         expect(text(container)).toContain('No backend is connected');
     });
 
-    it('groups the machines of a backend as Personal and one group per team, each with its platform and presence', async () => {
+    it('lists individual machines with their platform and presence', async () => {
         await draw();
 
         const section = container.querySelectorAll('section[aria-label]');
 
         expect([...section].map(node => node.getAttribute('aria-label'))).toEqual(
-            expect.arrayContaining(['Personal', 'Design'])
+            expect.arrayContaining(['Studio Mac', 'Build box', 'Ana laptop'])
         );
-        expect(text(group('Personal'))).toContain('Studio Mac');
-        expect(text(group('Personal'))).toContain('macOS');
-        expect(text(group('Personal'))).toContain('Online');
-        expect(text(group('Design'))).toContain('Build box');
-        expect(text(group('Design'))).toContain('Linux, last seen 3 hours ago');
-        expect(text(group('Design'))).toContain('Offline');
-        expect(text(group('Design'))).toContain('Ana laptop');
-        expect(text(group('Design'))).toContain('Windows');
+        expect(text(group('Studio Mac'))).toContain('Studio Mac');
+        expect(text(group('Studio Mac'))).toContain('macOS');
+        expect(text(group('Studio Mac'))).toContain('Online');
+        expect(text(group('Build box'))).toContain('Build box');
+        expect(text(group('Build box'))).toContain('Linux, last seen 3 hours ago');
+        expect(text(group('Build box'))).toContain('Offline');
+        expect(text(group('Ana laptop'))).toContain('Ana laptop');
+        expect(text(group('Ana laptop'))).toContain('Windows');
     });
 
     it('marks the machine this computer holds as its own on that backend', async () => {
@@ -148,23 +148,23 @@ describe('Machines page', () => {
             links: [],
         });
 
-        expect(text(group('Personal'))).toContain('This computer');
-        expect(text(group('Design'))).not.toContain('This computer');
+        expect(text(group('Studio Mac'))).toContain('This computer');
+        expect(text(group('Build box'))).not.toContain('This computer');
     });
 
     it('offers Share and Unpair only on the machines the member owns', async () => {
         await draw([TEAM_BACKEND]);
 
-        expect(buttonNamed(group('Personal'), 'Unpair Studio Mac')).toBeDefined();
-        expect(buttonNamed(group('Design'), 'Unpair Build box')).toBeDefined();
-        expect(buttonNamed(group('Design'), 'Unpair Ana laptop')).toBeUndefined();
-        expect(group('Design').querySelector('[aria-label="Share Build box with"]')).not.toBeNull();
-        expect(group('Design').querySelector('[aria-label="Share Ana laptop with"]')).toBeNull();
+        expect(buttonNamed(group('Studio Mac'), 'Unpair Studio Mac')).toBeDefined();
+        expect(buttonNamed(group('Build box'), 'Unpair Build box')).toBeDefined();
+        expect(buttonNamed(group('Ana laptop'), 'Unpair Ana laptop')).toBeUndefined();
+        expect(group('Build box').querySelector('[aria-label="Share Build box with"]')).not.toBeNull();
+        expect(group('Ana laptop').querySelector('[aria-label="Share Ana laptop with"]')).toBeNull();
     });
 
     it('asks before it unpairs, then removes the machine on the backend', async () => {
         await draw([TEAM_BACKEND]);
-        await press(buttonNamed(group('Design'), 'Unpair Build box'));
+        await press(buttonNamed(group('Build box'), 'Unpair Build box'));
 
         const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 
@@ -240,7 +240,7 @@ describe('Machines page', () => {
         act(() => root.render(<Page />));
         await settle();
 
-        expect(text(group('Personal'))).toContain('Studio Mac');
+        expect(text(group('Studio Mac'))).toContain('Studio Mac');
         expect(container.querySelector('[role="alert"]')?.textContent).toBe(
             "Couldn't read the teams: Can't reach the backend"
         );

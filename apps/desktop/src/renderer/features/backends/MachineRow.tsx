@@ -3,6 +3,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Devices, Trash } from '@clowdy/icons/14';
 import { useState } from 'react';
@@ -33,9 +34,11 @@ export interface MachineRowProps {
 export function MachineRow({ store, connection, machine, teams, isThisComputer, now }: MachineRowProps) {
     const [busy, setBusy] = useState(false);
     const isOwner = connection.user !== null && machine.ownerUserId === connection.user.id;
+    const personalOnly =
+        connection.kind === 'local' && machine.teamId === null && teams.length === 1 && teams[0]?.name === 'Personal';
     const choices = [
-        { id: PERSONAL, label: 'Personal only' },
-        ...teams.map(team => ({ id: team.id, label: team.name })),
+        { id: PERSONAL, label: 'Personal' },
+        ...teams.map(team => ({ id: team.id, label: team.name === 'Personal' ? 'Personal (team)' : team.name })),
     ];
     // A machine shared with a team the person left still holds that team's id: it stays a choice, so the select never shows nothing.
     const selected = machine.teamId ?? PERSONAL;
@@ -85,22 +88,32 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
                     ]}
                 />
             }
-            description={machineDescription(machine, now)}
+            description={
+                connection.kind === 'local'
+                    ? machineDescription(machine, now)
+                    : `${machineDescription(machine, now)}, ${connection.name}`
+            }
         >
             {isOwner && (
                 <div className={styles.machineActions}>
-                    <Select
-                        aria-label={`Share ${machine.name} with`}
-                        size="sm"
-                        items={items}
-                        selectedKey={selected}
-                        isDisabled={busy}
-                        onSelectionChange={(key: unknown) => {
-                            if (typeof key === 'string' && key !== selected) void share(key);
-                        }}
-                    >
-                        {choice => <ListBoxItem id={choice.id} text={choice.label} />}
-                    </Select>
+                    {personalOnly || (items.length === 1 && selected === PERSONAL) ? (
+                        <Text variant="sm" color="secondary">
+                            Personal
+                        </Text>
+                    ) : (
+                        <Select
+                            aria-label={`Share ${machine.name} with`}
+                            size="sm"
+                            items={items}
+                            selectedKey={selected}
+                            isDisabled={busy}
+                            onSelectionChange={(key: unknown) => {
+                                if (typeof key === 'string' && key !== selected) void share(key);
+                            }}
+                        >
+                            {choice => <ListBoxItem id={choice.id} text={choice.label} />}
+                        </Select>
+                    )}
                     <Button
                         variant="filling"
                         color="secondary"
