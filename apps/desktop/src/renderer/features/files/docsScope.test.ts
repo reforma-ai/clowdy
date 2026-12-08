@@ -71,14 +71,8 @@ describe('what the Docs tab draws', () => {
         expect(seen).toEqual([['briefback'], ['briefback', 'speckit']]);
     });
 
-    it('takes the folders and the Markdown files, and nothing else', async () => {
-        const { include } = docsScopeOf(await managerOf({}));
-
-        expect(include?.('.briefback/acp', 'directory')).toBe(true);
-        expect(include?.('.briefback/acp/plan.md', 'file')).toBe(true);
-        expect(include?.('.briefback/acp/a.MARKDOWN', 'file')).toBe(true);
-        expect(include?.('.briefback/config.json', 'file')).toBe(false);
-        expect(include?.('.briefback/acp/notes.mdx', 'file')).toBe(false);
+    it('takes every file below a root, not only the Markdown ones', async () => {
+        expect(docsScopeOf(await managerOf({})).include).toBeUndefined();
     });
 
     it('gives a new file .md unless the name already has a Markdown extension', async () => {
