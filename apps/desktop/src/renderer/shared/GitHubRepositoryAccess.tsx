@@ -45,6 +45,7 @@ export function useGitHubRepositoryAccess({
     const [loading, setLoading] = useState(true);
     const [switching, setSwitching] = useState<GitHubRepositoryAccessMode>();
     const [attempt, setAttempt] = useState(0);
+    const lastAccess = useRef<RepositoryAccess>(undefined);
     const changed = useRef(onAccessChanged);
     changed.current = onAccessChanged;
     const requests = useRef<Requests>({
@@ -56,6 +57,7 @@ export function useGitHubRepositoryAccess({
     });
     const { folderId, workspaceId } = place;
     useEffect(() => {
+        lastAccess.current = undefined;
         setAccess(undefined);
         setError('');
         setLoading(true);
@@ -78,7 +80,18 @@ export function useGitHubRepositoryAccess({
                 if (!current.active || request !== current.sequence) return;
                 setAccess(result);
                 setError('');
-                if (result.state === 'granted') changed.current?.();
+                const previous = lastAccess.current;
+                lastAccess.current = result;
+                // Initial access and unchanged focus reads do not invalidate facts already being read.
+                if (
+                    result.state === 'granted' &&
+                    previous &&
+                    (previous.state !== 'granted' ||
+                        previous.owner !== result.owner ||
+                        previous.name !== result.name ||
+                        previous.mode !== result.mode)
+                )
+                    changed.current?.();
             } catch (failure) {
                 if (current.active && request === current.sequence) setError(errorText(failure));
             } finally {
@@ -114,6 +127,7 @@ export function useGitHubRepositoryAccess({
                 name: repository.name,
             });
             if (!current.active || request !== current.sequence) return;
+            lastAccess.current = result;
             setAccess(result);
             setLoading(false);
             changed.current?.();

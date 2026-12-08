@@ -10,7 +10,7 @@ import {
 import { type OverlayWidth, resolveOverlayWidth } from '../utils/resolveOverlayWidth';
 import styles from './Popover.module.css';
 
-import type { CSSProperties } from 'react';
+import type { CSSProperties, Ref } from 'react';
 import type { Spacing } from '../types';
 
 const PADDING_CLASSES: Record<PopoverSpacing, string> = {
@@ -30,6 +30,7 @@ export { OverlayTriggerStateContext };
 export type PopoverSpacing = Spacing | 'none';
 
 export interface PopoverProps extends Omit<RACPopoverProps, 'className' | 'style'> {
+    ref?: Ref<HTMLDivElement>;
     className?: string;
     spacing?: PopoverSpacing;
     style?: CSSProperties;

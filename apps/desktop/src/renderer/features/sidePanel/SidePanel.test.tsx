@@ -40,6 +40,11 @@ vi.mock('../files/FilesTab', async () => {
         },
     };
 });
+// Keep message content while excluding asynchronous syntax highlighting from panel composition checks.
+vi.mock('@clowdy/components/CodeHighlighter', async importOriginal => ({
+    ...(await importOriginal<typeof import('@clowdy/components/CodeHighlighter')>()),
+    CodeHighlighter: ({ code }: { code: string }) => <pre>{code}</pre>,
+}));
 // So has the terminal.
 vi.mock('../terminal/TerminalTab', () => ({ default: () => <p>The terminal</p> }));
 // And the tasks.

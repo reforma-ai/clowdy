@@ -144,7 +144,7 @@ describe('Briefback recommendation', () => {
             operation = Promise.resolve(dialog.onConfirm());
         });
         expect(button().disabled).toBe(true);
-        expect(container.querySelector('[role="status"]')).not.toBeNull();
+        expect(toast.queue.visibleToasts.some(item => item.content.progress)).toBe(true);
         expect(transport.installBriefback).toHaveBeenCalledWith('first');
         await act(async () => {
             transport.getBriefbackStatus.mockResolvedValue(complete);

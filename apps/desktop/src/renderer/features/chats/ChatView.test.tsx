@@ -1811,8 +1811,8 @@ describe('Edit in a chat', () => {
             await openEdit(SECOND);
 
             expect(tilesIn(frame())).toHaveLength(2);
-            expect(frame()?.textContent).toContain('notes.txt');
-            expect(frame()?.textContent).toContain('build.log');
+            expect(frame()?.querySelector('[role="group"][aria-label="notes.txt"]')).not.toBeNull();
+            expect(frame()?.querySelector('[role="group"][aria-label="build.log"]')).not.toBeNull();
 
             // One is taken off the message.
             await act(async () =>

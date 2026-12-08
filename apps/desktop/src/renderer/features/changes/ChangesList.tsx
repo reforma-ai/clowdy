@@ -87,12 +87,7 @@ export function ChangesList({
                     title={LIST_TEXT.allViewed}
                     description={LIST_TEXT.allViewedHint}
                     action={
-                        <Button
-                            variant="filled"
-                            color="secondary"
-                            size="sm"
-                            onPress={() => model.setHideViewed(false)}
-                        >
+                        <Button variant="filled" color="secondary" size="sm" onPress={() => model.setHideViewed(false)}>
                             Show viewed files
                         </Button>
                     }

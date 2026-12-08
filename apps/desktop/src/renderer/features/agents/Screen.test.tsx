@@ -26,6 +26,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { hotkeys, installDispatcher } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
+import { TitleBand } from '../../shell/TitleBand';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { BrowserWelcome } from '../browser/BrowserWelcome';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
@@ -113,6 +114,7 @@ const draw = (before?: () => void) =>
         before?.();
         reactRoot.render(
             <RootStoreProvider value={store}>
+                <TitleBand />
                 <Screen />
             </RootStoreProvider>
         );
@@ -648,7 +650,7 @@ describe('the new-chat row', () => {
         expect(isSelected(`@draft:${ui().draftId}`)).toBe(true);
         expect(container.querySelector('[data-testid="chat"]')).toBeNull();
         expect(field()).not.toBeNull();
-        expect(container.textContent).toContain('What should we work on?');
+        expect(container.querySelector('[contenteditable="true"][aria-label="Message"]')).not.toBeNull();
 
         await draw(() => ui().openDraft());
 
@@ -1340,7 +1342,7 @@ describe('grouped by folder', () => {
 
             expect(folderSelect()).toBeNull();
             expect(folderLine()).toBeNull();
-            expect(container.textContent).toContain('What should we work on?');
+            expect(container.querySelector('[contenteditable="true"][aria-label="Message"]')).not.toBeNull();
         });
 
         it('lists a folder that is gone from the disk, and does not let it be picked', async () => {
