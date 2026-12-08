@@ -10,8 +10,8 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { backends } from './backendsStore';
-import { connectionName } from './backendsView';
 import { keyOf } from './sharedSpaceDirectory';
+import { Waiting } from './Waiting';
 
 import type { BackendResolvedSettings, BackendSettings, BackendSettingsScope } from '@clowdy/protocol';
 import type { SharedSpace } from './sharedSpaceDirectory';
@@ -24,7 +24,11 @@ export const SharedPreferences = observer(function SharedPreferences({ choice }:
         current.backendId !== choice.connection.backendId ||
         current.user?.id !== choice.connection.user?.id
     )
-        return <Text>Settings unavailable</Text>;
+        return (
+            <Text variant="sm" color="secondary">
+                Shared preferences unavailable
+            </Text>
+        );
     return <Preferences key={keyOf(choice)} choice={choice} />;
 });
 
@@ -93,7 +97,7 @@ function Preferences({ choice }: { choice: SharedSpace }) {
             if ((scope !== 'user' && !before.admin) || before.resolved[scope].revision !== data[scope].revision) {
                 setData(before.resolved);
                 setAdmin(before.admin);
-                setError('Preferences changed — try again');
+                setError('Preferences changed, try again');
                 return;
             }
             await backends.request(
@@ -123,13 +127,13 @@ function Preferences({ choice }: { choice: SharedSpace }) {
     }
 
     return (
-        <SettingsLayout.Section title="Shared preferences" description={connectionName(connection)}>
+        <SettingsLayout.Page>
             {error && (
-                <Text role="alert" color="danger">
+                <Text variant="sm" role="alert" color="danger">
                     {error}
                 </Text>
             )}
-            {!data && !error && <Text>Loading preferences…</Text>}
+            {!data && !error && <Waiting />}
             {data &&
                 (['user', 'space', 'team'] as const).map(scope => (
                     <PreferenceCard
@@ -141,11 +145,11 @@ function Preferences({ choice }: { choice: SharedSpace }) {
                         save={values => save(scope, values)}
                     />
                 ))}
-        </SettingsLayout.Section>
+        </SettingsLayout.Page>
     );
 }
 
-const SOURCE = { default: 'Default', user: 'Member', space: 'Space', team: 'Team policy' };
+const SOURCE = { default: 'Default', user: 'Your preference', space: 'Space', team: 'Team policy' };
 
 function PreferenceCard({
     scope,
@@ -168,7 +172,7 @@ function PreferenceCard({
         return save(next);
     }
     const source = (key: keyof BackendSettings) => SOURCE[data.sources[key] ?? 'default'];
-    const description = (key: keyof BackendSettings, value: string) => `Effective: ${value} (${source(key)})`;
+    const description = (key: keyof BackendSettings, value: string) => `${source(key)}: ${value}`;
     const branch = values.branchPrefix;
     const [draft, setDraft] = useState<string>();
     const problem = draft === undefined ? undefined : branchPrefixProblem(draft);
@@ -183,7 +187,7 @@ function PreferenceCard({
     const boolKey = (value: boolean | undefined) => (value === undefined ? 'inherit' : value ? 'on' : 'off');
     return (
         <SettingsLayout.Section
-            title={scope === 'user' ? 'Member preferences' : scope === 'space' ? 'Space overrides' : 'Team policy'}
+            title={scope === 'user' ? 'Your preferences' : scope === 'space' ? 'Space preferences' : 'Team policy'}
             aside={
                 readOnly ? (
                     <Text variant="sm" color="secondary">
@@ -196,7 +200,7 @@ function PreferenceCard({
                 <SettingsLayout.Row
                     title="Branch prefix"
                     description={problem ?? description('branchPrefix', branchPrefixOf(data.values.branchPrefix))}
-                    controlWidth="14rem"
+                    controlWidth="12rem"
                 >
                     <Input
                         type="text"
@@ -221,6 +225,7 @@ function PreferenceCard({
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
                     title="PR attribution"
+                    controlWidth="12rem"
                     description={description(
                         'pullRequestAttribution',
                         data.values.pullRequestAttribution ? 'On' : 'Off'
@@ -235,6 +240,7 @@ function PreferenceCard({
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
                     title="Delete archived chats"
+                    controlWidth="12rem"
                     description={description('archiveRetention', retention(data.values.archiveRetention))}
                 >
                     <Choice
@@ -270,6 +276,7 @@ function PreferenceCard({
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
                     title="Delegation"
+                    controlWidth="12rem"
                     description={description(
                         'delegation',
                         `Workflows ${effectiveDelegation?.clowdyWorkflows === false ? 'off' : 'on'}, usage ${effectiveDelegation?.reduceUsageAt ?? 80}–${effectiveDelegation?.stopUsageAt ?? 100}%`
@@ -292,7 +299,7 @@ function PreferenceCard({
                                 onChange={enabled => change('delegation', { ...delegation, clowdyWorkflows: enabled })}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Reduce model usage at">
+                        <SettingsLayout.Row title="Reduce model usage at" controlWidth="12rem">
                             <Input
                                 type="number"
                                 size="sm"
@@ -311,7 +318,7 @@ function PreferenceCard({
                                 }}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Stop model usage at">
+                        <SettingsLayout.Row title="Stop model usage at" controlWidth="12rem">
                             <Input
                                 type="number"
                                 size="sm"

@@ -126,7 +126,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
         <DialogLayout
             className={styles.form}
             title="Add backend"
-            description="Connect to a collaboration backend you or your team host"
+            description="Connect to a self-hosted backend"
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="primary" fullWidth isPending={isPending}>
@@ -136,7 +136,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
         >
             <Field
                 label="Name"
-                description="Optional, defaults to the address"
+                description="Defaults to the address"
                 placeholder="Team backend"
                 autoFocus
                 value={name}
@@ -155,7 +155,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             <Field
                 label="Member credential"
                 type="password"
-                description="The credential your administrator created for you"
+                description="Provided by your administrator"
                 error={problems.token}
                 value={token}
                 onChange={value => {
@@ -165,7 +165,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             />
             <FormField layout="vertical">
                 <FormField.Label>Certificate authority</FormField.Label>
-                <FormField.Description>Optional, the PEM of a self-signed certificate to trust</FormField.Description>
+                <FormField.Description>Optional PEM certificate</FormField.Description>
                 <Textarea
                     aria-label="Certificate authority"
                     placeholder="-----BEGIN CERTIFICATE-----"

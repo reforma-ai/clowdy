@@ -2,9 +2,11 @@ import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
-import { Plus } from '@clowdy/icons/14';
+import { Text } from '@clowdy/components/Text';
+import { Plus, Server } from '@clowdy/icons/14';
 import { useMemo } from 'react';
 
+import { CardRow } from '../../../shared/CardRow';
 import { openAddProject } from '../../../shell/projectDialogs';
 import { slotOfProject } from '../../../shell/projectSwitch';
 import { useRootStore } from '../../../stores';
@@ -38,7 +40,12 @@ export function ProjectsPage() {
     return (
         <>
             <SettingsLayout.Pane paneKey={selected?.id ?? (shared && keyOf(shared))}>
-                {shared && <SharedPreferences choice={shared} />}
+                {shared && (
+                    <>
+                        <SettingsLayout.Intro>{connectionName(shared.connection)}</SettingsLayout.Intro>
+                        <SharedPreferences choice={shared} />
+                    </>
+                )}
                 {selected && (
                     <>
                         {note && <SettingsLayout.Intro>{note}</SettingsLayout.Intro>}
@@ -46,7 +53,7 @@ export function ProjectsPage() {
                     </>
                 )}
             </SettingsLayout.Pane>
-            <SettingsLayout.Page description="A space can hold several folders, so keep the repos that belong together in one">
+            <SettingsLayout.Page description="Organize related work and repositories">
                 <div className={styles.list}>
                     {personal && (
                         <ProjectRow
@@ -87,18 +94,30 @@ export function ProjectsPage() {
                         </SortableList>
                     )}
                     {root.sharedSpaces.map(choice => (
-                        <SettingsLayout.Row
+                        <CardRow
                             key={keyOf(choice)}
-                            title={choice.space.name}
-                            description={connectionName(choice.connection)}
+                            icon={<Server />}
+                            title={
+                                <Text variant="md" weight="medium" truncate>
+                                    {choice.space.name}
+                                </Text>
+                            }
+                            actions={
+                                <Button
+                                    variant="filling"
+                                    color="secondary"
+                                    size="sm"
+                                    aria-label={`Configure ${choice.space.name} on ${connectionName(choice.connection)}`}
+                                    onPress={() => root.ui.openProjectSettings(keyOf(choice))}
+                                >
+                                    Configure
+                                </Button>
+                            }
                         >
-                            <Button
-                                aria-label={`Configure ${choice.space.name} on ${connectionName(choice.connection)}`}
-                                onPress={() => root.ui.openProjectSettings(keyOf(choice))}
-                            >
-                                Configure
-                            </Button>
-                        </SettingsLayout.Row>
+                            <Text variant="sm" color="secondary" truncate>
+                                {connectionName(choice.connection)}
+                            </Text>
+                        </CardRow>
                     ))}
                 </div>
             </SettingsLayout.Page>

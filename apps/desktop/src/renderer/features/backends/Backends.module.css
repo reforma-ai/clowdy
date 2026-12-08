@@ -6,11 +6,12 @@
     gap: var(--spacing-lg);
 }
 
-/* The title of a row: the mark, the name and its badge on one line. */
+/* Keep names and statuses readable when the settings pane is narrow. */
 .title {
     display: flex;
     align-items: center;
-    gap: var(--spacing-md);
+    gap: var(--spacing-xs) var(--spacing-md);
+    flex-wrap: wrap;
     min-width: 0;
 }
 
@@ -28,8 +29,6 @@
 }
 
 .address {
-    @ruleset typography-text-code-sm;
-
     overflow-wrap: anywhere;
 }
 
@@ -61,4 +60,20 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-md);
+}
+
+.machineActions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    max-width: 100%;
+}
+
+.machineActions > :first-child {
+    width: 9rem;
+    min-width: 0;
+}
+
+.machineActions > :last-child {
+    flex-shrink: 0;
 }

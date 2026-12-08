@@ -16,7 +16,7 @@ import { Waiting } from './Waiting';
 
 import type { BackendConnection, BackendsBridge } from '../../../shared/backends';
 
-const DESCRIPTION = 'Collaboration backends keep the tasks, Spaces and machines your team shares';
+const DESCRIPTION = 'Manage backends for shared Spaces and tasks';
 
 /** Add backend, the main action of the Backends page: the window puts it at the end of the title's line. Nothing where the app has no backends. */
 export function AddBackendButton() {
@@ -68,7 +68,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
     };
 
     return (
-        <SettingsLayout.Card as="section" aria-label={name} divided>
+        <SettingsLayout.Card as="section" aria-label={name}>
             <SettingsLayout.Row
                 title={
                     <RowTitle
@@ -78,10 +78,20 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     />
                 }
                 description={
-                    <>
-                        <span className={styles.address}>{connection.url}</span>
-                        {connection.user && <span>{` as ${connection.user.name}`}</span>}
-                    </>
+                    <span className={styles.address}>
+                        {connection.url}
+                        {connection.user && ` as ${connection.user.name}`}
+                        {status.detail && (
+                            <Text
+                                variant="sm"
+                                color={connection.status === 'unavailable' ? 'secondary' : 'danger'}
+                                role="status"
+                            >
+                                {': '}
+                                {status.detail}
+                            </Text>
+                        )}
+                    </span>
                 }
             >
                 <div className={styles.actions}>
@@ -124,17 +134,6 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     )}
                 </div>
             </SettingsLayout.Row>
-            {status.detail && (
-                <SettingsLayout.Block>
-                    <Text
-                        variant="sm"
-                        color={connection.status === 'unavailable' ? 'secondary' : 'danger'}
-                        role="status"
-                    >
-                        {status.detail}
-                    </Text>
-                </SettingsLayout.Block>
-            )}
         </SettingsLayout.Card>
     );
 }
@@ -175,16 +174,11 @@ export function BackendsPage() {
 
     return (
         <SettingsLayout.Page description={DESCRIPTION}>
-            <SettingsLayout.Section
-                title="Backends"
-                description="Each one is a place where Spaces and machines are shared"
-            >
-                <div className={styles.list}>
-                    {connections.map(connection => (
-                        <BackendRow key={connection.id} bridge={bridge} connection={connection} />
-                    ))}
-                </div>
-            </SettingsLayout.Section>
+            <div className={styles.list}>
+                {connections.map(connection => (
+                    <BackendRow key={connection.id} bridge={bridge} connection={connection} />
+                ))}
+            </div>
         </SettingsLayout.Page>
     );
 }

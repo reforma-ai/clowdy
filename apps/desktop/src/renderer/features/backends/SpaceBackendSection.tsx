@@ -48,16 +48,13 @@ export function SpaceBackendSection({ projectId, projectName }: { projectId: str
     const description = !link
         ? THIS_COMPUTER_ONLY
         : connection
-          ? `${connectionName(connection)}, ${spaceName ?? link.spaceId}`
-          : 'A backend that is not connected now';
+          ? `${connectionName(connection)}, ${spaceName ?? 'Shared Space'}`
+          : 'Backend unavailable';
 
     return (
-        <SettingsLayout.Section
-            title="Backend"
-            description="Changing the backend leaves existing tasks where they are. Local chats stay on this computer."
-        >
+        <SettingsLayout.Section title="Backend">
             <SettingsLayout.Card>
-                <SettingsLayout.Row title="Tasks live on" description={description}>
+                <SettingsLayout.Row title="Task storage" description={description}>
                     <Button
                         variant="filling"
                         color="secondary"

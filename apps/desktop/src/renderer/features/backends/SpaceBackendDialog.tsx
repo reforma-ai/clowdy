@@ -102,7 +102,7 @@ function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
         <DialogLayout
             className={styles.form}
             title="Change backend"
-            description="Tasks of this Space will live on the backend you choose"
+            description="Existing tasks stay on their current backend"
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="primary" fullWidth isPending={isPending} isDisabled={!connection}>

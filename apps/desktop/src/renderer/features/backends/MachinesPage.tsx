@@ -12,7 +12,7 @@ import { Waiting } from './Waiting';
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
-const DESCRIPTION = 'The computers that run your agents for a backend';
+const DESCRIPTION = 'Computers that run agents for your backends';
 
 /** How often the list is read again while the page is open: no push stream exists. */
 export const MACHINES_POLL_MS = 10_000;

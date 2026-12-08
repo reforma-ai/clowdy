@@ -57,11 +57,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
         <SettingsLayout.Card divided>
             <SettingsLayout.Row
                 title="Add a machine"
-                description={
-                    local
-                        ? 'Make this computer a machine of its own backend'
-                        : 'Pair another computer with a one-time code, or make this one a machine of the backend'
-                }
+                description={local ? 'Run agents on this computer' : 'Pair a computer to run agents'}
             >
                 <div className={styles.actions}>
                     {!paired && (
@@ -74,7 +70,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                             onPress={() =>
                                 void run('self', async () => {
                                     await pairThisComputer(store, connection);
-                                    toast.success({ message: 'This computer is now a machine of the backend' });
+                                    toast.success({ message: 'This computer is paired' });
                                 })
                             }
                         >

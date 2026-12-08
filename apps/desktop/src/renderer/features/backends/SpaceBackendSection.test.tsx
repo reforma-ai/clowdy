@@ -83,11 +83,10 @@ describe('Space backend section', () => {
         expect(text()).toBe('');
     });
 
-    it('says tasks stay on this computer while the Space has no link, and what a change leaves behind', async () => {
+    it('says tasks stay on this computer while the Space has no link', async () => {
         await draw();
 
         expect(text()).toContain('This computer only');
-        expect(text()).toContain('leaves existing tasks where they are');
         expect(buttonNamed(container, 'Use this computer only')).toBeUndefined();
     });
 
@@ -109,7 +108,7 @@ describe('Space backend section', () => {
         await settle();
 
         expect(Modal.opened).toHaveLength(1);
-        expect(document.body.textContent).toContain('Tasks of this Space will live on the backend you choose');
+        expect(document.body.textContent).toContain('Existing tasks stay on their current backend');
         expect(document.body.querySelector('[aria-label="Backend"]')).not.toBeNull();
     });
 });

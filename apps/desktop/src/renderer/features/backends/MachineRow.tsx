@@ -88,7 +88,7 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
             description={machineDescription(machine, now)}
         >
             {isOwner && (
-                <div className={styles.actions}>
+                <div className={styles.machineActions}>
                     <Select
                         aria-label={`Share ${machine.name} with`}
                         size="sm"
