@@ -296,14 +296,24 @@ export class BackendChats {
         commandId: string,
         kind: BackendChatCommand['kind'],
         payload: Record<string, unknown>,
-        text: string | null
+        text: string | null,
+        /** A retry must carry the same payload; a create or fork retry is compared by its own fields instead. */
+        comparePayload = true
     ): BackendChatCommand {
         const requestId = `chat:${row.id}:${commandId}`;
         const existing = this.db
             .query('SELECT * FROM chat_commands WHERE chatId=? AND actorUserId=? AND id=?')
             .get(row.id, userId, commandId) as CommandRow | null;
         if (existing) {
-            if (existing.kind !== kind || existing.text !== text)
+            const stored = this.db
+                .query('SELECT payload FROM machine_requests WHERE machineId=? AND requesterUserId=? AND id=?')
+                .get(row.machineId, userId, existing.requestId) as { payload: string } | null;
+            // The whole payload (mode, files and their bytes) decides; the error names none of it.
+            if (
+                existing.kind !== kind ||
+                existing.text !== text ||
+                (comparePayload && stored?.payload !== JSON.stringify(payload))
+            )
                 throw new BackendError('conflict', 'The command ID was used for another command');
             return this.command(existing, row.machineId);
         }
@@ -448,7 +458,16 @@ export class BackendChats {
                         throw new BackendError('conflict', 'The command ID was used for another chat');
                     return {
                         chat: this.chat(prior),
-                        command: this.route(prior, actor, userId, commandId, 'create', {}, this.createText(prior)),
+                        command: this.route(
+                            prior,
+                            actor,
+                            userId,
+                            commandId,
+                            'create',
+                            {},
+                            this.createText(prior),
+                            false
+                        ),
                     };
                 }
                 const task = taskRef ? this.tasks.startable(spaceId, taskRef) : null;
@@ -574,12 +593,41 @@ export class BackendChats {
         return this.db
             .transaction(() => {
                 this.requireUsable(chatId);
+                // A successful edit replaces its original item, so validate retries against the stored command first.
+                const retried = this.db
+                    .query('SELECT 1 FROM chat_commands WHERE chatId=? AND actorUserId=? AND id=?')
+                    .get(chatId, userId, commandId);
+                if (retried) return this.route(row, actor, userId, commandId, 'edit', { itemId, text }, text);
                 const item = this.db
                     .query('SELECT body, actorUserId FROM chat_items WHERE chatId=? AND itemId=?')
                     .get(chatId, itemId) as { body: string | null; actorUserId: string | null } | null;
                 if (!item?.body || (JSON.parse(item.body) as StreamItem).body.kind !== 'user')
                     throw new BackendError('not_found', 'Message not found');
                 if (item.actorUserId !== userId) throw new BackendError('forbidden', 'Only its sender edits a message');
+                // An edit drops everything after the message: in a shared chat it must not take someone else's words with it.
+                const { runId, itemSeq } = this.db
+                    .query('SELECT runId, itemSeq FROM chat_items WHERE chatId=? AND itemId=?')
+                    .get(chatId, itemId) as { runId: string; itemSeq: number };
+                const others = this.db
+                    .query(
+                        `SELECT 1 FROM chat_items WHERE chatId=? AND runId=? AND itemSeq>? AND body IS NOT NULL
+                        AND json_extract(body,'$.body.kind')='user' AND json_extract(body,'$.body.from') IS NULL
+                        AND (actorUserId IS NULL OR actorUserId!=?) LIMIT 1`
+                    )
+                    .get(chatId, runId, itemSeq, userId);
+                const waiting = this.db
+                    .query(
+                        `SELECT 1 FROM chat_commands JOIN machine_requests ON machine_requests.machineId=?
+                            AND machine_requests.requesterUserId=chat_commands.actorUserId AND machine_requests.id=chat_commands.requestId
+                        WHERE chat_commands.chatId=? AND chat_commands.kind IN ('send','edit') AND chat_commands.actorUserId!=?
+                        AND machine_requests.state IN ('pending','delivered','accepted') LIMIT 1`
+                    )
+                    .get(row.machineId, chatId, userId);
+                if (others || waiting)
+                    throw new BackendError(
+                        'conflict',
+                        'Editing this message would remove later messages of other people; fork the chat from here instead'
+                    );
                 return this.route(row, actor, userId, commandId, 'edit', { itemId, text }, text);
             })
             .immediate();
@@ -597,6 +645,9 @@ export class BackendChats {
         const itemId = printable(body.itemId, 'itemId');
         const visibility = body.visibility ?? source.visibility;
         if (visibility !== 'private' && visibility !== 'team') throw invalid("visibility is 'private' or 'team'");
+        // A private conversation does not become the team's through a fork.
+        if (source.visibility === 'private' && visibility === 'team')
+            throw new BackendError('forbidden', 'A fork of a private chat stays private');
         const title = body.title === undefined ? `${source.title} (fork)`.slice(0, 200) : nameOf(body.title as string);
         return this.db
             .transaction(() => {
@@ -607,11 +658,14 @@ export class BackendChats {
                     )
                     .get(userId, commandId, spaceId) as ChatRow | null;
                 const text = `${chatId}:${itemId}`;
-                if (prior)
+                if (prior) {
+                    if (body.visibility !== undefined && prior.visibility !== visibility)
+                        throw new BackendError('conflict', 'The command ID was used for another chat');
                     return {
                         chat: this.chat(prior),
-                        command: this.route(prior, actor, userId, commandId, 'fork', {}, text),
+                        command: this.route(prior, actor, userId, commandId, 'fork', {}, text, false),
                     };
+                }
                 this.requireUsable(chatId);
                 const item = this.db
                     .query('SELECT body FROM chat_items WHERE chatId=? AND itemId=?')
@@ -714,6 +768,30 @@ export class BackendChats {
                 throw new BackendError('not_found', 'Question or request not found');
             })
             .immediate();
+    }
+
+    /** The sender of the source message a fork copied at this position, if this chat is a fork. */
+    private inheritedSender(chatId: string, itemSeq: number, text: string): string | null {
+        const fork = this.db.query("SELECT text FROM chat_commands WHERE chatId=? AND kind='fork'").get(chatId) as {
+            text: string | null;
+        } | null;
+        const cut = fork?.text?.indexOf(':') ?? -1;
+        if (!fork?.text || cut < 1) return null;
+        // Only what the fork copied: the run of the fork point, up to it.
+        const point = this.db
+            .query('SELECT runId, itemSeq FROM chat_items WHERE chatId=? AND itemId=?')
+            .get(fork.text.slice(0, cut), fork.text.slice(cut + 1)) as { runId: string; itemSeq: number } | null;
+        if (!point || itemSeq > point.itemSeq) return null;
+        const copies = this.db
+            .query(
+                `SELECT DISTINCT actorUserId FROM chat_items WHERE chatId=? AND runId=? AND itemSeq=? AND body IS NOT NULL
+                AND json_extract(body,'$.body.kind')='user' AND json_extract(body,'$.body.from') IS NULL
+                AND json_extract(body,'$.body.text')=?`
+            )
+            .all(fork.text.slice(0, cut), point.runId, itemSeq, text) as { actorUserId: string | null }[];
+        // One sender or none: an ambiguous copy is attributed to nobody.
+        const copied = copies.length === 1 && copies[0]?.actorUserId ? copies[0] : null;
+        return copied?.actorUserId ?? null;
     }
 
     /** Its sender takes back a command that has not reached the machine. */
@@ -873,16 +951,19 @@ export class BackendChats {
                     return;
                 const body = JSON.stringify(item);
                 if (body.length > MAX_ITEM) return;
-                // The acting user is kept only when that user routed a message to this chat.
+                // The acting user is kept only when that user routed a message to this chat; a message a fork copied keeps
+                // the sender of the source's message it copies (same position and words in the source chat).
                 const actorUserId =
                     typeof entry.actorUserId === 'string' &&
                     this.db
                         .query(
-                            "SELECT 1 FROM chat_commands WHERE chatId=? AND actorUserId=? AND kind IN ('create','send')"
+                            "SELECT 1 FROM chat_commands WHERE chatId=? AND actorUserId=? AND kind IN ('create','send','edit')"
                         )
                         .get(chatId, entry.actorUserId)
                         ? entry.actorUserId
-                        : null;
+                        : item.body.kind === 'user' && !item.body.from
+                          ? this.inheritedSender(chatId, item.seq, item.body.text)
+                          : null;
                 const existing = this.db
                     .query('SELECT body, actorUserId FROM chat_items WHERE chatId=? AND itemId=?')
                     .get(chatId, item.id) as { body: string | null; actorUserId: string | null } | null;

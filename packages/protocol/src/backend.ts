@@ -311,7 +311,8 @@ export interface BackendChatRoutes {
     'POST /v1/spaces/:space/chats/:chat/commands/:command/withdraw': { response: BackendChatCommand };
     /**
      * Rewrites the chat from one of the caller's own messages (`itemId` of a `user` item with `actorUserId` of the caller), as the
-     * daemon's `chat.edit`: the transcript from there on becomes tombstones and `text` is sent as a new turn.
+     * daemon's `chat.edit`: the transcript from there on becomes tombstones and `text` is sent as a new turn. Refused (`conflict`)
+     * while a later message of anyone else, or a waiting send of anyone else, would be dropped: fork the chat instead.
      */
     'POST /v1/spaces/:space/chats/:chat/edits': {
         body: { commandId: string; itemId: string; text: string };
@@ -319,7 +320,8 @@ export interface BackendChatRoutes {
     };
     /**
      * A new chat on the same machine with the conversation up to `itemId` (the daemon's `chat.fork`). The caller creates it, so it is
-     * theirs; `visibility` defaults to the source's. Its `fork` command settles it like a creation.
+     * theirs; `visibility` defaults to the source's, and a private source forks only into a private chat (`403`). Copied messages
+     * keep the `actorUserId` of the source messages. Its `fork` command settles it like a creation.
      */
     'POST /v1/spaces/:space/chats/:chat/forks': {
         body: { commandId: string; itemId: string; visibility?: 'private' | 'team'; title?: string };
