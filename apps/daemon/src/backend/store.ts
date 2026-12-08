@@ -17,7 +17,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Raised when a table changes; an older database is refused rather than migrated. */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict';
