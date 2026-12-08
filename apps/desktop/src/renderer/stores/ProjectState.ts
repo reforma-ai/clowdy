@@ -53,6 +53,9 @@ function group<K, V>(items: Iterable<V>, keyOf: (item: V) => K): Map<K, V[]> {
 }
 
 const byNumber = (a: Task, b: Task) => a.number - b.number;
+
+/** The events of the daemon's own task store: tasks, labels and comments. */
+const isLocalTaskEvent = (data: EventData): boolean => data.type.startsWith('task.');
 const byCreatedAt = (a: Run, b: Run) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
 
 /**
@@ -227,6 +230,9 @@ export class ProjectState implements TaskHost {
     }
 
     #apply(data: EventData, cursor: number): void {
+        // The tasks, labels and comments of a Space of a backend are the backend's: what the daemon says of its own store for the project does not reach the board.
+        if (this.source && isLocalTaskEvent(data)) return;
+
         switch (data.type) {
             case 'project.upserted':
                 this.project = data.project;
@@ -340,17 +346,25 @@ export class ProjectState implements TaskHost {
         if (JSON.stringify(board.labels) !== JSON.stringify(this.labels)) this.labels = board.labels;
 
         const ids = new Set(board.tasks.map(task => task.id));
-        let moved = false;
-
         for (const task of board.tasks) {
             const extras = board.extras.get(task.id)!;
+            const held = this.backendExtras.get(task.id);
+            this.archivedKnown.delete(task.id);
 
-            if (this.tasks.has(task.id) && this.backendExtras.get(task.id)?.revision === extras.revision) continue;
+            if (this.tasks.has(task.id) && held?.revision === extras.revision) {
+                // A claim moves without the task's revision: the extras follow it, and the task stays the object it was.
+                if (
+                    JSON.stringify(held.claim) !== JSON.stringify(extras.claim) ||
+                    held.assigneeUserId !== extras.assigneeUserId
+                )
+                    this.backendExtras.set(task.id, extras);
+
+                continue;
+            }
 
             this.tasks.set(task.id, task);
             this.backendExtras.set(task.id, extras);
             this.#taskIdsByKey.set(task.key, task.id);
-            moved = true;
         }
 
         for (const task of [...this.tasks.values()]) {
@@ -359,11 +373,13 @@ export class ProjectState implements TaskHost {
             this.tasks.delete(task.id);
             this.backendExtras.delete(task.id);
             this.#forgetKey(task);
-            moved = true;
         }
 
-        // The comments of a task are read from the backend: a Space that moved may have new ones.
-        if (moved || !this.source?.loaded) this.commentsReload++;
+        // The comments of a task are read from the backend, and a comment moves the Space's revision without the task's: every read of a board that moved may bring new ones.
+        this.commentsReload++;
+
+        // Archived tasks may change without moving any task on the active board.
+        this.archiveRevision++;
 
         if (this.status !== 'ready') this.status = 'ready';
     }
@@ -374,9 +390,44 @@ export class ProjectState implements TaskHost {
 
         if (held && held.revision > extras.revision) return;
 
+        // An archived task is off the board and in the archive: the window remembers it for its key.
+        if (task.archivedAt !== undefined) {
+            this.tasks.delete(task.id);
+            this.backendExtras.delete(task.id);
+            this.rememberArchived([task]);
+            this.archiveRevision++;
+
+            return;
+        }
+
+        if (this.archivedKnown.delete(task.id)) this.archiveRevision++;
+
         this.tasks.set(task.id, task);
         this.backendExtras.set(task.id, extras);
         this.#taskIdsByKey.set(task.key, task.id);
+    }
+
+    /** A task the backend deleted: gone from the board, the archive the window knows and the keys. */
+    removeBackendTask(taskId: TaskId): void {
+        const deleted = this.taskById(taskId);
+
+        this.tasks.delete(taskId);
+        this.backendExtras.delete(taskId);
+        this.archivedKnown.delete(taskId);
+        this.#forgetKey(deleted);
+        this.#bumpComments(taskId);
+        this.archiveRevision++;
+    }
+
+    /** A label the backend made or changed, taken in before the next board read brings it. */
+    upsertBackendLabel(label: TaskLabel): void {
+        this.labels = this.labels.some(held => held.id === label.id)
+            ? this.labels.map(held => (held.id === label.id ? label : held))
+            : [...this.labels, label];
+    }
+
+    removeBackendLabel(labelId: string): void {
+        this.labels = this.labels.filter(label => label.id !== labelId);
     }
 
     /**
@@ -390,6 +441,10 @@ export class ProjectState implements TaskHost {
         this.backendExtras.clear();
         this.archivedKnown.clear();
         this.#taskIdsByKey.clear();
+        // Keys and ids asked of the other store say nothing of this one; reads still in flight are dropped when they answer (`#readKey`, `#fetchTask`).
+        this.#unresolvedKeys.clear();
+        this.#reading.clear();
+        this.archiveRevision++;
         this.statuses = [];
         this.labels = [];
 
@@ -579,14 +634,13 @@ export class ProjectState implements TaskHost {
      */
     async #readKey(key: string): Promise<void> {
         const snapshots = this.#snapshots;
+        const source = this.source;
 
         try {
-            // A backend Space has no archive: a key it does not hold stays text.
-            if (!this.source) {
-                const { task } = await this.transport.getTaskDetailByKey(this.id, key);
+            const task = source ? await source.task(key) : (await this.transport.getTaskDetailByKey(this.id, key)).task;
 
-                if (task.projectId === this.id) this.rememberArchived([task]);
-            }
+            // A Space linked or unlinked meanwhile: the answer is of the store the project no longer shows.
+            if (task && task.projectId === this.id && source === this.source) this.rememberArchived([task]);
         } catch {
             // No such task, or a daemon out of reach: both are settled below, and a key that is not a task stays text.
         }
@@ -595,7 +649,7 @@ export class ProjectState implements TaskHost {
 
         if (!this.#heldTaskOfKey(key)) {
             // A read that began before a snapshot may describe what the snapshot has replaced: it is not held against its key, which is read again instead.
-            if (snapshots !== this.#snapshots) this.#waitingKeys.add(key);
+            if (snapshots !== this.#snapshots || source !== this.source) this.#waitingKeys.add(key);
             else this.#markUnresolved(key);
         }
 
@@ -623,7 +677,11 @@ export class ProjectState implements TaskHost {
         let reading = this.#reading.get(taskId);
 
         if (!reading) {
-            reading = this.#fetchTask(taskId).finally(() => this.#reading.delete(taskId));
+            const started: Promise<Task | undefined> = this.#fetchTask(taskId).finally(() => {
+                if (this.#reading.get(taskId) === started) this.#reading.delete(taskId);
+            });
+
+            reading = started;
             this.#reading.set(taskId, reading);
         }
 
@@ -631,12 +689,12 @@ export class ProjectState implements TaskHost {
     }
 
     async #fetchTask(taskId: TaskId): Promise<Task | undefined> {
+        const source = this.source;
+
         try {
-            if (this.source) return await this.source.task(taskId);
+            const task = source ? await source.task(taskId) : (await this.transport.getTaskDetail(taskId)).task;
 
-            const { task } = await this.transport.getTaskDetail(taskId);
-
-            if (task.projectId !== this.id) return undefined;
+            if (!task || task.projectId !== this.id || source !== this.source) return undefined;
 
             this.rememberArchived([task]);
 

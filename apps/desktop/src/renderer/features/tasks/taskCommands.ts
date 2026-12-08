@@ -95,7 +95,7 @@ export interface TaskCommandDeps {
      * that cancels. The daemon's refusals and the undo are its own (`archiveTasks`).
      */
     archive: (tasks: readonly Task[]) => void;
-    /** Whether the project's tasks can do it: a Space of a backend has no archive or delete yet. Everything is on when absent. */
+    /** Whether the project's tasks can do it: a Space of a backend may lack some (`BackendTaskSource.supports`). Everything is on when absent. */
     supports?: (capability: 'archive' | 'delete' | 'start') => boolean;
     /** Opens a picker beside the cursor task. */
     openPicker: (request: PickerRequest) => void;

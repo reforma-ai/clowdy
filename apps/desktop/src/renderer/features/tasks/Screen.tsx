@@ -112,9 +112,9 @@ export function Screen() {
     // Follows the Space's revision while its tasks are on show and the window is visible.
     useEffect(() => source?.watch(), [source]);
 
-    // A Space of a backend has no archive: a view of it that was left on before the link is closed.
+    // A Space whose backend cannot archive has no archive view: one that was left on before the link is closed.
     useEffect(() => {
-        if (source && ui.tasksArchive) ui.setTasksArchive(false);
+        if (source && !source.supports('archive') && ui.tasksArchive) ui.setTasksArchive(false);
     }, [source, ui]);
 
     // The cursor follows the open task, also one that has not reached the project yet (the daemon's event can come after the dialog that made it closed).

@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { toast } from '@clowdy/components/Toast';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { overrideTransport } from '../../daemon/testing';
@@ -7,6 +6,7 @@ import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import {
     buttonNamed,
+    click,
     closePage,
     draw,
     drawn,
@@ -76,10 +76,10 @@ describe('Tasks screen of a linked Space', () => {
         expect(itemOf('task_3')?.textContent).toContain('Working on a machine');
     });
 
-    it('has no archive: no toggle, no drop target, no Archive or Delete in the panel, and Start says why', async () => {
+    it('offers archive and delete, and keeps Start off with its reason', async () => {
         await mountLinked();
 
-        expect(buttonNamed('Archive')).toBeUndefined();
+        expect(buttonNamed('Archive')).toBeDefined();
 
         await draw(() => ui().openTask('task_1'));
 
@@ -87,11 +87,71 @@ describe('Tasks screen of a linked Space', () => {
 
         expect(start).toBeDefined();
         expect(start!.hasAttribute('disabled') || start!.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(buttonNamed(/^Archive/)).toBeUndefined();
+        expect(buttonNamed(/^Archive/)).toBeDefined();
 
         const remove = buttonNamed(/Delete/);
 
-        expect(remove!.hasAttribute('disabled') || remove!.getAttribute('aria-disabled') === 'true').toBe(true);
+        expect(remove!.hasAttribute('disabled') || remove!.getAttribute('aria-disabled') === 'true').toBe(false);
+        expect(project().source?.supports('external')).toBe(false);
+        expect(project().source?.whyNot('external')).toBe('Linear sync is not available for tasks of a shared Space');
+    });
+
+    it('names comment authors and offers Edit only on the own ones', async () => {
+        await mountLinked();
+        await page.store.command({ type: 'task.comment.add', taskId: 'task_1', body: 'Mine' });
+        await draw(() => ui().openTask('task_1'));
+        await wait(400);
+
+        const comments = [...page.container.querySelectorAll('[data-comment-id]')];
+
+        expect(comments.map(comment => comment.querySelector('header')?.textContent)).toEqual([
+            expect.stringContaining('Ana'),
+            expect.stringContaining('You'),
+        ]);
+        expect(comments.map(comment => buttonNamed('Edit comment', comment) !== undefined)).toEqual([false, true]);
+    });
+
+    it('lets a label be made from the picker', async () => {
+        await mountLinked();
+        await draw(() => ui().openTask('task_1'));
+        await click(buttonNamed('Add label'));
+        await wait(100);
+
+        expect(document.querySelector<HTMLInputElement>('[data-picker-popover] input')?.placeholder).toBe(
+            'Find or create a label…'
+        );
+    });
+
+    it('archives a task on the backend, shows it in the archive and restores it, with no daemon call', async () => {
+        await mountLinked();
+
+        const archived = await page.store.command({ type: 'task.archive', taskId: 'task_2' });
+
+        expect(archived.ok).toBe(true);
+        expect(project().tasks.has('task_2')).toBe(false);
+
+        await draw(() => ui().setTasksArchive(true));
+        await wait(400);
+
+        expect(page.container.textContent).toContain('Write the release notes');
+
+        const restored = await page.store.command({ type: 'task.unarchive', taskId: 'task_2' });
+
+        expect(restored.ok).toBe(true);
+        expect(project().tasks.has('task_2')).toBe(true);
+        expect(sent).toEqual([]);
+    });
+
+    it('deletes a task on the backend, and says why a claimed one stays', async () => {
+        await mountLinked();
+
+        expect((await page.store.command({ type: 'task.delete', taskId: 'task_2' })).ok).toBe(true);
+        expect(project().tasks.has('task_2')).toBe(false);
+        expect(await page.store.command({ type: 'task.delete', taskId: 'task_3' })).toMatchObject({
+            ok: false,
+            error: { code: 'conflict' },
+        });
+        expect(sent).toEqual([]);
     });
 
     it('sends a status change to the backend and nothing to the daemon', async () => {
@@ -102,17 +162,6 @@ describe('Tasks screen of a linked Space', () => {
         expect(result.ok).toBe(true);
         expect(project().tasks.get('task_2')?.statusId).toBe('st_doing');
         expect(sent).toEqual([]);
-    });
-
-    it('refuses a delete without a daemon call', async () => {
-        await mountLinked();
-
-        const error = vi.spyOn(toast, 'error');
-        const result = await page.store.command({ type: 'task.delete', taskId: 'task_2' });
-
-        expect(result).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-        expect(sent).toEqual([]);
-        expect(error).not.toHaveBeenCalled();
     });
 });
 

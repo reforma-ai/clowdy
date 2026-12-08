@@ -101,6 +101,7 @@ function fixtureTask(number: number, title: string, statusId: string, patch: Par
         createdAt: NOW,
         updatedAt: NOW,
         closedAt: null,
+        archivedAt: null,
         revision: 1,
         claim: null,
         locations: [],
@@ -131,7 +132,15 @@ function fixtureBoard() {
             } as unknown as BackendTask['claim'],
         }),
     ];
-    const comments: BackendTaskComment[] = [];
+    const comments: BackendTaskComment[] = [
+        {
+            id: 'comment_0',
+            taskId: 'task_1',
+            author: { kind: 'user', userId: 'user_ana' },
+            body: 'Ready for a first look',
+            createdAt: NOW,
+        },
+    ];
     const base = '/v1/spaces/space_site';
     const find = (id: string) => tasks.find(task => task.id === id || task.key === id);
     const apply = (task: BackendTask, body: BackendTaskInput & { expectedRevision?: number }) => {
@@ -177,13 +186,17 @@ function fixtureBoard() {
                 revision,
                 statuses: [...STATUSES],
                 labels,
-                tasks,
+                tasks: tasks.filter(task => task.archivedAt === null),
             } satisfies BackendTaskBoard;
 
         if (method === 'GET' && path === `${base}/folders`)
             return [{ id: 'folder_site', spaceId: 'space_site', name: 'website', git: null }];
 
-        if (method === 'GET' && path === `${base}/assignees`) return [{ id: 'user_max', name: 'Max' }];
+        if (method === 'GET' && path === `${base}/assignees`)
+            return [
+                { id: 'user_max', name: 'Max' },
+                { id: 'user_ana', name: 'Ana' },
+            ];
 
         if (method === 'POST' && path === `${base}/tasks`) {
             const input = body as BackendTaskInput & { title: string };
@@ -196,6 +209,80 @@ function fixtureBoard() {
             return task;
         }
 
+        if (method === 'POST' && path === `${base}/labels`) {
+            const input = body as { name: string; color?: string };
+
+            if (labels.some(label => label.name.toLowerCase() === input.name.toLowerCase())) return 'conflict';
+
+            labels.push({ id: `label_${labels.length + 1}`, name: input.name, color: input.color ?? '#26b5ce' });
+            revision++;
+
+            return labels.at(-1);
+        }
+
+        const labelPath = new RegExp(`^${base}/labels/([^/]+)$`).exec(path);
+
+        if (labelPath) {
+            const label = labels.find(candidate => candidate.id === labelPath[1]);
+
+            if (!label) return undefined;
+
+            if (method === 'PATCH') Object.assign(label, body);
+
+            if (method === 'DELETE') {
+                labels.splice(labels.indexOf(label), 1);
+                tasks.forEach(task => (task.labelIds = task.labelIds.filter(id => id !== label.id)));
+            }
+
+            revision++;
+
+            return method === 'DELETE' ? { labelId: label.id } : label;
+        }
+
+        if (method === 'GET' && path.startsWith(`${base}/archive`))
+            return {
+                tasks: tasks.filter(task => task.archivedAt !== null).sort((a, b) => b.archivedAt! - a.archivedAt!),
+                nextCursor: null,
+            };
+
+        const commentPath = new RegExp(`^${base}/tasks/([^/]+)/comments/([^/]+)$`).exec(path);
+
+        if (commentPath) {
+            const comment = comments.find(c => c.id === commentPath[2] && c.taskId === find(commentPath[1])?.id);
+
+            if (!comment) return undefined;
+
+            if (method === 'PATCH') {
+                comment.body = (body as { body: string }).body;
+                comment.editedAt = Date.now();
+            } else comments.splice(comments.indexOf(comment), 1);
+
+            revision++;
+
+            return method === 'PATCH' ? comment : { commentId: comment.id };
+        }
+
+        const actionPath = new RegExp(`^${base}/tasks/([^/]+)/(archive|unarchive)$`).exec(path);
+
+        if (method === 'POST' && actionPath) {
+            const task = find(actionPath[1]);
+
+            if (!task) return undefined;
+
+            if (actionPath[2] === 'archive') {
+                if (task.claim) return 'conflict';
+
+                task.archivedAt = Date.now();
+            } else task.archivedAt = null;
+
+            task.revision++;
+            revision++;
+
+            return actionPath[2] === 'archive'
+                ? { task, archived: [task.id], canceled: [] }
+                : { task, restored: [task.id] };
+        }
+
         if (taskPath) {
             const task = find(taskPath[1]);
 
@@ -203,6 +290,15 @@ function fixtureBoard() {
 
             if (method === 'GET' && !taskPath[2])
                 return { task, comments: comments.filter(c => c.taskId === task.id), children: [], dependents: [] };
+
+            if (method === 'DELETE' && !taskPath[2]) {
+                if (task.claim) return 'conflict';
+
+                tasks.splice(tasks.indexOf(task), 1);
+                revision++;
+
+                return { taskId: task.id };
+            }
 
             if (method === 'PATCH' && !taskPath[2]) {
                 const input = body as BackendTaskInput & { expectedRevision?: number };

@@ -47,7 +47,7 @@ export interface TasksHeaderProps {
     /** The screen shows the project's archive in place of the scope. The scope's path, the view, the search and the filter and the new-task button are for the scope, so they leave. */
     isArchive: boolean;
     onArchiveChange: (isArchive: boolean) => void;
-    /** The project has an archive to show: a Space of a backend has none yet. On when absent. */
+    /** The project has an archive to show: a Space whose backend cannot archive has none. On when absent. */
     canArchive?: boolean;
 }
 

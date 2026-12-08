@@ -52,6 +52,7 @@ export function mapTask(task: BackendTask, uiProjectId: string): Task {
         createdAt: task.createdAt,
         updatedAt: task.updatedAt,
         ...(task.closedAt !== null && { closedAt: task.closedAt }),
+        ...(task.archivedAt != null && { archivedAt: task.archivedAt }),
     };
 }
 
@@ -78,6 +79,7 @@ export function mapComment(comment: BackendTaskComment): TaskComment {
         author: mapActor(comment.author),
         body: comment.body,
         createdAt: comment.createdAt,
+        ...(comment.editedAt !== undefined && { editedAt: comment.editedAt }),
     };
 }
 

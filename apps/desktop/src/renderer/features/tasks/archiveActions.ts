@@ -127,7 +127,7 @@ export interface ArchiveContext {
  * covers every task given, so a selection is asked once. The daemon's refusals are the toast `sendEach` shows. The panel of a task that went into the archive closes.
  */
 export function archiveTasks({ root, project, ui, confirm, stack }: ArchiveContext, targets: readonly Task[]): void {
-    // A Space of a backend has no archive yet: nothing is sent, and the buttons that lead here are off.
+    // A Space whose backend cannot archive: nothing is sent, and the buttons that lead here are off.
     if (project.source && !project.source.supports('archive')) return;
 
     const tree = new TaskTree(project.taskList, project.statuses);
