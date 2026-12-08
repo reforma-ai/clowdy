@@ -136,13 +136,11 @@ export function LocalConnectionDetails() {
                     Turn on incoming access
                 </Button>
             )}
-            {(status?.status === 'on' || status?.status === 'failed' || status?.status === 'managed-by-env') && (
+            {(status?.status === 'on' || status?.status === 'failed') && (
                 <>
-                    {status.status !== 'managed-by-env' && (
-                        <Button variant="filling" color="secondary" isDisabled={busy} onPress={() => change(true)}>
-                            Rotate key
-                        </Button>
-                    )}
+                    <Button variant="filling" color="secondary" isDisabled={busy} onPress={() => change(true)}>
+                        Rotate key
+                    </Button>
                     <Button variant="filling" color="danger" isDisabled={busy} onPress={() => change(false)}>
                         Turn off
                     </Button>

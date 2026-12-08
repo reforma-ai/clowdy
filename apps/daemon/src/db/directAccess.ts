@@ -23,7 +23,25 @@ export interface DesktopDirectSetting {
 
 export function readDesktopDirect(db: Database): DesktopDirectSetting | undefined {
     const row = db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'desktopDirect'").get();
-    return row ? JSON.parse(row.value) : undefined;
+    if (!row) return undefined;
+
+    // A damaged or edited row leaves access off rather than stopping the daemon or accepting a malformed digest.
+    try {
+        const value: unknown = JSON.parse(row.value);
+        const setting = value as Partial<DesktopDirectSetting> | null;
+
+        return typeof setting?.host === 'string' &&
+            typeof setting.port === 'number' &&
+            Number.isInteger(setting.port) &&
+            setting.port >= 1 &&
+            setting.port <= 65535 &&
+            typeof setting.digest === 'string' &&
+            /^[a-f0-9]{64}$/.test(setting.digest)
+            ? { host: setting.host, port: setting.port, digest: setting.digest }
+            : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 export function writeDesktopDirect(db: Database, setting: DesktopDirectSetting | undefined): void {

@@ -1,7 +1,9 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, expect, test } from 'bun:test';
 import { TERMINAL_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
 
 import { loadConfig } from '../src/config';
+import { readDesktopDirect } from '../src/db/directAccess';
 import { cleanTempDirs, restartHarness, startHarness } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -233,6 +235,7 @@ test('desktop incoming access rejects remote administration and closes streams o
         const url = `http://127.0.0.1:${port}`;
         expect((await fetch(`${url}/v1/local/direct`, { headers: auth(key) })).status).toBe(404);
         expect((await fetch(`${h.url}/v1/local/direct`, { headers: auth(key) })).status).toBe(401);
+        expect((await fetch(`${url}/v1/health`, { headers: auth(token) })).status).toBe(401);
         const stream = await fetch(`${url}/v1/events`, { headers: auth(key) });
         expect(stream.status).toBe(200);
         const closed = stream.text().then(
@@ -293,5 +296,24 @@ test('environment managed access refuses desktop enable and rotation', async () 
         expect((await fetch(`${h.url}/v1/local/direct/rotate`, { method: 'POST', headers })).status).toBe(409);
     } finally {
         await h.stop();
+    }
+});
+
+test('a damaged desktop incoming access setting reads as off', () => {
+    const db = new Database(':memory:');
+    db.run('CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    const digest = 'a'.repeat(64);
+    const store = (value: string) =>
+        db.query("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('desktopDirect', ?)").run(value);
+    store(JSON.stringify({ host: '192.168.1.2', port: 4747, digest }));
+    expect(readDesktopDirect(db)).toEqual({ host: '192.168.1.2', port: 4747, digest });
+    for (const bad of [
+        '{',
+        'null',
+        JSON.stringify({ host: '192.168.1.2', port: 4747, digest: 'abc' }),
+        JSON.stringify({ host: 1, port: 0, digest }),
+    ]) {
+        store(bad);
+        expect(readDesktopDirect(db)).toBeUndefined();
     }
 });

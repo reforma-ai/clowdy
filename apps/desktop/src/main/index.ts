@@ -819,7 +819,8 @@ function start(): void {
             });
             if (!response.ok) {
                 const body = await response.json().catch(() => null);
-                throw new Error(body?.error?.message ?? body?.error ?? 'Could not update incoming access');
+                const reason = body?.error?.message ?? body?.error;
+                throw new Error(typeof reason === 'string' ? reason : 'Could not update incoming access');
             }
             return response.status === 204 ? undefined : response.json();
         };

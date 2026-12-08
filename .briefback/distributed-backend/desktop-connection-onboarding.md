@@ -56,7 +56,7 @@ On macOS arm64, the desktop connection, proxy, secret-storage, service, daemon p
 
 ### Runtime lifecycle update (CLO-663, CLO-664)
 
-Daemon slice `081b90fd0` implements authenticated loopback-only status, enable, rotate and revoke routes. Desktop settings persist host, port and a SHA-256 digest in `app_settings`; the daemon returns a generated 64-character API key only from enable or rotate. Rotation and disable close existing connections. Environment configuration wins and remains revocable through the existing local route.
+Daemon slice `081b90fd0` implements authenticated loopback-only status, enable, rotate and revoke routes. Desktop settings persist host, port and a SHA-256 digest in `app_settings`; the daemon returns a generated 64-character API key only from enable or rotate. Rotation and disable close existing connections. Environment configuration wins and is read-only in desktop settings.
 
 On macOS arm64, `bun test test/direct.test.ts test/direct-client.test.ts --timeout 20000` passed (exit 0, 9 tests, 107 assertions), daemon `bun run typecheck` passed (exit 0), and Biome on changed daemon/protocol files passed (exit 0). The Direct client integration test uses the actual desktop `DirectConnection` and proxy against a disposable daemon: issued key connects, old key receives 401 after rotation, replacement connects, enabled state survives restart, disable closes the port and off remains off after restart. Bind failure and environment-managed refusal are covered separately. Independent review prompted shutdown race guards and bounded request-body parsing.
 

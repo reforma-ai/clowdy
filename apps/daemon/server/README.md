@@ -151,7 +151,7 @@ Direct access is optional and off by default. Use SSH for a new Linux installati
 
 The desktop shows the API key only after enabling or rotating it. The daemon stores its SHA-256 digest, never the key itself. If you lose the key, choose **Rotate key** and update your clients. Rotation disconnects existing clients immediately. **Turn off** closes the listener and its connections and removes the stored key digest; enabling again creates a new key. These changes take effect without restarting the daemon. The chosen address, port and digest persist across daemon restarts; a bind failure appears in Connection settings and leaves local access available.
 
-A listener configured through environment variables is managed by the server configuration. Desktop settings show its address and allow revocation, but cannot enable or rotate it. The Linux package retains the commands below.
+A listener configured through environment variables is managed by the server configuration. Desktop settings show its address but cannot enable, rotate or turn it off. The Linux package retains the commands below.
 
 Set up and administer Tailscale, OpenVPN or another trusted network yourself. The daemon does not detect a VPN or encrypt this connection: HTTP and WebSocket traffic, including the API key, is plaintext. Anyone with the API key has full daemon access, including terminals and files. Restrict the network and firewall to trusted clients; do not bind a public interface.
 
