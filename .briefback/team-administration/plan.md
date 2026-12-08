@@ -91,14 +91,16 @@ The independent package smoke can proceed first. The identity and Space access f
 **Tasks:** `CLO-680`.
 **Depends on:** None.
 
-- [ ] Complete
-  - [ ] Build a harmless browser page using browser-compatible Clowdy components and styles.
-  - [ ] Include and serve the assets in a disposable packaged Linux backend, and document the supported browser access and certificate trust prerequisites. Default solo local installation does not require a web administration site.
+- [x] Complete
+  - [x] Build a harmless browser page using browser-compatible Clowdy components and styles.
+  - [x] Include and serve the assets in a disposable packaged Linux backend, and document the supported browser access and certificate trust prerequisites. Default solo local installation does not require a web administration site.
 
 **Read / files:** `packages/{components,styles,icons}`, backend package/build scripts and server documentation. Create a minimal web feature under `apps/`.
 **Done when:** The packaged backend serves the page in a standalone browser without Electron or authenticated data.
 **Verify:** Disposable Linux package/browser smoke.
-**Commits:** None yet.
+**Commits:** `f09acf0b8` static web asset delivery, `1df3a86a7` docs correction, integrated at `0a2b4ee9a`.
+
+**Checks:** Linux arm64 package on a disposable Ubuntu 24.04 host installed and upgraded twice; standalone Chrome on macOS rendered light/dark through an SSH tunnel and direct trusted HTTPS; an untrusted certificate was refused. The existing API and local desktop backend retained their guards. Independent Opus review findings were fixed. On integrated revision `0a2b4ee9a`, frozen install, 22 daemon package/backend/web tests, 22 desktop local backend tests, web typecheck and web production build all passed. Package/browser verification is from the source revision `f09acf0b8`; x64, other distributions, manual OS trust setup, Safari, Firefox, Windows/Linux browsers and the full suite were not checked.
 
 ## Stage 1 — Administrative identity, data upgrade and Space access
 
