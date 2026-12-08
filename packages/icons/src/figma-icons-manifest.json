@@ -738,6 +738,12 @@
                     "fingerprint": "c1872a65d4b2bc5dc25221dcfdbb3db49d609cf18bc9f283132f9f31bdd6e325",
                     "name": "info",
                     "sourceHash": "77f61f478d4035ca4d0f5296c313276fe23f7bd367ecf1ca2c3082b386dea261"
+                },
+                "16937:134922": {
+                    "file": "undo.svg",
+                    "fingerprint": "0dcac8e92d5844392ec9efc3c9674879bedc2746e970453b465007282233adc2",
+                    "name": "undo",
+                    "sourceHash": "a55536893aa7c16aa769051dcf3600141e243efc98453ab876ee537769762e72"
                 }
             },
             "nodeId": "5398:46775"
@@ -2292,6 +2298,12 @@
                     "name": "terminal",
                     "sourceHash": "bf88b32cdcdcd2e16ccb6a578a53ebc0d9911bc2b990439f4bc4a94b0e95dd78"
                 },
+                "16933:129275": {
+                    "file": "terminal-square.svg",
+                    "fingerprint": "80cd31ce55186fae3d5f94b6f2a8d943db61ada92c60eb72ff6761034999e9db",
+                    "name": "terminal-square",
+                    "sourceHash": "351f0f4ab116cdf7f73bce8119c2a58b986746acbdc25a23b51ba4a9caa06d1d"
+                },
                 "11397:32784": {
                     "file": "form.svg",
                     "fingerprint": "10563477493b63bf8e29a9be20eee11c5f70f139869e3152564445923bbc928b",
@@ -2471,6 +2483,12 @@
                     "fingerprint": "cb22872470bab1438eebea823d7283c353a5c4f7431a1873a5e06240ea47b898",
                     "name": "dialog",
                     "sourceHash": "95974d3364badd04904cf6e2758de93f03e64aac424a2f9f46ca8a83009a851a"
+                },
+                "16930:1671": {
+                    "file": "server.svg",
+                    "fingerprint": "c5f498f78111d783c2a9d6446162bbf9b0282b86d2c86dcb7250a7a49cea5012",
+                    "name": "server",
+                    "sourceHash": "ac339d7120e69206f11837134362b7135b218c7110c862df2b6f232a872b005b"
                 },
                 "11640:120270": {
                     "file": "switch.svg",
@@ -2867,6 +2885,12 @@
                     "fingerprint": "cf26e80e3149a3ec327a79bce086cd2cbabe4e33a93540358bddf325f35f7297",
                     "name": "spatula",
                     "sourceHash": "c0d6dda7e2a79d30089d9d49dc1eb6b1114ebd8c58c6a114b21a2fdcc63dd73f"
+                },
+                "16933:134902": {
+                    "file": "lock.svg",
+                    "fingerprint": "6e77b98cefc24b3e338093d19a6d0f6e7524d0ce94a7fe885716b94d84ce01eb",
+                    "name": "lock",
+                    "sourceHash": "341737ebf43b7997d58a6a5b100159082e563fa904bd074dc2eb7c6228a4d312"
                 }
             },
             "nodeId": "12522:118247"
@@ -3644,6 +3668,12 @@
                     "fingerprint": "5c867e8b6593a82c2ada47c47b8f396773d8277ceac96625c10a18ee63a908f6",
                     "name": "none",
                     "sourceHash": "51358bc86fc8e43ab75786a022c42896999b5cdcb3cbb4e9c095638a697c7891"
+                },
+                "16925:334": {
+                    "file": "computer-use..svg",
+                    "fingerprint": "6e328048b2d531e7614ba3381ac5bdcdd51c169076b77673bf31fa30754afc48",
+                    "name": "computer-use",
+                    "sourceHash": "775ddf62c10c01cdae539df5664edcc9569d0c31f5919c0a942daa467cc252e7"
                 }
             },
             "nodeId": "5398:46774"

@@ -219,7 +219,7 @@ describe('commandOf, flagsOf, summaryOf, commandText and helpOf', () => {
     test("the real thread_spawn takes --worktree and --no-worktree, and its help says what the option does and that merging the branch back is the parent's", () => {
         const real = threadTools(
             {
-                threads: undefined as never,
+                threads: { roleCatalog: () => [] } as never,
                 store: undefined as never,
                 runs: undefined as never,
                 workflows: undefined as never,

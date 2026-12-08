@@ -1,0 +1,147 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { TransportError } from '../daemon/transport';
+import { showGitFailure } from '../features/changes/GitFailureDialog';
+import { CloneJob } from './cloneJob';
+
+import type { Transport } from '../daemon/transport';
+
+const toasts = vi.hoisted(() => {
+    const handle = { update: vi.fn(), close: vi.fn() };
+
+    return { handle, progress: vi.fn(() => handle), success: vi.fn(), error: vi.fn() };
+});
+
+vi.mock('../features/changes/GitFailureDialog', () => ({ showGitFailure: vi.fn() }));
+vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
+
+afterEach(() => {
+    toasts.handle.update.mockClear();
+    toasts.handle.close.mockClear();
+    toasts.progress.mockClear();
+    toasts.success.mockClear();
+    toasts.error.mockClear();
+});
+
+/** A daemon whose clone the test ends itself. */
+function daemon() {
+    const control: {
+        signal?: AbortSignal;
+        report?: (progress: { label: string; percent?: number }) => void;
+        resolve?: (path: string) => void;
+        reject?: (error: unknown) => void;
+    } = {};
+    const cloneGit = vi.fn(
+        (_request: unknown, report?: typeof control.report, signal?: AbortSignal) =>
+            new Promise<string>((resolve, reject) => {
+                Object.assign(control, { signal, report, resolve, reject });
+                signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+            })
+    );
+
+    return { transport: { cloneGit } as unknown as Transport, cloneGit, control };
+}
+
+const REQUEST = { url: 'https://github.com/acme/booking-api.git', path: '/work/booking-api' };
+
+describe('a clone job', () => {
+    it('asks the daemon for the clone and shows a notification that can cancel it', () => {
+        const { transport, cloneGit } = daemon();
+        const job = new CloneJob(transport, REQUEST);
+
+        expect(cloneGit).toHaveBeenCalledWith(REQUEST, expect.any(Function), expect.any(AbortSignal));
+        expect(job.path).toBe('/work/booking-api');
+        expect(toasts.progress).toHaveBeenCalledWith(
+            expect.objectContaining({
+                title: 'Cloning repository',
+                cancel: expect.objectContaining({ label: 'Cancel' }),
+            })
+        );
+    });
+
+    it('keeps how far git has got, tells whoever listens, and clamps the percent', () => {
+        const { transport, control } = daemon();
+        const job = new CloneJob(transport, REQUEST);
+        const listener = vi.fn();
+        const stop = job.subscribe(listener);
+
+        expect(job.getSnapshot()).toEqual({ label: 'Starting the clone' });
+
+        control.report!({ label: 'Receiving objects', percent: 41.6 });
+
+        expect(job.getSnapshot()).toEqual({ label: 'Receiving objects', percent: 42 });
+        expect(toasts.handle.update).toHaveBeenLastCalledWith(42);
+        expect(listener).toHaveBeenCalledTimes(1);
+
+        control.report!({ label: 'Resolving deltas', percent: 140 });
+        expect(job.getSnapshot().percent).toBe(100);
+
+        control.report!({ label: 'Counting objects' });
+        expect(job.getSnapshot()).toEqual({ label: 'Counting objects' });
+
+        stop();
+        control.report!({ label: 'Receiving objects', percent: 5 });
+        expect(listener).toHaveBeenCalledTimes(3);
+    });
+
+    it('resolves the folder it made, says so, and closes its notification', async () => {
+        const { transport, control } = daemon();
+        const job = new CloneJob(transport, REQUEST);
+
+        control.resolve!('/private/work/booking-api');
+
+        await expect(job.result).resolves.toBe('/private/work/booking-api');
+        expect(toasts.success).toHaveBeenCalledWith(
+            expect.objectContaining({ title: 'Repository cloned', message: '/private/work/booking-api', timeout: 0 })
+        );
+        expect(toasts.handle.close).toHaveBeenCalled();
+    });
+
+    it('resolves nothing, and says nothing, when it was cancelled', async () => {
+        const { transport, control } = daemon();
+        const job = new CloneJob(transport, REQUEST);
+
+        job.cancel();
+
+        await expect(job.result).resolves.toBeUndefined();
+        expect(control.signal?.aborted).toBe(true);
+        expect(toasts.error).not.toHaveBeenCalled();
+        expect(toasts.success).not.toHaveBeenCalled();
+        expect(toasts.handle.close).toHaveBeenCalled();
+    });
+
+    it("resolves nothing and names git's reason and hint when the clone fails", async () => {
+        const { transport, control } = daemon();
+        const job = new CloneJob(transport, REQUEST);
+
+        control.reject!(new TransportError('Repository not found', 404, 'Check the address'));
+
+        await expect(job.result).resolves.toBeUndefined();
+        expect(toasts.error).toHaveBeenCalledWith(
+            expect.objectContaining({
+                title: "Couldn't clone the repository",
+                message: 'Repository not found — Check the address',
+            })
+        );
+    });
+});
+
+it('offers contextual authorization recovery for a clone refused before a folder exists', async () => {
+    const { transport, control } = daemon();
+    const job = new CloneJob(transport, REQUEST);
+    const details = {
+        github: 'grant_required',
+        owner: 'acme',
+        name: 'booking-api',
+        installUrl: 'https://github.com/apps/clowdy-app/installations/new',
+    };
+    control.reject!(new TransportError('Grant repository access', 409, undefined, details));
+    expect(await job.result).toBeUndefined();
+    expect(showGitFailure).toHaveBeenCalledWith(
+        "Couldn't clone the repository",
+        expect.objectContaining({ details }),
+        undefined,
+        transport
+    );
+    expect(toasts.error).not.toHaveBeenCalled();
+});

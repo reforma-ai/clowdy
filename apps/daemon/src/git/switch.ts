@@ -5,6 +5,7 @@ import { gitAnswer, gitRead } from '../domain/git';
 import { chatsWorkingIn } from '../domain/places';
 import { exclusive, pathKey } from '../domain/workspaces';
 import { CommandError, conflict, errorMessage, invalid, unavailable } from '../errors';
+import { disconnectedTransport } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { failureLine, printedLines, shownLine, writeLine } from './commit';
 import {
@@ -32,6 +33,7 @@ import type {
     Project,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
+import type { GitNetwork } from '../github/gitTransport';
 import type { Store } from '../store';
 import type { GitWritesOptions } from './commit';
 
@@ -96,12 +98,19 @@ export class GitSwitch {
     readonly environment: WriteEnvironment;
     readonly #store: Store;
     readonly #timeoutMs: number;
+    readonly #network: GitNetwork;
     readonly #stopper = new AbortController();
 
-    constructor({ store, environment = new WriteEnvironment(), timeoutMs = SWITCH_TIMEOUT_MS }: GitWritesOptions) {
+    constructor({
+        store,
+        environment = new WriteEnvironment(),
+        timeoutMs = SWITCH_TIMEOUT_MS,
+        network = disconnectedTransport(),
+    }: GitWritesOptions & { network?: GitNetwork }) {
         this.#store = store;
         this.environment = environment;
         this.#timeoutMs = timeoutMs;
+        this.#network = network;
     }
 
     /** Ends the git that is running, and refuses new switches. */
@@ -304,18 +313,21 @@ export class GitSwitch {
             if (request.originCommit !== undefined) {
                 await requireBranchTip(cwd, `refs/remotes/${ORIGIN}/${branch}`, request.originCommit);
                 const ref = `refs/heads/${branch}`;
-                await this.#runDeletion(
-                    cwd,
-                    env,
-                    [
-                        'push',
-                        '--no-follow-tags',
-                        '--no-recurse-submodules',
-                        `--force-with-lease=${ref}:${request.originCommit}`,
-                        ORIGIN,
-                        `:${ref}`,
-                    ],
-                    `delete ${branch} on ${ORIGIN}`
+                await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, (config, scoped, remote) =>
+                    this.#runDeletion(
+                        cwd,
+                        scoped,
+                        [
+                            ...config,
+                            'push',
+                            '--no-follow-tags',
+                            '--no-recurse-submodules',
+                            `--force-with-lease=${ref}:${request.originCommit}`,
+                            remote,
+                            `:${ref}`,
+                        ],
+                        `delete ${branch} on ${ORIGIN}`
+                    )
                 );
             }
         } catch (error) {

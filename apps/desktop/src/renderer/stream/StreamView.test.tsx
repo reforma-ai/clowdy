@@ -632,6 +632,26 @@ describe('runs of tool calls', () => {
         );
     });
 
+    it("says what Clowdy's own commands did to threads and tasks, not that commands ran", async () => {
+        await act(async () =>
+            root.render(
+                <StreamView
+                    items={[
+                        asked,
+                        bash(1, 'clowdy thread tell abc "Go on"'),
+                        bash(2, 'clowdy thread spawn --title "Check"'),
+                        bash(3, 'pwd'),
+                        said(4, 'Sent.', false),
+                    ]}
+                    active
+                />
+            )
+        );
+
+        expect(group('Messaged 1 thread, started 1 thread, ran 1 command')).toBeDefined();
+        expect(container.textContent).not.toContain('Ran 3 commands');
+    });
+
     it('starts the live phase closed and moves a finished edit from the loader into the summary', async () => {
         const read = item(1, {
             kind: 'tool',
@@ -675,6 +695,8 @@ describe('runs of tool calls', () => {
         await drawCalls('running');
         expect(group('Tools')!.getAttribute('aria-expanded')).toBe('false');
         expect(status()?.getAttribute('aria-label')).toBe('Running command date');
+        // The line of what runs is not a step of the list: no rule runs to it from the group above.
+        expect(status()?.hasAttribute('data-unconnected')).toBe(true);
         expect(container.textContent).not.toContain('whoami');
 
         await drawCalls('done');
@@ -946,6 +968,32 @@ describe('StreamView', () => {
         expect(container.textContent).toContain('Context compacted from 22.1K to 6.1K tokens');
         // A tool line would read the humanized name with the title as its chip.
         expect(container.textContent).not.toContain('Compact conversation');
+    });
+
+    it('only renders history from the penultimate completed compaction until expanded', async () => {
+        const compact = (n: number, state: 'done' | 'running') =>
+            item(n, { kind: 'tool', name: 'compact', toolCallId: `compact-${n}`, input: {}, state });
+        const history = [
+            ...items,
+            compact(4, 'done'),
+            item(5, { kind: 'user', text: 'Between compactions' }),
+            compact(6, 'done'),
+            item(7, { kind: 'user', text: 'Latest message' }),
+            compact(8, 'running'),
+        ];
+        await act(async () => root.render(<StreamView items={history.slice(0, 6)} trimCompactedHistory />));
+        expect(container.textContent).toContain('Fix the form');
+
+        await act(async () => root.render(<StreamView items={history} trimCompactedHistory />));
+        expect(container.textContent).not.toContain('Fix the form');
+        expect(container.textContent).toContain('Between compactions');
+        expect(container.textContent).toContain('Latest message');
+        const showOlder = [...container.querySelectorAll('button')].find(
+            button => button.textContent === 'Show older messages'
+        );
+        expect(showOlder).toBeDefined();
+        await act(async () => showOlder!.click());
+        expect(container.textContent).toContain('Fix the form');
     });
 
     it('ends on the compaction alone while it runs, without the working line under it', async () => {

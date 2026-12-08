@@ -29,6 +29,7 @@ export class BrowserControl {
     #identity = '';
 
     readonly #ended = new Set<string>();
+    readonly #closing = new Map<string, AbortController>();
     constructor(
         private readonly endLease: (leaseId: string) => void = () => undefined,
         private readonly execute?: (
@@ -36,7 +37,21 @@ export class BrowserControl {
             valid: () => boolean
         ) => Promise<BrowserResult | BrowserContext>,
         private readonly disconnect: () => void = () => undefined,
-        private readonly activity: (leaseId: string, callTitle?: string) => void = () => undefined
+        private readonly activity: (leaseId: string, callTitle?: string) => void = () => undefined,
+        private readonly native?: {
+            execute(request: { chatId: string; actionId: string; name: string; arguments: string }): Promise<string>;
+            cancel(actionId: string): void;
+            close(): void;
+        },
+        private readonly tabs?: (request: {
+            chatId: string;
+            spaceId: string;
+            mark?: { tabId: string; marker: 'deliverable' | 'handoff' };
+        }) => Promise<string>,
+        private readonly closeTab?: (
+            request: { chatId: string; spaceId: string; tabId: string },
+            signal: AbortSignal
+        ) => Promise<void>
     ) {}
 
     state(leaseId: string, state: 'active' | 'paused' | 'handed_off' | 'ended'): void {
@@ -80,6 +95,100 @@ export class BrowserControl {
                 if (type === 'action' && echoable(leaseId) && echoable(actionId))
                     answer({ leaseId, actionId, error: BROWSER_ERROR.invalidAction });
                 else socket.close();
+                return;
+            }
+            if (request.data.type === 'native-computer-cancel') {
+                this.#closing.get(request.data.actionId)?.abort();
+                this.native?.cancel(request.data.actionId);
+                return;
+            }
+            if (request.data.type === 'native-computer') {
+                const action = request.data;
+                const answerNative = (data: { result?: string; error?: string }) => {
+                    if (socket === this.#socket && socket.readyState === WebSocket.OPEN)
+                        socket.send(
+                            JSON.stringify({ type: 'native-computer-result', actionId: action.actionId, ...data })
+                        );
+                };
+                if (action.name === 'browser_close_tab' && !remote && this.closeTab) {
+                    let data: { spaceId?: unknown; tabId?: unknown } = {};
+                    try {
+                        const parsed: unknown = JSON.parse(action.arguments);
+                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) data = parsed;
+                    } catch {
+                        /* rejected below */
+                    }
+                    if (
+                        typeof data.spaceId !== 'string' ||
+                        !data.spaceId ||
+                        typeof data.tabId !== 'string' ||
+                        !data.tabId
+                    )
+                        answerNative({ error: BROWSER_ERROR.invalidAction });
+                    else {
+                        const controller = new AbortController();
+                        this.#closing.set(action.actionId, controller);
+                        void this.closeTab(
+                            { chatId: action.chatId, spaceId: data.spaceId, tabId: data.tabId },
+                            controller.signal
+                        )
+                            .then(
+                                () => answerNative({ result: '' }),
+                                error =>
+                                    answerNative({
+                                        error:
+                                            error instanceof Error
+                                                ? error.message.slice(0, 2048)
+                                                : 'Browser tab close failed',
+                                    })
+                            )
+                            .finally(() => this.#closing.delete(action.actionId));
+                    }
+                } else if (action.name === 'browser_tabs' && !remote && this.tabs) {
+                    let data: { spaceId?: unknown; tabId?: unknown; marker?: unknown } = {};
+                    try {
+                        data = JSON.parse(action.arguments);
+                    } catch {
+                        /* rejected below */
+                    }
+                    if (
+                        !data ||
+                        typeof data.spaceId !== 'string' ||
+                        !data.spaceId ||
+                        ((data.tabId !== undefined || data.marker !== undefined) &&
+                            (typeof data.tabId !== 'string' ||
+                                !data.tabId ||
+                                (data.marker !== 'deliverable' && data.marker !== 'handoff')))
+                    )
+                        answerNative({ error: BROWSER_ERROR.invalidAction });
+                    else
+                        void this.tabs({
+                            chatId: action.chatId,
+                            spaceId: data.spaceId,
+                            ...(typeof data.tabId === 'string' &&
+                            (data.marker === 'deliverable' || data.marker === 'handoff')
+                                ? { mark: { tabId: data.tabId, marker: data.marker } }
+                                : {}),
+                        }).then(
+                            result => answerNative({ result }),
+                            () => answerNative({ error: BROWSER_ERROR.tabHidden })
+                        );
+                } else if (
+                    remote ||
+                    !this.native ||
+                    action.name === 'browser_tabs' ||
+                    action.name === 'browser_close_tab'
+                ) {
+                    answerNative({ error: remote ? BROWSER_ERROR.remoteUnavailable : BROWSER_ERROR.unsupported });
+                } else {
+                    void this.native.execute(action).then(
+                        result => answerNative({ result }),
+                        error =>
+                            answerNative({
+                                error: error instanceof Error ? error.message.slice(0, 2048) : 'Computer action failed',
+                            })
+                    );
+                }
                 return;
             }
             if (request.data.type === 'end') {
@@ -132,6 +241,9 @@ export class BrowserControl {
         this.#socket = undefined;
         this.#identity = '';
         this.#ended.clear();
+        for (const controller of this.#closing.values()) controller.abort();
+        this.#closing.clear();
+        this.native?.close();
         if (socket) this.disconnect();
         socket?.close();
     }

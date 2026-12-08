@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyTool, describeTool, relativeToolPath } from './toolView';
+import { classifyTool, describeTool, inputText, relativeToolPath } from './toolView';
 
 describe('waiting tools', () => {
     it('uses a clock for agent waits and blocking Claude task output', () => {
@@ -172,6 +172,7 @@ describe('describeTool', () => {
             icon: 'tool',
             verb: 'Create task',
             target: 'Update the booking form',
+            shownKeys: ['title'],
         });
         expect(describeTool('spawnExecutor', 'not an object')).toEqual({
             icon: 'tool',
@@ -202,5 +203,53 @@ describe('classifyTool', () => {
         expect(classifyTool('list_dir', {})).toEqual({ activity: 'list', target: '.' });
         expect(classifyTool('create_task', { title: 'x' })).toEqual({ activity: 'other' });
         expect(classifyTool('Think', undefined)).toEqual({ activity: 'other' });
+    });
+});
+
+describe('browser calls', () => {
+    const icon = (operations?: string[]) => describeTool('browser', { title: 'Do it', operations }).icon;
+
+    it('takes the title for the verb and shows no other key of the input', () => {
+        expect(describeTool('browser', { title: 'Open the docs', url: 'https://example.com/' })).toMatchObject({
+            verb: 'Open the docs',
+            shownKeys: ['title', 'url', 'pageTitle', 'operations'],
+        });
+        expect(describeTool('browser', { code: 'await tab.goto(url)' }).verb).toBe('Using browser');
+    });
+
+    it('draws what the call did, the most telling operation first, and the globe when it is not said', () => {
+        expect(icon()).toBe('web');
+        expect(icon([])).toBe('web');
+        expect(icon(['read'])).toBe('look');
+        expect(icon(['scroll', 'read'])).toBe('scroll');
+        expect(icon(['type', 'read'])).toBe('type');
+        expect(icon(['click', 'scroll', 'read'])).toBe('click');
+        expect(icon(['drag', 'click'])).toBe('drag');
+        expect(icon(['navigate', 'click'])).toBe('web');
+        expect(icon(['app'])).toBe('app');
+        expect(icon(['wait'])).toBe('clock');
+        expect(icon(['unknown'])).toBe('web');
+    });
+});
+
+describe('inputText', () => {
+    it('gives a text input as it is and nothing for an empty one', () => {
+        expect(inputText('ls -la')).toBe('ls -la');
+        expect(inputText('  ')).toBeUndefined();
+        expect(inputText(undefined)).toBeUndefined();
+        expect(inputText(null)).toBeUndefined();
+    });
+
+    it('gives the one string a record is left with as it is, not as escaped JSON', () => {
+        expect(inputText({ title: 'Update', code: 'await tab.goto("x")' }, ['title'])).toBe('await tab.goto("x")');
+        expect(inputText({ text: 'a "quoted" line\nnext' })).toBe('a "quoted" line\nnext');
+    });
+
+    it('leaves out the keys the header shows and the empty ones', () => {
+        expect(inputText({ title: 'Update' }, ['title'])).toBeUndefined();
+        expect(inputText({ title: 'Update', note: '', extra: null }, ['title'])).toBeUndefined();
+        expect(inputText({ title: 'Update', priority: 2, labels: ['a'] }, ['title'])).toBe(
+            JSON.stringify({ priority: 2, labels: ['a'] }, null, 2)
+        );
     });
 });

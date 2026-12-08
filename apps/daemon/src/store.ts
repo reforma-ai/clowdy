@@ -36,6 +36,7 @@ export class Store {
     private depth = 0;
     private pending: ClowdyEvent[] = [];
     private callbacks: (() => void)[] = [];
+    private rollbackCallbacks: (() => void)[] = [];
     private listeners = new Set<EventListener>();
     /** The cursor of the newest event each key was emitted with (`emit`), in the order the keys were last used: committed ones, and the ones of the open transaction. */
     private newest = new Map<string, number>();
@@ -92,6 +93,9 @@ export class Store {
         } catch (error) {
             this.pending = [];
             this.callbacks = [];
+            const rollbackCallbacks = this.rollbackCallbacks;
+            this.rollbackCallbacks = [];
+            for (const callback of rollbackCallbacks) guarded(callback);
             // A rolled back event leaves no cursor behind, and the number may be given to another one.
             this.pendingNewest.clear();
             throw error;
@@ -103,6 +107,7 @@ export class Store {
 
         this.pending = [];
         this.callbacks = [];
+        this.rollbackCallbacks = [];
         this.keepNewest();
 
         for (const callback of callbacks) {
@@ -180,6 +185,12 @@ export class Store {
         } else {
             this.callbacks.push(fn);
         }
+    }
+
+    /** Undo external resources if the outermost transaction fails. */
+    afterRollback(fn: () => void): void {
+        if (this.depth === 0) throw new Error('afterRollback requires a transaction');
+        this.rollbackCallbacks.push(fn);
     }
 
     /** Calls `listener` with the events of every committed transaction. Returns the unsubscribe function. */

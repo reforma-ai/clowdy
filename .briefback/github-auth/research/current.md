@@ -1,0 +1,25 @@
+# Current GitHub integration
+
+## What the user experiences
+
+Settings > Source control offers Git and GitHub CLI installation and sign-in. `GitHubSetupService` in `apps/daemon/src/github/setup.ts` starts the host's gh device sign-in and can add gh's host-wide HTTPS credential helper if none exists and gh is not configured for SSH. It does not import or store the login token itself. The host is the machine running the daemon, which may be remote. A normal interactive gh login is not selected-repository authorization; the shell tool's documented minimum classic token scopes include `repo`, `read:org`, and `gist`. The user has not granted every conceivable GitHub account capability, but the `repo` permission is much broader than the selected project.
+
+Two different interfaces share the existing ambient identity:
+
+- `apps/daemon/src/git/pullRequest.ts` (`PullRequests`) finds gh, checks its login, invokes GraphQL for PR status and history, caches results by repository/branch/tip, and provides shared gh access to publishing.
+- `apps/daemon/src/git/createPullRequest.ts` (`CreatePullRequests`) invokes gh REST for ref and PR queries and creation. It checks source and base tips, existing PRs and remote identity; an agent generates description text. The agent does not receive the API request's credential from this flow.
+- `apps/daemon/src/git/publish.ts` (`GitPublish`) queries the active account/organizations and creates a new repository, then configures the local origin and pushes. It uses gh's configured Git protocol. Creating a repository is different from accessing one already installed on the app.
+- `apps/daemon/src/git/remote.ts` (`GitRemote`, `runGitWrite`) runs real Git for fetch, pull and push. `apps/daemon/src/git/clone.ts` and branch merge/push use the same real-Git machinery. Git follows its configured credential helpers or SSH credentials; replacing the API client alone does not change that. Local Git operations and commit metadata/signing do not require a GitHub API token.
+- `apps/daemon/src/git/writeEnv.ts` (`WriteEnvironment`) deliberately inherits the user's Git configuration, resolves SSH agent socket and runs with terminal prompts disabled. It must keep working for non-GitHub hosts and local commit signing.
+- `apps/daemon/src/git/githubRemote.ts` (`parseRemote`) maps an effective address to host/owner/repository, removing embedded credentials and preserving relevant ports. It is useful for UI identification, not by itself a complete credential-delivery decision.
+- `apps/desktop/src/renderer/features/settings/github/GitHubCard.tsx`, `gitHubView.ts`, `useGitHubCommands.ts` expose the GitHub setup state and commands. `packages/protocol` carries the existing setup/result types.
+
+## Scope enforcement
+
+For a selected-repository mode, equivalent checks need to apply to both API and HTTPS Git operations. A scoped GitHub credential should be resolved by a verified canonical repository, not by project name, the current working directory alone or an unvalidated URL. A path-level authorization failure must not silently retry with broad ambient gh or SSH. Git URL rewriting, push URLs, redirects, submodules, recursive fetches and hooks are relevant when defining the credential's boundary. Use an isolated, transient repository-aware credential mechanism for built-in operations rather than placing a token in a URL, command arguments, log, Git config, repository, or the general process environment. Token storage and broker design require a separate security review; this research has not demonstrated them.
+
+Current `process/env.ts` (`inheritedEnv`) removes Clowdy's own environment markers and secrets. It does not generically filter `GH_TOKEN` or `GITHUB_TOKEN`. `engine/acp/env.ts` (`buildAgentEnv`) explicitly preserves the user's home/configuration and session environment for provider programs. No new credential should be exported into an agent or terminal. More importantly, a user-controlled shell with the user's existing credentials or SSH identity may still have all its previous powers. A separate execution identity, isolated credentials/home, permission mediated operations or a stronger sandbox would be needed to claim restriction of the agent itself. Merely switching Clowdy's built-in API integration is not an agent security boundary.
+
+On a remote daemon, avoid transferring long-lived credentials to an unrelated machine by default. Connect that daemon explicitly and choose its repositories. The device flow can prompt the user in a local browser while polling safely at the authorized daemon. Alternatively, a separately trusted credential broker can issue a short-lived token for that remote operation; this shifts the credential storage and trust boundary and needs a protocol/security decision. Remote operating-system account and secret storage capabilities differ from the desktop's OS keychain.
+
+No credentials or running GitHub account were inspected. These are code paths and design implications, not an exploit or proof of isolation.

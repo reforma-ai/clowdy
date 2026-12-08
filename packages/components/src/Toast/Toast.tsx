@@ -16,7 +16,7 @@ import { Show } from '../Show';
 import { Spinner } from '../Spinner';
 import styles from './Toast.module.css';
 
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 /** Options for toast.show / toast.error / toast.success / toast.info / toast.warning */
 export type ToastOptions = {
@@ -155,99 +155,108 @@ export function Toast({ wheelInversion, ...props }: ToastInput) {
     );
 }
 
-export function ToastRegion({ wheelInversion }: { wheelInversion?: (event: WheelEvent) => boolean | undefined } = {}) {
+export function ToastRegion({
+    wheelInversion,
+    wrapToast,
+}: {
+    wheelInversion?: (event: WheelEvent) => boolean | undefined;
+    wrapToast?: (node: ReactElement) => ReactElement;
+} = {}) {
     return (
-        <AriaToastRegion queue={queue} className={styles.region}>
-            {({ toast: t }) => (
-                <Toast
-                    toast={t}
-                    wheelInversion={wheelInversion}
-                    data-type={t.content.type ?? 'default'}
-                    data-contrast={t.content.contrast === false ? 'false' : undefined}
-                >
-                    {t.content.press && (
-                        <button
-                            type="button"
-                            className={styles.pressTarget}
-                            aria-label={t.content.press.label}
-                            onClick={() => {
-                                t.content.press?.onPress();
-                                queue.close(t.key);
-                            }}
-                        />
-                    )}
-                    <div className={styles.body}>
-                        <div className={styles.line} aria-hidden />
-                        {t.content.spinner && <Spinner size="xs" aria-hidden="true" />}
-                        <div className={styles.content}>
-                            <AriaToastContent>
-                                <Show when={t.content.title != null}>
-                                    <Text slot="title">{t.content.title}</Text>
-                                </Show>
+        <AriaToastRegion queue={queue} className={styles.region} data-toast-region="">
+            {({ toast: t }) => {
+                const node = (
+                    <Toast
+                        toast={t}
+                        wheelInversion={wheelInversion}
+                        data-type={t.content.type ?? 'default'}
+                        data-contrast={t.content.contrast === false ? 'false' : undefined}
+                    >
+                        {t.content.press && (
+                            <button
+                                type="button"
+                                className={styles.pressTarget}
+                                aria-label={t.content.press.label}
+                                onClick={() => {
+                                    t.content.press?.onPress();
+                                    queue.close(t.key);
+                                }}
+                            />
+                        )}
+                        <div className={styles.body}>
+                            <div className={styles.line} aria-hidden />
+                            {t.content.spinner && <Spinner size="xs" aria-hidden="true" />}
+                            <div className={styles.content}>
+                                <AriaToastContent>
+                                    <Show when={t.content.title != null}>
+                                        <Text slot="title">{t.content.title}</Text>
+                                    </Show>
 
-                                <Show when={t.content.message != null || t.content.source != null}>
-                                    <Text slot="description">
-                                        {t.content.message}
-                                        {t.content.message != null && t.content.source != null && ' in '}
-                                        {t.content.source && (
-                                            <span className={styles.source}>
-                                                {t.content.source.icon != null && (
-                                                    <span className={styles.sourceIcon} aria-hidden="true">
-                                                        {t.content.source.icon}
-                                                    </span>
-                                                )}
-                                                <span className={styles.sourceLabel}>{t.content.source.label}</span>
-                                            </span>
-                                        )}
-                                    </Text>
-                                </Show>
-                                {t.content.progress && (
-                                    <ToastProgressContent progress={t.content.progress} title={t.content.title} />
-                                )}
-                            </AriaToastContent>
+                                    <Show when={t.content.message != null || t.content.source != null}>
+                                        <Text slot="description">
+                                            {t.content.message}
+                                            {t.content.message != null && t.content.source != null && ' in '}
+                                            {t.content.source && (
+                                                <span className={styles.source}>
+                                                    {t.content.source.icon != null && (
+                                                        <span className={styles.sourceIcon} aria-hidden="true">
+                                                            {t.content.source.icon}
+                                                        </span>
+                                                    )}
+                                                    <span className={styles.sourceLabel}>{t.content.source.label}</span>
+                                                </span>
+                                            )}
+                                        </Text>
+                                    </Show>
+                                    {t.content.progress && (
+                                        <ToastProgressContent progress={t.content.progress} title={t.content.title} />
+                                    )}
+                                </AriaToastContent>
+                            </div>
                         </div>
-                    </div>
 
-                    <Show when={t.content.action != null}>
-                        <Button
-                            variant="filled"
-                            color="secondary"
-                            size="xs"
-                            className={styles.action}
-                            onPress={() => {
-                                t.content.action?.onPress();
-                                queue.close(t.key);
-                            }}
-                        >
-                            {t.content.action?.label}
-                        </Button>
-                    </Show>
+                        <Show when={t.content.action != null}>
+                            <Button
+                                variant="filled"
+                                color="secondary"
+                                size="xs"
+                                className={styles.action}
+                                onPress={() => {
+                                    t.content.action?.onPress();
+                                    queue.close(t.key);
+                                }}
+                            >
+                                {t.content.action?.label}
+                            </Button>
+                        </Show>
 
-                    {t.content.cancel ? (
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            className={styles.close}
-                            onPress={t.content.cancel.onPress}
-                        >
-                            {t.content.cancel.label}
-                        </Button>
-                    ) : (
-                        <Button
-                            iconOnly
-                            slot="close"
-                            aria-label="Close"
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            className={styles.close}
-                        >
-                            <CloseIcon />
-                        </Button>
-                    )}
-                </Toast>
-            )}
+                        {t.content.cancel ? (
+                            <Button
+                                variant="filling"
+                                color="secondary"
+                                size="sm"
+                                className={styles.close}
+                                onPress={t.content.cancel.onPress}
+                            >
+                                {t.content.cancel.label}
+                            </Button>
+                        ) : (
+                            <Button
+                                iconOnly
+                                slot="close"
+                                aria-label="Close"
+                                variant="filling"
+                                color="secondary"
+                                size="sm"
+                                className={styles.close}
+                            >
+                                <CloseIcon />
+                            </Button>
+                        )}
+                    </Toast>
+                );
+                return wrapToast ? wrapToast(node) : node;
+            }}
         </AriaToastRegion>
     );
 }

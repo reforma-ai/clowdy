@@ -10,6 +10,7 @@ vi.mock('./browserCursor', () => ({
         async navigation() {}
         async move() {}
         async track() {}
+        async click() {}
         async setPaused() {}
         async setVisible() {}
         async dispose() {}
@@ -18,10 +19,17 @@ vi.mock('./browserCursor', () => ({
 vi.mock('electron', () => ({
     nativeImage: { createFromBuffer: () => ({ isEmpty: () => false }) },
     screen: { getAllDisplays: () => [{ scaleFactor: 2 }] },
+    clipboard: { writeText: vi.fn(async () => {}), write: vi.fn(async () => {}) },
+    ClipboardItem: class {
+        constructor(public data: unknown) {}
+    },
 }));
+
+import { clipboard } from 'electron';
 
 import recorded from '../../../scripts/fixtures/browser-observation/recorded.json';
 import { BrowserAgent } from './browserAgent';
+import { SELECT_TEXT_FUNCTION } from './browserSelectText';
 
 import type { BrowserActionRequest } from '@clowdy/protocol';
 import type { WebContents } from 'electron';
@@ -63,6 +71,58 @@ it('leaves an action available for its outcome assertion after the event', async
     await waitForActionEvent(Promise.resolve(), action.promise);
     action.reject(new Error('Action interrupted'));
     await expect(action.promise).rejects.toThrow('Action interrupted');
+});
+
+it('pastes into the controlled tab and records markers without handing off', async () => {
+    let attached = false;
+    const paste = vi.fn();
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        }),
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Fixture',
+        paste,
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentTabIsBlank: () => true,
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const state = vi.fn();
+    const agent = new BrowserAgent(state);
+    await agent.execute(request({ type: 'open', url: 'https://example.test', newTab: true }), view);
+    await agent.execute(request({ type: 'paste', ref: null, text: 'hello', format: 'text' }), view);
+    expect(clipboard.writeText).toHaveBeenCalledWith('hello');
+    expect(paste).toHaveBeenCalledOnce();
+    await agent.execute(request({ type: 'paste', ref: null, text: '<b>hello</b>', format: 'html' }), view);
+    expect(clipboard.write).toHaveBeenCalledOnce();
+    expect(paste).toHaveBeenCalledTimes(2);
+    await agent.execute(request({ type: 'markTab', marker: 'deliverable' }), view);
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('deliverable');
+    await agent.execute(request({ type: 'markTab', marker: 'handoff' }), view);
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('handoff');
+    expect(agent.tabMarker('other-chat', 'p', 'tab', view)).toBeUndefined();
+    agent.markBlankTab('c', 'p', 'tab', view, 'deliverable');
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('deliverable');
+    expect(() => agent.markBlankTab('other-chat', 'p', 'tab', view, 'handoff')).toThrow('unavailable');
+    expect(state).not.toHaveBeenCalledWith('l', 'handed_off');
+    agent.end('l');
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('deliverable');
+    await agent.execute(request({ type: 'open', url: 'https://example.test', resume: true }), view);
+    expect(agent.tabMarker('c', 'p', 'tab', view)).toBe('deliverable');
+    agent.end('l');
+    expect(paste).toHaveBeenCalledTimes(2);
 });
 
 const dragSourceResponse = (method: string, nativeDrag = false) => {
@@ -691,6 +751,343 @@ it('preserves the handed-off tab after frame inventory cleanup', async () => {
     agent.end('next');
 });
 
+it('resumes a previous chat page without navigating it again', async () => {
+    let attached = false;
+    let url = 'about:blank';
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async () => ({}),
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: vi.fn(async (address: string) => {
+            url = address;
+        }),
+        getURL: () => url,
+        getTitle: () => 'Example',
+    });
+    const view = {
+        agentTab: vi.fn(() => ({ id: 'tab', contents })),
+        agentVisible: () => true,
+        agentChanged: () => undefined,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    agent.end('l');
+    await vi.waitFor(() => expect(attached).toBe(false));
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test', tabId: 'tab' }),
+                leaseId: 'other',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow('belongs to another chat');
+    expect(contents.loadURL).toHaveBeenCalledTimes(1);
+    await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.com/', resume: true }), leaseId: 'next' },
+        view
+    );
+    expect(contents.loadURL).toHaveBeenCalledTimes(1);
+    expect(view.agentTab).toHaveBeenLastCalledWith('p', 'tab', undefined, true, true);
+    agent.end('next');
+});
+
+it('keeps separate owned tab identities across switching without navigating or closing other pages', async () => {
+    const tabs = new Map<string, any>();
+    const create = (id: string) => {
+        let attached = false;
+        let url = 'about:blank';
+        const debug = Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        });
+        return Object.assign(new EventEmitter(), {
+            debugger: debug,
+            isDestroyed: () => false,
+            getURL: () => url,
+            getTitle: () => id,
+            loadURL: vi.fn(async (value: string) => {
+                url = value;
+            }),
+        });
+    };
+    const view = {
+        agentTab: (_space: string, existing?: string) => {
+            const id = existing ?? `tab-${tabs.size + 1}`;
+            if (!tabs.has(id)) tabs.set(id, create(id));
+            return { id, contents: tabs.get(id) };
+        },
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    const first = await agent.execute(request({ type: 'open', url: 'https://example.test/a', newTab: true }), view);
+    expect(first.tabId).toBe('tab-1');
+    agent.end('l');
+    const second = await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.test/b', newTab: true }), leaseId: 'second' },
+        view
+    );
+    expect(second.tabId).toBe('tab-2');
+    agent.end('second');
+    const back = await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.test/a', tabId: 'tab-1' }), leaseId: 'back' },
+        view
+    );
+    expect(back.tabId).toBe('tab-1');
+    expect(tabs.get('tab-1').loadURL).toHaveBeenCalledTimes(1);
+    expect(tabs.get('tab-2').loadURL).toHaveBeenCalledTimes(1);
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test/b', tabId: 'tab-2' }),
+                leaseId: 'other',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow('belongs to another chat');
+    agent.end('back');
+});
+
+it('navigates a selected blank tab only while its owned document is still blank', async () => {
+    let attached = false;
+    let url = 'about:blank';
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        }),
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => '',
+        loadURL: vi.fn(async (value: string) => {
+            url = value;
+        }),
+    });
+    const view = {
+        agentTab: () => ({ id: 'blank-tab', contents }),
+        agentTabIsBlank: () => url === 'about:blank',
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    const created = await agent.execute(
+        request({ type: 'open', url: 'https://example.com/', newTab: true, blank: true }),
+        view
+    );
+    expect(created.url).toBe('about:blank');
+    expect(agent.ownsBlankTab('c', 'p', 'blank-tab', view)).toBe(true);
+    expect(agent.ownsBlankTab('other', 'p', 'blank-tab', view)).toBe(false);
+    expect(agent.ownsBlankTab('c', 'other-space', 'blank-tab', view)).toBe(false);
+    expect(contents.loadURL).not.toHaveBeenCalled();
+    agent.end('l');
+    url = 'https://unapproved.test';
+    expect(agent.ownsBlankTab('c', 'p', 'blank-tab', view)).toBe(false);
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test/', tabId: 'blank-tab', navigateSelected: true }),
+                leaseId: 'changed',
+            },
+            view
+        )
+    ).rejects.toThrow('owned blank tab is unavailable');
+    expect(contents.loadURL).not.toHaveBeenCalled();
+    url = 'about:blank';
+    const navigated = await agent.execute(
+        {
+            ...request({ type: 'open', url: 'https://example.test/', tabId: 'blank-tab', navigateSelected: true }),
+            leaseId: 'navigate',
+        },
+        view
+    );
+    expect(navigated.url).toBe('https://example.test/');
+    expect(contents.loadURL).toHaveBeenCalledOnce();
+    agent.end('navigate');
+});
+
+it('closes only a chat-created tab and isolates a cancelled close until refusal or destruction', async () => {
+    let attached = false;
+    let url = 'about:blank';
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async () => ({}),
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => '',
+        loadURL: async (value: string) => {
+            url = value;
+        },
+    });
+    let closeOutcome = Promise.withResolvers<boolean>();
+    let closeStarted = Promise.withResolvers<void>();
+    const close = vi.fn(() => {
+        closeStarted.resolve();
+        return closeOutcome.promise;
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+        closeAgentTab: close,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test', newTab: true }), view);
+    agent.end('l');
+    await expect(agent.closeCreatedTab('other', 'p', 'tab', view, new AbortController().signal)).rejects.toThrow(
+        'created by this chat'
+    );
+    await expect(agent.closeCreatedTab('c', 'other-space', 'tab', view, new AbortController().signal)).rejects.toThrow(
+        'created by this chat'
+    );
+    const abortedBefore = new AbortController();
+    abortedBefore.abort();
+    await expect(agent.closeCreatedTab('c', 'p', 'tab', view, abortedBefore.signal)).rejects.toThrow('cancelled');
+    expect(close).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    const closing = agent.closeCreatedTab('c', 'p', 'tab', view, controller.signal);
+    await closeStarted.promise;
+    controller.abort();
+    await expect(closing).rejects.toThrow('outcome is pending');
+    await expect(
+        agent.execute(
+            { ...request({ type: 'open', url: 'https://example.test', tabId: 'tab' }), leaseId: 'pending' },
+            view
+        )
+    ).rejects.toThrow('close is still pending');
+    closeOutcome.resolve(false);
+    await Promise.resolve();
+    await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.test', tabId: 'tab' }), leaseId: 'again' },
+        view
+    );
+    agent.end('again');
+    closeOutcome = Promise.withResolvers<boolean>();
+    closeStarted = Promise.withResolvers<void>();
+    const completed = agent.closeCreatedTab('c', 'p', 'tab', view, new AbortController().signal);
+    await closeStarted.promise;
+    contents.emit('destroyed');
+    closeOutcome.resolve(true);
+    await expect(completed).resolves.toBeUndefined();
+    await expect(agent.closeCreatedTab('c', 'p', 'tab', view, new AbortController().signal)).rejects.toThrow(
+        'created by this chat'
+    );
+});
+
+it('refuses to close a pre-existing user page', async () => {
+    let attached = false;
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async () => ({}),
+        }),
+        isDestroyed: () => false,
+        getURL: () => 'https://example.test',
+        getTitle: () => '',
+        loadURL: async () => {},
+    });
+    const close = vi.fn();
+    const view = {
+        agentTab: () => ({ id: 'user-tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+        closeAgentTab: close,
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test', tabId: 'user-tab' }), view);
+    agent.end('l');
+    await expect(agent.closeCreatedTab('c', 'p', 'user-tab', view, new AbortController().signal)).rejects.toThrow(
+        'created by this chat'
+    );
+    expect(close).not.toHaveBeenCalled();
+});
+
+it.each(['unchanged', 'frame replaced', 'document reloaded', 'different file'])(
+    'revalidates a selected file across leases: %s',
+    async change => {
+        let attached = false;
+        let url = 'file:///fixture/selected.html';
+        const debug = Object.assign(new EventEmitter(), {
+            attach: () => {
+                attached = true;
+            },
+            detach: () => {
+                attached = false;
+            },
+            isAttached: () => attached,
+            sendCommand: async (method: string) =>
+                method === 'Page.getFrameTree'
+                    ? { frameTree: { frame: { id: 'root', url, loaderId: 'fixture' } } }
+                    : {},
+        });
+        const frame = { processId: 1, frameToken: 'selected', detached: false };
+        const contents = Object.assign(new EventEmitter(), {
+            debugger: debug,
+            mainFrame: frame,
+            isDestroyed: () => false,
+            getURL: () => url,
+            getTitle: () => 'Fixture',
+        });
+        const view = {
+            agentTab: () => ({ id: 'tab', contents }),
+            agentVisible: () => true,
+            agentChanged: () => {},
+        } as unknown as BrowserViews;
+        const agent = new BrowserAgent(() => {});
+        await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+        agent.end('l');
+        await vi.waitFor(() => expect(attached).toBe(false));
+        if (change === 'frame replaced') frame.frameToken = 'other';
+        if (change === 'document reloaded') contents.emit('did-start-navigation', {}, url, false, true);
+        if (change === 'different file') url = 'file:///fixture/other.html';
+        await agent.execute(
+            { ...request({ type: 'open', url: 'https://example.test', resume: true }), leaseId: 'next' },
+            view
+        );
+        const context = await agent.execute({ ...request({ type: 'context' }), leaseId: 'next' }, view);
+        expect(context.top.kind).toBe(change === 'unchanged' ? 'local-file' : 'opaque');
+        agent.end('next');
+    }
+);
+
 it('keeps a handed-off tab isolated when debugger detach fails', async () => {
     let attached = false;
     const debug = Object.assign(new EventEmitter(), {
@@ -1158,9 +1555,111 @@ it('rejects a native drag without interception and releases the pointer', async 
     agent.end('l');
 });
 
+it.each(['secure', 'unsupported', 'ambiguous', 'interrupted'] as const)(
+    'checks selection before focus and detects interruption after selection: %s',
+    async scenario => {
+        let recording = true;
+        let index = 0;
+        let backendNodeId = 0;
+        let attached = false;
+        let finishSelection!: () => void;
+        let selectionStarted!: () => void;
+        const waiting = new Promise<void>(resolve => {
+            finishSelection = resolve;
+        });
+        const started = new Promise<void>(resolve => {
+            selectionStarted = resolve;
+        });
+        const focus = vi.fn();
+        const scroll = vi.fn();
+        let selections = 0;
+        const contents = {
+            debugger: {
+                attach: () => {
+                    attached = true;
+                },
+                detach: () => {
+                    attached = false;
+                },
+                isAttached: () => attached,
+                sendCommand: async (
+                    method: string,
+                    params: { backendNodeId?: number; functionDeclaration?: string }
+                ) => {
+                    if (recording) {
+                        const entry = recorded.initialRecording[index++];
+                        if (!('result' in entry)) throw new Error('Out of process');
+                        return entry.result;
+                    }
+                    if (method === 'DOM.resolveNode') {
+                        backendNodeId = params.backendNodeId!;
+                        return { object: { objectId: 'target' } };
+                    }
+                    if (method === 'Runtime.callFunctionOn' && params.functionDeclaration === SELECT_TEXT_FUNCTION) {
+                        selections++;
+                        if (scenario !== 'interrupted') return { result: { value: scenario } };
+                        if (selections === 2) {
+                            selectionStarted();
+                            await waiting;
+                        }
+                        return { result: { value: 'ok' } };
+                    }
+                    if (method === 'Runtime.callFunctionOn')
+                        return { result: { value: { connected: true, disabled: false, visible: true } } };
+                    if (method === 'DOM.getBoxModel') return { model: { content: [0, 0, 20, 0, 20, 20, 0, 20] } };
+                    if (method === 'Page.getLayoutMetrics')
+                        return { cssVisualViewport: { clientWidth: 100, clientHeight: 100 } };
+                    if (method === 'DOM.getNodeForLocation') return { backendNodeId };
+                    if (method === 'DOM.focus') focus();
+                    if (method === 'DOM.scrollIntoViewIfNeeded') scroll();
+                    return {};
+                },
+            },
+            on: () => undefined,
+            once: () => undefined,
+            off: () => undefined,
+            isDestroyed: () => false,
+            loadURL: async () => undefined,
+            getURL: () => 'https://example.test',
+            getTitle: () => 'Fixture',
+        };
+        const view = {
+            agentTab: () => ({ id: 'tab', contents }),
+            agentVisible: () => true,
+            agentChanged: () => undefined,
+        } as unknown as BrowserViews;
+        const agent = new BrowserAgent(() => {});
+        await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+        await agent.execute(request({ type: 'observe' }), view);
+        recording = false;
+        const pending = agent.execute(request({ type: 'selectText', ref: 1, text: 'hello' }), view);
+        if (scenario === 'interrupted') {
+            await waitForActionEvent(started, pending);
+            view.onAgentInput?.(contents as unknown as WebContents);
+            finishSelection();
+            await expect(pending).rejects.toThrow(BROWSER_ERROR.paused);
+            expect(focus).toHaveBeenCalledOnce();
+            expect(selections).toBe(2);
+        } else {
+            const error =
+                scenario === 'secure'
+                    ? 'Secure fields'
+                    : scenario === 'unsupported'
+                      ? 'does not support'
+                      : 'match exactly once';
+            await expect(pending).rejects.toThrow(error);
+            expect(focus).not.toHaveBeenCalled();
+            expect(selections).toBe(1);
+        }
+        expect(scroll).not.toHaveBeenCalled();
+        agent.end('l');
+    }
+);
+
 it.each([
     ['typing', { type: 'type', ref: 1, text: 'hello' }],
     ['a key press', { type: 'key', ref: 1, key: 'Enter' }],
+    ['text selection', { type: 'selectText', ref: 1, text: 'hello' }],
 ] as const)('does not send %s when the user interrupts focus', async (_name, action) => {
     let finishFocus!: () => void;
     const focus = new Promise<void>(resolve => {
@@ -1185,13 +1684,17 @@ it.each([
                 attached = false;
             },
             isAttached: () => attached,
-            sendCommand: async (method: string, params: { backendNodeId?: number; objectGroup?: string }) => {
+            sendCommand: async (
+                method: string,
+                params: { backendNodeId?: number; objectGroup?: string; functionDeclaration?: string }
+            ) => {
                 if (recording) {
                     const entry = recorded.initialRecording[index++];
                     if (!('result' in entry)) throw new Error('Out of process');
                     return entry.result;
                 }
                 if (method.startsWith('Input.')) input.push(method);
+                if (params?.functionDeclaration === SELECT_TEXT_FUNCTION) return { result: { value: 'ok' } };
                 if (method === 'DOM.resolveNode') {
                     objectGroups.add(params.objectGroup!);
                     backendNodeId = params.backendNodeId!;
@@ -1837,5 +2340,152 @@ it('reads and finds controls through the browser action interface', async () => 
     const reattached = await agent.execute(request({ type: 'observe' }), view);
     expect(reattached.text).toContain('No changes');
     expect(reattached.generation).toBe(observed.generation);
+    agent.end('l');
+});
+
+/** A tab whose debugger records what the agent sends, and a view that records who has the debugger when. */
+const textOf = (result: unknown) => (result as { text?: string }).text ?? '';
+
+function sizedTab(scale = 1) {
+    let attached = false;
+    const calls: string[] = [];
+    const sent: { method: string; params: Record<string, unknown> }[] = [];
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            if (attached) throw new Error('Another debugger is attached');
+            attached = true;
+            calls.push('attach');
+        },
+        detach: () => {
+            attached = false;
+            calls.push('detach');
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string, params: Record<string, unknown> = {}) => {
+            sent.push({ method, params });
+            return {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        isDestroyed: () => false,
+        loadURL: async () => {},
+        getURL: () => 'https://example.test',
+        getTitle: () => 'Example',
+        capturePage: vi.fn(async () => ({ toPNG: () => Buffer.from('image') })),
+    });
+    let viewport: { width: number; height: number; mobile: boolean; deviceScaleFactor: number } | undefined;
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+        // The tab's own session is attached while a size is set: it makes room, then comes back.
+        lendDebugger: () => {
+            if (attached) debug.detach();
+            calls.push('lend');
+        },
+        restoreEmulation: () => {
+            calls.push('restore');
+        },
+        agentInputScale: () => scale,
+        agentSetViewport: (_id: string, next: typeof viewport) => {
+            viewport = next;
+            calls.push(next ? `set ${next.width}x${next.height}` : 'reset');
+        },
+        agentViewport: () => ({
+            ...(viewport && { viewport }),
+            width: viewport?.width ?? 700,
+            height: viewport?.height ?? 500,
+            deviceScaleFactor: viewport?.deviceScaleFactor ?? 2,
+        }),
+    } as unknown as BrowserViews;
+    return { view, contents, calls, sent };
+}
+
+it('makes room for its debugger on a tab drawn at a size, and gives the tab its own session back', async () => {
+    const { view, calls } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    expect(calls).toEqual(['lend', 'attach', 'restore']);
+    agent.end('l');
+    // The size went with the session that carried it: the tab takes the debugger back and sets it again.
+    expect(calls).toEqual(['lend', 'attach', 'restore', 'detach', 'restore']);
+});
+
+it('gives the tab its session back when the debugger cannot be attached', async () => {
+    const { view, calls, contents } = sizedTab();
+    // Something that is not the tab's own session holds the debugger: lending does not free it.
+    contents.debugger.attach();
+    (view as unknown as { lendDebugger: () => void }).lendDebugger = () => {
+        calls.push('lend');
+    };
+    calls.length = 0;
+    const agent = new BrowserAgent(() => {});
+    await expect(agent.execute(request({ type: 'open', url: 'https://example.test' }), view)).rejects.toThrow();
+    expect(calls.at(-1)).toBe('restore');
+});
+
+it('sets, reads and resets the size the page is drawn at', async () => {
+    const { view, calls, sent } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    const set = await agent.execute(
+        request({ type: 'viewport', width: 393, height: 852, mobile: true, deviceScaleFactor: 3 }),
+        view
+    );
+    expect(textOf(set)).toBe('Viewport set to 393x852 at 3x, mobile');
+    expect(calls).toContain('set 393x852');
+    // A frame is drawn before the answer, so what follows reads the page at its new size.
+    expect(sent.some(call => call.method === 'Runtime.evaluate')).toBe(true);
+    const read = await agent.execute(request({ type: 'viewport' }), view);
+    expect(JSON.parse(textOf(read))).toEqual({
+        width: 393,
+        height: 852,
+        deviceScaleFactor: 3,
+        mobile: true,
+        emulated: true,
+    });
+    const reset = await agent.execute(request({ type: 'viewport', reset: true }), view);
+    expect(textOf(reset)).toBe('Viewport follows the panel, 700x500 at 2x');
+    expect(calls.at(-1)).toBe('reset');
+    expect(JSON.parse(textOf(await agent.execute(request({ type: 'viewport' }), view))).emulated).toBe(false);
+    agent.end('l');
+});
+
+it('sets a size with a desktop user agent and no ratio of its own when only the size is given', async () => {
+    const { view } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    const set = await agent.execute(request({ type: 'viewport', width: 1000, height: 700 }), view);
+    expect(textOf(set)).toBe('Viewport set to 1000x700 at 1x');
+    agent.end('l');
+});
+
+it('moves a point of the page to the view when the page is drawn smaller than itself', async () => {
+    const { view, sent } = sizedTab(0.5);
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'hover', target: { x: 100, y: 60 } }), view);
+    const moves = sent.filter(call => call.method === 'Input.dispatchMouseEvent');
+    expect(moves.at(-1)?.params).toMatchObject({ type: 'mouseMoved', x: 50, y: 30 });
+    agent.end('l');
+});
+
+it('leaves a point where it is when the page is drawn at its own size', async () => {
+    const { view, sent } = sizedTab(1);
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'hover', target: { x: 100, y: 60 } }), view);
+    const moves = sent.filter(call => call.method === 'Input.dispatchMouseEvent');
+    expect(moves.at(-1)?.params).toMatchObject({ type: 'mouseMoved', x: 100, y: 60 });
+    agent.end('l');
+});
+
+it('captures the part of a scaled-down page that a clip names in the page', async () => {
+    const { view, contents } = sizedTab(0.5);
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'screenshot', clip: { x: 100, y: 40, width: 200, height: 80 } }), view);
+    expect(contents.capturePage).toHaveBeenLastCalledWith({ x: 50, y: 20, width: 100, height: 40 });
     agent.end('l');
 });

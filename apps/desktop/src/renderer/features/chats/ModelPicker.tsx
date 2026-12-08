@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
-import { ListBox, ListBoxItem } from '@clowdy/components/List';
+import { ListAction, ListBox, ListBoxItem, ListGroup } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
@@ -8,7 +8,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
-import { Check } from '@clowdy/icons/14';
+import { Check, Completed, Plus } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
 import {
@@ -65,6 +65,11 @@ export interface ModelPickerProps {
     };
     label?: string;
     disabled?: boolean;
+    /** Open the full list first, without adding any non-model options. */
+    direct?: boolean;
+    /** A constant label, such as an add action, instead of the currently held model. */
+    triggerText?: string;
+    onOpenChange?: (open: boolean) => void;
 }
 
 /** What the picker knows of the choice it holds, from the lists of the providers. */
@@ -171,22 +176,28 @@ function Trigger({
     alternative,
     label,
     disabled,
+    square,
+    add,
 }: {
     choice: ModelChoice;
     providers: readonly PickerProvider[];
     alternative?: string;
     label?: string;
     disabled?: boolean;
+    square?: boolean;
+    add?: boolean;
 }) {
     const held = holdOf(choice, providers);
     const modelLabel = held.level ? `${held.title}, ${levelLabel(held.level)}` : held.title;
 
     return (
         <ComposerPill
-            className={styles.trigger}
+            className={square ? undefined : styles.trigger}
+            square={square}
             aria-label={label ? `${label}: ${alternative ?? modelLabel}` : `Model: ${alternative ?? modelLabel}`}
             isDisabled={disabled}
         >
+            {add && <Plus aria-hidden="true" />}
             {!alternative && <ProviderIcon agentId={choice.engine} size={16} aria-hidden="true" />}
             <span className={styles.modelLabel}>
                 <Text truncate>{alternative ?? held.title}</Text>
@@ -255,7 +266,11 @@ function Face({ choice, held, buttonRef, onOpenList }: FaceProps) {
                 aria-label="Select model"
                 onPress={onOpenList}
             >
-                <ProviderIcon agentId={choice.engine} size={16} aria-hidden="true" />
+                {held.defaulted ? (
+                    <Completed size={16} aria-hidden="true" />
+                ) : (
+                    <ProviderIcon agentId={choice.engine} size={16} aria-hidden="true" />
+                )}
                 <span className={styles.modelLabel}>
                     <span className={styles.modelTitle}>{held.defaulted ? 'Default model' : held.title}</span>
                     <Show when={held.level}>{level => <span className={styles.level}>{levelLabel(level)}</span>}</Show>
@@ -412,6 +427,7 @@ interface ListProps {
     recent: readonly RecentModel[];
     /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the expanded models) is let go. */
     active: boolean;
+    explicitModelsOnly?: boolean;
     alternatives?: ModelPickerProps['alternatives'];
     onPickModel: (provider: PickerProvider, model: AgentModel) => void;
     onPickDefault: (provider: PickerProvider) => void;
@@ -422,9 +438,20 @@ interface ListProps {
  * button that reveals the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
  * tab is the models picked last, across the providers; it opens first when the model in force is one of them.
  */
-function ModelList({ choice, held, providers, recent, active, onPickModel, onPickDefault, alternatives }: ListProps) {
+function ModelList({
+    choice,
+    held,
+    providers,
+    recent,
+    active,
+    onPickModel,
+    onPickDefault,
+    alternatives,
+    explicitModelsOnly,
+}: ListProps) {
     const [viewed, setViewed] = useState<string>();
     const [expandedFor, setExpandedFor] = useState<string>();
+    const revealRef = useRef<HTMLButtonElement>(null);
     const [wasActive, setWasActive] = useState(active);
 
     // Out of view the list forgets its tab and expanded models, so the next opening starts on the provider in force.
@@ -463,16 +490,17 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
           : undefined;
     // A remembered model that is not currently listed must be clearable even while discovery is pending or other models are available.
     const missingChoice = choice.model !== undefined && held.model === undefined;
-    // A picker with choices of its own (a delegation role keeps only a model, and clears it with "Use default" or "Inherit orchestrator") has no "provider default": its pick would be ignored.
-    const defaultProvider = alternatives
-        ? undefined
-        : shown
-          ? (shown.id === choice.engine && missingChoice) || (main.length === 0 && note && !note.busy)
-              ? shown
-              : undefined
-          : recentView && missingChoice
-            ? held.provider
-            : undefined;
+    // A role pool holds only explicit models, never a provider default.
+    const defaultProvider =
+        explicitModelsOnly || alternatives
+            ? undefined
+            : shown
+              ? (shown.id === choice.engine && missingChoice) || (main.length === 0 && note && !note.busy)
+                  ? shown
+                  : undefined
+              : recentView && missingChoice
+                ? held.provider
+                : undefined;
     const defaultSelected = defaultProvider && defaultProvider.id === choice.engine && !choice.model;
     const selected =
         held.provider && held.model && (recentView || held.provider.id === shown?.id)
@@ -498,6 +526,11 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
               ? [selected]
               : [];
     const expanded = shown !== undefined && expandedFor === shown.id;
+
+    useLayoutEffect(() => {
+        const button = revealRef.current;
+        if (button?.hasAttribute('data-focus-visible')) button.scrollIntoView({ block: 'nearest' });
+    }, [expanded]);
 
     const pickKey = (key: unknown) => {
         // Keep the currently viewed tab when a saved choice changes under this open list.
@@ -568,70 +601,74 @@ function ModelList({ choice, held, providers, recent, active, onPickModel, onPic
                 )}
                 <Show when={main.length > 0 || defaultProvider !== undefined || Boolean(alternatives?.options.length)}>
                     {/* One list per provider: the rows of another provider would otherwise be matched to the key the old list had focused, and Tab would land on its last row. */}
-                    <ListBox
-                        key={shown?.id ?? RECENT_TAB}
-                        className={styles.modelList}
-                        aria-label="Model"
-                        size="sm"
-                        selectionMode="single"
-                        disallowEmptySelection
-                        shouldSelectOnPressUp
-                        selectedKeys={selectedKeys}
-                        onSelectionChange={keys => {
-                            if (keys !== 'all') pickKey([...keys][0]);
-                        }}
-                    >
-                        {alternatives?.options.map(option => (
-                            <ListBoxItem
-                                key={alternativeKey(option.id)}
-                                id={alternativeKey(option.id)}
-                                data-alternative={option.id}
-                                text={option.label}
-                                icon={option.icon ?? <span className={styles.markSlot} aria-hidden="true" />}
-                                endAffix={
-                                    option.id === alternatives.selected ? <Check aria-hidden="true" /> : undefined
+                    <ListGroup className={styles.modelList}>
+                        <ListBox
+                            key={shown?.id ?? RECENT_TAB}
+                            interactive={false}
+                            aria-label="Model"
+                            size="sm"
+                            selectionMode="single"
+                            disallowEmptySelection
+                            shouldSelectOnPressUp
+                            selectedKeys={selectedKeys}
+                            onSelectionChange={keys => {
+                                if (keys !== 'all') pickKey([...keys][0]);
+                            }}
+                        >
+                            {alternatives?.options.map(option => (
+                                <ListBoxItem
+                                    key={alternativeKey(option.id)}
+                                    id={alternativeKey(option.id)}
+                                    data-alternative={option.id}
+                                    text={option.label}
+                                    icon={option.icon ?? <span className={styles.markSlot} aria-hidden="true" />}
+                                    endAffix={
+                                        option.id === alternatives.selected ? <Check aria-hidden="true" /> : undefined
+                                    }
+                                    onPointerUp={primary(() => pickKey(alternativeKey(option.id)))}
+                                />
+                            ))}
+                            <For each={main}>{entry => renderRow(entry)}</For>
+                            {expanded && <For each={moreRows}>{entry => renderRow(entry)}</For>}
+                            {defaultProvider && (
+                                <ListBoxItem
+                                    id="default-provider"
+                                    data-engine={defaultProvider.id}
+                                    text="Use provider default"
+                                    aria-label={
+                                        recentView ? `Use provider default, ${defaultProvider.name}` : undefined
+                                    }
+                                    icon={<Completed size={16} aria-hidden="true" />}
+                                    endAffix={
+                                        choice.engine === defaultProvider.id && !choice.model ? (
+                                            <Check aria-hidden="true" />
+                                        ) : undefined
+                                    }
+                                    onPointerUp={primary(() => pickKey('default-provider'))}
+                                />
+                            )}
+                        </ListBox>
+                        {shown && moreRows.length > 0 && (
+                            <ListAction
+                                ref={revealRef}
+                                aria-expanded={expanded}
+                                onPress={() => setExpandedFor(expanded ? undefined : shown.id)}
+                                data-model-reveal
+                                className={styles.reveal}
+                                text={expanded ? 'Show fewer models' : 'Show all models'}
+                                icon={
+                                    <span className={styles.markSlot}>
+                                        <ChevronDown
+                                            className={styles.revealChevron}
+                                            data-expanded={expanded || undefined}
+                                            aria-hidden="true"
+                                        />
+                                    </span>
                                 }
-                                onPointerUp={primary(() => pickKey(alternativeKey(option.id)))}
-                            />
-                        ))}
-                        <For each={main}>{entry => renderRow(entry)}</For>
-                        {expanded && <For each={moreRows}>{entry => renderRow(entry)}</For>}
-                        {defaultProvider && (
-                            <ListBoxItem
-                                id="default-provider"
-                                data-engine={defaultProvider.id}
-                                text="Use provider default"
-                                aria-label={recentView ? `Use provider default, ${defaultProvider.name}` : undefined}
-                                icon={<ProviderIcon agentId={defaultProvider.id} size={16} aria-hidden="true" />}
-                                endAffix={
-                                    choice.engine === defaultProvider.id && !choice.model ? (
-                                        <Check aria-hidden="true" />
-                                    ) : undefined
-                                }
-                                onPointerUp={primary(() => pickKey('default-provider'))}
                             />
                         )}
-                    </ListBox>
+                    </ListGroup>
                 </Show>
-
-                {shown && moreRows.length > 0 && (
-                    <Button
-                        variant="inline"
-                        color="secondary"
-                        fullWidth
-                        className={styles.reveal}
-                        contentClassName={styles.revealContent}
-                        aria-expanded={expanded}
-                        onPress={() => setExpandedFor(expanded ? undefined : shown.id)}
-                    >
-                        <ChevronDown
-                            className={styles.revealChevron}
-                            data-expanded={expanded || undefined}
-                            aria-hidden="true"
-                        />
-                        {expanded ? 'Show fewer models' : 'Show all models'}
-                    </Button>
-                )}
 
                 <Show when={note}>
                     {current => (
@@ -664,12 +701,13 @@ interface PanelProps {
     providers: readonly PickerProvider[];
     onPick: (choice: ModelChoice) => void;
     alternatives?: ModelPickerProps['alternatives'];
+    direct?: boolean;
 }
 
 /** The two panes share a stage; delegation opens the list directly and the composer opens the face. */
-function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
+function ModelPanel({ choice, providers, onPick, alternatives, direct: directList }: PanelProps) {
     const overlay = use(OverlayTriggerStateContext)!;
-    const direct = alternatives !== undefined;
+    const direct = directList || alternatives !== undefined;
     const [picking, setPicking] = useState(direct);
     const [height, setHeight] = useState<number | null>(null);
     const [animate, setAnimate] = useState(false);
@@ -812,7 +850,7 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
     const effort = (
         <EffortFooter
             held={held}
-            disabled={alternatives?.selected !== undefined}
+            disabled={alternatives?.selected !== undefined || (direct && !choice.model)}
             onLevel={level => onPick({ ...choice, effort: level })}
         />
     );
@@ -846,13 +884,14 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
                         providers={providers}
                         recent={recent}
                         active={picking}
+                        explicitModelsOnly={directList}
                         alternatives={alternatives && { ...alternatives, onPick: pickAlternative }}
                         onPickModel={pickModel}
                         onPickDefault={pickDefault}
                     />
                 </div>
             </div>
-            {direct ? <div className={styles.reasoningSlot}>{effort}</div> : effort}
+            {effort}
         </>
     );
 }
@@ -862,20 +901,40 @@ function ModelPanel({ choice, providers, onPick, alternatives }: PanelProps) {
  * the model as a big button over the reasoning slider, and the list of models in its place when that button is pressed. Picking a
  * row, or moving the slider, calls `onPick`; the pill shows what `choice` says, so the caller decides what a pick does.
  */
-export function ModelPicker({ choice, providers, onPick, alternatives, label, disabled }: ModelPickerProps) {
+export function ModelPicker({
+    choice,
+    providers,
+    onPick,
+    alternatives,
+    label,
+    disabled,
+    direct,
+    triggerText,
+    onOpenChange,
+}: ModelPickerProps) {
     if (!choice) return null;
 
     return (
-        <PopoverTrigger>
+        <PopoverTrigger onOpenChange={onOpenChange}>
             <Trigger
                 choice={choice}
                 providers={providers}
-                alternative={alternatives?.options.find(option => option.id === alternatives.selected)?.label}
+                alternative={
+                    triggerText ?? alternatives?.options.find(option => option.id === alternatives.selected)?.label
+                }
                 label={label}
                 disabled={disabled}
+                square={direct}
+                add={triggerText !== undefined}
             />
             <FrozenPopover>
-                <ModelPanel choice={choice} providers={providers} onPick={onPick} alternatives={alternatives} />
+                <ModelPanel
+                    choice={choice}
+                    providers={providers}
+                    onPick={onPick}
+                    alternatives={alternatives}
+                    direct={direct}
+                />
             </FrozenPopover>
         </PopoverTrigger>
     );

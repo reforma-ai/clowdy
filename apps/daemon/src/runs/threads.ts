@@ -1,8 +1,25 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { isTerminalRunStatus, mainFolder, shownRunReason, shownRunStatus } from '@clowdy/protocol';
+import {
+    delegationProfiles,
+    isTerminalRunStatus,
+    mainFolder,
+    mergeContext,
+    mergeContextPolicy,
+    mergeToolDeny,
+    shownRunReason,
+    shownRunStatus,
+} from '@clowdy/protocol';
 
-import { readBranchPrefix, readDelegation, readThreadLimits } from '../db/appSettings';
+import {
+    type DelegationSnapshot,
+    delegatedSnapshot,
+    readBranchPrefix,
+    readDelegation,
+    readRoleCatalog,
+    readThreadLimits,
+    setDelegationSnapshot,
+} from '../db/appSettings';
 import { getChat, listChatDescendants, listChildChats } from '../db/chats';
 import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
@@ -11,15 +28,25 @@ import { getWorkspace } from '../db/workspaces';
 import { chatDepth, chatFolder, createChat, inSameTree, isBelow, requireChat } from '../domain/chats';
 import { linkChatTask, requireNotArchived, resolveTask } from '../domain/tasks';
 import { branchNameFor, checkoutBranch, readRepository, readWorktreeHead, threadBase } from '../domain/workspaces';
-import { CommandError, conflict, invalid, notFound } from '../errors';
+import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
 import { sendMessage } from './messages';
-import { clip, cut } from './tool-kit';
+import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
 import type { Database } from 'bun:sqlite';
-import type { Chat, MessageSource, Project, QueuedMessageMode, Run, StreamItem, Task } from '@clowdy/protocol';
+import type {
+    AgentModels,
+    AgentUsage,
+    Chat,
+    MessageSource,
+    Project,
+    QueuedMessageMode,
+    Run,
+    StreamItem,
+    Task,
+} from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { NewChat } from '../domain/chats';
@@ -64,20 +91,6 @@ export function threadState(run: Run | undefined): ThreadState {
         case 'interrupted':
             return 'interrupted';
     }
-}
-
-/** The most of a thread's last words its parent reads at once. */
-export const THREAD_OUTPUT_CHARS = 4000;
-
-/** A thread's words as its parent reads them: at most `THREAD_OUTPUT_CHARS`, with a line that says how much was cut. */
-export function clipOutput(text: string): string {
-    if (text.length <= THREAD_OUTPUT_CHARS) {
-        return text;
-    }
-
-    const kept = cut(text, THREAD_OUTPUT_CHARS);
-
-    return `${kept}\n\n[... ${text.length - kept.length} more characters cut ...]`;
 }
 
 /**
@@ -142,6 +155,8 @@ export interface ThreadDeps {
     attachments: AttachmentsService;
     agents: AgentRegistry;
     notices: ThreadNotices;
+    usageOf?: (id: string) => AgentUsage | undefined;
+    modelsOf?: (id: string) => AgentModels | undefined;
 }
 
 /** `thread_wait` waits this long unless asked for another time, and never longer than `MAX_WAIT_SECONDS`. */
@@ -150,7 +165,7 @@ export const MAX_WAIT_SECONDS = 600;
 
 export interface SpawnInput {
     prompt: string;
-    role?: 'research' | 'code' | 'review';
+    role?: string;
     title?: string;
     engine?: string;
     model?: string;
@@ -173,6 +188,52 @@ export interface ThreadStart {
     worktreeHead?: Head;
 }
 
+/** Shared quota windows apply to every model; scoped windows only to the model named by the provider. */
+export function delegationWeight(
+    usage: AgentUsage | undefined,
+    model: string,
+    reduce: number,
+    stop: number,
+    now = Date.now()
+): number {
+    const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const name = normalize(model);
+    const windows = (usage?.state === 'ok' ? usage.windows : []).filter(window => {
+        if (window.resetsAt !== undefined && window.resetsAt <= now) return false;
+        if (window.kind === 'spend') return false;
+        if (window.kind !== 'scoped') return true;
+        const scopes = [...window.id.split(':'), window.label]
+            .map(scope => normalize(scope).replace(/-models$/, ''))
+            .filter(scope => scope && !['weekly', 'week', 'session', 'primary', 'secondary'].includes(scope));
+        return scopes.some(scope => `-${name}-`.includes(`-${scope}-`));
+    });
+    return Math.min(
+        1,
+        ...windows.map(window => {
+            const used = Math.max(0, window.usedPercent);
+            if (used >= stop) return 0;
+            // Known fixed-length windows also cover older provider snapshots.
+            const period = window.id.split(':')[0];
+            const duration =
+                window.durationMinutes ??
+                (period === 'session' || period === '5-hour'
+                    ? 300
+                    : period === 'daily'
+                      ? 1440
+                      : period === 'weekly'
+                        ? 10080
+                        : undefined);
+            const remaining =
+                duration && duration > 0 && window.resetsAt !== undefined
+                    ? Math.max(0, Math.min(1, (window.resetsAt - now) / (duration * 60_000)))
+                    : 1;
+            // Keep a usage penalty even just before reset, and accelerate it above the reduction threshold.
+            const base = 1 - 0.5 * (used / stop) * (0.25 + 0.75 * remaining);
+            return used <= reduce ? base : base * ((stop - used) / (stop - reduce));
+        })
+    );
+}
+
 /** What a thread or a workflow worker runs on, as `ThreadService.resolveSelection` resolved it. */
 export interface Selection {
     engine: string;
@@ -180,6 +241,8 @@ export interface Selection {
     effort?: string;
     /** The agent was picked by the configured role alone: a model it names is not swapped for another when the agent lacks it (`RunWork.strictModel`). */
     strictModel: boolean;
+    delegationRole: NonNullable<Chat['delegationRole']>;
+    profile?: DelegationSnapshot;
 }
 
 /** What `spawn` gives back: the thread, and for one with a worktree of its own where it is and the branch to merge when it is done. */
@@ -314,10 +377,14 @@ export class ThreadService {
                 model: selection.model,
                 effort: selection.effort,
                 parentChatId: parent.id,
+                delegationRole: selection.delegationRole,
                 // The thread works where its parent does, unless the call names a folder of its own (`cwd`, which the run keeps): in its folder, and in
                 // its worktree (the same row, not a copy), or a worktree of its own (`worktree`, in the parent's folder).
                 folderId: parent.folderId,
             });
+
+            const snapshot = delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
+            if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
 
             for (const task of tasks) {
                 linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
@@ -353,20 +420,64 @@ export class ThreadService {
 
     /**
      * What a new thread runs on, for a caller that runs on `current`: the call's explicit agent, model and effort take precedence over the role's selection,
-     * then Default. With no selection, or inherit selected, it is the caller's own agent and, when it keeps that agent without naming a model, its model and
-     * effort. `invalid` for the fake engine, which is for demos and tests, and `unavailable` for an agent that is not in this daemon. A model that agent does
-     * not offer is not checked here: the run says so when its turn starts, and with `strictModel` it does not swap the model for another one.
+     * then Default. Empty pools inherit the caller. An unavailable configured pool is refused; a cached model list
+     * can rule out a missing model, and strictModel prevents silent substitution when the turn opens.
      */
+    roleCatalog() {
+        return readRoleCatalog(this.deps.store.db);
+    }
+
     resolveSelection(
         current: Pick<Run, 'engine' | 'model' | 'effort'>,
         project: Project,
         input: Pick<SpawnInput, 'role' | 'engine' | 'model' | 'effort'>
     ): Selection {
         const settings = readDelegation(this.deps.store.db);
-        const selected = (input.role && settings[input.role]) ?? settings.default;
-        const configured = selected?.kind === 'model' ? selected : undefined;
+        const profiles = delegationProfiles(settings);
+        const profile = profiles.find(profile => profile.id === (input.role ?? 'default'));
+        if (!profile) throw invalid(`Unknown delegation role: ${input.role}`);
+        const own = profile.models;
+        const pool = own?.length ? own : (profiles.find(profile => profile.id === 'default')?.models ?? []);
+        let configured: (typeof pool)[number] | undefined;
+        if (input.engine === undefined && input.model === undefined && pool.length) {
+            const candidates = pool.flatMap(choice => {
+                const status = this.deps.agents.knownStatus(choice.engine);
+                if (
+                    (status !== undefined && status !== 'ready') ||
+                    choice.engine === 'fake' ||
+                    !this.deps.agents.isEnabled(choice.engine) ||
+                    this.deps.runs.limits.pausedUntil(choice.engine) !== undefined
+                )
+                    return [];
+                try {
+                    this.deps.runs.resolveEngine(project, choice.engine);
+                } catch {
+                    return [];
+                }
+                const known = this.deps.modelsOf?.(choice.engine);
+                const knownModel = known?.models.find(
+                    model => model.id === choice.model || model.resolvedId === choice.model
+                );
+                if (known?.state === 'ok' && !knownModel) return [];
+                const weight = delegationWeight(
+                    this.deps.usageOf?.(choice.engine),
+                    knownModel?.resolvedId ?? choice.model,
+                    settings.reduceUsageAt ?? 80,
+                    settings.stopUsageAt ?? 100
+                );
+                return weight > 0 ? [{ choice, weight }] : [];
+            });
+            const total = candidates.reduce((sum, candidate) => sum + candidate.weight, 0);
+            if (!total)
+                throw unavailable(
+                    'No configured model is available for this role. Check provider limits or change the model pool in Delegation settings.'
+                );
+            let draw = Math.random() * total;
+            configured =
+                candidates.find(candidate => (draw -= candidate.weight) < 0)?.choice ?? candidates.at(-1)?.choice;
+        }
         const preferredEngine = input.engine ?? configured?.engine ?? current.engine;
-        const preferredModel = input.model ?? (input.engine === undefined ? configured?.model : undefined);
+        const preferredModel = input.model ?? configured?.model;
         const preferredEffort =
             input.effort ?? (input.engine === undefined && input.model === undefined ? configured?.effort : undefined);
 
@@ -386,6 +497,18 @@ export class ThreadService {
             engine,
             ...(model && { model }),
             ...(effort && { effort }),
+            delegationRole: { id: profile.id, label: profile.label },
+            ...(settings.profiles?.some(item => item.id === profile.id) && {
+                profile: {
+                    id: profile.id,
+                    ...(profile.instructions && { instructions: profile.instructions }),
+                    ...(mergeToolDeny(profile.deny) && { deny: mergeToolDeny(profile.deny) }),
+                    ...(mergeContext(profile.context) && { context: mergeContext(profile.context) }),
+                    ...(mergeContextPolicy(profile.contextPolicy) && {
+                        contextPolicy: mergeContextPolicy(profile.contextPolicy),
+                    }),
+                },
+            }),
             strictModel: configured !== undefined && input.engine === undefined && input.model === undefined,
         };
     }
@@ -554,7 +677,7 @@ export class ThreadService {
     }
 
     /**
-     * What a chat of the caller's tree said in its latest turn (clipped), how it stands, what it has open in the background, and why it failed. The caller
+     * What a chat of the caller's tree said in its latest turn, how it stands, what it has open in the background, and why it failed. The caller
      * that is the chat's parent has read the answer of the thread's latest stop when the thread rests where that stop left it (`idle`, `failed`,
      * `interrupted`): the notice of it the parent has not been told yet is dropped (`ThreadNotices.consume`). A thread at work again, asking or stopped
      * shows other words, so its notice stays, and anyone else's reading leaves the parent's notice alone.
@@ -579,7 +702,7 @@ export class ThreadService {
             title: target.title,
             state,
             ...(reason && { reason }),
-            text: text === undefined ? null : clipOutput(text),
+            text: text ?? null,
             open: openOf(run),
             ...(run?.status === 'failed' && { error: run.error ?? 'It failed without saying why' }),
         };

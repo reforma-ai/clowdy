@@ -1,3 +1,4 @@
+import type { Chat } from '@clowdy/protocol';
 import type { AgentOptions, JsonSchema, JsonValue, WorkflowRunState } from './types';
 
 /** The agent a call will run on, as the host resolved it: the part of the replay key that is not the prompt (spec section 6.2). */
@@ -5,6 +6,9 @@ export interface ResolvedSelection {
     engine: string;
     model?: string;
     effort?: string;
+    strictModel?: boolean;
+    profile?: import('../db/appSettings').DelegationSnapshot;
+    delegationRole?: Chat['delegationRole'];
     /** The permission mode the worker runs in. Always `autopilot` today; it is in the key so a change of mode never replays an old answer. */
     mode: string;
 }

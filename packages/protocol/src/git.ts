@@ -67,6 +67,25 @@
  *                                         A path that is not a changed file or that escapes the place (`..`, an absolute path, a symbolic link in the way) or a submodule is `invalid`; a file with merge
  *                                         conflicts is `conflict` (`Resolve the conflict first`); git's own refusal is `conflict` with its first `fatal:` or `error:` line. One request at a time per place.
  *
+ * POST /v1/projects/:id/git/init     -> GitInitResult. Body `GitInitRequest` (`folderId`, `workspaceId?`). Makes the project's folder a repository: `git init -b main` and an empty first commit
+ *                                         (`Initial commit`), as a new space's folder is made one, with `Clowdy <clowdy@localhost>` as the identity of that commit when the person has none and
+ *                                         without signing it. What is in the folder stays as it is, untracked. Only a plain folder can be one: a worktree is always a repository, so a `workspaceId` is `conflict`, as is a
+ *                                         folder that already is a repository or is inside one (`git rev-parse` says so; an existing `.git` is never touched). A folder that is gone from the disk is `unavailable`
+ *                                         and one that is not a directory is `invalid`. A commit that fails after `git init` went through leaves the repository there, with no commit yet. One request at a time per place.
+ * GET  /v1/git/github/account       -> GitHubAccountResult. The GitHub account connected to the Clowdy GitHub App (`GET /user` with its user token) and the organizations it belongs to
+ *                                         (`GET /user/orgs`; a read of them that fails is none). `state: 'not_signed_in'` when no account is connected or GitHub no longer takes its token; `not_signed_in` is never
+ *                                         answered any more. GitHub not answering is `unavailable`.
+ * POST /v1/projects/:id/git/publish  -> GitPublishResult. Body `GitPublishRequest`. Publishes a repository that has no `origin` to an existing, empty github.com repository the user created and granted
+ *                                         to the Clowdy GitHub App: the daemon never creates a repository. The owner is `organization`, else the connected account's login. The repository must be granted
+ *                                         (checked with the app's token, then `GET /repos/<owner>/<name>`) and have no branch; then `origin` is set to `https://github.com/<owner>/<name>.git` and the
+ *                                         checked-out branch is published with the first-publish push (`git push -u origin <branch>`, as `POST .../git/push` does for a branch with no upstream).
+ *                                         Refused as `conflict` with `details: GitPublishDetails` (`reason: 'create_required'`, with the github.com/new address prefilled) when the repository does not exist,
+ *                                         or is private and not granted (GitHub shows the two alike: the error offers both creating it and granting access); as `conflict` with `GitHubAccessDetails`
+ *                                         (`github: 'login_required' | 'grant_required'`) when no account is connected or an existing repository is not granted; as `conflict` when the repository already
+ *                                         has branches (`<owner>/<name> already has commits`), a place already has an `origin`, a HEAD is no branch or has no commit yet, a merge or a rebase is in progress;
+ *                                         `invalid`: a name, a description or an organization GitHub would not take, a place that is no repository; `unavailable`: GitHub not answering. When the push fails,
+ *                                         `origin` is left set and the error says so (`Connected <owner>/<name>, but publishing the branch failed: <reason>`): the sync button then offers Publish branch.
+ *                                         One request at a time per place, on the line of the place's git writes. A worktree can publish, since the remote is the repository's.
  * POST /v1/projects/:id/git/fetch    -> GitRemoteResult. Body `GitRemoteRequest` (`folderId`, `workspaceId?`). `git fetch --no-recurse-submodules origin` and nothing else: no `--prune` of its own, no other
  *                                         remote, no submodule's. The answer carries the branch's upstream as it stands after the fetch (`upstream`, with `ahead` and `behind`), when it has one.
  * POST /v1/projects/:id/git/pull     -> GitRemoteResult. Same body. Fetches `origin`, then takes what the upstream has with `git merge --no-edit @{upstream}` (only for a branch whose upstream is the
@@ -75,7 +94,7 @@
  *                                         has started and is left for the person. A merge that no path is unmerged in but a hook refused to commit (`commit-msg` rejecting the message) is `conflict` with the hook's line and a `details.hint`
  *                                         that the merge is still open. Nothing is rebased, reset or discarded. `pulled` says how many commits came in (0: already up to date).
  * POST /v1/projects/:id/git/update   -> GitRemoteResult. Body `GitUpdateRequest`. Fetches `origin`, then merges the place's base (`git merge --no-edit <base>`, the same base a comparison uses) into the branch.
- *                                         When `syncBase` is true, checks the base on origin and fast-forwards an unchecked-out local base without pushing. Local-only or diverged commits refuse the update;
+ *                                         When `syncBase` is true, checks the base on origin and fast-forwards an unchecked-out local base without pushing. An ahead local base is merged as-is; diverged histories refuse the update;
  *                                         a checked-out base is left alone and reported in `baseWarning`.
  *                                         Refused when HEAD is that base branch, is detached or has no commit, and when there is no base. Already containing the base answers `pulled: 0`. Conflicts are
  *                                         `state: 'conflicts'`, as a pull's are.
@@ -389,8 +408,19 @@ export interface GitViewedSet {
     revision: string;
 }
 
-/** Pull request availability: ready, missing gh or sign-in, no repository remote, known unsupported provider, or an unidentified host. */
-export type GitHubAccess = 'ready' | 'no_gh' | 'not_signed_in' | 'no_remote' | 'unsupported' | 'unknown_host';
+/**
+ * Pull request availability through the Clowdy GitHub App: `ready`; `not_signed_in` when no GitHub account is connected to the app; `grant_required` when the github.com
+ * repository is not granted to the app (the UI offers Grant GitHub access); `no_remote`; `unsupported` for a known host that is not read (GitLab.com, and any host but
+ * github.com, GitHub Enterprise included); `unknown_host` for a nested path on an unidentified host. `not_signed_in` is no longer produced and stays only until the desktop drops it.
+ */
+export type GitHubAccess =
+    | 'ready'
+    | 'no_gh'
+    | 'not_signed_in'
+    | 'grant_required'
+    | 'no_remote'
+    | 'unsupported'
+    | 'unknown_host';
 
 /** The repository a place's `origin` names, as `host/owner/name`: nothing else of the remote's address (a credential in it, a port of ssh) is kept. */
 export interface GitHubRepo {
@@ -821,6 +851,72 @@ export interface GitCommitResult {
     shortSha: string;
     /** The first line of the message. */
     subject: string;
+}
+
+/** The body of `POST /v1/projects/:id/git/init`: the folder to make a repository, named as the other git writes name their place. */
+export interface GitInitRequest {
+    folderId: string;
+    /** A worktree is always a repository, so the daemon refuses a request that names one (`conflict`). */
+    workspaceId?: string;
+}
+
+/** What `POST /v1/projects/:id/git/init` answers once the folder is a repository: the branch it starts on and the empty first commit. */
+export interface GitInitResult {
+    /** `main`. */
+    branch: string;
+    /** The empty first commit, in full. */
+    sha: string;
+    /** The first 7 characters. */
+    shortSha: string;
+}
+
+/** What `GET /v1/git/github/account` knows of the person's GitHub login, for the dialog that publishes a repository. */
+export type GitHubAccountResult =
+    | {
+          state: 'ready';
+          host: 'github.com';
+          /** The account connected to the Clowdy GitHub App: the owner of a published repository unless an organization is chosen. */
+          login: string;
+          /** The organizations of that account, by login, in the order GitHub lists them: where it may choose to make the repository instead. */
+          organizations: string[];
+      }
+    /** No GitHub account is connected to the Clowdy GitHub App. */
+    | { state: 'no_gh' | 'not_signed_in' };
+
+/** The body of `POST /v1/projects/:id/git/publish`: the place whose repository is published and what GitHub is told of the new repository. */
+export interface GitPublishRequest {
+    folderId: string;
+    workspaceId?: string;
+    /** The name of the repository on GitHub, which the user creates there empty and grants to the app: 1 to 100 of letters, digits, `.`, `-` and `_`, and not `.` or `..`. */
+    name: string;
+    /** At most 350 characters; empty or absent says nothing. Only prefilled into the github.com/new address when the repository is still to be created. */
+    description?: string;
+    /** Prefilled as the visibility of the github.com/new address when the repository is still to be created. */
+    private: boolean;
+    /** An organization of the account (`GitHubAccountResult.organizations`) that owns the repository; absent is the account itself. */
+    organization?: string;
+}
+
+/**
+ * The `details` of a publish refused because `<owner>/<name>` is not there to publish into: the user creates it empty on GitHub (`createUrl`, github.com/new with the name,
+ * owner, visibility and description prefilled), or, when it exists as a private repository not yet granted, grants it to the app (`installUrl`), then publishes again.
+ */
+export interface GitPublishDetails {
+    reason: 'create_required';
+    owner: string;
+    name: string;
+    createUrl: string;
+    installUrl: string;
+}
+
+/** What `POST /v1/projects/:id/git/publish` answers once the repository is on GitHub, `origin` is set and the branch is published. */
+export interface GitPublishResult {
+    /** The repository's page: `https://github.com/<owner>/<name>`. */
+    url: string;
+    /** The address `origin` was given: always `https://github.com/<owner>/<name>.git`. */
+    remote: string;
+    /** The branch that was published, with `origin/<branch>` as its upstream. */
+    branch: string;
 }
 
 /**

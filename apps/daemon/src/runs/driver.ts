@@ -1,8 +1,20 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
+import {
+    deniedClaudeTools,
+    deniedToolNames,
+    isTerminalRunStatus,
+    mergeContextPolicy,
+    STOPPED_TOOL,
+} from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
+import {
+    getDelegationSnapshot,
+    readBrowserEnabled,
+    readClowdyWorkflowsEnabled,
+    readRoleCatalog,
+} from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
 import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
@@ -33,6 +45,7 @@ import {
     backgroundNote,
     backgroundStoppedMessage,
     CONTINUE_MESSAGE,
+    computerUsePrompt,
     lostBackgroundMessage,
     PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
@@ -51,6 +64,8 @@ import type {
     Chat,
     ChatMode,
     ChatWorkspace,
+    ContextPolicyRecord,
+    ContextRecord,
     EngineId,
     Project,
     QuestionOption,
@@ -61,7 +76,14 @@ import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
 import type { RunWork } from '../db/runs';
 import type { AgentRegistry } from '../engine/acp/registry';
-import type { EngineRegistry, EngineSession, LatePromptSuggestion, ToolDefinition } from '../engine/types';
+import type {
+    EngineRegistry,
+    EngineSession,
+    LatePromptSuggestion,
+    RoleContextChoice,
+    ToolDefinition,
+} from '../engine/types';
+import type { GitNetwork } from '../github/gitTransport';
 import type { Store } from '../store';
 import type { LimitSignal } from './limits';
 import type { PromptChat, PromptWorkspace } from './prompts';
@@ -72,6 +94,8 @@ const MAX_TRANSIENT_FAILURES = 4;
 
 export interface DriverDeps {
     store: Store;
+    /** The transport of the base's fetch when a worktree is made (`prepareWorkspace`); without it a GitHub.com remote is not fetched. */
+    gitNetwork?: GitNetwork;
     config: Config;
     runs: RunService;
     engines: EngineRegistry;
@@ -743,9 +767,20 @@ export class RunDriver {
         }
 
         const terminalsDir = join(config.dataDir, 'terminals', project.id);
+        const tools = this.deps.tools(run, mode);
 
+        const snapshot = ownChat && getDelegationSnapshot(this.deps.store.db, ownChat.id);
+        const instructions = (chat?.parent || chat?.worker) && snapshot?.instructions;
+        const denied = [...deniedToolNames(snapshot?.deny)].filter(name => !tools.some(tool => tool.name === name));
+        // Claude Code's own tools the role denies (`CLAUDE_NATIVE_TOOL_CATEGORIES`), for a run on Claude Code only: another agent's tools stay as they
+        // are, as the role's settings say. The engine refuses a session it cannot remove them from.
+        const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
+        const roleContext = roleContextFor(run.engine, snapshot?.context, snapshot?.contextPolicy);
+        const roles = readRoleCatalog(this.deps.store.db);
         return {
             cwd,
+            ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
+            ...(roleContext && { roleContext }),
             additionalDirectories: additionalFolders(project, cwd, ownChat?.workspace, gitDir, terminalsDir),
             systemPrompt: [
                 systemPrompt(
@@ -756,12 +791,29 @@ export class RunDriver {
                     terminalsDir,
                     config.systemSkillsDir
                 ),
+                !readClowdyWorkflowsEnabled(this.deps.store.db) &&
+                    'Clowdy workflows are disabled. Do not start workflows or follow instructions recommending them. Existing workflows may still be inspected or cancelled. Use enabled delegation mechanisms or work directly.',
+                this.deps.agents.setting(run.engine, 'nativeWorkflows') === false &&
+                    'Native workflows are disabled. Do not use provider-native workflow tools or follow instructions recommending them.',
+                instructions &&
+                    `Additional delegated role instructions (subject to the global instructions and permissions above):\n${instructions}`,
+                denied.length &&
+                    `Your delegated role denies these Clowdy tools, so they are not available to you: ${denied.join(', ')}. Work without them and do not look for another way to reach them.`,
+                nativeDenied.length &&
+                    `Your delegated role removes these Claude Code tools from your session: ${nativeDenied.join(', ')}. Work without them and do not look for another way to do what they do.${nativeDenied.includes('Bash') ? ' Without the shell the `clowdy` command is not available either.' : ''}`,
+                run.chatId &&
+                    `Configured delegation roles (use the ID as role for a thread or workflow worker): ${JSON.stringify(roles)}`,
                 // A worker has its frame in the system prompt and follows no skill.
                 chat?.worker ? '' : skillPrompt(config.systemSkillsDir, chat?.parent !== undefined),
+                computerUsePrompt(
+                    config.systemSkillsDir,
+                    tools.some(tool => tool.name === 'computer_js' && !!tool.cli),
+                    readBrowserEnabled(this.deps.store.db)
+                ),
             ]
                 .filter(Boolean)
                 .join('\n\n'),
-            tools: this.deps.tools(run, mode),
+            tools,
         };
     }
 
@@ -900,6 +952,8 @@ export class RunDriver {
 
         const work = getRunWork(store.db, runId);
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+        const delegated =
+            ownChat?.workflowRunId !== undefined || (ownChat?.parentChatId !== undefined && work.strictModel);
         const surroundings = this.surroundings(run, work, ownChat, promptChat(store, ownChat), gitDir);
         const composed = this.compose(work, run.engine);
         const pendingAnswers = listPendingQuestionAnswers(store.db, runId).flatMap(item =>
@@ -1022,6 +1076,8 @@ export class RunDriver {
             // Do not publish a result or start a replacement before the session has closed.
             await close();
             if (live.pausedUntil !== undefined && !signal.aborted) {
+                if (delegated)
+                    throw new EngineFailure('The engine was interrupted by a usage limit', false, 'usage_limit');
                 return { kind: 'limit', until: live.pausedUntil };
             }
             store.tx(() => {
@@ -1053,6 +1109,8 @@ export class RunDriver {
             }
 
             if (live.pausedUntil !== undefined && !signal.aborted) {
+                if (delegated)
+                    throw new EngineFailure('The engine was interrupted by a usage limit', false, 'usage_limit');
                 return { kind: 'limit', until: live.pausedUntil };
             }
 
@@ -1062,13 +1120,9 @@ export class RunDriver {
                 return { kind: 'stopped' };
             }
 
-            if (
-                error instanceof EngineFailure &&
-                error.code === 'usage_limit' &&
-                !signal.aborted &&
-                !(run.chatId && getChat(store.db, run.chatId)?.workflowRunId)
-            ) {
+            if (error instanceof EngineFailure && error.code === 'usage_limit' && !signal.aborted) {
                 this.onLimit(run, { status: 'rejected' });
+                if (delegated) throw error;
                 return { kind: 'limit', until: runs.limits.pausedUntil(run.engine) as number };
             }
 
@@ -1144,6 +1198,7 @@ export class RunDriver {
                 runId,
                 signal: stopped,
                 setupTimeoutMs: config.timings.setupMs,
+                ...(this.deps.gitNetwork && { network: this.deps.gitNetwork }),
             });
             // A Stop that came while nothing was running git (the wait for another chat, the reads) must not start a session.
             stopped.throwIfAborted();
@@ -1219,11 +1274,12 @@ export class RunDriver {
 
     private promptFiles(runId: string, ids: readonly string[]) {
         const run = this.deps.runs.require(runId);
-        return ids.flatMap(id => {
+        return ids.map(id => {
             const file = getAttachment(this.deps.store.db, id);
-            return file && file.projectId === run.projectId && file.runId === runId
-                ? [this.deps.attachments.agentFile(file)]
-                : [];
+            if (!file || file.projectId !== run.projectId || file.runId !== runId) {
+                throw new EngineFailure('A message attachment is unavailable');
+            }
+            return this.deps.attachments.agentFile(file);
         });
     }
 
@@ -1979,4 +2035,28 @@ export class RunDriver {
             runs.setStatus(runId, 'failed', { error: message, ...(failureCode !== undefined && { failureCode }) });
         });
     }
+}
+
+/**
+ * The context choice of a delegated chat's snapshot for the agent its run is on (`EngineStartOptions.roleContext`): the role's policy, which the
+ * engine applies wherever the agent supports it, and the legacy choice the role, or a role above it, saved for that agent. A legacy choice for another
+ * agent does not apply to this one. Absent when nothing is left out.
+ */
+export function roleContextFor(
+    engine: string,
+    context: ContextRecord | undefined,
+    policy: ContextPolicyRecord | undefined
+): RoleContextChoice | undefined {
+    const own = context && Object.hasOwn(context, engine) ? context[engine] : undefined;
+    const leavesSkills = own?.skillCatalog === false;
+    const servers = Array.isArray(own?.mcpServers) ? own.mcpServers : undefined;
+    const common = mergeContextPolicy(policy);
+    if (!leavesSkills && !servers && !common) return undefined;
+    return {
+        agent: engine,
+        ...((leavesSkills || servers) && {
+            context: { ...(leavesSkills && { skillCatalog: false }), ...(servers && { mcpServers: [...servers] }) },
+        }),
+        ...(common && { policy: common }),
+    };
 }

@@ -9,6 +9,7 @@ import { TransportError } from '../../daemon/transport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { type RootStore, RootStoreProvider } from '../../stores';
 import { Composer } from './Composer';
+import { annotationsOf } from './composerAnnotations';
 import { draftOf, saveDraft } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
 import { modelStore } from './modelTestKit';
@@ -51,6 +52,10 @@ async function mount(
         uploadAttachment: uploads,
         deleteAttachment: deletions,
         getAttachment: reads,
+        getAnnotationDraftState: vi.fn(async (_project: string, key: string) => ({
+            revision: 0,
+            annotations: [...annotationsOf(key)],
+        })),
         getDocsTree: vi.fn(async () => []),
         getProjectFiles: vi.fn(async () => []),
         getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
@@ -89,6 +94,19 @@ const field = () => container.querySelector<HTMLElement>('[contenteditable="true
 const editor = () => (field() as HTMLElement & { editor: Editor }).editor;
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 const tiles = () => [...container.querySelectorAll('[data-slot="attachments"] > *')];
+/** The line in the card that says why the message is not going. */
+const status = async () => {
+    const trigger =
+        container.querySelector<HTMLElement>('[role="button"][aria-disabled][aria-label="Send"]') ?? button('Send')!;
+    await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+        trigger.focus();
+    });
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    const text = document.querySelector('[role="tooltip"]')?.textContent;
+    act(() => trigger.blur());
+    return text;
+};
 
 function drag(type: string, transfer: DataTransfer, clientX = 0): DragEvent {
     const event = new DragEvent(type, { bubbles: true, cancelable: true, clientX });
@@ -254,18 +272,24 @@ describe('Composer files', () => {
         expect(sent).toHaveLength(1);
     });
 
-    it('removes an attachment that expired after upload and leaves the message in the draft', async () => {
+    it('keeps an attachment that expired after upload as a failed tile to retry, with the message in the draft', async () => {
         await mount();
         await pick(new File(['a'], 'a.txt', { type: 'text/plain' }));
         act(() => editor().commands.insertContent('Keep this message'));
         reads.mockRejectedValueOnce(new TransportError('Missing', 404));
         await act(async () => button('Send')!.click());
-        expect([sent, filesOf(chat.id), field().textContent]).toEqual([[], [], 'Keep this message']);
+        expect([sent, filesOf(chat.id).map(file => [file.status, file.error]), field().textContent]).toEqual([
+            [],
+            [['error', 'The file is no longer on the server']],
+            'Keep this message',
+        ]);
+        expect(button('Send')!.disabled).toBe(true);
+        expect(await status()).toBe('Retry or remove the file that did not upload');
+        await act(async () => button('Retry a.txt')!.click());
         await act(async () => button('Send')!.click());
-        expect(sent[0]).toMatchObject({ text: 'Keep this message' });
+        expect(sent[0]).toMatchObject({ text: 'Keep this message', attachmentIds: ['a-a.txt'] });
     });
-
-    it('removes a missing restored file without removing other files', async () => {
+    it('marks a missing restored file failed, without touching the other files', async () => {
         const missing = { id: 'missing', name: 'missing.txt', mediaType: 'text/plain', size: 1 };
         const present = { id: 'present', name: 'present.txt', mediaType: 'text/plain', size: 1 };
         setFiles(chat.id, [
@@ -274,13 +298,25 @@ describe('Composer files', () => {
         ]);
         reads.mockRejectedValueOnce(new TransportError('Missing', 404));
         await mount();
-        expect(filesOf(chat.id).map(file => file.key)).toEqual(['present']);
+        expect(filesOf(chat.id).map(file => [file.key, file.status])).toEqual([
+            ['missing', 'error'],
+            ['present', 'ready'],
+        ]);
         expect(deletions).not.toHaveBeenCalled();
+        // Nothing to upload it from again: the tile can only be removed, and the box says so.
+        expect(button('Retry missing.txt')).toBeNull();
+        expect(await status()).toBe('Remove the file that is no longer available, or attach it again');
+        await act(async () => button('Remove missing.txt')!.click());
+        await act(async () => button('Send')!.click());
+        expect(sent[0]).toMatchObject({ attachmentIds: ['present'] });
     });
-
-    it('removes an interrupted upload restored without its source', async () => {
+    it('keeps an interrupted upload restored without its source as a failed tile to remove', async () => {
         setFiles(chat.id, [{ key: 'interrupted', name: 'a.txt', mediaType: 'text/plain', size: 1, status: 'error' }]);
         await mount();
+        expect(tiles()).toHaveLength(1);
+        expect(tiles()[0]!.getAttribute('data-error')).toBe('true');
+        expect(button('Send')!.disabled).toBe(true);
+        await act(async () => button('Remove a.txt')!.click());
         expect([filesOf(chat.id), tiles()]).toEqual([[], []]);
     });
     it('keeps later files when the pending message succeeds', async () => {
@@ -302,6 +338,7 @@ describe('Composer files', () => {
                 chatId: chat.id,
                 text: '',
                 attachmentIds: ['a-first.txt'],
+                annotationRevision: 0,
                 mode: 'steer',
             },
         ]);
@@ -449,6 +486,10 @@ describe('Composer files', () => {
                 uploadAttachment: uploads,
                 deleteAttachment: deletions,
                 getAttachment: reads,
+                getAnnotationDraftState: vi.fn(async (_project: string, key: string) => ({
+                    revision: 0,
+                    annotations: [...annotationsOf(key)],
+                })),
                 getDocsTree: vi.fn(async () => []),
                 getProjectFiles: vi.fn(async () => []),
                 getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
@@ -672,6 +713,7 @@ describe('Composer files', () => {
                 chatId: chat.id,
                 text: '',
                 attachmentIds: ['a-a.txt'],
+                annotationRevision: 0,
                 mode: 'steer',
             },
         ]);
@@ -693,6 +735,7 @@ describe('Composer files', () => {
                 chatId: chat.id,
                 text: 'Look at this',
                 attachmentIds: ['a-a.txt'],
+                annotationRevision: 0,
                 mode: 'steer',
             },
         ]);

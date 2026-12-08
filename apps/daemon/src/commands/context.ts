@@ -10,10 +10,15 @@ import type { GitClone } from '../git/clone';
 import type { GitWrites } from '../git/commit';
 import type { CreatePullRequests } from '../git/createPullRequest';
 import type { GitDiscard } from '../git/discard';
+import type { GitInit } from '../git/init';
 import type { CommitMessages } from '../git/message';
+import type { GitPublish } from '../git/publish';
 import type { PullRequests } from '../git/pullRequest';
 import type { GitRemote } from '../git/remote';
 import type { GitSwitch } from '../git/switch';
+import type { GitHubAppAuth } from '../github/appAuth';
+import type { GitHubConnection } from '../github/connection';
+import type { GitHubSetupService } from '../github/setup';
 import type { PowerService } from '../power';
 import type { ModelCatalog } from '../providers/models';
 import type { ProvidersService } from '../providers/service';
@@ -23,6 +28,7 @@ import type { RunDriver } from '../runs/driver';
 import type { ChatQueue } from '../runs/queue';
 import type { RunService } from '../runs/service';
 import type { ThreadService } from '../runs/threads';
+import type { ServerService } from '../servers/service';
 import type { SkillsService } from '../skills/service';
 import type { Store } from '../store';
 import type { TerminalService } from '../terminals/service';
@@ -31,6 +37,10 @@ import type { WorkflowService } from '../workflows/service';
 /** What a command handler may use. */
 export interface Services {
     browser: BrowserBroker;
+    /** The GitHub App connection: device authorization, the repositories granted to Clowdy, and the token that only trusted daemon code receives. */
+    githubApp: GitHubAppAuth;
+    /** What the app shows of that connection: the device authorization, the disconnect, and whether a place's origin is granted. */
+    githubConnection: GitHubConnection;
     config: Config;
     store: Store;
     runs: RunService;
@@ -56,8 +66,10 @@ export interface Services {
     models: ModelCatalog;
     /** The shells the app's terminal runs. */
     terminals: TerminalService;
+    /** The preview servers of a project's places: the dev servers its launch files list, run as terminals. */
+    servers: ServerService;
     /** The pull request of a place's branch, read through the person's `gh`. */
-    pullRequests: PullRequests;
+    pullRequests: Pick<PullRequests, 'read' | 'readHistory' | 'archiveHistory' | 'baseHint' | 'forget' | 'stop'>;
     createPullRequests: CreatePullRequests;
     /** What the daemon writes to a person's repository: the commit of the files they ticked. */
     gitWrites: GitWrites;
@@ -71,6 +83,12 @@ export interface Services {
     gitSwitch: GitSwitch;
     /** The discard of the changes of single files, without recovery copies. */
     gitDiscard: GitDiscard;
+    /** Makes a folder that is no repository one: `git init -b main` and an empty first commit. */
+    gitInit: GitInit;
+    /** Publishes a repository that has no origin to github.com through the person's own gh: the account to make it for, and the creation, `origin` and the first push. */
+    gitPublish: Pick<GitPublish, 'account' | 'publish' | 'stop' | 'forgetAccount'>;
+    /** The install of `git` and `gh` and the sign-in to GitHub, for Settings > Source control. */
+    github: GitHubSetupService;
     /** The commit message an agent the person chose writes for the files they ticked. */
     commitMessages: CommitMessages;
 }

@@ -16,6 +16,8 @@ const WAITS: Record<QueuedMessageMode, string> = {
 export interface ComposerSendProps {
     /** What the button is called, for a screen reader and its tooltip: `Send` unless the message box is an edit frame's. */
     label?: string;
+    /** Guidance for retrying an earlier message. */
+    tooltipHint?: string;
     /** There is a message to send. */
     canSend: boolean;
     /** It cannot go yet (a file is still uploading, or failed): Send stays off. The caller says why. */
@@ -34,6 +36,7 @@ export interface ComposerSendProps {
 /** The round button at the end of the composer: Send, or Stop while the orchestrator works and nothing is typed. */
 export function ComposerSend({
     label = 'Send',
+    tooltipHint,
     canSend,
     blocked = false,
     isPending = false,
@@ -43,23 +46,9 @@ export function ComposerSend({
     onSend,
     onStop,
 }: ComposerSendProps) {
-    if (running && !canSend) {
-        return (
-            <Button
-                color="primary"
-                size="sm"
-                iconOnly
-                rounded
-                isPending={isStopping}
-                aria-label="Stop"
-                tooltip="Stop"
-                onPress={onStop}
-            >
-                <Spinner size="unset" className={styles.stopRing} aria-hidden />
-                <StopBold />
-            </Button>
-        );
-    }
+    const stop = running && !canSend && !isPending;
+    const pending = isPending || (stop && isStopping);
+    const name = stop ? 'Stop' : label;
 
     return (
         <Button
@@ -67,13 +56,15 @@ export function ComposerSend({
             size="sm"
             iconOnly
             rounded
-            isDisabled={!canSend || blocked}
-            isPending={isPending}
-            aria-label={label}
-            tooltip={tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter')}
-            onPress={onSend}
+            isDisabled={!stop && !pending && (!canSend || blocked)}
+            isPending={pending}
+            spinnerPlacement="none"
+            aria-label={name}
+            tooltip={stop ? name : (tooltipHint ?? tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter'))}
+            onPress={stop ? onStop : onSend}
         >
-            <SendBold />
+            {(pending || stop) && <Spinner size="unset" className={styles.stopRing} aria-hidden />}
+            {stop ? <StopBold /> : !pending && <SendBold />}
         </Button>
     );
 }

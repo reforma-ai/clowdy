@@ -102,11 +102,6 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
                 useAddDialog
             />
 
-            {working && (
-                <Text variant="sm" color="secondary" role="status">
-                    Agents are working in this space. Stop them before changing the main folder.
-                </Text>
-            )}
             {infoFailed && (
                 <Text variant="sm" color="secondary" role="status">
                     Couldn't check the folders

@@ -77,6 +77,8 @@ export interface StreamViewHandle {
 export interface StreamViewProps {
     ref?: Ref<StreamViewHandle>;
     items: StreamItem[];
+    /** Keep only the two latest completed compaction boundaries by default. */
+    trimCompactedHistory?: boolean;
     /** Reveal a referenced message after the stream and any collapsed work have mounted. */
     revealMessage?: string;
     onMessageRevealed?: (found: boolean) => void;
@@ -139,7 +141,8 @@ export interface StreamViewProps {
  * "Worked for" line.
  */
 export const StreamView = observer(function StreamView({
-    items,
+    items: allItems,
+    trimCompactedHistory = false,
     entranceIds,
     onEntrancesShown,
     scrollMemory,
@@ -164,6 +167,26 @@ export const StreamView = observer(function StreamView({
     onMessageRevealed,
     ref,
 }: StreamViewProps) {
+    const cutoff = useMemo(() => {
+        if (!trimCompactedHistory) return 0;
+        let seen = 0;
+        for (let index = allItems.length - 1; index >= 0; index--) {
+            const body = allItems[index].body;
+            if (body.kind === 'tool' && body.name === COMPACT_TOOL && body.state === 'done' && ++seen === 2) {
+                return index;
+            }
+        }
+        return 0;
+    }, [allItems, trimCompactedHistory]);
+    const boundary = cutoff > 0 ? allItems[cutoff].id : undefined;
+    const [expandedBoundary, setExpandedBoundary] = useState<string>();
+    const revealIndex = revealMessage === undefined ? -1 : allItems.findIndex(item => item.id === revealMessage);
+    const revealOlder = revealIndex >= 0 && revealIndex < cutoff;
+    useEffect(() => {
+        if (revealOlder) setExpandedBoundary(boundary);
+    }, [revealOlder, boundary]);
+    const hidden = boundary !== undefined && expandedBoundary !== boundary && !revealOlder;
+    const items = useMemo(() => (hidden ? allItems.slice(cutoff) : allItems), [allItems, cutoff, hidden]);
     const scroller = useRef<HTMLDivElement>(null);
     const inset = Number.isFinite(composerInset) ? Math.max(0, composerInset) : 0;
     const surfaceInset = Number.isFinite(composerSurfaceInset)
@@ -262,6 +285,7 @@ export const StreamView = observer(function StreamView({
     const lastItem = items.at(-1);
     const last = lastItem?.body;
     const lastBlock = blocks.at(-1);
+    const endsWithCompaction = last?.kind === 'tool' && last.name === COMPACT_TOOL && last.state === 'done';
     const liveToolGroup = working === true && lastBlock?.kind === 'tools' ? lastBlock : undefined;
     // A message or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
     const live =
@@ -327,6 +351,11 @@ export const StreamView = observer(function StreamView({
                 >
                     <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
                         <ContentColumn ref={contentRef} className={styles.content}>
+                            {hidden && (
+                                <Button variant="ghost" size="sm" onPress={() => setExpandedBoundary(boundary)}>
+                                    Show older messages
+                                </Button>
+                            )}
                             {items.length === 0 && emptyState}
                             {blocks.map(block => {
                                 switch (block.kind) {
@@ -378,7 +407,7 @@ export const StreamView = observer(function StreamView({
                                 }
                             })}
                             {showWorking && <WorkingLine text={typeof working === 'string' ? working : undefined} />}
-                            {idleNoticeAfter !== undefined && !active && lastItem && (
+                            {idleNoticeAfter !== undefined && !active && lastItem && !endsWithCompaction && (
                                 <IdleNotice since={lastItem.at} after={idleNoticeAfter} />
                             )}
                             {waitingNotice && <WaitingNotice message={waitingNotice} until={waitingUntil} />}

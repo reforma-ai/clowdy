@@ -72,6 +72,8 @@ export interface TerminalInfo {
     createdAt: number;
     /** Absolute path of this terminal's plain-text log. Absent when the daemon is not writing one. */
     logPath?: string;
+    /** Set when the terminal runs a preview server (`servers.ts`): the server's name, which is what a tab is called. */
+    server?: string;
 }
 
 export interface TerminalCreate {

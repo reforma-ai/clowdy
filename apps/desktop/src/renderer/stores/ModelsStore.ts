@@ -11,9 +11,12 @@ export type ModelsStatus = 'idle' | 'loading' | 'ready' | 'failed';
  */
 export class AgentModelList {
     status: ModelsStatus = 'idle';
+    /** A chat or model picker asked for this list; it follows agent changes. */
+    followsChanges = false;
     models: AgentModels | undefined;
     error = '';
     #request = 0;
+    #probing = false;
     /** The read of the newest request: what `load()` and a replaced `reload()` wait for. */
     #newest: Promise<void> = Promise.resolve();
 
@@ -36,6 +39,7 @@ export class AgentModelList {
      * repeats on its own.
      */
     async load(): Promise<void> {
+        this.followsChanges = true;
         if (this.status === 'loading') return await this.#settled();
 
         if (this.status === 'ready' && this.models?.state === 'ok') return;
@@ -47,16 +51,26 @@ export class AgentModelList {
      * Reads the list again. The newest request wins, so a slow answer never replaces a newer one, and the promise ends only when the
      * newest request has (as `RootStore.refreshAgents` does): a caller that waits for the list must not be released by an answer that was already replaced.
      */
-    async reload(): Promise<void> {
+    async reload(probe = false): Promise<void> {
+        this.followsChanges = true;
+        await this.checkCapabilities(probe);
+    }
+
+    /** A settings-card read does not subscribe a model picker to later background refreshes. */
+    async checkCapabilities(probe = false): Promise<void> {
+        if (!probe && this.status === 'loading' && this.#probing) return await this.#settled();
+        this.#probing = probe;
         this.status = 'loading';
-        this.#newest = this.#read(++this.#request);
+        this.#newest = this.#read(++this.#request, probe);
 
         await this.#settled();
     }
 
-    async #read(request: number): Promise<void> {
+    async #read(request: number, probe: boolean): Promise<void> {
         try {
-            const models = await this.transport.getAgentModels(this.agentId);
+            const models = await (probe
+                ? this.transport.getAgentModels(this.agentId, true)
+                : this.transport.getAgentModels(this.agentId));
 
             if (request !== this.#request) return;
 
@@ -72,6 +86,8 @@ export class AgentModelList {
                 this.status = 'failed';
                 this.error = error instanceof Error ? error.message : String(error);
             });
+        } finally {
+            if (request === this.#request) this.#probing = false;
         }
     }
 
@@ -106,6 +122,6 @@ export class ModelsStore {
 
     /** After the agents changed (a sign-in, an install): the lists that were opened may have changed too. */
     async reloadOpened(): Promise<void> {
-        await Promise.all([...this.#lists.values()].filter(list => list.status !== 'idle').map(list => list.reload()));
+        await Promise.all([...this.#lists.values()].filter(list => list.followsChanges).map(list => list.reload()));
     }
 }

@@ -16,6 +16,8 @@ export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 
+export type AnnotationDraftState = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
+
 /** A volatile prediction for the successful completion of one run. Never part of its stream or event log. */
 export interface RunPromptSuggestion {
     finishedAt: number;
@@ -94,7 +96,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/projects/:id/git/changes?folderId=&workspaceId=&scope= -> GitChanges (the files that changed in a scope, `all`, `branch`, `uncommitted` or `commit:<sha>`, with
  *                                            their line counts and revisions)
  * GET  /v1/projects/:id/git/file?folderId=&workspaceId=&scope=&path=&oldPath=&from= -> GitFileSides (the text of one changed file before and after; `from` is the list's own start)
- * GET  /v1/projects/:id/git/pull-request?folderId=&workspaceId= -> GitPullRequestInfo (whether the person's `gh` can be asked about the place's `origin`, and the pull
+ * GET  /v1/projects/:id/git/pull-request?folderId=&workspaceId= -> GitPullRequestInfo (whether the GitHub App can be asked about the place's `origin`, and the pull
  *                                            request of its branch with its checks, or none). The four are described in `git.ts`
  * GET  /v1/projects/:id/git/pull-requests?folderId=&branch= -> GitBranchPullRequests (all pull requests from a repository's source branch, independent of its current tip or checkout).
  *                                            The last complete answer is kept on disk and marked stale when GitHub cannot be read.
@@ -107,6 +109,12 @@ export interface RunPromptSuggestion {
  * POST /v1/projects/:id/git/commit        -> GitCommitResult (commits the files the person ticked, `paths`, with `message`: the first route that changes a repository)
  * POST /v1/projects/:id/git/message       -> GitMessage (a commit message for the ticked files, written by the provider the person turned `Commit messages` on for). Both are described in `git.ts`
  * POST /v1/projects/:id/git/discard      -> GitDiscardResult (discards the changes of the files named in `paths`, without keeping recovery copies)
+ * POST /v1/projects/:id/git/init         -> GitInitResult (makes a folder that is no repository one: `git init -b main` and an empty first commit, as a new space's folder is made; body `GitInitRequest`, described in `git.ts`)
+ * GET  /v1/git/github/account      -> GitHubAccountResult (the connected GitHub account on github.com and its organizations, for the Publish repository dialog)
+ * GET  /v1/github -> GitHubSetup (Git installation and maintenance on the daemon machine)
+ * POST /v1/github/install          -> { ok: true } (body `GitHubInstallRequest`: runs the machine's installer for `git` in a terminal; answers at once, the progress is `GitHubTool.maintenance`.
+ *                                            409 while one runs, 400 where this machine has no installer or the tool is there already)
+ * POST /v1/projects/:id/git/publish      -> GitPublishResult (creates the repository on GitHub, adds it as `origin` and publishes the branch; body `GitPublishRequest`, both described in `git.ts`)
  * POST /v1/projects/:id/git/fetch|pull|push|update|abort -> GitRemoteResult (the routes that reach `origin`, and abort, which does not: a fetch, a pull that merges when the branch diverged, a push or
  *                                            the first publish, an update that merges the base, and abort of a merge that stopped). A merge that stops on conflicts answers `state: 'conflicts'`.
  *                                            Body `GitRemoteRequest`, described in `git.ts`
@@ -137,6 +145,12 @@ export interface RunPromptSuggestion {
  *                                            it until the message it is sent with is deleted. Refused above `MAX_ATTACHMENT_BYTES`.
  *                                            A file that is never sent is removed after a day)
  * GET  /v1/projects/:id/attachments/:attachmentId -> the file's bytes, with its media type
+ * GET, PUT, DELETE /v1/projects/:id/annotation-capture-pins/:pinId?draftId= -> read its image, acquire, or cancel an empty pin
+ *                                            DELETE refuses an uploading pin or one that already has an image
+ * POST /v1/projects/:id/annotation-images?draftId=&pinId=&name= -> Attachment; durable marked screenshot for that draft
+ * GET, DELETE /v1/projects/:id/annotation-images/:attachmentId?draftId= -> bytes or removal, scoped to that draft
+ * DELETE /v1/projects/:id/annotation-drafts?draftId= -> discard an unbound draft's images and cancel unfinished uploads
+ * GET /v1/projects/:id/annotation-drafts?draftId= -> the draft's binding or discard state
  * GET  /v1/projects/:id/icon              -> the icon found in the project's main folder (a favicon, an app icon: SVG, PNG or ICO, at most
  *                                            512 KB), with its media type; `not_found` when there is none, and for the personal space. The
  *                                            icon the person uploaded is `ProjectSettings.icon`, which the app shows first
@@ -145,6 +159,8 @@ export interface RunPromptSuggestion {
  *                                            read, write, make a folder, move, copy, delete, watch, search. The routes are described in `fs.ts`
  * /v1/terminals/*                         -> the shells the daemon runs for the app's terminal: list, create, close, and a WebSocket stream of one. The
  *                                            routes are described in `terminals.ts`
+ * /v1/servers/*                          -> the dev servers a place lists in `.clowdy/launch.json` and `.claude/launch.json`: list, start, stop. The routes are described in
+ *                                            `servers.ts`
  * POST /v1/shutdown                       -> { ok: true }; stops the daemon gracefully (live engines are aborted, their runs
  *                                            come back `interrupted` at the next start, nothing is marked cancelled).
  *                                            `?ifGitIdle=1` refuses with 409 while Git operations are running or a follow-up sync may be about to start.
@@ -152,7 +168,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/skills/briefback               -> BriefbackStatus
  * POST /v1/skills/briefback               -> BriefbackStatus (body: { fingerprint })
  * GET  /v1/skills/briefback/update?fingerprint= -> BriefbackUpdateStatus
- * GET  /v1/agents/:id/models              -> AgentModels (the models the agent offers, read from its own program on first ask and kept for ten minutes; never starts a chat)
+ * GET  /v1/agents/:id/models              -> AgentModels (cached for ten minutes; custom agents are probed only with `?probe=1`, which opens an ACP session without a prompt)
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
  *                                            refreshes stale accounts and usage in the background, announcing them with `agents.changed`)
@@ -199,6 +215,19 @@ export const ROUTES = {
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,
     projectGitCommit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/commit`,
+    projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
+    projectGitPublish: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/publish`,
+    gitHubAccount: '/v1/git/github/account',
+    github: '/v1/github',
+    githubInstall: '/v1/github/install',
+    githubSignIn: '/v1/github/sign-in',
+    githubSignInCancel: '/v1/github/sign-in/cancel',
+
+    githubApp: '/v1/github/app',
+    githubAppAuthorize: '/v1/github/app/authorize',
+    githubAppAuthorizeCancel: '/v1/github/app/authorize/cancel',
+    githubAppDisconnect: '/v1/github/app/disconnect',
+    projectGitGitHubAccess: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/github-access`,
     projectGitMessage: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/message`,
     projectGitBranches: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/branches`,
     projectGitSwitch: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/switch`,
@@ -215,11 +244,23 @@ export const ROUTES = {
     projectAttachments: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/attachments`,
     projectAttachment: (projectId: string, attachmentId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}`,
+    projectAnnotationImages: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/annotation-images`,
+    projectAnnotationDraftState: (projectId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/annotation-draft-state`,
+    projectAnnotationDrafts: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/annotation-drafts`,
+    projectAnnotationCapturePin: (projectId: string, pinId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/annotation-capture-pins/${encodeURIComponent(pinId)}`,
+    projectAnnotationImage: (projectId: string, attachmentId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/annotation-images/${encodeURIComponent(attachmentId)}`,
     projectIcon: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/icon`,
     projectFs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/fs`,
     terminals: '/v1/terminals',
     terminal: (terminalId: string) => `/v1/terminals/${encodeURIComponent(terminalId)}`,
     terminalStream: (terminalId: string) => `/v1/terminals/${encodeURIComponent(terminalId)}/stream`,
+    /** `GET` lists a place's servers (`?projectId=&folderId=&workspaceId=`); `POST` to `serversStart` and `serversStop` runs and ends one; see `servers.ts`. */
+    servers: '/v1/servers',
+    serversStart: '/v1/servers/start',
+    serversStop: '/v1/servers/stop',
     skills: '/v1/skills',
     briefback: '/v1/skills/briefback',
     briefbackUpdate: '/v1/skills/briefback/update',

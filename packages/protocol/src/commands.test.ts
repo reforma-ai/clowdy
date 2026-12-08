@@ -1,7 +1,17 @@
 import { describe, expect, test } from 'vitest';
 
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_BASE_BRANCH_LENGTH, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_FILES } from './api';
-import { commandSchema } from './commands';
+import {
+    commandSchema,
+    delegationProfiles,
+    delegationSettingsSchema,
+    deniedClaudeTools,
+    deniedToolNames,
+    mergeContext,
+    mergeContextPolicy,
+    mergeToolDeny,
+    removeDelegationRole,
+} from './commands';
 import { BLOCKED_LABEL, isBlockedLabel, labelKey, MAX_TASK_REFERENCES } from './domain';
 
 const base = { requestId: 'req-00000001' };
@@ -13,6 +23,24 @@ describe('agent.maintain installation mode', () => {
         expect(commandSchema.safeParse({ ...install, mode: 'global' }).success).toBe(true);
         expect(commandSchema.safeParse({ ...install, mode: 'other' }).success).toBe(false);
         expect(commandSchema.safeParse({ ...install, action: 'update', mode: 'global' }).success).toBe(false);
+    });
+});
+
+describe('chat.send browserContext', () => {
+    const send = { ...base, type: 'chat.send', chatId: 'c1', text: 'Hello' };
+
+    test('takes the address and title of the page on show and nothing else', () => {
+        const page = { url: 'https://example.com/pricing', title: 'Pricing' };
+
+        expect(commandSchema.safeParse({ ...send, browserContext: page }).success).toBe(true);
+        expect(commandSchema.safeParse({ ...send, browserContext: { ...page, title: '' } }).success).toBe(true);
+        expect(commandSchema.safeParse({ ...send, browserContext: { ...page, text: 'page text' } }).success).toBe(
+            false
+        );
+        expect(commandSchema.safeParse({ ...send, browserContext: { url: '', title: 'x' } }).success).toBe(false);
+        expect(commandSchema.safeParse({ ...send, browserContext: { ...page, title: 'x'.repeat(513) } }).success).toBe(
+            false
+        );
     });
 });
 
@@ -517,5 +545,206 @@ describe('workflow concurrency setting', () => {
             commandSchema.safeParse({ requestId: 'request-limit', type: 'settings.setWorkflowConcurrency', value })
                 .success
         ).toBe(true);
+    });
+});
+
+describe('delegation model pools', () => {
+    const choice = { kind: 'model', engine: 'claude', model: 'opus' };
+    test.each([
+        [
+            'default',
+            'Threads without a role and roles that inherit Default',
+            'Handle general tasks or work that does not fit a specialized role',
+        ],
+        [
+            'research',
+            'Investigate questions, explore code and gather information',
+            'Investigate questions, explore code, and gather evidence to guide decisions',
+        ],
+        ['code', 'Implement changes and fix issues', 'Implement features, fix bugs, and update tests'],
+        [
+            'review',
+            'Review changes and check results',
+            'Independently review changes, identify defects, and verify results',
+        ],
+    ])('updates the old %s description without replacing user descriptions', (id, old, description) => {
+        const legacy = { id, label: id, description: old };
+        const find = (settings: Parameters<typeof delegationProfiles>[0]) =>
+            delegationProfiles(settings).find(role => role.id === id)?.description;
+        expect(find({})).toBe(description);
+        expect(find({ profiles: [legacy] })).toBe(description);
+        expect(find({ profiles: [{ ...legacy, description: 'Handle support' }] })).toBe('Handle support');
+    });
+    test('removes optional built-in roles and restores clean defaults without touching other profiles', () => {
+        const settings = delegationSettingsSchema.parse({
+            research: [choice],
+            profiles: [
+                { id: 'research', label: 'Research', description: 'Custom research' },
+                { id: 'docs', label: 'Docs', description: 'Write documentation' },
+            ],
+        });
+        expect(delegationProfiles(settings).map(role => role.id)).toEqual([
+            'default',
+            'research',
+            'code',
+            'review',
+            'advisor',
+            'qa',
+            'design',
+            'docs',
+        ]);
+        const removed = removeDelegationRole(removeDelegationRole(settings, 'research'), 'advisor');
+        expect(delegationSettingsSchema.parse(removed).removedBuiltinRoles).toEqual(['research', 'advisor']);
+        expect(delegationProfiles(removed).map(role => role.id)).not.toContain('research');
+        expect(delegationProfiles(removed).map(role => role.id)).not.toContain('advisor');
+        expect(removed.research).toBeUndefined();
+        expect(removed.profiles).toEqual([settings.profiles?.[1]]);
+        expect(removeDelegationRole(removed, 'default')).toBe(removed);
+        expect(delegationSettingsSchema.safeParse({ removedBuiltinRoles: ['default'] }).success).toBe(false);
+        const restored = delegationProfiles({ ...removed, removedBuiltinRoles: [] });
+        expect(restored.find(role => role.id === 'research')?.models).toBeUndefined();
+        expect(restored.find(role => role.id === 'advisor')?.label).toBe('Advisor');
+        expect(restored.find(role => role.id === 'docs')).toEqual(settings.profiles?.[1]);
+    });
+
+    test('rejects duplicate choices and allows distinct efforts', () => {
+        expect(delegationSettingsSchema.safeParse({ code: [choice, choice] }).success).toBe(false);
+        expect(delegationSettingsSchema.safeParse({ code: [choice, { ...choice, effort: 'high' }] }).success).toBe(
+            true
+        );
+    });
+    test('preserves legacy pools alongside custom profiles and refuses duplicate role IDs', () => {
+        const custom = {
+            id: 'docs',
+            label: 'Documentation',
+            description: 'Write docs',
+            instructions: 'Use examples',
+            models: [],
+        };
+        const roleSettings = delegationSettingsSchema.parse({ research: [choice], profiles: [custom] });
+        expect(delegationProfiles(roleSettings)).toContainEqual(custom);
+        expect(delegationProfiles(roleSettings)).toContainEqual(
+            expect.objectContaining({ id: 'research', models: [choice] })
+        );
+        expect(delegationSettingsSchema.safeParse({ profiles: [custom, custom] }).success).toBe(false);
+    });
+    test('role denials accept only known Clowdy tools, merge without loss and expand categories', () => {
+        const profile = {
+            id: 'docs',
+            label: 'Docs',
+            description: '',
+            deny: { categories: ['tasks'], tools: ['chat_tell'] },
+        };
+        expect(delegationSettingsSchema.safeParse({ profiles: [profile] }).success).toBe(true);
+        for (const deny of [{ categories: ['shell'] }, { tools: ['Bash'] }, { tools: ['ask_user'] }, { other: [] }]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, deny }] }).success).toBe(false);
+        }
+        expect(mergeToolDeny(undefined, { categories: [], tools: [] })).toBeUndefined();
+        expect(
+            mergeToolDeny({ categories: ['tasks'] }, { categories: ['tasks'], tools: ['old_tool', 'chat_tell'] })
+        ).toEqual({
+            categories: ['tasks'],
+            tools: ['chat_tell', 'old_tool'],
+        });
+        const names = deniedToolNames({ categories: ['tasks', 'removed'], tools: ['chat_tell'] });
+        expect(names.has('task_get')).toBe(true);
+        expect(names.has('task_unarchive')).toBe(true);
+        expect(names.has('chat_tell')).toBe(true);
+        expect(names.has('chat_read')).toBe(false);
+        expect(deniedToolNames(undefined).size).toBe(0);
+    });
+    test('role denials of Claude Code tools accept only known groups, merge without loss and expand to tool names', () => {
+        const profile = { id: 'docs', label: 'Docs', description: '', deny: { claude: ['shell', 'web'] } };
+        expect(delegationSettingsSchema.safeParse({ profiles: [profile] }).success).toBe(true);
+        for (const claude of [['Bash'], ['tasks'], ['shell', 'shell', 'web', 'edits', 'subagents']]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, deny: { claude } }] }).success).toBe(
+                false
+            );
+        }
+        expect(mergeToolDeny({ claude: ['web'] }, { categories: ['tasks'], claude: ['shell', 'web'] })).toEqual({
+            categories: ['tasks'],
+            claude: ['shell', 'web'],
+        });
+        expect(mergeToolDeny({ claude: [] })).toBeUndefined();
+        expect(deniedClaudeTools({ claude: ['edits', 'subagents'] })).toEqual([
+            'Agent',
+            'Edit',
+            'ListAgents',
+            'MultiEdit',
+            'NotebookEdit',
+            'Task',
+            'Write',
+        ]);
+        expect(deniedClaudeTools({ categories: ['tasks'] })).toEqual([]);
+        expect(() => deniedClaudeTools({ claude: ['teleport'] })).toThrow('Unknown Claude Code tool group');
+        // A Clowdy tool denial never names a Claude Code tool.
+        expect([...deniedToolNames({ claude: ['shell'] })]).toEqual([]);
+    });
+    test('role context choices accept only an omitted skill list and server names, and narrow down the tree', () => {
+        const profile = {
+            id: 'lean',
+            label: 'Lean',
+            description: '',
+            context: { codex: { skillCatalog: false, mcpServers: ['docs', 'web_2'] }, claude: { mcpServers: [] } },
+        };
+        expect(delegationSettingsSchema.safeParse({ profiles: [profile] }).success).toBe(true);
+        for (const context of [
+            { codex: { skillCatalog: true } },
+            { codex: { mcpServers: ['has.dot'] } },
+            { codex: { mcpServers: ['../x'] } },
+            { codex: { tools: [] } },
+            { Codex: {} },
+        ]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, context }] }).success).toBe(false);
+        }
+        expect(mergeContext(undefined, {})).toBeUndefined();
+        expect(mergeContext({ codex: {} })).toBeUndefined();
+        expect(
+            mergeContext(
+                { codex: { mcpServers: ['a', 'b'] }, claude: { skillCatalog: false } },
+                { codex: { skillCatalog: false, mcpServers: ['c', 'b'] }, claude: { skillCatalog: true } },
+                { codex: {} }
+            )
+        ).toEqual({ claude: { skillCatalog: false }, codex: { skillCatalog: false, mcpServers: ['b'] } });
+        // A selection that keeps nothing stays a selection: an empty list is not the same as none.
+        expect(mergeContext({ claude: { mcpServers: [] } }, undefined)).toEqual({ claude: { mcpServers: [] } });
+    });
+    test('a role context policy accepts only parts left out, beside legacy choices, and narrows down the tree', () => {
+        const profile = { id: 'lean', label: 'Lean', description: '' };
+        for (const contextPolicy of [{}, { skillCatalog: false }, { skillCatalog: false, mcpServers: false }]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, contextPolicy }] }).success).toBe(
+                true
+            );
+        }
+        const both = { ...profile, contextPolicy: { mcpServers: false }, context: { codex: { mcpServers: ['docs'] } } };
+        expect(delegationSettingsSchema.safeParse({ profiles: [both] }).success).toBe(true);
+        for (const contextPolicy of [{ skillCatalog: true }, { mcpServers: [] }, { tools: false }]) {
+            expect(delegationSettingsSchema.safeParse({ profiles: [{ ...profile, contextPolicy }] }).success).toBe(
+                false
+            );
+        }
+        expect(mergeContextPolicy(undefined, {})).toBeUndefined();
+        expect(mergeContextPolicy({ skillCatalog: true, mcpServers: true })).toBeUndefined();
+        expect(mergeContextPolicy({ mcpServers: false }, { skillCatalog: false, mcpServers: true })).toEqual({
+            skillCatalog: false,
+            mcpServers: false,
+        });
+    });
+    test('validates threshold order and bounds', () => {
+        for (const settings of [
+            { reduceUsageAt: -1 },
+            { stopUsageAt: 101 },
+            { reduceUsageAt: 100 },
+            { stopUsageAt: 79 },
+        ])
+            expect(delegationSettingsSchema.safeParse(settings).success).toBe(false);
+        expect(delegationSettingsSchema.safeParse({ reduceUsageAt: 50, stopUsageAt: 90 }).success).toBe(true);
+    });
+});
+
+describe('workflow delegation choices', () => {
+    test('preserves legacy settings and accepts independent workflow switches', () => {
+        expect(delegationSettingsSchema.parse({})).toEqual({});
+        expect(delegationSettingsSchema.parse({ clowdyWorkflows: false })).toEqual({ clowdyWorkflows: false });
     });
 });

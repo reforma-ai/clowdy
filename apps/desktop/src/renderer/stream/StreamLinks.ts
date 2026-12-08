@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 
-import type { Attachment, Chat, ChatId, RunId, SkillEntry, Task, TaskId } from '@clowdy/protocol';
+import type { Attachment, BrowserAnnotation, Chat, ChatId, RunId, SkillEntry, Task, TaskId } from '@clowdy/protocol';
 
 /** What a message's text may point at inside the app. Without it, task keys and chat references stay plain text and a thread's name opens nothing. */
 export interface StreamLinks {
@@ -13,6 +13,8 @@ export interface StreamLinks {
     /** The skill a name like `review` names, when the person has it (the system ones are not theirs to ask for). Without it, `/review` and `$review` in a message stay plain text. */
     skillOfName?: (name: string) => Pick<SkillEntry, 'name' | 'description'> | undefined;
     onOpenTask?: (taskId: TaskId) => void;
+    /** The marked screenshot, read with its own draft scope rather than as an ordinary attachment. */
+    annotationBlob?: (annotation: BrowserAnnotation, signal?: AbortSignal) => Promise<Blob>;
     /** The bytes of a file a message carries, to show an image. Without it a file shows as its icon. */
     attachmentBlob?: (attachment: Attachment, signal?: AbortSignal) => Promise<Blob>;
     /** Whether the project still has the chat a thread's card names: a deleted one is plain text. */

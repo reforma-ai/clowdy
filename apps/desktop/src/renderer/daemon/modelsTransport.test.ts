@@ -19,7 +19,11 @@ describe('getAgentModels', () => {
         const transport = new HttpTransport({ url: 'http://127.0.0.1:4310', token: 't', fetch: fetchImpl });
 
         expect(await transport.getAgentModels('my agent')).toEqual(models);
-        expect(urls).toEqual(['http://127.0.0.1:4310/v1/agents/my%20agent/models']);
+        expect(await transport.getAgentModels('my agent', true)).toEqual(models);
+        expect(urls).toEqual([
+            'http://127.0.0.1:4310/v1/agents/my%20agent/models',
+            'http://127.0.0.1:4310/v1/agents/my%20agent/models?probe=1',
+        ]);
     });
 
     it('fails when the daemon refuses', async () => {

@@ -2,10 +2,18 @@ import { Box } from '@clowdy/components/Box';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 
+import { GitHubAccessActions } from './GitHubAccessActions';
+
+import type { Transport } from '../../daemon/transport';
 import type { RemoteActions } from './RemoteActions';
 
 /** Show the result of one operation; closing it does not repeat the operation. */
-export function showGitFailure(title: string, failure: { message: string; hint?: string }, retry?: () => void) {
+export function showGitFailure(
+    title: string,
+    failure: { message: string; hint?: string; details?: unknown },
+    retry?: () => void,
+    transport?: Transport
+) {
     openConfirmModal(
         {
             title,
@@ -14,6 +22,7 @@ export function showGitFailure(title: string, failure: { message: string; hint?:
                     <Text variant="md" color="secondary" select="text" wrap="anywhere">
                         {failure.message}
                     </Text>
+                    <GitHubAccessActions details={failure.details} transport={transport} />
                     {failure.hint && (
                         <Text variant="sm" color="secondary" select="text" wrap="anywhere">
                             {failure.hint}

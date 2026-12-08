@@ -26,6 +26,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { hotkeys, installDispatcher } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
+import { TitleBand } from '../../shell/TitleBand';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { BrowserWelcome } from '../browser/BrowserWelcome';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
@@ -113,6 +114,7 @@ const draw = (before?: () => void) =>
         before?.();
         reactRoot.render(
             <RootStoreProvider value={store}>
+                <TitleBand />
                 <Screen />
             </RootStoreProvider>
         );
@@ -622,6 +624,24 @@ describe('the new-chat row', () => {
             field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         });
 
+    it('keeps a bound recovery draft and opens its existing chat without sending', async () => {
+        await draw(() => ui().openDraft());
+        const id = ui().draftId!;
+        await draw(() => {
+            expect(ui().newChatDrafts.beginDiscard(id)).toBe(true);
+            expect(ui().newChatDrafts.preserveBoundDraft(id, 'c-1', false)).toBe(true);
+        });
+        type('Unsent work');
+        const command = vi.spyOn(store, 'command');
+        await pressEnter();
+        expect(command).not.toHaveBeenCalled();
+        const button = [...container.querySelectorAll('button')].find(item => item.textContent === 'Open chat');
+        expect(button).toBeDefined();
+        await press(button!);
+        expect(ui().chatId).toBe('c-1');
+        expect(ui().newChatDrafts.get(id)).toBeDefined();
+    });
+
     it('opens a page with a message box, and makes no chat by being opened', async () => {
         const before = project().chats.size;
 
@@ -630,7 +650,7 @@ describe('the new-chat row', () => {
         expect(isSelected(`@draft:${ui().draftId}`)).toBe(true);
         expect(container.querySelector('[data-testid="chat"]')).toBeNull();
         expect(field()).not.toBeNull();
-        expect(container.textContent).toContain('What should we work on?');
+        expect(container.querySelector('[contenteditable="true"][aria-label="Message"]')).not.toBeNull();
 
         await draw(() => ui().openDraft());
 
@@ -1322,7 +1342,7 @@ describe('grouped by folder', () => {
 
             expect(folderSelect()).toBeNull();
             expect(folderLine()).toBeNull();
-            expect(container.textContent).toContain('What should we work on?');
+            expect(container.querySelector('[contenteditable="true"][aria-label="Message"]')).not.toBeNull();
         });
 
         it('lists a folder that is gone from the disk, and does not let it be picked', async () => {
@@ -1578,12 +1598,19 @@ describe('the heading', () => {
 
         try {
             await press(buttonNamed('Space menu'));
-            await press(menuItem('Add…'));
-            await press(
+            await press(menuItem('Add to space…'));
+            const inDialog = (text: string) =>
                 [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                    item => item.textContent?.trim() === 'Choose folder on computer'
-                )!
-            );
+                    item => item.textContent?.trim() === text
+                )!;
+            await press(inDialog('Add folders…'));
+            await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
+            expect(store.ui.settingsOpen).toBe(false);
+            // The picked folder waits in the dialog until the button sends it.
+            expect(
+                store.projects.find(project => project.id === FIXTURE_PROJECT_ID)?.folders.map(folder => folder.path)
+            ).not.toContain('/Users/dev/notes');
+            await press(inDialog('Add to space'));
             await act(async () => void (await new Promise(resolve => setTimeout(resolve, 0))));
 
             expect(choose).toHaveBeenCalledOnce();
@@ -1596,28 +1623,27 @@ describe('the heading', () => {
         }
     });
 
-    it('opens the clone form from the project menu without keeping the add dialog open', async () => {
+    it('opens the clone form from the project menu over the add dialog, which stays open', async () => {
         const create = Modal.create.bind(Modal);
         vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+        // A window opened over another is anchored to it and closes when its anchor is not on the page: happy-dom lays nothing out, so every element would be gone.
+        const box = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...box, toJSON: () => box });
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([box] as unknown as DOMRectList);
+        const inDialog = (text: string) =>
+            [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+                node => node.textContent?.trim() === text
+            );
         try {
             await press(buttonNamed('Space menu'));
-            await vi.waitFor(() => expect(menuItem('Add…')).toBeTruthy());
-            await press(menuItem('Add…'));
-            await vi.waitFor(() =>
-                expect(
-                    [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                        node => node.textContent?.trim() === 'Clone Git repository'
-                    )
-                ).toBeTruthy()
-            );
-            const clone = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
-                node => node.textContent?.trim() === 'Clone Git repository'
-            )!;
-            await press(clone);
+            await vi.waitFor(() => expect(menuItem('Add to space…')).toBeTruthy());
+            await press(menuItem('Add to space…'));
+            await vi.waitFor(() => expect(inDialog('Clone repository…')).toBeTruthy());
+            await press(inDialog('Clone repository…')!);
             await vi.waitFor(() =>
                 expect(document.body.querySelector('input[aria-label="Repository address"]')).not.toBeNull()
             );
-            expect(document.body.querySelector('[aria-label="Add to space"]')).toBeNull();
+            expect(inDialog('Add to space')).toBeDefined();
         } finally {
             for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
             vi.restoreAllMocks();
@@ -1630,7 +1656,9 @@ describe('the heading', () => {
         await press(buttonNamed('Space menu'));
 
         expect(
-            [...document.body.querySelectorAll('[role^="menuitem"]')].some(row => row.textContent?.includes('Add…'))
+            [...document.body.querySelectorAll('[role^="menuitem"]')].some(row =>
+                row.textContent?.includes('Add to space')
+            )
         ).toBe(false);
         expect(menuItem('Space settings')).toBeTruthy();
     });
@@ -3161,6 +3189,17 @@ describe('worktree cards', () => {
         }
     );
 
+    it('opens folder settings from the folder menu', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        await draw();
+        await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await press(menuItem('Folder settings…'));
+        await vi.waitFor(() => expect(document.querySelector('input[aria-label="Base branch"]')).not.toBeNull());
+        expect(document.body.textContent).toContain('Settings of car-rental');
+        for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+    });
+
     it('opens branch selection for the main checkout without creating a workspace', async () => {
         await restart();
         const commands = vi.spyOn(store.transport, 'command');
@@ -3567,6 +3606,61 @@ describe('worktree cards', () => {
         expect(isSelected(`@draft:${second}`)).toBe(true);
     });
 
+    it('allows a pending capture to be explicitly abandoned before closing its draft', async () => {
+        await restart();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().openDraft([], null, { mode: 'existing', path: '/first' });
+        });
+        const id = ui().draftId!;
+        const pin = crypto.randomUUID();
+        await draw(() => {
+            ui().newChatDrafts.updateAnnotations(id, [], undefined, [pin]);
+        });
+        const row = () => rowOf(`@draft:${id}`);
+        expect(row().querySelector('button[aria-label="Close draft"]')).toBeNull();
+        const release = vi
+            .spyOn(store.transport, 'releaseAnnotationCapture')
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce(undefined);
+        try {
+            await press(row().querySelector<HTMLElement>('button[aria-label="Cancel pending captures"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)?.annotationCaptures).toEqual([pin]);
+            await press(row().querySelector<HTMLElement>('button[aria-label="Cancel pending captures"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)?.annotationCaptures).toEqual([]);
+            expect(release).toHaveBeenLastCalledWith(project().id, `@new-chat:${project().id}:${id}`, pin, true);
+            expect(row().querySelector('button[aria-label="Close draft"]')).not.toBeNull();
+        } finally {
+            release.mockRestore();
+        }
+    });
+
+    it('keeps an uncertain draft deletion available for retry', async () => {
+        await restart();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().openDraft([], null, { mode: 'existing', path: '/first' });
+        });
+        const id = ui().draftId!;
+        const remove = vi
+            .spyOn(store.transport, 'deleteAnnotationDraft')
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce(undefined);
+        try {
+            await press(rowOf(`@draft:${id}`).querySelector<HTMLElement>('button[aria-label="Close draft"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)?.deleting).toBe(true);
+            await press(rowOf(`@draft:${id}`).querySelector<HTMLElement>('button[aria-label="Close draft"]')!);
+            await draw();
+            expect(ui().newChatDrafts.get(id)).toBeUndefined();
+            expect(remove).toHaveBeenCalledTimes(2);
+        } finally {
+            remove.mockRestore();
+        }
+    });
+
     it('disables the shortcut while a worktree is still being prepared', async () => {
         await restart();
         await draw(() => {
@@ -3610,6 +3704,7 @@ describe('worktree cards', () => {
         expect(menu.textContent).not.toContain('no longer exists');
         expect(menuItem('Switch branch')).toBeUndefined();
         expect(menuItem('New chat').getAttribute('aria-disabled')).toBe('true');
+        expect(menuItem('Remove worktree…').getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it('folds and unfolds a worktree with its icon control', async () => {
@@ -3953,6 +4048,8 @@ describe('worktree cards', () => {
     });
 
     it('switches projects through the sidebar dots in menu order', async () => {
+        // The dots belong to the selector layout, which is not the one the app starts with.
+        await draw(() => spaceSwitcher.setMode('selector'));
         const navigation = container.querySelector<HTMLElement>('nav[aria-label="Switch space"]')!;
         const buttons = [...navigation.querySelectorAll('button')];
         // Outside the sliding lists, so they stay put under a swipe.

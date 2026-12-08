@@ -39,10 +39,10 @@ export class PlaceChanges {
     scope: GitScope = 'all';
     /** The text of the filter field. */
     filter = '';
-    /** Viewed files are omitted from the diff list while this is on. */
-    hideViewed = false;
-    /** Wrap long lines in the diff cards of this place. */
-    wrapLines = false;
+    /** What the person chose with the toolbar's Hide viewed button for this place; nothing until they do, so the Settings default decides. */
+    hideViewedChoice: boolean | undefined = undefined;
+    /** What the person chose with the toolbar's Wrap lines button for this place; nothing until they do, so the Settings default decides. */
+    wrapLinesChoice: boolean | undefined = undefined;
     /** The explicit fold choices for this view, by path. */
     readonly #folds = observable.map<string, boolean>();
     /** The scope of the open chat's latest run (`turnScope`), which the tab is told (`setRun`) and the scope menu offers as `Last run`; none while the chat has no run that changed files. */
@@ -66,7 +66,11 @@ export class PlaceChanges {
     constructor(
         readonly facts: PlaceFacts,
         private readonly transport: PlaceChangesTransport,
-        private readonly preferences: { readonly collapseDiffs: boolean } = sourceControlPreferences
+        private readonly preferences: {
+            readonly collapseDiffs: boolean;
+            readonly hideViewed?: boolean;
+            readonly wrapLines?: boolean;
+        } = sourceControlPreferences
     ) {
         const { key } = facts;
         const place = placeRef(key);
@@ -165,13 +169,23 @@ export class PlaceChanges {
         return this.viewedPaths.size;
     }
 
+    /** Viewed files are omitted from the diff list while this is on: the choice made for this place, else the Settings default. */
+    get hideViewed(): boolean {
+        return this.hideViewedChoice ?? this.preferences.hideViewed ?? false;
+    }
+
+    /** Long lines are wrapped in the diff cards of this place: the choice made for this place, else the Settings default. */
+    get wrapLines(): boolean {
+        return this.wrapLinesChoice ?? this.preferences.wrapLines ?? false;
+    }
+
     /** Hides the viewed files from the list, or shows them again. */
     setHideViewed(hide: boolean): void {
-        this.hideViewed = hide;
+        this.hideViewedChoice = hide;
     }
 
     setWrapLines(wrap: boolean): void {
-        this.wrapLines = wrap;
+        this.wrapLinesChoice = wrap;
     }
 
     /**

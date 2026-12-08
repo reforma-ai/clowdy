@@ -260,13 +260,34 @@
 
     /* Tables — horizontal scroll */
     [data-streamdown='table-container'] {
+        position: relative;
         min-width: 0;
         max-width: 100%;
     }
 
-    [data-table-actions] {
-        display: flex;
-        justify-content: flex-end;
+    /*
+     * The button floats over the header's end corner, so the table keeps its place and its scrollbars. The header's last cell leaves room for it,
+     * and its fill is the ghost button's tint laid on the header's own background, so a table scrolled under it does not show through.
+     */
+    [data-streamdown='table-container'] > [data-table-wrap] {
+        --table-wrap-fill: var(--color-secondary-muted-light);
+        --clowdy-button-bg: var(--color-background);
+        --clowdy-button-bg--hover: var(--color-background);
+
+        position: absolute;
+        inset-block-start: calc(var(--spacing-xs) + 1px);
+        inset-inline-end: calc(var(--spacing-xs) + 1px);
+        z-index: 1;
+        background-image: linear-gradient(var(--table-wrap-fill), var(--table-wrap-fill));
+    }
+
+    [data-streamdown='table-container'] > [data-table-wrap][data-hovered='true'],
+    [data-streamdown='table-container'] > [data-table-wrap][data-pressed='true'] {
+        --table-wrap-fill: var(--color-secondary-muted);
+    }
+
+    [data-streamdown='table-header-cell']:last-child {
+        padding-inline-end: calc(var(--spacing-24) + var(--spacing-xs) * 2);
     }
 
     [data-streamdown='table-wrapper'] {

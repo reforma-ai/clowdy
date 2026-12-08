@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { gitAnswer, gitRead } from '../domain/git';
 import { exclusive } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
+import { disconnectedTransport } from '../github/gitTransport';
 import { writeLine } from './commit';
 import { checkGitWrite, runGitWrite } from './remote';
 import { checkoutOf, countChanges, placeOf, workingTreeRoot } from './state';
@@ -18,6 +19,7 @@ import type {
     GitBranchMergeSelection,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
+import type { GitNetwork } from '../github/gitTransport';
 import type { GitWritesOptions } from './commit';
 
 const HEADS = 'refs/heads/';
@@ -289,14 +291,17 @@ export class GitBranchMerge {
     readonly #store: GitWritesOptions['store'];
     readonly #environment: WriteEnvironment;
     readonly #directory: string;
+    readonly #network: GitNetwork;
 
     constructor({
         store,
         environment = new WriteEnvironment(),
         workspacesDir,
-    }: GitWritesOptions & { workspacesDir: string }) {
+        network = disconnectedTransport(),
+    }: GitWritesOptions & { workspacesDir: string; network?: GitNetwork }) {
         this.#store = store;
         this.#environment = environment;
+        this.#network = network;
         this.#directory = join(workspacesDir, 'merges');
     }
 
@@ -619,11 +624,13 @@ export class GitBranchMerge {
         if ((await branchCommit(cwd, ref, target)) !== commit) throw conflict(`${target} changed after the merge`);
 
         // Pin the network write to the checked commit and to the destination branch of the same name on origin.
-        const result = await runGitWrite(
-            cwd,
-            ['push', '--no-follow-tags', '--no-recurse-submodules', ORIGIN, `${commit}:${ref}`],
-            env,
-            this.#stopper.signal
+        const result = await this.#network.run({ cwd, remote: ORIGIN }, 'write', env, (config, scoped, remote) =>
+            runGitWrite(
+                cwd,
+                [...config, 'push', '--no-follow-tags', '--no-recurse-submodules', remote, `${commit}:${ref}`],
+                scoped,
+                this.#stopper.signal
+            )
         );
 
         checkGitWrite(result, this.#environment, 'push', 'push the merged branch');

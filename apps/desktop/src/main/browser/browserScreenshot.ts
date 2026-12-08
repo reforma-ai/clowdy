@@ -110,8 +110,19 @@ export async function captureBrowserScreenshot(
             ...(lease.userAt && { userActiveMs: Date.now() - lease.userAt }),
         };
     }
+    // A page drawn smaller than itself to fit the area is smaller in the view: the clip is in the page's pixels, the capture is of the view's.
+    const scale = lease.view.agentInputScale?.(lease.tab) ?? 1;
+    const clip =
+        action.clip && scale !== 1
+            ? {
+                  x: Math.round(action.clip.x * scale),
+                  y: Math.round(action.clip.y * scale),
+                  width: Math.max(1, Math.round(action.clip.width * scale)),
+                  height: Math.max(1, Math.round(action.clip.height * scale)),
+              }
+            : action.clip;
     const images = await captureImages(lease, check, async () => {
-        const capture = await contents.capturePage(action.clip);
+        const capture = await contents.capturePage(clip);
         return { mimeType: 'image/png', data: capture.toPNG().toString('base64') };
     });
     check();

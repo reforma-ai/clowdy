@@ -1,6 +1,6 @@
 ---
 name: thread
-description: "How to work as a Clowdy thread, a chat that another chat's agent started with clowdy thread spawn. Take the first message as the whole assignment, work within it, and end every turn with a report the parent can act on. Loaded into the system prompt of every thread."
+description: "How to work as a Clowdy thread, a chat that another chat's agent started with clowdy thread spawn. Take the first message as the whole assignment, work within it, and end every turn with a report the parent can act on. Read with orchestrate before a thread works on its assignment."
 ---
 
 # Thread
@@ -30,7 +30,7 @@ Your last message each turn is your report. The daemon delivers it to your paren
   - there was nothing to do (it exists already, the premise is wrong): `Nothing to do:` and why.
 - Your parent reads that line first and decides from it, so it states the outcome, not that you finished. Do not label it (no "Verdict", no "Status").
 - Then tell the rest as you would a colleague, in a few sentences with no labels: what you ran and what it showed, which files you changed (by path), and what is left (what is not done, a risk, a fork you could not decide, what you need and from whom). Leave "what is left" out when nothing is.
-- Keep it short: your parent reads at most 4,000 characters. Put longer material in a file (a check report or research note) and give its path.
+- Keep your report concise. Put substantial material in a file (a check report or research note) and give its path.
 - Failed and blocked are reports too: say exactly what failed, or what you need and from whom. Never report done what you did not check.
 
 ## Other chats

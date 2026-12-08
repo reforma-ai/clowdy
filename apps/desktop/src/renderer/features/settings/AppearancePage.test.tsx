@@ -58,9 +58,10 @@ describe('AppearancePage', () => {
         act(() => card('Side rail').click());
         expect([spaceSwitcher.mode, card('Side rail').getAttribute('aria-pressed')]).toEqual(['rail', 'true']);
     });
-    it('defaults to star and maps the removed cloud to flower', () => {
+    it('defaults to the tilted square in the bright primary color and maps the removed cloud to flower', () => {
         const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-        expect(button('Star').getAttribute('aria-pressed')).toBe('true');
+        expect(button('Tilted square').getAttribute('aria-pressed')).toBe('true');
+        expect(button('Bright primary').getAttribute('aria-pressed')).toBe('true');
         act(() => {
             localStorage.setItem('clowdy:mascot-appearance', JSON.stringify({ shape: 'Cloud', color: 'Pink' }));
             window.dispatchEvent(new Event('storage'));
@@ -111,7 +112,8 @@ describe('AppearancePage', () => {
         ['Yellow', 'Bright primary'],
         ['Mint', 'Muted green'],
         ['Purple', 'Muted accent'],
-        ['__proto__', 'Default'],
+        ['__proto__', 'Bright primary'],
+        ['Default', 'Default'],
     ])('restores the saved color %s as %s', (saved, expected) => {
         act(() => {
             localStorage.setItem('clowdy:mascot-appearance', JSON.stringify({ shape: 'Star', color: saved }));

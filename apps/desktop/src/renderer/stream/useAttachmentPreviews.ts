@@ -4,31 +4,54 @@ import { isPicture } from '../shared/pictures';
 import { requestPreview } from './previewRequests';
 import { StreamLinksContext } from './StreamLinks';
 
-import type { Attachment } from '@clowdy/protocol';
+import type { Attachment, BrowserAnnotation } from '@clowdy/protocol';
 
 /**
  * The pictures among a message's files as `blob:` URLs by attachment id, fetched when the message shows and let go of when it
  * goes. A failed fetch has a null entry, so callers can distinguish it from a pending preview.
  */
 export function useAttachmentPreviews(
-    attachments: readonly Attachment[] | undefined
+    attachments: readonly Attachment[] | undefined,
+    annotations?: readonly BrowserAnnotation[]
 ): ReadonlyMap<string, string | null> {
-    const { attachmentBlob } = use(StreamLinksContext);
+    const { attachmentBlob, annotationBlob } = use(StreamLinksContext);
     const [previews, setPreviews] = useState<ReadonlyMap<string, string | null>>(new Map());
 
     useEffect(() => {
         const pictures = (attachments ?? []).filter(attachment => isPicture(attachment.mediaType));
 
-        if (!attachmentBlob || pictures.length === 0) return;
+        if (!attachmentBlob && !annotationBlob) return;
 
         let gone = false;
         const urls: string[] = [];
         const requests: Array<{ cancel(): void }> = [];
 
-        for (const attachment of pictures) {
-            const request = requestPreview(attachmentBlob, `attachment:${attachment.id}`, signal =>
-                attachmentBlob(attachment, signal)
-            );
+        const sources = [
+            ...(attachmentBlob
+                ? pictures.map(file => ({
+                      id: file.id,
+                      mediaType: file.mediaType,
+                      request: () =>
+                          requestPreview(attachmentBlob, `attachment:${file.id}`, signal =>
+                              attachmentBlob(file, signal)
+                          ),
+                  }))
+                : []),
+            ...(annotationBlob
+                ? (annotations ?? []).map(item => ({
+                      id: item.screenshotId,
+                      mediaType: 'image/png',
+                      request: () =>
+                          requestPreview(
+                              annotationBlob,
+                              JSON.stringify([item.owner.projectId, item.owner.draftId, item.screenshotId]),
+                              signal => annotationBlob(item, signal)
+                          ),
+                  }))
+                : []),
+        ];
+        for (const attachment of sources) {
+            const request = attachment.request();
             requests.push(request);
             request.promise.then(
                 blob => {
@@ -52,7 +75,7 @@ export function useAttachmentPreviews(
             urls.forEach(url => URL.revokeObjectURL(url));
             setPreviews(new Map());
         };
-    }, [attachments, attachmentBlob]);
+    }, [attachments, annotations, attachmentBlob, annotationBlob]);
 
     return previews;
 }

@@ -1,5 +1,7 @@
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
+import { toAttachment } from '../attachments/service';
+import { getDelegationSnapshot, setDelegationSnapshot } from '../db/appSettings';
 import { upsertChat } from '../db/chats';
 import { itemRef, listItemsWithRefs } from '../db/items';
 import { countRunsWithRole, getRunWork, setRunWork, upsertRun } from '../db/runs';
@@ -157,19 +159,33 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
 
         // The chat's row comes first, since the run and the files point at it; it is announced last, when everything it names is there.
         upsertChat(store.db, chat);
+        const snapshot = getDelegationSnapshot(store.db, source.id);
+        if (snapshot) setDelegationSnapshot(store.db, chatId, snapshot);
         upsertRun(store.db, run);
         setRunWork(store.db, runId, { cwd: getRunWork(store.db, plan.run.id).cwd });
         store.emit(run.projectId, { type: 'run.upserted', run });
 
+        const annotationIds = stored.flatMap(({ item }) =>
+            item.body.kind === 'user' ? (item.body.annotations ?? []).map(annotation => annotation.screenshotId) : []
+        );
+        const annotationFiles = attachments.sentIn(source.id, annotationIds).map(toAttachment);
+        if (annotationFiles.length !== new Set(annotationIds).size)
+            throw unavailable('A browser comment image is unavailable');
         const files = attachments.copyInto(
-            stored.flatMap(({ item }) =>
-                item.body.kind === 'user' || item.body.kind === 'question' ? (item.body.attachments ?? []) : []
-            ),
+            [
+                ...stored.flatMap(({ item }) =>
+                    item.body.kind === 'user' || item.body.kind === 'question' ? (item.body.attachments ?? []) : []
+                ),
+                ...annotationFiles,
+            ],
             { projectId: source.projectId, chatId, runId }
         );
+        store.afterRollback(files.undo);
 
         try {
-            copyItems(store, stored, runId, body => inherited(body, files.copies));
+            if (annotationIds.some(id => !files.copies.has(id)))
+                throw unavailable('A browser comment image could not be copied');
+            copyItems(store, stored, runId, body => inherited(body, files.copies, chatId));
             store.emit(chat.projectId, { type: 'chat.upserted', chat });
 
             return { chat };
@@ -181,7 +197,18 @@ export async function prepareFork(services: Services, chatId: string, itemId: st
 }
 
 /** What a copied item says in the fork: its files are the fork's own copies, and a call that was still running has no process here to finish it. */
-function inherited(body: StreamItemBody, copies: ReadonlyMap<string, Attachment>): StreamItemBody {
+function inherited(body: StreamItemBody, copies: ReadonlyMap<string, Attachment>, chatId: string): StreamItemBody {
+    if (body.kind === 'user' && body.annotations?.length) {
+        return {
+            ...body,
+            attachments: body.attachments?.map(file => copies.get(file.id) ?? file),
+            annotations: body.annotations.map(annotation => ({
+                ...annotation,
+                owner: { ...annotation.owner, draftId: chatId },
+                screenshotId: copies.get(annotation.screenshotId)!.id,
+            })),
+        };
+    }
     if ((body.kind === 'user' || body.kind === 'question') && body.attachments?.length) {
         return { ...body, attachments: body.attachments.map(file => copies.get(file.id) ?? file) };
     }

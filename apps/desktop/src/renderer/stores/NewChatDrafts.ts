@@ -3,12 +3,21 @@ import { commandSchema } from '@clowdy/protocol';
 import { makeAutoObservable, observableRef } from 'mobx';
 
 import { samePath } from '../features/agents/workspaceChoice';
+import { type AnnotationEdit, registerNewChatAnnotations } from '../features/chats/composerAnnotations';
 import { hasDraftWords } from '../features/chats/composerDrafts';
 import { saveDraftStorage } from '../features/chats/draftStorage';
 import { registerNewChatFiles } from '../features/chats/newChatFileStore';
 import { browserStorage, type KeyValueStorage, readStored } from './storage';
 
-import type { Attachment, Chat, ChatWorkspaceChoice, Command, FolderId, ProjectId } from '@clowdy/protocol';
+import type {
+    Attachment,
+    BrowserAnnotation,
+    Chat,
+    ChatWorkspaceChoice,
+    Command,
+    FolderId,
+    ProjectId,
+} from '@clowdy/protocol';
 import type { DraftFile } from '../features/chats/composerFiles';
 import type { ReplyMessage } from '../stream/MessageActions';
 
@@ -23,6 +32,14 @@ export interface NewChatDraft {
     readonly attachments?: readonly Attachment[];
     readonly hasFiles?: boolean;
     readonly files?: readonly DraftFile[];
+    readonly annotations?: readonly BrowserAnnotation[];
+    readonly annotationEdit?: AnnotationEdit;
+    readonly annotationCaptures?: readonly string[];
+    /** A deletion may already have reached the daemon; retry it before allowing edits. */
+    readonly deleting?: true;
+    /** The same draft was used in another window; keep this copy separate. */
+    readonly boundChatId?: string;
+    readonly boundChatMissing?: boolean;
     readonly reply?: ReplyMessage;
     readonly engine?: string;
     readonly model?: string;
@@ -106,10 +123,17 @@ function restore(value: unknown): NewChatDraft[] {
                     item.operation === undefined &&
                     item.firstMessage === undefined &&
                     item.reply === undefined &&
+                    (!Array.isArray(item.annotations) || item.annotations.length === 0) &&
+                    item.annotationEdit === undefined &&
+                    (!Array.isArray(item.annotationCaptures) || item.annotationCaptures.length === 0) &&
+                    item.deleting !== true &&
+                    item.boundChatId === undefined &&
                     (!Array.isArray(item.attachments) || item.attachments.length === 0) &&
                     item.hasFiles !== true &&
                     (!Array.isArray(item.files) || item.files.length === 0)) ||
                 (item.hasFiles !== undefined && typeof item.hasFiles !== 'boolean') ||
+                (item.boundChatId !== undefined && (typeof item.boundChatId !== 'string' || !item.boundChatId)) ||
+                (item.boundChatMissing !== undefined && typeof item.boundChatMissing !== 'boolean') ||
                 (item.createdChat !== undefined &&
                     (!isObject(item.createdChat) || typeof item.createdChat.id !== 'string')) ||
                 (item.reply !== undefined &&
@@ -159,6 +183,12 @@ function restore(value: unknown): NewChatDraft[] {
                 attachments,
                 hasFiles,
                 files,
+                annotations,
+                annotationEdit,
+                annotationCaptures,
+                deleting,
+                boundChatId,
+                boundChatMissing,
                 reply,
                 engine,
                 model,
@@ -175,6 +205,12 @@ function restore(value: unknown): NewChatDraft[] {
                 ...(attachments && { attachments }),
                 ...(hasFiles && { hasFiles }),
                 ...(files && { files }),
+                ...(annotations && { annotations }),
+                ...(annotationEdit && { annotationEdit }),
+                ...(annotationCaptures && { annotationCaptures }),
+                ...(deleting && { deleting }),
+                ...(boundChatId && { boundChatId }),
+                ...(boundChatMissing && { boundChatMissing }),
                 ...(reply && { reply }),
                 ...(engine && { engine }),
                 ...(model && { model }),
@@ -208,6 +244,22 @@ export class NewChatDrafts {
         registerNewChatFiles(projectId, {
             read: id => this.get(id)?.files ?? [],
             write: (id, files) => this.updateFiles(id, files),
+        });
+        registerNewChatAnnotations(projectId, {
+            readDoc: id => this.get(id)?.doc,
+            writeDoc: (id, doc) => this.updateDoc(id, doc),
+            read: id => {
+                const draft = this.get(id);
+                return (
+                    draft && {
+                        annotations: draft.annotations ?? [],
+                        annotationEdit: draft.annotationEdit,
+                        annotationCaptures: draft.annotationCaptures,
+                    }
+                );
+            },
+            write: (id, state) =>
+                this.updateAnnotations(id, state.annotations, state.annotationEdit, state.annotationCaptures),
         });
         makeAutoObservable(this, { drafts: observableRef });
     }
@@ -260,7 +312,7 @@ export class NewChatDrafts {
     updateDoc(id: string, doc: ComposerDoc): void {
         const draft = this.drafts.find(item => item.id === id);
 
-        if (draft) {
+        if (draft && !draft.deleting) {
             const flips = hasDraftWords(draft.doc) !== hasDraftWords(doc);
 
             (draft as { doc: ComposerDoc }).doc = doc;
@@ -313,6 +365,11 @@ export class NewChatDrafts {
                         draft.firstMessage ||
                         draft.attachments?.length ||
                         draft.files?.length ||
+                        draft.annotations?.length ||
+                        draft.annotationEdit ||
+                        draft.annotationCaptures?.length ||
+                        draft.deleting ||
+                        draft.boundChatId ||
                         draft.hasFiles ||
                         draft.reply
                 )
@@ -352,6 +409,22 @@ export class NewChatDrafts {
                 : draft
         );
         return this.persist();
+    }
+
+    updateAnnotations(
+        id: string,
+        annotations: readonly BrowserAnnotation[],
+        annotationEdit?: AnnotationEdit,
+        annotationCaptures?: readonly string[]
+    ): boolean {
+        if (!this.get(id) || this.get(id)?.deleting) return false;
+        const before = this.drafts;
+        this.drafts = this.drafts.map(draft =>
+            draft.id === id ? { ...draft, annotations, annotationEdit, annotationCaptures } : draft
+        );
+        if (this.persist()) return true;
+        this.drafts = before;
+        return false;
     }
 
     updateHasFiles(id: string, hasFiles: boolean): void {
@@ -395,6 +468,11 @@ export class NewChatDrafts {
                         draft.firstMessage ||
                         draft.attachments?.length ||
                         draft.files?.length ||
+                        draft.annotations?.length ||
+                        draft.annotationEdit ||
+                        draft.annotationCaptures?.length ||
+                        draft.deleting ||
+                        draft.boundChatId ||
                         draft.hasFiles ||
                         draft.reply
                 )
@@ -416,6 +494,53 @@ export class NewChatDrafts {
         return false;
     }
 
+    /** Persist the intent before the daemon can tombstone the draft, so an uncertain response can be retried. */
+    beginDiscard(id: string): boolean {
+        const draft = this.get(id);
+        if (!draft || draft.createdChat || draft.boundChatId || draft.operation || draft.firstMessage) return false;
+        if (draft.deleting) return true;
+        // A capture or upload may finish after the close button was rendered.
+        if (
+            draft.annotations?.length ||
+            draft.annotationEdit ||
+            draft.annotationCaptures?.length ||
+            draft.files?.length ||
+            draft.attachments?.length ||
+            draft.hasFiles ||
+            draft.reply
+        )
+            return false;
+        const previous = this.drafts;
+        this.drafts = this.drafts.map(item => (item.id === id ? { ...item, deleting: true } : item));
+        if (this.persist()) return true;
+        this.drafts = previous;
+        return false;
+    }
+
+    /** A definite refusal means the daemon did not discard this draft. */
+    cancelDiscard(id: string): boolean {
+        const draft = this.get(id);
+        if (!draft?.deleting) return false;
+        const previous = this.drafts;
+        this.drafts = this.drafts.map(item => (item.id === id ? { ...item, deleting: undefined } : item));
+        if (this.persist()) return true;
+        this.drafts = previous;
+        return false;
+    }
+
+    /** No merge: this window may have unsent data or a delayed capture. */
+    preserveBoundDraft(id: string, chatId: string, missing: boolean): boolean {
+        const draft = this.get(id);
+        if (!draft?.deleting) return false;
+        const previous = this.drafts;
+        this.drafts = this.drafts.map(item =>
+            item.id === id ? { ...item, deleting: undefined, boundChatId: chatId, boundChatMissing: missing } : item
+        );
+        if (this.persist()) return true;
+        this.drafts = previous;
+        return false;
+    }
+
     private persist(): boolean {
         return saveDraftStorage(
             this.#storage,
@@ -427,6 +552,11 @@ export class NewChatDrafts {
                     draft.firstMessage ||
                     draft.attachments?.length ||
                     draft.files?.length ||
+                    draft.annotations?.length ||
+                    draft.annotationEdit ||
+                    draft.annotationCaptures?.length ||
+                    draft.deleting ||
+                    draft.boundChatId ||
                     draft.hasFiles ||
                     draft.reply
             )

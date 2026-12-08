@@ -183,7 +183,11 @@ describe('the shim', () => {
         bridges.push(bridge);
 
         const access = bridge.register(
-            [command('thread_list', async () => ({ threads: [] })), command('thread_log', async () => big, ['thread'])],
+            [
+                command('thread_list', async () => ({ threads: [] })),
+                command('thread_log', async () => big, ['thread']),
+                command('thread_output', async () => ({ text: big }), ['thread']),
+            ],
             new AbortController().signal
         );
         const env = {
@@ -208,6 +212,11 @@ describe('the shim', () => {
 
         expect(log.code).toBe(0);
         expect(log.stdout.length).toBe(big.length + 1);
+
+        const output = await run([shim.command, 'thread', 'output', 'cht_1', '--json'], { env });
+
+        expect(output.code).toBe(0);
+        expect(JSON.parse(output.stdout)).toEqual({ ok: true, result: { text: big } });
 
         // A reader that stops early does not hang the command.
         const head = await run(['sh', '-c', 'clowdy thread log cht_1 | head -c 5'], { env });
@@ -1559,6 +1568,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'chat_read',
             'chat_search',
             'chat_tell',
+            'computer_cleanup',
             'git_pr_attribution',
             'lock_acquire',
             'lock_release',

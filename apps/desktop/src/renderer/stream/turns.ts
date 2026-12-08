@@ -48,7 +48,7 @@ const isAnswer = (item: StreamItem) => item.body.kind === 'assistant' && item.bo
 
 const isThought = (item: StreamItem) => item.body.kind === 'reasoning';
 
-/** What the person must see even in a turn that is over: a failure, a question put to them, and a request for permission that still waits (an answered one is work like any call). */
+/** What the person must see even in a turn that is over: a failure, a question put to them, and a request for permission that still waits (a refused one is work like any call, an allowed one is not drawn). */
 const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
     item.body.kind === 'question' ||
@@ -82,7 +82,12 @@ function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
     const end = answerAt < 0 ? turn.length : answerAt;
     const between = turn.slice(head, end);
     const after = turn.slice(end);
-    const work = [...between.filter(item => !needsAttention(item)), ...after.filter(isThought)];
+    // The last site the agent opened stays out of the fold with its card: it is the page the person may want to open.
+    const lastSite = between.findLast(
+        item => item.body.kind === 'tool' && isBrowserCall(item.body.name) && Boolean(browserNavigationUrl(item.body))
+    );
+    const kept = (item: StreamItem) => needsAttention(item) || item === lastSite;
+    const work = [...between.filter(item => !kept(item)), ...after.filter(isThought)];
 
     if (work.length === 0) return plain(turn, answer);
 
@@ -91,7 +96,7 @@ function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
     return [
         ...plain(turn.slice(0, head)),
         { kind: 'worked', key: `worked-${work[0].id}`, label, items: work },
-        ...plain(between.filter(needsAttention)),
+        ...plain(between.filter(kept)),
         ...plain(
             after.filter(item => !isThought(item)),
             answer
@@ -134,11 +139,19 @@ export function foldFinishedWork(items: readonly StreamItem[], active: boolean):
     });
 }
 
-/** The turns of a stream, each starting at a message of the person's (the first may start earlier). */
+/** A request for permission that was answered with a yes: it is no part of the history, the call it let through says what happened. A refusal, a withdrawn or an expired request stays. */
+const isAllowedApproval = (item: StreamItem) =>
+    item.body.kind === 'approval' &&
+    item.body.state === 'decided' &&
+    (item.body.decision === 'allow_once' || item.body.decision === 'allow_always');
+
+/** The turns of a stream, each starting at a message of the person's (the first may start earlier). A request that was allowed is left out. */
 function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
     const turns: StreamItem[][] = [];
 
     for (const item of items) {
+        if (isAllowedApproval(item)) continue;
+
         if (item.body.kind === 'user' || turns.length === 0) turns.push([item]);
         else turns.at(-1)!.push(item);
     }
@@ -203,11 +216,16 @@ const isRunItem = (item: StreamItem, childCalls: ReadonlySet<string>) =>
         !isSubagentTool(item.body.name) &&
         !childCalls.has(`${item.runId}:${item.body.toolCallId}`));
 
+/** A call that looks at an image: a call of the run like the others, but a run of nothing else is a phase of its own (`ViewedImages`). */
+const isView = (block: StreamBlock) =>
+    block.kind === 'item' && !block.answer && block.item.body.kind === 'tool' && isImageView(block.item.body);
+
 /**
  * Puts tool calls that follow one another under one block, with the thoughts of the agent before, between and after them (thoughts that follow one another
- * are one thought first: `mergeThoughts`): a run of two or more calls
- * becomes one `tools` block; a call alone stays as it is, since a line with nothing more to say than the call is no gain, and so do thoughts that have
- * fewer than two calls in their run. Anything else (a message, a note, a card of a sub-agent) ends the run.
+ * are one thought first: `mergeThoughts`): a run of two or more calls, of any kind, becomes one `tools` block; a call alone stays as it is, since a line with
+ * nothing more to say than the call is no gain, and so do thoughts that have fewer than two calls in their run. A look at an image is a call of the run, too;
+ * looks at images and nothing else are the phase `ViewedImages` draws (one line for the looks that follow one another), in a run too short for a block or not.
+ * Anything else (a message, a note, a card of a sub-agent) ends the run.
  */
 export function groupToolRuns(
     blocks: readonly ItemBlock[],
@@ -220,37 +238,43 @@ export function groupToolRuns(
 ): StreamBlock[] {
     const grouped: StreamBlock[] = [];
     let run: ItemBlock[] = [];
-    let views: ItemBlock[] = [];
-
-    const flushViews = () => {
-        if (views.length)
-            grouped.push({ kind: 'imageViews', key: `images-${views[0].item.id}`, items: views.map(v => v.item) });
-        views = [];
-    };
 
     const flush = () => {
-        if (run.filter(block => block.item.body.kind === 'tool').length >= 2)
+        const calls = run.filter(block => block.item.body.kind === 'tool');
+
+        if (calls.length >= 2 && calls.some(block => !isView(block)))
             grouped.push({ kind: 'tools', key: `tools-${run[0].item.id}`, items: run.map(block => block.item) });
-        else grouped.push(...run);
+        else {
+            let views: ItemBlock[] = [];
+            const flushViews = () => {
+                if (views.length)
+                    grouped.push({
+                        kind: 'imageViews',
+                        key: `images-${views[0].item.id}`,
+                        items: views.map(view => view.item),
+                    });
+                views = [];
+            };
+
+            for (const block of run) {
+                if (isView(block)) {
+                    if (views.length && block.item.seq !== views[views.length - 1].item.seq + 1) flushViews();
+                    views.push(block);
+                    continue;
+                }
+
+                flushViews();
+                grouped.push(block);
+            }
+
+            flushViews();
+        }
 
         run = [];
     };
 
     for (const block of mergeThoughts(blocks)) {
-        if (block.kind === 'item' && !block.answer && block.item.body.kind === 'tool' && isImageView(block.item.body)) {
-            flush();
-            if (views.length && block.item.seq !== views[views.length - 1].item.seq + 1) flushViews();
-            views.push(block);
-            continue;
-        }
-
-        flushViews();
-        if (block.kind === 'item' && !block.answer && isRunItem(block.item, childCalls)) {
-            if (block.item.body.kind === 'tool') {
-                const previous = run.findLast(entry => entry.item.body.kind === 'tool')?.item.body;
-                if (previous?.kind === 'tool' && isBrowserCall(previous.name) !== isBrowserCall(block.item.body.name))
-                    flush();
-            }
+        if (block.kind === 'item' && (isView(block) || (!block.answer && isRunItem(block.item, childCalls)))) {
             run.push(block);
 
             continue;
@@ -261,7 +285,6 @@ export function groupToolRuns(
     }
 
     flush();
-    flushViews();
 
     return grouped;
 }

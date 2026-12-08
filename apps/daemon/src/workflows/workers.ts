@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
-import { readThreadLimits } from '../db/appSettings';
+import { delegatedSnapshot, readThreadLimits, setDelegationSnapshot } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { hasWorkflowMessage } from '../db/items';
 import { getProject } from '../db/projects';
@@ -204,9 +204,21 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             model: origin.model,
             effort: origin.effort,
         };
-        const { engine, model, effort } = threads.resolveSelection(current, project, options);
+        const { engine, model, effort, strictModel, profile, delegationRole } = threads.resolveSelection(
+            current,
+            project,
+            options
+        );
 
-        return { engine, ...(model && { model }), ...(effort && { effort }), mode: 'autopilot' };
+        return {
+            engine,
+            ...(model && { model }),
+            ...(effort && { effort }),
+            ...(strictModel && { strictModel }),
+            ...(profile && { profile }),
+            delegationRole,
+            mode: 'autopilot',
+        };
     }
 
     async execute(
@@ -475,12 +487,16 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
                     model,
                     effort,
                     parentChatId: origin.id,
+                    delegationRole: request.selection.delegationRole,
                     folderId: origin.folderId,
                     workflowRunId: request.runId,
                     workflowCall: request.index,
                 },
                 'worker'
             );
+            // The worker may use no more than the chat that started the workflow, whatever role the call names.
+            const snapshot = delegatedSnapshot(store.db, origin.id, recorded?.role, request.selection.profile);
+            if (snapshot) setDelegationSnapshot(store.db, chat.id, snapshot);
             // The origin's own place is the chat's by default (its worktree is the same row). When the run was started where the origin is not now, the worker's run keeps
             // that folder instead, as a thread started with `cwd` does.
             const here = workingFolder(project, chat, undefined);
@@ -504,7 +520,7 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
             const explicit =
                 recorded?.role !== undefined || recorded?.engine !== undefined || recorded?.model !== undefined;
 
-            if (model !== undefined && explicit) {
+            if (model !== undefined && (explicit || request.selection.strictModel)) {
                 setRunWork(store.db, runId, { strictModel: true });
             }
 

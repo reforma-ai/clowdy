@@ -39,6 +39,8 @@ describe('the line typed for a login in a terminal', () => {
             "exec '/Users/o'\\''neil/Library/Application Support/Clowdy/$x;y/pi' '--flag=a b'"
         );
         expect(typedCommand({ ...sh, name: 'bash' }, '/bin/x', [''])).toBe("exec /bin/x ''");
+        // zsh would turn a word that starts with `=` into a path, so it is quoted; an equals sign inside a word is not.
+        expect(typedCommand(sh, '/bin/x', ['=ls', '--port=3000'])).toBe("exec /bin/x '=ls' --port=3000");
     });
 
     test('names PowerShell and the Command Prompt their own way, and ends the terminal with the program', () => {

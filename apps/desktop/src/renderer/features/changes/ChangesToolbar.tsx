@@ -4,7 +4,7 @@ import { ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/L
 import { PanelHeader } from '@clowdy/components/Panel';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
-import { CollapseAll, ExpandAll, EyeOff, Wrap } from '@clowdy/icons/14';
+import { CollapseAll, ExpandAll, EyeOff, RowsWrap } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 import { Collection } from 'react-aria-components';
@@ -136,7 +136,7 @@ export function ChangesToolbar({ model, end }: { model: PlaceChanges; end?: Reac
                         isPressed={model.wrapLines}
                         onPress={() => model.setWrapLines(!model.wrapLines)}
                     >
-                        <Wrap />
+                        <RowsWrap />
                     </PanelHeader.Button>
                     {end}
                 </PanelHeader.Actions>

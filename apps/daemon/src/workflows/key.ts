@@ -40,7 +40,13 @@ export function callKey(input: CallKeyInput): string {
         version: CALL_KEY_VERSION,
         prompt: input.prompt,
         // A missing model and an explicit `undefined` are the same agent, so both are written as `null`.
-        selection: { engine, model: model ?? null, effort: effort ?? null, mode },
+        selection: {
+            engine,
+            model: model ?? null,
+            effort: effort ?? null,
+            mode,
+            ...(input.selection.profile?.instructions && { instructions: input.selection.profile.instructions }),
+        },
         isolation: input.isolation ?? null,
         schema: input.schema,
         protocol: WORKER_PROTOCOL_VERSION,

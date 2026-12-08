@@ -1,4 +1,5 @@
 import { PanelEmptyState } from '@clowdy/components/Panel';
+import { Text } from '@clowdy/components/Text';
 import { useState } from 'react';
 
 type Greeting = { title: string; description: string };
@@ -41,5 +42,12 @@ function greeting(): Greeting {
 /** A greeting stays in place while the empty chat is open. */
 export function ChatGreeting({ className }: { className?: string }) {
     const [chosen] = useState(greeting);
-    return <PanelEmptyState fill={false} className={className} title={chosen.title} description={chosen.description} />;
+    return (
+        <PanelEmptyState
+            fill={false}
+            className={className}
+            title={<Text variant="heading-2">{chosen.title}</Text>}
+            description={chosen.description}
+        />
+    );
 }

@@ -81,6 +81,22 @@ describe('the moves of a place to and from origin', () => {
         expect(actions.running).toBeUndefined();
     });
 
+    it('retains repository access recovery details after a failed sync', async () => {
+        const { actions, transport } = setup();
+        const details = {
+            github: 'grant_required',
+            owner: 'acme',
+            name: 'second',
+            installUrl: 'https://github.com/apps/clowdy-app/installations/new',
+        };
+        transport.syncGit.mockRejectedValueOnce(
+            new TransportError('Repository access required', 409, undefined, details)
+        );
+        await actions.sync(TARGET);
+        expect(actions.failure?.details).toEqual(details);
+        expect(transport.syncGit).toHaveBeenCalledTimes(1);
+    });
+
     it('lets the conflict notice expire and keeps a failure until the person acts again', async () => {
         const { actions, transport } = setup();
 

@@ -5,9 +5,22 @@ import { TransportError } from '../../daemon/transport';
 import { isPicture } from '../../shared/pictures';
 import { useRootStore } from '../../stores';
 import { requestPreview } from '../../stream/previewRequests';
-import { admitFiles, draftFileOf, filesOf, patchFile, releaseFiles, setFiles, useDraftFiles } from './composerFiles';
+import {
+    admitFiles,
+    type DraftFile,
+    draftFileOf,
+    filesOf,
+    patchFile,
+    releaseFiles,
+    setFiles,
+    useDraftFiles,
+} from './composerFiles';
 
 import type { ProjectId } from '@clowdy/protocol';
+
+/** What a tile says of a file the daemon no longer has. */
+export const MISSING_FILE = 'The file is no longer on the server';
+const MISSING_ACTION = 'Remove it from the message or attach it again';
 
 /**
  * The files of one message box: picking, uploading at once, trying again, taking one off. The uploads outlive the component
@@ -17,34 +30,24 @@ export function useComposerFiles(
     key: string,
     projectId: ProjectId | undefined,
     setHasFiles?: (value: boolean) => void,
-    resolveKey?: () => string,
-    onDiscard?: (fileKey: string) => void
+    resolveKey?: () => string
 ) {
     const { transport } = useRootStore();
     const files = useDraftFiles(key);
     const checked = useRef(new Set<string>());
     const [previewFailures, setPreviewFailures] = useState<ReadonlySet<string>>(new Set());
 
-    const discard = (file: (typeof files)[number]) => {
+    // A file the daemon no longer has stays as a failed tile: the person retries it from its source when the box still holds one, or removes it.
+    const markMissing = (file: (typeof files)[number]) => {
         const current = filesOf(key).find(item => item.key === file.key);
-        if (!current || current.attachment?.id !== file.attachment?.id) return;
-        setFiles(
-            key,
-            filesOf(key).filter(item => item.key !== file.key)
-        );
-        setHasFiles?.(filesOf(key).length > 0);
-        releaseFiles([current]);
-        onDiscard?.(file.key);
+        if (!current || current.attachment?.id !== file.attachment?.id) return false;
+        return patchFile(key, file.key, { status: 'error', error: MISSING_FILE, attachment: undefined });
     };
 
     useEffect(() => {
         let gone = false;
         const pending = new Map<string, () => void>();
         for (const file of files) {
-            if (file.status === 'error' && !file.source) {
-                discard(file);
-                continue;
-            }
             if (!projectId) continue;
             if (!file.attachment || file.source || file.preview || file.status !== 'ready') continue;
             const checkKey = `${key}:${file.key}`;
@@ -67,7 +70,8 @@ export function useComposerFiles(
                     if (gone) return;
                     setPreviewFailures(current => new Set(current).add(checkKey));
                     if (error instanceof TransportError && error.status === 404) {
-                        discard(file);
+                        if (markMissing(file))
+                            toast.error({ title: `${file.name} is no longer available`, message: MISSING_ACTION });
                     } else {
                         toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
                     }
@@ -166,25 +170,38 @@ export function useComposerFiles(
         [key, upload]
     );
 
+    /**
+     * Asks the daemon whether it still has each file the message names, just before sending. A file it no longer has becomes a failed tile
+     * (see `markMissing`) and the message stays; a check that could not run keeps everything as it is and says so.
+     */
     const validate = useCallback(
-        async (held: readonly import('./composerFiles').DraftFile[]) => {
-            if (!projectId) return held.length === 0;
+        async (held: readonly DraftFile[]) => {
+            if (!projectId && held.length) {
+                toast.error({ message: "Couldn't check the files without a project. Select a project and try again." });
+                return false;
+            }
+            if (!projectId) return true;
+            let valid = true;
             for (const file of held) {
-                if (!file.attachment) return false;
+                if (!file.attachment) {
+                    toast.error({ message: `Could not check ${file.name}; remove it and attach it again` });
+                    return false;
+                }
                 try {
                     await transport.getAttachment(projectId, file.attachment.id);
                 } catch (error) {
-                    if (error instanceof TransportError && error.status === 404) {
-                        discard(file);
-                    } else {
+                    if (!(error instanceof TransportError && error.status === 404)) {
                         toast.error({ message: `Could not check ${file.name}; try again when the connection returns` });
+                        return false;
                     }
-                    return false;
+                    valid = false;
+                    if (markMissing(file))
+                        toast.error({ title: `${file.name} is no longer available`, message: MISSING_ACTION });
                 }
             }
-            return true;
+            return valid;
         },
-        [key, projectId, transport, setHasFiles, onDiscard]
+        [key, projectId, transport]
     );
 
     return {
@@ -207,5 +224,7 @@ export function useComposerFiles(
         uploading: files.some(file => file.status === 'uploading'),
         /** Something did not go up: the person takes it off or tries again before sending. */
         failed: files.some(file => file.status === 'error'),
+        /** Something failed that cannot be tried again from here (the daemon lost it, or its upload was interrupted before a restart): it can only be removed. */
+        unrecoverable: files.some(file => file.status === 'error' && !file.source),
     };
 }

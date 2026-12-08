@@ -86,6 +86,27 @@ describe('foldFinishedWork', () => {
         ]);
     });
 
+    it('keeps the card of the last site the agent opened out of the fold, and folds the earlier ones', () => {
+        const site = (at: number, url: string) =>
+            item(
+                {
+                    kind: 'tool',
+                    toolCallId: `site-${at}`,
+                    name: 'browser',
+                    input: { title: 'Open', url },
+                    state: 'done',
+                },
+                at
+            );
+        const first = site(1000, 'https://example.com/one');
+        const second = site(2000, 'https://example.com/two');
+        const blocks = foldFinishedWork([user(0), first, tool(1500), second, tool(2500), said(5000)], false);
+
+        expect(shape(blocks)).toEqual(['user', 'worked(3): Worked for 5s', 'tool', 'assistant']);
+        expect(blocks[2]).toEqual({ kind: 'item', item: second });
+        expect(blocks[1]).toMatchObject({ kind: 'worked', items: [first, expect.anything(), expect.anything()] });
+    });
+
     it('keeps the answer and the message out of the fold', () => {
         const items = [user(0), tool(1000), said(5000, 'All done.')];
         const blocks = foldFinishedWork(items, false);
@@ -147,7 +168,7 @@ describe('foldFinishedWork', () => {
             shape(foldFinishedWork([user(0), said(1000, 'Looking.'), permission(2000), tool(3000), said(4000)], false))
         ).toEqual(['user', 'worked(2): Worked for 4s', 'approval', 'assistant']);
 
-        for (const state of ['decided', 'cancelled', 'expired'] as const) {
+        for (const state of ['cancelled', 'expired'] as const) {
             expect(
                 shape(
                     foldFinishedWork(
@@ -157,6 +178,22 @@ describe('foldFinishedWork', () => {
                 )
             ).toEqual(['user', 'worked(3): Worked for 4s', 'assistant']);
         }
+    });
+
+    it('leaves out a request that was allowed, and keeps one that was refused', () => {
+        const items = (decision: 'allow_once' | 'allow_always' | 'reject') => [
+            user(0),
+            tool(1000),
+            { ...permission(2000, 'decided'), body: { ...permission(2000, 'decided').body, decision } } as StreamItem,
+            tool(3000),
+        ];
+
+        for (const decision of ['allow_once', 'allow_always'] as const) {
+            expect(shape(foldFinishedWork(items(decision), true))).toEqual(['user', 'tool', 'tool']);
+            expect(shape(streamBlocks(items(decision), true))).toEqual(['user', 'tools(2)']);
+        }
+
+        expect(shape(foldFinishedWork(items('reject'), true))).toEqual(['user', 'tool', 'approval', 'tool']);
     });
 
     it('does not fold a question away', () => {
@@ -600,7 +637,7 @@ describe('streamBlocks', () => {
     });
 });
 
-it('keeps browser calls in a separate group from other consecutive tools', () => {
+it('puts browser calls and other consecutive tools in one group', () => {
     const browser = (at: number) =>
         item(
             {
@@ -616,5 +653,5 @@ it('keeps browser calls in a separate group from other consecutive tools', () =>
     const blocks = groupToolRuns(
         foldFinishedWork([user(0), browser(1), browser(2), tool(3), tool(4), browser(5), browser(6)], true)
     );
-    expect(shape(blocks)).toEqual(['user', 'tools(2)', 'tools(2)', 'tools(2)']);
+    expect(shape(blocks)).toEqual(['user', 'tools(6)']);
 });

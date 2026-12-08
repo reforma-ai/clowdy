@@ -39,6 +39,7 @@ export interface BrowserAgentLease {
     localAttached: boolean;
     selectedFileUrl?: string;
     selectedFrameIdentity?: string;
+    selectedSnapshotGeneration?: number;
     selectedFileGeneration?: string;
     callTitle?: string;
     inventory?: BrowserFrameInventory;

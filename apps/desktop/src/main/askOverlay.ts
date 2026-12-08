@@ -11,27 +11,52 @@ import type { BrowserBounds } from '../shared/browser';
 export const ASK_OVERLAY_URL = `${APP_ORIGIN}/ask-overlay.html`;
 export const ASK_OVERLAY_NAME = 'clowdy-ask-overlay';
 
+interface Surface {
+    child?: BrowserWindow;
+    bounds: BrowserBounds | null;
+    ignoreMouseEvents: boolean;
+    focusHandled?: boolean;
+    timer?: ReturnType<typeof setTimeout>;
+}
+
+const SURFACE_PREFIX = 'clowdy-surface-';
+const SURFACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 interface Entry {
     parent: BrowserWindow;
     child?: BrowserWindow;
     bounds: BrowserBounds | null;
     opening: boolean;
     sheetOpen: boolean;
+    surfaces: Map<string, Surface>;
 }
 const entries = new Map<number, Entry>();
 
 /** Route native commands and dialogs from the overlay to its app window. */
 export function askOverlayOwner(window: BrowserWindow): BrowserWindow {
-    for (const entry of entries.values()) if (entry.child === window) return entry.parent;
+    for (const entry of entries.values()) {
+        if (entry.child === window || [...entry.surfaces.values()].some(surface => surface.child === window))
+            return entry.parent;
+    }
     return window;
 }
 
-/** Only a registered app window may request the single, fixed same-origin child. */
+/** Only a registered app window may request a fixed same-origin child. */
 export function allowAskOverlay(contents: WebContents, url: string, frameName: string) {
     const entry = entries.get(contents.id);
-    if (!entry || entry.opening || entry.child || url !== ASK_OVERLAY_URL || frameName !== ASK_OVERLAY_NAME)
-        return undefined;
-    entry.opening = true;
+    if (!entry || url !== ASK_OVERLAY_URL) return undefined;
+    const surfaceId = frameName.startsWith(SURFACE_PREFIX) ? frameName.slice(SURFACE_PREFIX.length) : undefined;
+    if (surfaceId !== undefined) {
+        if (!SURFACE_ID.test(surfaceId) || entry.surfaces.has(surfaceId) || entry.surfaces.size >= 50) return undefined;
+        const surface: Surface = { bounds: null, ignoreMouseEvents: false };
+        surface.timer = setTimeout(() => {
+            if (!surface.child && entry.surfaces.get(surfaceId) === surface) entry.surfaces.delete(surfaceId);
+        }, 10_000);
+        entry.surfaces.set(surfaceId, surface);
+    } else {
+        if (frameName !== ASK_OVERLAY_NAME || entry.opening || entry.child) return undefined;
+        entry.opening = true;
+    }
     return {
         action: 'allow' as const,
         overrideBrowserWindowOptions: {
@@ -57,16 +82,15 @@ export function allowAskOverlay(contents: WebContents, url: string, frameName: s
     };
 }
 
-function update(entry: Entry) {
-    const child = entry.child;
+function updateSurface(entry: Entry, child: BrowserWindow | undefined, targetBounds: BrowserBounds | null) {
     if (!child || child.isDestroyed() || entry.parent.isDestroyed()) return;
-    if (!entry.bounds || entry.sheetOpen || entry.parent.isMinimized() || !entry.parent.isVisible()) {
+    if (!targetBounds || entry.sheetOpen || entry.parent.isMinimized() || !entry.parent.isVisible()) {
         child.hide();
         return;
     }
     const origin = entry.parent.getContentBounds();
     const zoom = entry.parent.webContents.getZoomFactor();
-    const bounds = zoomBounds(entry.bounds, zoom, origin.width, origin.height);
+    const bounds = zoomBounds(targetBounds, zoom, origin.width, origin.height);
     if (bounds.width <= 0 || bounds.height <= 0) {
         child.hide();
         return;
@@ -76,13 +100,31 @@ function update(entry: Entry) {
     if (!child.isVisible()) child.showInactive();
 }
 
+function update(entry: Entry) {
+    updateSurface(entry, entry.child, entry.bounds);
+    for (const surface of entry.surfaces.values()) updateSurface(entry, surface.child, surface.bounds);
+}
+
 export function attachAskOverlay(parent: BrowserWindow): void {
     const contentsId = parent.webContents.id;
-    const entry: Entry = { parent, bounds: null, opening: false, sheetOpen: false };
+    const entry: Entry = { parent, bounds: null, opening: false, sheetOpen: false, surfaces: new Map() };
     entries.set(contentsId, entry);
-    parent.webContents.on('did-create-window', child => {
-        entry.opening = false;
-        entry.child = child;
+    parent.webContents.on('did-create-window', (child, details) => {
+        const name = details?.frameName ?? (entry.opening ? ASK_OVERLAY_NAME : '');
+        const id = name.startsWith(SURFACE_PREFIX) ? name.slice(SURFACE_PREFIX.length) : undefined;
+        const surface = id === undefined ? undefined : entry.surfaces.get(id);
+        if (surface) {
+            clearTimeout(surface.timer);
+            surface.timer = undefined;
+            surface.child = child;
+            child.setIgnoreMouseEvents(surface.ignoreMouseEvents, { forward: true });
+        } else if (name === ASK_OVERLAY_NAME && entry.opening) {
+            entry.opening = false;
+            entry.child = child;
+        } else {
+            child.destroy();
+            return;
+        }
         attachContextMenu(child);
         let loaded = false;
         child.webContents.on('will-navigate', event => {
@@ -93,6 +135,7 @@ export function attachAskOverlay(parent: BrowserWindow): void {
             event.preventDefault();
         });
         child.once('closed', () => {
+            if (surface && id && entry.surfaces.get(id) === surface) entry.surfaces.delete(id);
             if (entry.child === child) entry.child = undefined;
         });
         update(entry);
@@ -112,9 +155,24 @@ export function attachAskOverlay(parent: BrowserWindow): void {
     parent.on('show', () => update(entry));
     parent.on('hide', () => update(entry));
     parent.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-        if (mainFrame && !inPlace) entry.child?.destroy();
+        if (mainFrame && !inPlace) {
+            entry.child?.destroy();
+            for (const surface of entry.surfaces.values()) {
+                clearTimeout(surface.timer);
+                surface.child?.destroy();
+            }
+            entry.surfaces.clear();
+            entry.opening = false;
+        }
     });
-    parent.once('closed', () => entries.delete(contentsId));
+    parent.once('closed', () => {
+        for (const surface of entry.surfaces.values()) {
+            clearTimeout(surface.timer);
+            surface.child?.destroy();
+        }
+        entry.surfaces.clear();
+        entries.delete(contentsId);
+    });
 }
 
 /** Geometry is relative to the app content and limited to that window. */
@@ -142,26 +200,60 @@ export function registerAskOverlayIpc(ipcMain: IpcMain): void {
         const entry = entries.get(event.sender.id);
         if (!entry || event.senderFrame !== event.sender.mainFrame || !isTrustedUrl(event.senderFrame?.url, APP_ORIGIN))
             throw new Error('Untrusted sender');
-        if (input === null) {
-            entry.bounds = null;
-            update(entry);
-            return;
-        }
-        const bounds = input as BrowserBounds;
-        const [width, height] = entry.parent.getContentSize();
-        const zoom = entry.parent.webContents.getZoomFactor();
-        if (
-            !bounds ||
-            !['x', 'y', 'width', 'height'].every(key => Number.isSafeInteger(bounds[key as keyof BrowserBounds])) ||
-            bounds.x < 0 ||
-            bounds.y < 0 ||
-            bounds.width <= 0 ||
-            bounds.height <= 0 ||
-            bounds.x + bounds.width > Math.ceil(width / zoom) ||
-            bounds.y + bounds.height > Math.ceil(height / zoom)
-        )
-            throw new Error('Invalid overlay bounds');
-        entry.bounds = bounds;
+        entry.bounds = validateBounds(entry, input);
         update(entry);
     });
+    ipcMain.handle(IPC_CHANNELS.surfaceOverlayBounds, (event, id: unknown, input: unknown, options: unknown) => {
+        const entry = entries.get(event.sender.id);
+        if (!entry || event.senderFrame !== event.sender.mainFrame || !isTrustedUrl(event.senderFrame?.url, APP_ORIGIN))
+            throw new Error('Untrusted sender');
+        if (typeof id !== 'string' || !SURFACE_ID.test(id)) throw new Error('Invalid overlay id');
+        const surface = entry.surfaces.get(id);
+        if (!surface) throw new Error('Unknown overlay');
+        if (
+            options !== undefined &&
+            (typeof options !== 'object' ||
+                options === null ||
+                ['ignoreMouseEvents', 'focusOnShow'].some(key => {
+                    const value = (options as Record<string, unknown>)[key];
+                    return value !== undefined && typeof value !== 'boolean';
+                }))
+        )
+            throw new Error('Invalid overlay options');
+        surface.bounds = validateBounds(entry, input);
+        surface.ignoreMouseEvents =
+            (options as { ignoreMouseEvents?: boolean } | undefined)?.ignoreMouseEvents ?? false;
+        surface.child?.setIgnoreMouseEvents(surface.ignoreMouseEvents, { forward: true });
+        updateSurface(entry, surface.child, surface.bounds);
+        // An interactive comment composer opens in direct response to a selection.
+        // Never activate an inactive app or refocus the child on later geometry updates.
+        if (
+            (options as { focusOnShow?: boolean } | undefined)?.focusOnShow &&
+            !surface.focusHandled &&
+            surface.bounds &&
+            surface.child?.isVisible()
+        ) {
+            surface.focusHandled = true;
+            if (entry.parent.isFocused() && !surface.ignoreMouseEvents) surface.child.focus();
+        }
+    });
+}
+
+function validateBounds(entry: Entry, input: unknown): BrowserBounds | null {
+    if (input === null) return null;
+    const bounds = input as BrowserBounds;
+    const [width, height] = entry.parent.getContentSize();
+    const zoom = entry.parent.webContents.getZoomFactor();
+    if (
+        !bounds ||
+        !['x', 'y', 'width', 'height'].every(key => Number.isSafeInteger(bounds[key as keyof BrowserBounds])) ||
+        bounds.x < 0 ||
+        bounds.y < 0 ||
+        bounds.width <= 0 ||
+        bounds.height <= 0 ||
+        bounds.x + bounds.width > Math.ceil(width / zoom) ||
+        bounds.y + bounds.height > Math.ceil(height / zoom)
+    )
+        throw new Error('Invalid overlay bounds');
+    return bounds;
 }

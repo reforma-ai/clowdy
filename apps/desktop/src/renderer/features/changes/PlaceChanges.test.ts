@@ -7,6 +7,7 @@ import { TransportError } from '../../daemon/transport';
 import { PlaceFacts } from './gitFacts';
 import { listStateOf } from './listState';
 import { PlaceChanges, placeChangesOf, type RepositoryChanges } from './PlaceChanges';
+import { SourceControlPreferences } from './sourceControlPreferences';
 
 import type {
     GitBase,
@@ -1004,5 +1005,45 @@ describe('the last run of the open chat', () => {
             message: 'The changes of that run are no longer in the repository',
         });
         expect(model.effectiveScope).toBe(RUN);
+    });
+});
+
+describe('the toolbar toggles and the defaults of Settings', () => {
+    const open = async (preferences: SourceControlPreferences) => {
+        const transport = transportOf({ all: list('all', [file('a.ts')]) });
+        const facts = new PlaceFacts(KEY, transport);
+
+        await facts.status.refresh();
+
+        return new PlaceChanges(facts, transport, preferences);
+    };
+
+    it('start as the defaults say, and a default that changes reaches a place nobody toggled', async () => {
+        const preferences = new SourceControlPreferences();
+        const model = await open(preferences);
+
+        expect([model.hideViewed, model.wrapLines]).toEqual([false, false]);
+
+        preferences.setHideViewed(true);
+        preferences.setWrapLines(true);
+
+        expect([model.hideViewed, model.wrapLines]).toEqual([true, true]);
+    });
+
+    it('keep what the person chose for the place, whatever the default is or becomes', async () => {
+        const preferences = new SourceControlPreferences();
+
+        preferences.setWrapLines(true);
+
+        const model = await open(preferences);
+
+        expect(model.wrapLines).toBe(true);
+
+        model.setWrapLines(false);
+        model.setHideViewed(true);
+        preferences.setWrapLines(true);
+        preferences.setHideViewed(false);
+
+        expect([model.wrapLines, model.hideViewed]).toEqual([false, true]);
     });
 });

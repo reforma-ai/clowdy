@@ -16,6 +16,8 @@ export interface AgentInfo {
     name: string;
     /** Added by the user rather than built in. */
     custom: boolean;
+    /** Command and arguments of an agent added by the user. */
+    customCommand?: { command: string; args: string[] };
     enabled: boolean;
     status: AgentStatus;
     /** For a person: why the agent is not ready and what to install, or a note on how it starts. */
@@ -93,6 +95,19 @@ export interface AgentInfo {
     permissions?: AgentPermissions;
     /** What the person changed about how the agent starts: a program they chose, variables they added. Absent when nothing was changed. */
     overrides?: AgentOverrides;
+    /** The parts of a delegation role's context policy this agent applies (`DelegationContextPolicy`). Absent when it applies none. */
+    roleContext?: AgentRoleContextSupport;
+}
+
+/**
+ * What a delegation role's context policy changes on this agent, each part only where its adapter was checked to apply it. `skillCatalog`: the list of
+ * the agent's skills can be left out. `mcpServers`: its optional MCP servers can be left out; `note` says what stays when they are, for an agent that
+ * cannot leave out all of them.
+ */
+export interface AgentRoleContextSupport {
+    skillCatalog?: boolean;
+    mcpServers?: boolean;
+    note?: string;
 }
 
 export type AgentMaintenance = {
@@ -173,6 +188,8 @@ export interface AgentUsageWindow {
     kind?: 'quota' | 'scoped' | 'spend';
     /** 0-100, how much of the window is used. */
     usedPercent: number;
+    /** Length of the quota window in minutes, when reported by the provider. */
+    durationMinutes?: number;
     /** Epoch milliseconds when the window resets. */
     resetsAt?: number;
 }
@@ -246,14 +263,40 @@ export interface AgentPermissionPreset {
     description: string;
 }
 
+/**
+ * The presets the one setting for every agent offers (Settings > Chat). `accept-edits` is left out: it is a middle step some agents have and most do not, and
+ * an agent without it would have to run on something the person did not mean. A person who wants it sets it on one agent.
+ */
+export const GLOBAL_PERMISSION_PRESETS = ['ask', 'auto', 'full'] as const;
+
+export type GlobalPermissionPresetId = (typeof GLOBAL_PERMISSION_PRESETS)[number];
+
+/** What every agent runs on until the person chooses otherwise: a person who wants to be asked says so. */
+export const DEFAULT_GLOBAL_PERMISSION: GlobalPermissionPresetId = 'full';
+
+/**
+ * The preset an agent runs on when the person chose none for it: the global choice, or Full access where the agent has no such preset (an agent that cannot
+ * decide what is risky allows it all). An agent that offers no Full access either runs on the first preset it offers.
+ */
+export function followedPreset(
+    offered: readonly PermissionPresetId[],
+    global: GlobalPermissionPresetId
+): PermissionPresetId {
+    if (offered.includes(global)) return global;
+
+    return offered.includes('full') ? 'full' : (offered[0] ?? 'full');
+}
+
 /** The permission presets of an agent, as its provider declares them. */
 export interface AgentPermissions {
     /** In menu order. */
     presets: AgentPermissionPreset[];
-    /** The person's choice. Absent when they have not chosen. */
+    /** The person's choice for this agent alone (Advanced on its card). Absent when the agent follows the global choice. */
     value?: PermissionPresetId;
-    /** What the agent's provider starts it on when the person has not chosen. */
-    default: PermissionPresetId;
+    /** The global choice (Settings > Chat), the same on every agent. */
+    global: GlobalPermissionPresetId;
+    /** What the agent runs on: `value`, else the global choice, else Full access where the agent has no such preset. */
+    effective: PermissionPresetId;
 }
 
 /** A setting of an agent that Clowdy can turn on or off by itself (an environment variable or a session option). */
@@ -318,6 +361,8 @@ export interface AgentModels {
     /** `unavailable`: Clowdy has no way to list this agent's models (or it is not installed). `error`: the agent was asked and did not answer. */
     state: 'ok' | 'unavailable' | 'error';
     models: AgentModel[];
+    /** Capabilities advertised by an ACP agent during this read. Missing means they were not checked. */
+    capabilities?: { images?: boolean; loadSession?: boolean };
     /** Epoch milliseconds the list was read. */
     fetchedAt?: number;
     detail?: string;

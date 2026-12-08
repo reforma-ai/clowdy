@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { CreatePullRequests } from '../src/git/createPullRequest';
 import { PullRequestDescriptionError } from '../src/providers/prDescription';
+import { FAKE_TOKEN, FakeGitHub } from './githubFake';
 
 import type { Place } from '../src/domain/places';
 
@@ -12,6 +13,7 @@ let dir: string;
 let originalPath: string | undefined;
 let base: string;
 let head: string;
+let github: FakeGitHub;
 const git = (...args: string[]) => {
     const result = Bun.spawnSync(['git', ...args], { cwd: dir });
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
@@ -27,8 +29,11 @@ const service = (write = writer()) =>
     new CreatePullRequests(
         { setting: id => id === 'codex', gitTextProviders: () => ['codex'] },
         { signedIn: async () => true },
-        write
+        write,
+        github.tokens,
+        { fetch: github.fetch }
     );
+const flag = (name: string) => existsSync(join(dir, name));
 
 beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'clowdy-pr-'));
@@ -48,22 +53,40 @@ beforeEach(() => {
     process.env.PR_TEST_DIR = dir;
     writeFileSync(join(dir, 'base'), base);
     writeFileSync(join(dir, 'head'), head);
-    writeFileSync(
-        join(dir, 'gh'),
-        `#!/bin/sh
-case "$*" in
- *'--method POST'*) touch "$PR_TEST_DIR/created"; printf '%s\n' "$@" > "$PR_TEST_DIR/post-args"; if test -f "$PR_TEST_DIR/bad-response"; then printf 'bad'; else printf '%s' '{"html_url":"https://github.com/example/repo/pull/1"}'; fi ;;
- *'/git/ref/heads/feature'*) printf '{"object":{"sha":"%s"}}' "$(cat "$PR_TEST_DIR/head")" ;;
- *'/git/ref/heads/main'*) printf '{"object":{"sha":"%s"}}' "$(cat "$PR_TEST_DIR/base")" ;;
- *'/git/ref/heads/next'*) if test -f "$PR_TEST_DIR/change-on-read"; then touch "$PR_TEST_DIR/base-setting-changed"; fi; printf '{"object":{"sha":"%s"}}' "$(cat "$PR_TEST_DIR/base")" ;;
- *'/pulls?state=open'*) if test -f "$PR_TEST_DIR/duplicate"; then printf '[{}]'; else printf '[]'; fi ;;
- *) printf '%s' '{"default_branch":"main"}' ;;
-esac
-`
-    );
+    // A `gh` first on the PATH that leaves a mark if anything runs it: creation must never.
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\ntouch "$PR_TEST_DIR/gh-ran"\nexit 0\n`);
     chmodSync(join(dir, 'gh'), 0o755);
+    github = new FakeGitHub();
+    github.grant('example/repo');
+    const sha = (file: string) => ({ body: { object: { sha: readFileSync(join(dir, file), 'utf8') } } });
+    github.on(request => {
+        const path = request.path;
+        if (request.method === 'POST' && path === '/repos/example/repo/pulls') {
+            writeFileSync(join(dir, 'created'), '');
+            const posted = request.body as Record<string, string>;
+            writeFileSync(
+                join(dir, 'post-args'),
+                Object.entries(posted)
+                    .map(([key, value]) => `${key}=${value}\n`)
+                    .join('')
+            );
+            return flag('bad-response')
+                ? { status: 201, body: 'bad' }
+                : { status: 201, body: { html_url: 'https://github.com/example/repo/pull/1' } };
+        }
+        if (path === '/repos/example/repo/git/ref/heads/feature') return sha('head');
+        if (path === '/repos/example/repo/git/ref/heads/main') return sha('base');
+        if (path === '/repos/example/repo/git/ref/heads/next') {
+            if (flag('change-on-read')) writeFileSync(join(dir, 'base-setting-changed'), '');
+            return sha('base');
+        }
+        if (path.startsWith('/repos/example/repo/pulls?state=open')) return { body: flag('duplicate') ? [{}] : [] };
+        return undefined;
+    });
 });
 afterEach(() => {
+    expect(flag('gh-ran')).toBe(false);
+    expect(JSON.stringify(github.requests.map(request => request.url))).not.toContain(FAKE_TOKEN);
     process.env.PATH = originalPath;
     delete process.env.PR_TEST_DIR;
     rmSync(dir, { recursive: true, force: true });
@@ -105,23 +128,86 @@ describe('creating a described PR', () => {
         expect(readFileSync(join(dir, 'post-args'), 'utf8').split(footer)).toHaveLength(2);
     });
 
-    it.each(['https://gitlab.com/group/subgroup/repo.git', 'git@git.example.com:team/subgroup/repo.git'])(
-        'rejects creation for an unsupported or unknown host %s',
-        async address => {
-            git('remote', 'set-url', 'origin', address);
-            await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
-                code: 'invalid',
-            });
-            expect(existsSync(join(dir, 'created'))).toBe(false);
-        }
-    );
+    it.each([
+        'https://gitlab.com/group/subgroup/repo.git',
+        'git@git.example.com:team/subgroup/repo.git',
+        'git@ghe.example.com:example/repo.git',
+    ])('rejects creation for an unsupported or unknown host %s', async address => {
+        git('remote', 'set-url', 'origin', address);
+        await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'invalid',
+        });
+        expect(existsSync(join(dir, 'created'))).toBe(false);
+    });
 
-    it('creates a pull request on an authenticated enterprise host', async () => {
-        git('remote', 'set-url', 'origin', 'git@ghe.example.com:example/repo.git');
+    it('creates the pull request with the app token on the API, the fields as JSON', async () => {
         expect(await service().create(place(), target(), new AbortController().signal)).toEqual({
             url: 'https://github.com/example/repo/pull/1',
         });
-        expect(existsSync(join(dir, 'created'))).toBe(true);
+        const post = github.requests.find(request => request.method === 'POST');
+        expect(post).toMatchObject({
+            url: 'https://api.github.com/repos/example/repo/pulls',
+            redirect: 'error',
+            body: { title: 'Change', body: 'Checks unknown', head: 'feature', base: 'main' },
+        });
+        expect(post!.headers.authorization).toBe(`Bearer ${FAKE_TOKEN}`);
+        expect(github.requests.every(request => request.url.startsWith('https://api.github.com/'))).toBe(true);
+    });
+
+    it('refuses a repository not granted to the app with grant details, before the agent writes', async () => {
+        github.revoke('example/repo');
+        let generated = false;
+        const action = service(
+            writer(async () => {
+                generated = true;
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await expect(action.create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'conflict',
+            details: { github: 'grant_required', owner: 'example', name: 'repo' },
+        });
+        expect(generated).toBe(false);
+        expect(github.requests).toEqual([]);
+    });
+
+    it('refuses without a connected account, and is unavailable when GitHub cannot be asked', async () => {
+        github.signedIn = false;
+        await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'conflict',
+            details: { github: 'login_required' },
+        });
+        github.signedIn = true;
+        github.unreachable = true;
+        await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'unavailable',
+        });
+        expect(flag('created')).toBe(false);
+    });
+
+    it('refuses an unpublished branch, and says a rate limit in our words', async () => {
+        github.route('GET', '/repos/example/repo/git/ref/heads/feature', { status: 404, body: {} });
+        await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'conflict',
+            message: 'Publish the current branch before creating a pull request',
+        });
+        github.route('GET', '/repos/example/repo/git/ref/heads/feature', {
+            status: 403,
+            body: { message: 'API rate limit exceeded' },
+            headers: { 'x-ratelimit-remaining': '0' },
+        });
+        await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'unavailable',
+            message: "GitHub's rate limit is reached",
+        });
+        expect(flag('created')).toBe(false);
+    });
+
+    it('says GitHub did not take a pull request it refuses with 422', async () => {
+        github.route('POST', '/repos/example/repo/pulls', { status: 422, body: { message: 'Validation Failed' } });
+        await expect(service().create(place(), target(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'conflict',
+        });
     });
 
     it('rejects a stale displayed comparison before calling the agent', async () => {

@@ -379,6 +379,17 @@ describe('terminalLabels', () => {
         ]);
         expect(terminalLabels([])).toEqual([]);
     });
+
+    it('names the tab of a preview server for the server, not for its shell', () => {
+        expect(
+            terminalLabels([
+                { shell: 'zsh' },
+                { shell: 'zsh', server: 'buzz-api' },
+                { shell: 'zsh', server: 'buzz-web' },
+                { shell: 'zsh' },
+            ])
+        ).toEqual(['zsh', 'buzz-api', 'buzz-web', 'zsh 2']);
+    });
 });
 
 describe('shellSequence', () => {

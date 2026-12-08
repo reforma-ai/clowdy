@@ -46,6 +46,7 @@ let onCancel: Mock<EditMode['onCancel']>;
 
 async function mount(options: { editMode?: Partial<EditMode> | false; status?: Run['status']; chat?: Chat } = {}) {
     const transport = {
+        getAnnotationDraftState: vi.fn(async () => ({ revision: 0, annotations: [] })),
         getAttachment: vi.fn(async () => new Blob(['file'])),
         uploadAttachment: uploads,
         deleteAttachment: deletions,
@@ -269,6 +270,18 @@ describe('the message box in edit mode', () => {
                 handoffDoc: docOfMessage('Make the title bigger now'),
             });
             expect(sent).toEqual([]);
+        });
+
+        it('submits an attachment edit without consulting the ordinary chat annotation draft', async () => {
+            setFiles(key, [seeded(sentFile('a-edit', 'edit.txt'))]);
+            await mount();
+            await act(async () => button('Submit edit')!.click());
+            expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+                text: 'Make the title bigger',
+                attachmentIds: ['a-edit'],
+                handoffs: [],
+                handoffDoc: docOfMessage('Make the title bigger'),
+            });
         });
 
         it('submits on Cmd+Enter the same way: there is no steering or queueing in an edit', async () => {

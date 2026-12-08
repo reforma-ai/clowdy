@@ -1,4 +1,4 @@
-import { Close } from '@clowdy/icons/14';
+import { Close, Plus } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { useEffect, useRef } from 'react';
 
@@ -47,7 +47,7 @@ export interface TabProps {
     /** Before the label, 14px. */
     icon?: ReactNode;
     active?: boolean;
-    /** Unsaved changes: a dot takes the place of the close button until the pointer is over the tab. */
+    /** Unsaved changes: a dot appears after the label. */
     dirty?: boolean;
     /** What the tab shows is gone: the label is struck through. */
     deleted?: boolean;
@@ -59,7 +59,7 @@ export interface TabProps {
     onClose: () => void;
 }
 
-/** One tab of a `TabStrip`: the whole of it up to the close button selects it, and an opened or chosen one scrolls into view. */
+/** One tab of a `TabStrip`: its label selects it, and an opened or chosen one scrolls into view. */
 export function Tab({
     label,
     tooltip,
@@ -107,7 +107,9 @@ export function Tab({
                     className={styles.name}
                     onClick={onSelect}
                 >
-                    {icon}
+                    <span className={styles.icon} aria-hidden="true">
+                        {icon}
+                    </span>
                     <Text truncate>{label}</Text>
                 </button>
             </Tooltip>
@@ -120,9 +122,39 @@ export function Tab({
                 aria-label={closeLabel}
                 onPress={onClose}
             >
-                <Close className={styles.closeIcon} />
-                <span className={styles.dirtyDot} />
+                <Close />
             </Button>
+            {dirty && <span className={styles.dirtyDot} role="img" aria-label="Unsaved changes" />}
         </div>
+    );
+}
+
+export interface AddTabProps {
+    /** Names the button, and is its text when `showLabel` is set. */
+    label: string;
+    /** Writes the label after the plus: for a strip with no tab, where the button is all there is. */
+    showLabel?: boolean;
+    /** What it adds is showing and nothing else is selected, so it is the active tab for as long as that lasts. */
+    active?: boolean;
+    onPress: () => void;
+}
+
+/** The button that adds a tab, shaped as a tab (as tall as one, as wide as its plus, or as its label after it) so that it can stand in the row as the tab that is not opened yet. */
+export function AddTab({ label, showLabel, active, onPress }: AddTabProps) {
+    return (
+        <Tooltip content={label} isDisabled={showLabel} placement="bottom">
+            <button
+                type="button"
+                className={styles.add}
+                aria-label={label}
+                aria-pressed={Boolean(active)}
+                data-active={active || undefined}
+                data-labelled={showLabel || undefined}
+                onClick={onPress}
+            >
+                <Plus />
+                {showLabel && <Text truncate>{label}</Text>}
+            </button>
+        </Tooltip>
     );
 }

@@ -13,13 +13,14 @@ import type { AgentPermissions } from '@clowdy/protocol';
 const SPECS = PROVIDERS.map(provider => provider.spec);
 const STABLE_ADAPTER = /^(?:@[a-z0-9-]+\/)?[a-z0-9-]+@\d+\.\d+\.\d+$/;
 
-/** What `AgentInfo.permissions` says for an agent whose provider declares none: the client's pair, `full` by default. */
+/** What `AgentInfo.permissions` says for an agent whose provider declares none and whose person chose nothing: the client's pair, on Full access. */
 const GENERIC_PERMISSIONS: AgentPermissions = {
     presets: [
         { id: 'ask', name: 'Ask for approval', description: expect.any(String) },
         { id: 'full', name: 'Full access', description: expect.any(String) },
     ],
-    default: 'full',
+    global: 'full',
+    effective: 'full',
 };
 
 let root: string;
@@ -149,7 +150,7 @@ describe('Antigravity', () => {
             agent: {
                 command: agy,
                 args: ['acp', '--process-per-session'],
-                permission: { preset: 'ask', mode: 'default', strictMode: true, answer: 'ask' },
+                permission: { preset: 'full', answer: 'allow' },
             },
         });
         const restarted = new AgentRegistry({ discovery: discovery(), dataDir });
@@ -467,7 +468,6 @@ describe('AgentRegistry', () => {
                     },
                     permissions: {
                         presets: [{ id: 'full', description: 'Full' }],
-                        default: 'full',
                         apply: () => ({ answer: 'allow', effect: { providerData: 'permission' } }),
                     },
                 },
@@ -659,7 +659,7 @@ describe('AgentRegistry', () => {
         const claude = program('claude', '2.1.325 (Claude Code)');
         const reg = registry();
 
-        expect(await byId(reg, 'claude')).toEqual({
+        expect(await byId(reg, 'claude')).toMatchObject({
             id: 'claude',
             name: 'Claude Code',
             gitTextPriority: 1,
@@ -678,6 +678,9 @@ describe('AgentRegistry', () => {
             permissions: expect.any(Object),
         });
 
+        // Approve for me asks, so Clowdy's own command is let through; Full access, the default, asks nothing and needs no rule.
+        reg.setGlobalPermission('auto');
+
         const resolved = await reg.resolve('claude');
 
         expect(resolved).toMatchObject({
@@ -689,7 +692,6 @@ describe('AgentRegistry', () => {
             ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
             CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
         });
-        // Its provider's default preset (Approve for me) asks, so Clowdy's own command is let through.
         expect(resolved.ok && resolved.agent.sessionMeta).toEqual({
             claudeCode: {
                 options: {
@@ -738,6 +740,22 @@ describe('AgentRegistry', () => {
             expect(codex.promptSuggestions).toBe(false);
         });
 
+        test.each([true, false])('native workflows remain independent when subagents are %s', async subagents => {
+            program('claude', '2.1.325');
+            const dataDir = join(root, 'native-workflows');
+            const reg = registry(dataDir);
+            reg.setSharedSetting('subagents', subagents);
+            reg.setSharedSetting('nativeWorkflows', true);
+            const agent = await start(reg);
+            const tools = (agent.sessionMeta as { claudeCode: { options: { disallowedTools: string[] } } }).claudeCode
+                .options.disallowedTools;
+            expect(tools).not.toContain('Workflow');
+            expect(tools.includes('Agent')).toBe(!subagents);
+            expect(tools).toContain('AskUserQuestion');
+            expect(tools).toContain('ExitPlanMode');
+            expect(await settingsOf(registry(dataDir))).toMatchObject({ nativeWorkflows: true, subagents });
+        });
+
         test('Claude Code lists its settings at their defaults, and the defaults are what a run gets today', async () => {
             program('claude', '2.1.325 (Claude Code)');
 
@@ -746,6 +764,8 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg)).toEqual({
                 memory: false,
                 connectors: false,
+                chrome: true,
+                nativeWorkflows: false,
                 subagents: true,
                 longContext: true,
                 artifacts: false,
@@ -770,13 +790,9 @@ describe('AgentRegistry', () => {
             expect(agent.env).not.toHaveProperty('CLAUDE_CODE_DISABLE_1M_CONTEXT');
             expect(agent.env).toMatchObject({ CLAUDE_CODE_ARTIFACT: '0' });
             expect(agent.env).not.toHaveProperty('CODEX_CONFIG');
+            // Full access is what a run gets until the person chooses another, and it needs no rule for Clowdy's own command.
             expect(agent.sessionMeta).toEqual({
-                claudeCode: {
-                    options: {
-                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
-                        allowedTools: ['Bash(clowdy:*)'],
-                    },
-                },
+                claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } },
             });
         });
 
@@ -790,9 +806,9 @@ describe('AgentRegistry', () => {
             );
             const reg = new AgentRegistry({ discovery: discovery(), dataDir });
             expect(await settingsOf(reg)).not.toHaveProperty('workflows');
-            expect((await start(reg)).sessionMeta).toMatchObject({
-                claudeCode: { options: { disallowedTools: expect.arrayContaining(['Workflow']) } },
-            });
+            const meta = (await start(reg)).sessionMeta as { claudeCode: { options: { disallowedTools: string[] } } };
+
+            expect(meta.claudeCode.options.disallowedTools).toContain('Workflow');
             expect(() => reg.update('claude', { settings: { workflows: true } })).toThrow();
         });
 
@@ -816,6 +832,7 @@ describe('AgentRegistry', () => {
                 settings: {
                     memory: true,
                     connectors: true,
+                    chrome: false,
                     subagents: false,
                     longContext: false,
                     artifacts: true,
@@ -825,6 +842,8 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg)).toEqual({
                 memory: true,
                 connectors: true,
+                chrome: false,
+                nativeWorkflows: false,
                 subagents: false,
                 longContext: false,
                 artifacts: true,
@@ -844,8 +863,8 @@ describe('AgentRegistry', () => {
             expect(agent.sessionMeta).toEqual({
                 claudeCode: {
                     options: {
+                        extraArgs: { 'no-chrome': null },
                         disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow', 'Agent', 'Task', 'ListAgents'],
-                        allowedTools: ['Bash(clowdy:*)'],
                     },
                 },
             });
@@ -856,12 +875,54 @@ describe('AgentRegistry', () => {
             expect(await settingsOf(reg)).toEqual({
                 memory: false,
                 connectors: true,
+                chrome: false,
+                nativeWorkflows: false,
                 subagents: false,
                 longContext: false,
                 artifacts: true,
                 commitMessage: false,
                 promptSuggestions: true,
             });
+            reg.update('claude', { settings: { chrome: true } });
+            expect((await start(reg)).sessionMeta).toEqual({
+                claudeCode: {
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow', 'Agent', 'Task', 'ListAgents'],
+                    },
+                },
+            });
+        });
+
+        test("a role's denial of Claude Code tools only adds to what its settings and the catalog deny, and only Claude Code can apply one", async () => {
+            program('claude', '2.1.325 (Claude Code)');
+
+            const reg = registry();
+
+            reg.update('claude', { settings: { chrome: false, subagents: false } });
+
+            const agent = await start(reg);
+            const before = structuredClone(agent.sessionMeta);
+
+            expect(agent.denyNativeTools?.(agent.sessionMeta, ['Agent', 'Bash', 'Edit'])).toEqual({
+                claudeCode: {
+                    options: {
+                        extraArgs: { 'no-chrome': null },
+                        disallowedTools: [
+                            'AskUserQuestion',
+                            'ExitPlanMode',
+                            'Workflow',
+                            'Agent',
+                            'Task',
+                            'ListAgents',
+                            'Bash',
+                            'Edit',
+                        ],
+                    },
+                },
+            });
+            // The resolved agent, which other runs share, is not changed.
+            expect(agent.sessionMeta).toEqual(before);
+            expect(SPECS.filter(spec => spec.denyNativeTools).map(spec => spec.id)).toEqual(['claude']);
         });
 
         test("Claude Artifacts is stated off, so a variable the person's own shell sets does not turn it on", async () => {
@@ -1073,12 +1134,19 @@ describe('AgentRegistry', () => {
             const dir = mkdtempSync(join(root, 'data-'));
             const reg = registry(dir);
 
-            reg.update('claude', { settings: { memory: true }, env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'true' } });
+            reg.update('claude', {
+                settings: { memory: true, chrome: false },
+                env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'true' },
+            });
 
             expect(() => reg.update('claude', { settings: { nothing: true } })).toThrow('no setting called');
             expect(() => reg.update('cursor', { settings: { memory: true } })).toThrow('no setting called');
-            expect(await settingsOf(registry(dir))).toMatchObject({ memory: true });
-            expect((await start(registry(dir))).env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'true' });
+            expect(await settingsOf(registry(dir))).toMatchObject({ memory: true, chrome: false });
+            const restarted = await start(registry(dir));
+            expect(restarted.env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'true' });
+            expect(restarted.sessionMeta).toMatchObject({
+                claudeCode: { options: { extraArgs: { 'no-chrome': null } } },
+            });
             expect((await byId(registry(dir), 'claude'))?.overrides).toEqual({
                 env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'true' },
             });
@@ -1119,15 +1187,15 @@ describe('AgentRegistry', () => {
                 'Approve for me',
                 'Full access',
             ]);
-            expect(claude).toMatchObject({ default: 'auto' });
+            expect(claude).toMatchObject({ global: 'full', effective: 'full' });
             expect(claude?.value).toBeUndefined();
             expect(names((await byId(reg, 'codex'))?.permissions)).toEqual(['ask', 'accept-edits', 'auto', 'full']);
-            expect((await byId(reg, 'codex'))?.permissions?.default).toBe('auto');
+            expect((await byId(reg, 'codex'))?.permissions).toMatchObject({ global: 'full', effective: 'full' });
             expect((await byId(reg, 'cursor'))?.permissions).toEqual(GENERIC_PERMISSIONS);
             expect((await byId(reg, 'mine'))?.permissions).toEqual(GENERIC_PERMISSIONS);
         });
 
-        test("with no choice an agent runs on its provider's default: Approve for me with its mode on Claude and Codex, the client's Full access on an agent with none of its own", async () => {
+        test('with no choice an agent runs on Full access, and on the global choice once the person sets one, where the agent has it', async () => {
             program('claude', '2.1.325 (Claude Code)');
             program('codex', 'codex-cli 0.166.0');
 
@@ -1135,10 +1203,28 @@ describe('AgentRegistry', () => {
 
             reg.add({ id: 'mine', name: 'Mine', command: program('my-agent', 'mine 1.0'), args: [] });
 
+            expect(reg.globalPermission()).toBe('full');
+
             const claude = await start(reg, 'claude');
 
-            expect(claude.permission).toEqual({ preset: 'auto', mode: 'auto', answer: 'ask' });
+            expect(claude.permission).toEqual({ preset: 'full', mode: 'bypassPermissions', answer: 'allow' });
             expect(claude.sessionMeta).toEqual({
+                claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } },
+            });
+            expect((await start(reg, 'codex')).permission).toEqual({
+                preset: 'full',
+                mode: 'agent-full-access',
+                answer: 'allow',
+            });
+            // No mode to send, and Clowdy allows what the agent asks.
+            expect((await start(reg, 'mine')).permission).toEqual({ preset: 'full', answer: 'allow' });
+
+            reg.setGlobalPermission('auto');
+
+            const auto = await start(reg, 'claude');
+
+            expect(auto.permission).toEqual({ preset: 'auto', mode: 'auto', answer: 'ask' });
+            expect(auto.sessionMeta).toEqual({
                 claudeCode: {
                     options: {
                         disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
@@ -1147,11 +1233,59 @@ describe('AgentRegistry', () => {
                 },
             });
             expect((await start(reg, 'codex')).permission).toEqual({ preset: 'auto', mode: 'agent', answer: 'ask' });
-            // No mode to send, and Clowdy allows what the agent asks: what such an agent has always done.
+            // The client's pair has no Approve for me: such an agent runs on Full access, and says so.
             expect((await start(reg, 'mine')).permission).toEqual({ preset: 'full', answer: 'allow' });
-            // The person's choice is what `AgentInfo` reports; the default is the provider's.
-            expect((await byId(reg, 'claude'))?.permissions).toMatchObject({ default: 'auto' });
+            expect((await byId(reg, 'mine'))?.permissions).toMatchObject({ global: 'auto', effective: 'full' });
+            expect((await byId(reg, 'claude'))?.permissions).toMatchObject({ global: 'auto', effective: 'auto' });
             expect((await byId(reg, 'claude'))?.permissions?.value).toBeUndefined();
+
+            reg.setGlobalPermission('ask');
+
+            expect((await start(reg, 'mine')).permission).toEqual({ preset: 'ask', answer: 'ask' });
+            expect((await start(reg, 'claude')).permission).toEqual({ preset: 'ask', mode: 'default', answer: 'ask' });
+        });
+
+        test('an agent the person chose a preset for keeps it whatever the global choice is, and `null` hands it back to the global one', async () => {
+            program('claude', '2.1.325 (Claude Code)');
+            program('codex', 'codex-cli 0.166.0');
+
+            const reg = registry();
+
+            reg.update('claude', { permission: 'accept-edits' });
+            reg.setGlobalPermission('ask');
+
+            expect((await start(reg, 'claude')).permission).toMatchObject({ preset: 'accept-edits' });
+            expect((await byId(reg, 'claude'))?.permissions).toMatchObject({
+                value: 'accept-edits',
+                global: 'ask',
+                effective: 'accept-edits',
+            });
+            expect((await start(reg, 'codex')).permission).toMatchObject({ preset: 'ask' });
+
+            reg.update('claude', { permission: null });
+
+            expect((await start(reg, 'claude')).permission).toMatchObject({ preset: 'ask' });
+        });
+
+        test('the global choice is one of the three every agent can follow, and is kept in agents.json unless it is Full access', async () => {
+            const dir = mkdtempSync(join(root, 'data-'));
+            const reg = registry(dir);
+
+            expect(() => reg.setGlobalPermission('accept-edits' as never)).toThrow(AgentRegistryError);
+
+            reg.setGlobalPermission('auto');
+
+            expect(registry(dir).globalPermission()).toBe('auto');
+
+            reg.setGlobalPermission('full');
+
+            expect(JSON.parse(readFileSync(join(dir, 'agents.json'), 'utf8'))).not.toHaveProperty('permission');
+            expect(registry(dir).globalPermission()).toBe('full');
+
+            // Written by hand: a value that is not one of the three counts as none.
+            writeFileSync(join(dir, 'agents.json'), JSON.stringify({ permission: 'accept-edits' }));
+
+            expect(registry(dir).globalPermission()).toBe('full');
         });
 
         test("a chosen preset gives the start the mode and the answer of the provider's plan; Claude's presets that ask let Clowdy's own command through", async () => {
@@ -1200,7 +1334,7 @@ describe('AgentRegistry', () => {
             expect((await start(reg, 'mine')).permission).toEqual({ preset: 'ask', answer: 'ask' });
         });
 
-        test('a preset the agent does not offer is refused, `null` goes back to the default, and a change of something else keeps the choice', async () => {
+        test('a preset the agent does not offer is refused, `null` goes back to the global choice, and a change of something else keeps the choice', async () => {
             program('claude', '2.1.325 (Claude Code)');
 
             const reg = registry();
@@ -1216,7 +1350,11 @@ describe('AgentRegistry', () => {
             reg.update('claude', { permission: null });
 
             expect((await byId(reg, 'claude'))?.permissions?.value).toBeUndefined();
-            expect((await start(reg, 'claude')).permission).toEqual({ preset: 'auto', mode: 'auto', answer: 'ask' });
+            expect((await start(reg, 'claude')).permission).toEqual({
+                preset: 'full',
+                mode: 'bypassPermissions',
+                answer: 'allow',
+            });
         });
 
         test('are kept in agents.json; a value that is not a preset, or that the agent no longer offers, is ignored', async () => {
@@ -1241,9 +1379,9 @@ describe('AgentRegistry', () => {
             // Written by hand, or left from a provider that offered more: shown as unchosen and not applied.
             expect((await byId(reloaded, 'cursor'))?.permissions?.value).toBeUndefined();
             expect((await start(reloaded, 'claude')).permission).toEqual({
-                preset: 'auto',
-                mode: 'auto',
-                answer: 'ask',
+                preset: 'full',
+                mode: 'bypassPermissions',
+                answer: 'allow',
             });
             expect((await start(reloaded, 'cursor')).permission).toEqual({ preset: 'full', answer: 'allow' });
         });
@@ -1265,7 +1403,6 @@ describe('AgentRegistry', () => {
                                 { id: 'accept-edits', description: 'Stub edits files' },
                                 { id: 'auto', description: 'Stub decides' },
                             ],
-                            default: 'accept-edits',
                             apply: preset => ({
                                 mode: preset === 'auto' ? 'smart' : 'files',
                                 effect: { env: { STUB_PERMISSIONS: preset } },
@@ -1281,11 +1418,13 @@ describe('AgentRegistry', () => {
                     { id: 'accept-edits', name: 'Accept edits', description: 'Stub edits files' },
                     { id: 'auto', name: 'Approve for me', description: 'Stub decides' },
                 ],
-                default: 'accept-edits',
+                global: 'full',
+                // The provider offers no Full access, so an agent that follows the global choice gets the first it offers.
+                effective: 'accept-edits',
             });
             expect(() => reg.update('stub', { permission: 'full' })).toThrow('Stub has no preset called "full"');
 
-            // No choice: the provider's own default, with its mode and environment, though the client's pair would have said `full`.
+            // No choice and no preset to follow: the provider's first, with its mode and environment.
             const untouched = await start(reg, 'stub');
 
             expect(untouched.permission).toEqual({ preset: 'accept-edits', mode: 'files', answer: 'ask' });
@@ -1310,7 +1449,6 @@ describe('AgentRegistry', () => {
                         spec: { id: 'stub', name: 'Stub', programs: ['codex'], launch: { kind: 'binary', args: [] } },
                         permissions: {
                             presets: [{ id: 'ask', description: 'x' }],
-                            default: 'ask',
                             apply: () => ({ effect: { env: { STUB_MODE: 'preset' } }, answer: 'ask' }),
                         },
                     },
@@ -1346,7 +1484,6 @@ describe('AgentRegistry', () => {
                         },
                         permissions: {
                             presets: [{ id: 'ask', description: 'x' }],
-                            default: 'ask',
                             apply: () => ({ effect: { env: { STUB_MODE: 'preset' } }, answer: 'ask' }),
                         },
                     },
@@ -1377,6 +1514,20 @@ describe('AgentRegistry', () => {
         expect(await byId(reg, 'claude')).toMatchObject({ status: 'missing' });
     });
 
+    test('an agent reports the parts of a role context policy it applies', async () => {
+        program('codex', 'codex-cli 0.174.0');
+        program('claude', '2.1.335 (Claude Code)');
+        const reg = registry();
+
+        expect((await byId(reg, 'codex'))?.roleContext).toEqual({
+            skillCatalog: true,
+            mcpServers: true,
+            note: expect.stringContaining('config.toml'),
+        });
+        expect((await byId(reg, 'claude'))?.roleContext).toEqual({ skillCatalog: true, mcpServers: true });
+        expect(await byId(reg, 'cursor')).not.toHaveProperty('roleContext');
+    });
+
     test("an agent's provider declares how long it keeps a cached prompt, and an agent whose provider does not say reports none", async () => {
         const reg = registry();
 
@@ -1402,7 +1553,7 @@ describe('AgentRegistry', () => {
 
         expect(await byId(reg, 'pi')).toMatchObject({
             status: 'ready',
-            permissions: { default: 'full', presets: [{ id: 'full' }] },
+            permissions: { global: 'full', effective: 'full', presets: [{ id: 'full' }] },
         });
         expect(await reg.resolve('pi')).toMatchObject({
             ok: true,
@@ -1688,11 +1839,11 @@ describe('AgentRegistry', () => {
     test('results are reused for a short while', async () => {
         let now = 0;
         const reg = new AgentRegistry({ discovery: discovery(), now: () => now });
-        const first = reg.list();
+        const first = await reg.list();
 
         now = 10_000;
-        expect(reg.list()).toBe(first);
+        expect(await reg.list()).toBe(first);
         now = 31_000;
-        expect(reg.list()).not.toBe(first);
+        expect(await reg.list()).not.toBe(first);
     });
 });

@@ -244,7 +244,7 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                         support; older releases may not have it. Choose linux-x64 for x86_64 or linux-arm64 for aarch64
                         or arm64 (<code>uname -m</code>), then copy the archive to the server.
                     </Text>
-                    <div>
+                    <Text as="div" variant="sm">
                         <Button
                             variant="inline"
                             color="primary"
@@ -255,7 +255,7 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                         >
                             Download server archive from GitHub Releases
                         </Button>
-                    </div>
+                    </Text>
                     <Text variant="sm" color="secondary">
                         On the server, replace &lt;version&gt; and &lt;arch&gt; with the package values and run:
                         <br />

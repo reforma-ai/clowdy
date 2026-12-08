@@ -27,6 +27,8 @@ export interface AgentFile {
     path: string;
     mediaType: string;
     size: number;
+    /** A browser comment image must never be silently omitted from a prompt. */
+    annotation?: boolean;
 }
 
 /**

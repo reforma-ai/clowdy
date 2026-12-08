@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
 import { mainFolder } from '@clowdy/protocol';
@@ -89,7 +90,9 @@ export function DraftChat({
     const draftId = ui.draftId;
     const savedDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
     const sending = useDraftSending(draftId ? `@new-chat:${project.id}:${draftId}` : undefined);
-    const locked = sending || Boolean(savedDraft?.operation || savedDraft?.createdChat || savedDraft?.firstMessage);
+    const locked =
+        sending ||
+        Boolean(savedDraft?.operation || savedDraft?.createdChat || savedDraft?.firstMessage || savedDraft?.deleting);
     const journalFor = (id: string) => ({
         key: `@new-chat:${project.id}:${id}`,
         get: () => ui.newChatDrafts.get(id),
@@ -158,6 +161,27 @@ export function DraftChat({
                     <ChatGreeting />
 
                     <ContentColumn className={styles.composerSlot}>
+                        {!!savedDraft?.annotationCaptures?.length && (
+                            <div role="status">
+                                <Text color="secondary">
+                                    A screenshot is still held for this draft, so the draft cannot be deleted yet
+                                </Text>
+                            </div>
+                        )}
+                        {savedDraft?.boundChatId && (
+                            <div role="status">
+                                <Text color="secondary">
+                                    {savedDraft.boundChatMissing
+                                        ? 'The chat for this draft was deleted. Copy unsent text and recreate comments in a new chat'
+                                        : 'This draft was started in another window. Copy unsent text and recreate comments in that chat'}
+                                </Text>
+                                {!savedDraft.boundChatMissing && (
+                                    <Button variant="inline" onPress={() => ui.openChat(savedDraft.boundChatId!)}>
+                                        Open chat
+                                    </Button>
+                                )}
+                            </div>
+                        )}
                         <Composer
                             ref={composer}
                             chat={undefined}

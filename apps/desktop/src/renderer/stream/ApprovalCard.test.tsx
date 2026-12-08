@@ -184,6 +184,19 @@ describe('ApprovalCard', () => {
             expect(labels()).toEqual(['Deny']);
         });
 
+        it('makes Allow once the contrast button and Deny a ghost one in the danger color', async () => {
+            await draw({}, vi.fn());
+
+            const traits = (label: string) => [
+                button(label)!.getAttribute('data-variant'),
+                button(label)!.getAttribute('data-color'),
+            ];
+
+            expect(traits('Allow once')).toEqual(['filled', 'contrast']);
+            expect(traits('Allow for session')).toEqual(['bordered', 'secondary']);
+            expect(traits('Deny')).toEqual(['ghost', 'danger']);
+        });
+
         it('sends the answer a button stands for', async () => {
             const onDecide = vi.fn();
 
@@ -279,6 +292,15 @@ describe('ApprovalCard', () => {
 
             expect(container.textContent).toContain('Denied');
             expect(buttons()).toHaveLength(0);
+        });
+
+        it('puts what was decided in the heading, at its right end, and not under what was asked', async () => {
+            await settled({ state: 'decided', decision: 'allow_once' });
+
+            const heading = container.querySelector('[role="group"] > div:first-child')!;
+
+            expect(heading.textContent).toBe('Run this commandAllowed once');
+            expect(container.querySelectorAll('[role="group"] > div')).toHaveLength(2);
         });
 
         it('says when the agent took the request back or the daemon restarted', async () => {

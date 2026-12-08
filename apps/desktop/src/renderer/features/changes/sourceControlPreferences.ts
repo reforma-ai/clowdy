@@ -8,18 +8,25 @@ type AttributionTransport = Pick<Transport, 'getPullRequestAttribution' | 'setPu
 
 const COLLAPSE_DIFFS_KEY = 'clowdy:collapse-diffs-by-default';
 // Keep the saved preference from the earlier Push after commit and merge setting.
+const HIDE_VIEWED_KEY = 'clowdy:hide-viewed-by-default';
+const WRAP_LINES_KEY = 'clowdy:wrap-lines-by-default';
 const AUTO_SYNC_KEY = 'clowdy:push-after-commit-and-merge';
 const PR_ATTRIBUTION_KEY = 'clowdy:pull-request-attribution';
 
 /** Source Control preferences for this device, shared by all projects. */
 export class SourceControlPreferences {
     collapseDiffs: boolean;
+    /** Where a place's Changes tab starts: with the viewed files left out of the list, and with long lines wrapped. The toolbar's own buttons are a choice for one place and override these. */
+    hideViewed: boolean;
+    wrapLines: boolean;
     autoSync: boolean;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
         this.collapseDiffs = readStored(storage, COLLAPSE_DIFFS_KEY) !== false;
+        this.hideViewed = readStored(storage, HIDE_VIEWED_KEY) === true;
+        this.wrapLines = readStored(storage, WRAP_LINES_KEY) === true;
         this.autoSync = readStored(storage, AUTO_SYNC_KEY) !== false;
         makeAutoObservable(this);
     }
@@ -27,6 +34,16 @@ export class SourceControlPreferences {
     setCollapseDiffs(collapse: boolean): void {
         this.collapseDiffs = collapse;
         writeStored(this.#storage, COLLAPSE_DIFFS_KEY, collapse);
+    }
+
+    setHideViewed(hide: boolean): void {
+        this.hideViewed = hide;
+        writeStored(this.#storage, HIDE_VIEWED_KEY, hide);
+    }
+
+    setWrapLines(wrap: boolean): void {
+        this.wrapLines = wrap;
+        writeStored(this.#storage, WRAP_LINES_KEY, wrap);
     }
 
     setAutoSync(enabled: boolean): void {

@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { getEventListeners } from 'node:events';
 import { existsSync } from 'node:fs';
 
+import { setDelegationSnapshot } from '../src/db/appSettings';
 import { getChat, upsertChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getWorkflowRun, insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';
@@ -11,6 +12,7 @@ import { canNameBranch, reserveRemoval } from '../src/domain/workspaces';
 import { newId } from '../src/ids';
 import { workerIntro } from '../src/runs/prompts';
 import { toolsFor } from '../src/runs/tools';
+import { storedOptions } from '../src/workflows/context';
 import { validateValue } from '../src/workflows/schema';
 import {
     isTransientFailure,
@@ -348,6 +350,9 @@ describe('a text call', () => {
         expect(turn?.systemPrompt).not.toContain('clowdy:orchestrate');
         expect(turn?.systemPrompt).not.toContain('clowdy:thread');
         expect(turn?.systemPrompt).not.toContain('<skill name');
+        expect(turn?.systemPrompt).not.toContain('System skills are plain files');
+        // Nor the system skills folder an orchestrator reads them from.
+        expect(turn?.additionalDirectories?.some(dir => dir.includes('system-skills'))).not.toBe(true);
         expect(turn?.systemPrompt).not.toContain('clowdy thread');
         expect(turn?.systemPrompt).not.toContain('clowdy task');
         expect(turn?.systemPrompt).not.toContain('clowdy chat');
@@ -740,6 +745,98 @@ describe('a failed worker', () => {
         expect(turn).toMatchObject({ model: 'big', effort: 'high', strictModel: true });
     });
 
+    test('applies the recorded custom role instructions to the worker', async () => {
+        const { engine, on, call, attempt } = await setup();
+        on('Role worker', says('Done'));
+        await attempt(
+            call(
+                'Role worker',
+                {
+                    selection: {
+                        engine: 'fake',
+                        mode: 'autopilot',
+                        profile: { id: 'docs', instructions: 'Write clear examples' },
+                    },
+                },
+                { role: 'docs' }
+            )
+        ).outcome;
+        expect(engine.turns.find(candidate => candidate.prompt.includes('Role worker'))?.systemPrompt).toContain(
+            'Write clear examples'
+        );
+    });
+
+    test("a worker keeps the origin's tool denial and adds its role's", async () => {
+        const { engine, store, origin, on, call, attempt } = await setup();
+        setDelegationSnapshot(store.db, origin.id, {
+            id: 'reader',
+            deny: { categories: ['tasks'], claude: ['web'] },
+            context: { codex: { mcpServers: ['a', 'b'] } },
+            contextPolicy: { mcpServers: false },
+        });
+        on('Denied worker', says('Done'));
+        await attempt(
+            call(
+                'Denied worker',
+                {
+                    selection: {
+                        engine: 'fake',
+                        mode: 'autopilot',
+                        profile: {
+                            id: 'docs',
+                            deny: { tools: ['chat_tell'], claude: ['shell'] },
+                            context: { codex: { skillCatalog: false, mcpServers: ['b', 'c'] } },
+                            contextPolicy: { skillCatalog: false },
+                        },
+                    },
+                },
+                { role: 'docs' }
+            )
+        ).outcome;
+        const turn = engine.turns.find(candidate => candidate.prompt.includes('Denied worker'));
+        const names = turn?.tools.map(tool => tool.name) ?? [];
+        expect(names).not.toContain('task_list');
+        expect(names).not.toContain('chat_tell');
+        expect(names).toContain('chat_read');
+        // The worker's snapshot holds both Claude Code denials for any turn it runs on Claude Code; this one runs on another agent, which is told none.
+        const worker = store.db
+            .query<{ profile: string }, [string]>('SELECT profile FROM delegation_snapshots WHERE chat_id != ?')
+            .all(origin.id)
+            .map(row => JSON.parse(row.profile));
+        expect(worker).toEqual([
+            expect.objectContaining({
+                deny: expect.objectContaining({ claude: ['shell', 'web'] }),
+                context: { codex: { skillCatalog: false, mcpServers: ['b'] } },
+                contextPolicy: { skillCatalog: false, mcpServers: false },
+            }),
+        ]);
+        expect(turn?.nativeToolDeny).toBeUndefined();
+        // The policy goes to every agent; the legacy choice for Codex does not reach this one.
+        expect(turn?.roleContext).toEqual({ agent: 'fake', policy: { skillCatalog: false, mcpServers: false } });
+    });
+
+    test('the stored options of a call keep its role profile and label for a rerun', () => {
+        const profile = { id: 'docs', instructions: 'Be brief', deny: { tools: ['chat_tell'] } };
+        const delegationRole = { id: 'docs', label: 'Documentation' };
+        expect(
+            storedOptions(
+                { onRestart: 'rerun', role: 'docs' },
+                { engine: 'fake', mode: 'autopilot', profile, delegationRole }
+            ).selection
+        ).toMatchObject({ profile, delegationRole });
+    });
+
+    test('a worker uses the saved role label even if the custom role is no longer configured', async () => {
+        const { on, call, attempt, chatOf } = await setup();
+        on('Role worker', says('Done'));
+        const delegationRole = { id: 'docs', label: 'Documentation' };
+        const { outcome, chats } = attempt(
+            call('Role worker', { selection: { engine: 'fake', mode: 'autopilot', delegationRole } }, { role: 'docs' })
+        );
+        await outcome;
+        expect(chatOf(chats[0]).delegationRole).toEqual(delegationRole);
+    });
+
     test('may fall back, as the origin does, when its model is only the one the origin has', async () => {
         const { engine, on, call, attempt } = await setup();
 
@@ -1104,8 +1201,8 @@ describe('a worker is a thread of the origin that does not count as one', () => 
         expect(turn?.prompt.startsWith('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\n')).toBe(
             true
         );
-        // Before the skills inlined after it, which name these commands themselves.
-        const framed = turn?.systemPrompt?.split('<skill name=')[0];
+        // Before the skill catalog after it, whose descriptions may name these commands themselves.
+        const framed = turn?.systemPrompt?.split('System skills are plain files')[0];
 
         expect(framed).toContain('`clowdy thread`');
         expect(framed).toContain('`clowdy task`');
@@ -1150,7 +1247,11 @@ describe('a worker is a thread of the origin that does not count as one', () => 
         const chats = () => (store.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n;
         const before = chats();
 
-        expect(workers.select(origin.id, {})).toEqual({ engine: 'fake', mode: 'autopilot' });
+        expect(workers.select(origin.id, {})).toEqual({
+            engine: 'fake',
+            mode: 'autopilot',
+            delegationRole: { id: 'default', label: 'Default' },
+        });
         expect(() => workers.select(deeper.id, {})).toThrow(message);
         expect(await attempt({ ...call('Say done'), originChatId: deeper.id }).outcome).toEqual({
             kind: 'failed',
@@ -1245,7 +1346,11 @@ describe('select', () => {
     test("is the origin's own agent unless the call names one, and refuses what a thread refuses", async () => {
         const { workers, origin } = await setup();
 
-        expect(workers.select(origin.id, {})).toEqual({ engine: 'fake', mode: 'autopilot' });
+        expect(workers.select(origin.id, {})).toEqual({
+            engine: 'fake',
+            mode: 'autopilot',
+            delegationRole: { id: 'default', label: 'Default' },
+        });
         expect(() => workers.select(origin.id, { engine: 'fake' })).toThrow(
             'The fake engine is not available to agents'
         );

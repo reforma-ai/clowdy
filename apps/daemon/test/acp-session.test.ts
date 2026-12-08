@@ -8,12 +8,13 @@ import { STOPPED_TOOL } from '@clowdy/protocol';
 import { probeAgent } from '../src/engine/acp/probe';
 import { AcpSession } from '../src/engine/acp/session';
 import { spawnInOwnGroup } from '../src/engine/process';
+import { claude } from '../src/providers/claude';
 import { pi } from '../src/providers/pi';
 import { alive, collect, PROTOCOLS, rig, textOf, tool, types, until } from './acp-helpers';
 
 import type { ApprovalDecision, BackgroundItem } from '@clowdy/protocol';
 import type { AgentProtocol } from '../src/engine/acp/catalog';
-import type { ApprovalRequest, Approver, EngineEvent, EngineSession } from '../src/engine/types';
+import type { ApprovalRequest, Approver, EngineEvent, EngineSession, NativeToolDeny } from '../src/engine/types';
 import type { Rig } from './acp-helpers';
 
 let current: Rig | undefined;
@@ -184,6 +185,43 @@ eachProtocol('a turn on an ACP agent', protocol => {
                     ? ['text', 'text', `image:image/png:${createHash('sha256').update(bytes).digest('hex')}`]
                     : ['text']
             );
+        } finally {
+            rmSync(folder, { recursive: true, force: true });
+        }
+    });
+    test.each([true, false])('delivers browser comment images or rejects unsupported capability: %s', async capable => {
+        const folder = mkdtempSync(join(tmpdir(), 'clowdy-comment-image-'));
+        const path = join(folder, 'image.png');
+        const log = join(folder, 'blocks');
+        const bytes = Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=',
+            'base64'
+        );
+        writeFileSync(path, bytes);
+        try {
+            const { session } = use({
+                agentEnv: { FAKE_ACP_IMAGES: capable ? '1' : '0', FAKE_ACP_IMAGE_LOG: log },
+            }).start('say ok', {
+                files: [{ path, mediaType: 'image/png', size: bytes.length, annotation: true }],
+            });
+            const events = await collect(session);
+            await session.close();
+            if (capable) {
+                expect(textOf(events)).toContain('ok');
+                expect(JSON.parse(readFileSync(log, 'utf8').trim())).toEqual([
+                    'text',
+                    'text',
+                    `image:image/png:${createHash('sha256').update(bytes).digest('hex')}`,
+                ]);
+                return;
+            }
+            expect(events).toContainEqual(
+                expect.objectContaining({
+                    type: 'error',
+                    message: expect.stringContaining('cannot receive browser comment images'),
+                })
+            );
+            expect(textOf(events)).not.toContain('ok');
         } finally {
             rmSync(folder, { recursive: true, force: true });
         }
@@ -622,14 +660,82 @@ eachProtocol('a turn on an ACP agent', protocol => {
         expect(await heard()).not.toHaveProperty('_meta');
     });
 
-    test('the options an adapter reads reach it as the _meta of the session', async () => {
-        const meta = { claudeCode: { options: { disallowedTools: ['AskUserQuestion'] } } };
-        const { session } = use({ sessionMeta: meta }).start('info');
-        const events = await collect(session);
+    test('the options an adapter reads reach new and resumed sessions', async () => {
+        const meta = {
+            claudeCode: {
+                options: {
+                    extraArgs: { 'no-chrome': null },
+                    disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                },
+            },
+        };
+        const rigged = use({ sessionMeta: meta });
+        const heard = async (options: Parameters<Rig['start']>[1]) => {
+            const { session } = rigged.start('info', options);
+            const events = await collect(session);
 
-        await session.close();
+            await session.close();
+            return { info: JSON.parse(textOf(events)), opened: events.find(event => event.type === 'session') };
+        };
 
-        expect(JSON.parse(textOf(events))).toMatchObject({ meta });
+        expect(await heard({})).toMatchObject({ info: { meta } });
+        expect(await heard({ resumeSessionId: 'earlier-7' })).toMatchObject({
+            info: { meta },
+            opened: { type: 'session', sessionId: 'earlier-7' },
+        });
+    });
+
+    test("a run's denial of the agent's own tools is added to the options of new and resumed sessions, and an agent that cannot apply it is not started", async () => {
+        const meta = { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'Agent'], extraArgs: {} } } };
+        const rigged = use({ sessionMeta: meta });
+        const resolve = rigged.registry.resolve.bind(rigged.registry);
+        let able = true;
+        rigged.registry.resolve = async id => {
+            const found = await resolve(id);
+            return found.ok && able
+                ? { ok: true, agent: { ...found.agent, denyNativeTools: claude.spec.denyNativeTools } }
+                : found;
+        };
+        const { id } = ((await resolve(rigged.engine.id)) as { ok: true; agent: { id: string } }).agent;
+        const heard = async (options: Parameters<Rig['start']>[1]) => {
+            const { session } = rigged.start('info', options);
+            const events = await collect(session);
+
+            await session.close();
+            return {
+                events,
+                info: events.some(event => event.type === 'text') ? JSON.parse(textOf(events)) : undefined,
+            };
+        };
+        const nativeToolDeny = { agent: id, tools: ['Agent', 'Bash', 'WebFetch'] };
+        const denied = {
+            claudeCode: {
+                options: { disallowedTools: ['AskUserQuestion', 'Agent', 'Bash', 'WebFetch'], extraArgs: {} },
+            },
+        };
+
+        expect((await heard({ nativeToolDeny })).info).toMatchObject({ meta: denied });
+        expect((await heard({ nativeToolDeny, resumeSessionId: 'earlier-7' })).info).toMatchObject({ meta: denied });
+        // The agent's own options are not changed for a session without a denial.
+        expect((await heard({})).info).toMatchObject({ meta });
+
+        // The tools of another agent, or an agent with no way to remove them: the session is refused before it opens.
+        const refusals: [NativeToolDeny, boolean][] = [
+            [{ agent: 'codex', tools: ['Bash'] }, true],
+            [nativeToolDeny, false],
+        ];
+        for (const [deny, canApply] of refusals) {
+            able = canApply;
+            const { events, info } = await heard({ nativeToolDeny: deny });
+            expect(info).toBeUndefined();
+            expect(events).toContainEqual(
+                expect.objectContaining({
+                    type: 'error',
+                    message: expect.stringContaining('cannot apply the restriction of its own tools'),
+                })
+            );
+            expect(types(events)).not.toContain('session');
+        }
     });
 
     test('an agent without the system prompt capability gets it in front of the first message', async () => {

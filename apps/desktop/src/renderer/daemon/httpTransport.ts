@@ -8,6 +8,7 @@ import {
     type CommunicationStatus,
     type FeedStatus,
     type GitCloneProgress,
+    type GitHubRepositoryAccessMode,
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
@@ -51,7 +52,19 @@ import type {
     GitDiscardResult,
     GitErrorDetails,
     GitFileSides,
+    GitHubAccountResult,
+    GitHubAppDisconnectResult,
+    GitHubAppStatus,
+    GitHubInstallRequest,
+    GitHubRepositoryAccess,
+    GitHubRepositoryAccessModeRequest,
+    GitHubSetup,
+    GitHubToolId,
+    GitInitRequest,
+    GitInitResult,
     GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
     GitPullRequestArchiveRequest,
     GitPullRequestInfo,
     GitPushRequest,
@@ -78,6 +91,9 @@ import type {
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
+    ServerInfo,
+    ServerList,
+    ServerStartRequest,
     SkillCatalog,
     SleepMode,
     StreamItem,
@@ -142,6 +158,18 @@ function placeQuery({ folderId, workspaceId }: PlaceRef, more: Record<string, st
     ).toString();
 }
 
+/** The body of a start or a stop of a server (`ServerStartRequest`): the place's ids and the entry's name. */
+const serverRequest = (
+    projectId: ProjectId,
+    { folderId, workspaceId }: PlaceRef,
+    name: string
+): ServerStartRequest => ({
+    projectId,
+    folderId,
+    ...(workspaceId !== undefined && { workspaceId }),
+    name,
+});
+
 /** A refused request as an error: the daemon's own reason when it gave one, else its status. */
 async function refusal(response: Response, route: string): Promise<TransportError> {
     const body = (await response.json().catch(() => undefined)) as
@@ -150,7 +178,12 @@ async function refusal(response: Response, route: string): Promise<TransportErro
     const reason = typeof body?.error?.message === 'string' ? body.error.message : undefined;
     const hint = typeof body?.error?.details?.hint === 'string' ? body.error.details.hint : undefined;
 
-    return new TransportError(reason ?? `The daemon answered ${response.status} for ${route}`, response.status, hint);
+    return new TransportError(
+        reason ?? `The daemon answered ${response.status} for ${route}`,
+        response.status,
+        hint,
+        body?.error?.details
+    );
 }
 
 /** Track only pending reads. A slow consumer is not a stalled connection. */
@@ -197,13 +230,16 @@ export function monitorBody(
 function browserSettings(value: unknown): BrowserSettings {
     if (typeof value !== 'object' || value === null || !('siteAccess' in value) || !('revision' in value))
         throw new Error('Browser settings could not be read');
+    // A daemon from before the switch has no `enabled`: its browser is always on.
+    const enabled = 'enabled' in value ? value.enabled : true;
     if (
         (value.siteAccess !== 'ask' && value.siteAccess !== 'allow') ||
+        typeof enabled !== 'boolean' ||
         typeof value.revision !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.revision)
     )
         throw new Error('Browser settings could not be read');
-    return { siteAccess: value.siteAccess, revision: value.revision };
+    return { siteAccess: value.siteAccess, enabled, revision: value.revision };
 }
 
 export class HttpTransport implements Transport {
@@ -515,6 +551,71 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitDiscard(projectId), { ...place, paths } satisfies GitDiscardRequest);
     }
 
+    initGit(projectId: ProjectId, place: PlaceRef): Promise<GitInitResult> {
+        return this.#write(ROUTES.projectGitInit(projectId), { ...place } satisfies GitInitRequest);
+    }
+
+    getGitHubAccount(): Promise<GitHubAccountResult> {
+        return this.#read(ROUTES.gitHubAccount);
+    }
+
+    getGitHubAppStatus(): Promise<GitHubAppStatus> {
+        return this.#read(ROUTES.githubApp);
+    }
+
+    async startGitHubAppAuthorization(): Promise<void> {
+        await this.#write(ROUTES.githubAppAuthorize, {});
+    }
+
+    async cancelGitHubAppAuthorization(): Promise<void> {
+        await this.#write(ROUTES.githubAppAuthorizeCancel, {});
+    }
+
+    disconnectGitHubApp(): Promise<GitHubAppDisconnectResult> {
+        return this.#write(ROUTES.githubAppDisconnect, {});
+    }
+
+    getGitHubRepositoryAccess(projectId: ProjectId, place: PlaceRef): Promise<GitHubRepositoryAccess> {
+        return this.#read(`${ROUTES.projectGitGitHubAccess(projectId)}?${placeQuery(place)}`);
+    }
+
+    setGitHubRepositoryAccessMode(
+        projectId: ProjectId,
+        place: PlaceRef,
+        mode: GitHubRepositoryAccessMode,
+        repository: { owner: string; name: string }
+    ): Promise<GitHubRepositoryAccess> {
+        return this.#write(ROUTES.projectGitGitHubAccess(projectId), {
+            ...place,
+            mode,
+            repository,
+        } satisfies GitHubRepositoryAccessModeRequest);
+    }
+
+    getGitHubSetup(): Promise<GitHubSetup> {
+        return this.#read(ROUTES.github);
+    }
+
+    async installGitHubTool(tool: GitHubToolId): Promise<void> {
+        await this.#write(ROUTES.githubInstall, { tool } satisfies GitHubInstallRequest);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignIn, {});
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        await this.#write(ROUTES.githubSignInCancel, {});
+    }
+
+    publishGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ): Promise<GitPublishResult> {
+        return this.#write(ROUTES.projectGitPublish(projectId), { ...place, ...request } satisfies GitPublishRequest);
+    }
+
     fetchGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
         return this.#write(ROUTES.projectGitRemote(projectId, 'fetch'), { ...place } satisfies GitRemoteRequest);
     }
@@ -810,6 +911,100 @@ export class HttpTransport implements Transport {
         if (!response.ok) throw await refusal(this.#body(response), route);
     }
 
+    getAnnotationDraftState(
+        projectId: ProjectId,
+        draftId: string
+    ): Promise<import('./transport').AnnotationDraftState> {
+        return this.#get(`${ROUTES.projectAnnotationDraftState(projectId)}?draftId=${encodeURIComponent(draftId)}`);
+    }
+
+    async replaceAnnotationDraftState(
+        projectId: ProjectId,
+        draftId: string,
+        state: import('./transport').AnnotationDraftState
+    ): Promise<import('./transport').AnnotationDraftState> {
+        const route = `${ROUTES.projectAnnotationDraftState(projectId)}?draftId=${encodeURIComponent(draftId)}`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'PUT',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(state),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return response.json();
+    }
+
+    async deleteAnnotationDraft(projectId: ProjectId, draftId: string): Promise<void> {
+        const route = `${ROUTES.projectAnnotationDrafts(projectId)}?draftId=${encodeURIComponent(draftId)}`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    getAnnotationDraft(projectId: ProjectId, draftId: string): Promise<import('./transport').AnnotationDraftStatus> {
+        return this.#get(`${ROUTES.projectAnnotationDrafts(projectId)}?draftId=${encodeURIComponent(draftId)}`);
+    }
+
+    async acquireAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}`;
+        const response = await this.#fetch(this.#base + route, { method: 'PUT', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async getAnnotationCaptureStatus(
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string
+    ): Promise<'active' | 'inactive' | 'missing'> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}&status=1`;
+        return (await this.#get<{ status: 'active' | 'inactive' | 'missing' }>(route)).status;
+    }
+
+    async getAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<Attachment | null> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}`;
+        const result = await this.#get<{ image: Attachment | null }>(route);
+        return result.image;
+    }
+
+    async releaseAnnotationCapture(
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string,
+        discard = false
+    ): Promise<void> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}${discard ? '&discard=1' : ''}`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async cancelAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
+        const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}&onlyEmpty=1`;
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async uploadAnnotationImage(projectId: ProjectId, draftId: string, pinId: string, file: File): Promise<Attachment> {
+        const params = new URLSearchParams({ draftId, pinId, name: file.name });
+        const route = `${ROUTES.projectAnnotationImages(projectId)}?${params}`;
+        const response = await this.#fetch(this.#base + route, {
+            method: 'POST',
+            headers: { ...this.#headers, 'content-type': file.type || 'application/octet-stream' },
+            body: file,
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as Attachment;
+    }
+
+    async getAnnotationImage(
+        projectId: ProjectId,
+        draftId: string,
+        imageId: string,
+        signal?: AbortSignal
+    ): Promise<Blob> {
+        const route = `${ROUTES.projectAnnotationImage(projectId, imageId)}?draftId=${encodeURIComponent(draftId)}`;
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return this.#body(response).blob();
+    }
+
     getSkills(projectId?: ProjectId): Promise<SkillCatalog> {
         return this.#get(
             projectId === undefined ? ROUTES.skills : `${ROUTES.skills}?projectId=${encodeURIComponent(projectId)}`
@@ -837,6 +1032,9 @@ export class HttpTransport implements Transport {
     }
     async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
         return browserSettings(await this.#write(ROUTES.browserSettings, { siteAccess, revision }));
+    }
+    async setBrowserEnabled(enabled: boolean, revision: string): Promise<BrowserSettings> {
+        return browserSettings(await this.#write(ROUTES.browserSettings, { enabled, revision }));
     }
 
     setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {
@@ -880,8 +1078,8 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.agents);
     }
 
-    getAgentModels(agentId: string): Promise<AgentModels> {
-        return this.#get(ROUTES.agentModels(agentId));
+    getAgentModels(agentId: string, probe = false): Promise<AgentModels> {
+        return this.#get(`${ROUTES.agentModels(agentId)}${probe ? '?probe=1' : ''}`);
     }
 
     listTerminals(projectId?: ProjectId): Promise<TerminalInfo[]> {
@@ -915,6 +1113,18 @@ export class HttpTransport implements Transport {
         if (!response.ok) throw await refusal(this.#body(response), route);
 
         return (await this.#body(response).json()) as TerminalInfo;
+    }
+
+    listServers(projectId: ProjectId, place: PlaceRef): Promise<ServerList> {
+        return this.#read(`${ROUTES.servers}?${placeQuery(place, { projectId })}`);
+    }
+
+    startServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        return this.#write(ROUTES.serversStart, serverRequest(projectId, place, name));
+    }
+
+    stopServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        return this.#write(ROUTES.serversStop, serverRequest(projectId, place, name));
     }
 
     async closeTerminal(terminalId: TerminalId): Promise<void> {

@@ -1,10 +1,13 @@
 import { cpus } from 'node:os';
 import {
     archiveRetentionSchema,
-    BROWSER_SITE_ACCESS,
+    browserAnnotationSchema,
+    browserSettingsUpdateSchema,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
+    GITHUB_TOOL_IDS,
     MAX_ATTACHMENT_BYTES,
+    MAX_BROWSER_COMMENTS,
     mainFolder,
     PROTOCOL_VERSION,
     parseArchiveRetention,
@@ -19,7 +22,7 @@ import {
     readBrowserSettings,
     readPullRequestAttribution,
     readThreadLimits,
-    writeBrowserSiteAccess,
+    writeBrowserSettings,
     writePullRequestAttribution,
 } from '../db/appSettings';
 import { getRun } from '../db/runs';
@@ -50,6 +53,7 @@ import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
 import { commandResponse, failure, json } from './responses';
+import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
 
 import type {
@@ -98,7 +102,7 @@ export interface RouteContext {
 }
 
 export interface Route {
-    method: 'GET' | 'POST' | 'DELETE';
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE';
     pattern: RegExp;
     /** Only the health check is open. */
     open?: boolean;
@@ -159,6 +163,18 @@ const gitCloneBody = z.object({ url: z.string().max(4096), path: z.string().max(
 
 /** The place of a remote action, with an optional expected head for push. */
 const gitRemoteBody = z.object({ folderId: z.string(), workspaceId: z.string().optional() });
+/** The body of `POST .../git/init` (`GitInitRequest`): the place, which the service judges (a worktree is always a repository, so one is refused). */
+const gitInitBody = gitRemoteBody;
+/**
+ * The body of `POST .../git/publish` (`GitPublishRequest`): the place, and what GitHub is told of the new repository. The limits here only keep a request from being absurd: the service judges
+ * the name, the description and the organization (`invalid` with the reason the dialog shows).
+ */
+const gitPublishBody = gitRemoteBody.extend({
+    name: z.string().max(1000),
+    description: z.string().max(10_000).optional(),
+    private: z.boolean(),
+    organization: z.string().max(1000).optional(),
+});
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
@@ -301,6 +317,7 @@ export function createRoutes(context: RouteContext): Route[] {
     };
 
     return [
+        ...serverRoutes(context),
         {
             method: 'GET',
             pattern: /^\/v1\/health$/,
@@ -341,11 +358,8 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/browser-settings$/,
             handle: async request => {
-                const { siteAccess, revision } = await readJson(
-                    request,
-                    z.object({ siteAccess: z.enum(BROWSER_SITE_ACCESS), revision: z.uuid() })
-                );
-                return json(writeBrowserSiteAccess(store.db, siteAccess, revision));
+                const { siteAccess, enabled, revision } = await readJson(request, browserSettingsUpdateSchema);
+                return json(writeBrowserSettings(store.db, { siteAccess, enabled }, revision));
             },
         },
         {
@@ -865,6 +879,123 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/init$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitInitBody);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+
+                return gitOperation(async () => json(await services.gitInit.init(place)));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/publish$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, gitPublishBody);
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+
+                // Making the repository on GitHub and sending the branch over SSH may wait for GitHub or for a fingerprint, longer than the connection's idle timeout.
+                context.keepOpen(request);
+
+                return gitOperation(async () => {
+                    try {
+                        return json(await services.gitPublish.publish(place, body));
+                    } finally {
+                        // What GitHub says of the branch moves with what was sent: the next read of it asks again, now that the place has an origin.
+                        await services.pullRequests.forget(place).catch(() => undefined);
+                    }
+                });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git\/github\/account$/,
+            handle: async () => json(await services.gitPublish.account()),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/github$/,
+            handle: async () => json(await services.github.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/install$/,
+            handle: async request => {
+                const { tool } = await readJson(request, z.object({ tool: z.enum(GITHUB_TOOL_IDS) }));
+
+                await services.github.install(tool);
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/sign-in$/,
+            handle: async () => {
+                await services.github.signIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/sign-in\/cancel$/,
+            handle: () => {
+                services.github.cancelSignIn();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/github\/app$/,
+            handle: async () => json(await services.githubConnection.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/app\/authorize$/,
+            handle: () => {
+                services.githubConnection.authorize();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/app\/authorize\/cancel$/,
+            handle: () => {
+                services.githubConnection.cancel();
+
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/github\/app\/disconnect$/,
+            handle: async () => json(await services.githubConnection.disconnect()),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/github-access$/,
+            handle: async (_request, url, [id]) => json(await services.githubConnection.access(gitPlaceOf(id, url))),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/github-access$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(
+                    request,
+                    gitRemoteBody.extend({
+                        mode: z.enum(['app', 'native']),
+                        repository: z.object({ owner: z.string().min(1).max(100), name: z.string().min(1).max(100) }),
+                    })
+                );
+                const place = resolvePlace(store, requireProject(store, id), body.folderId, body.workspaceId);
+                return json(await services.githubConnection.setMode(place, body));
+            },
+        },
+        {
             method: 'GET',
             pattern: /^\/v1\/git\/clone-target$/,
             handle: (_request, url) =>
@@ -1146,6 +1277,154 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-draft-state$/,
+            handle: (_request, url, [id]) =>
+                json(
+                    attachments.annotationDraftState(
+                        requireProject(store, id).id,
+                        url.searchParams.get('draftId') ?? ''
+                    )
+                ),
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-draft-state$/,
+            handle: async (request, url, [id]) => {
+                const body = await readJson(
+                    request,
+                    z.object({
+                        revision: z.number().int().nonnegative(),
+                        annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS),
+                    })
+                );
+                return json(
+                    attachments.replaceAnnotationDraft(
+                        requireProject(store, id).id,
+                        url.searchParams.get('draftId') ?? '',
+                        body.revision,
+                        body.annotations
+                    )
+                );
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-drafts$/,
+            handle: (_request, url, [id]) =>
+                json(
+                    attachments.annotationDraftBinding(
+                        requireProject(store, id).id,
+                        url.searchParams.get('draftId') ?? ''
+                    )
+                ),
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-drafts$/,
+            handle: (_request, url, [id]) => {
+                attachments.discardAnnotationDraft(requireProject(store, id).id, url.searchParams.get('draftId') ?? '');
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
+            handle: (_request, url, [id, pinId]) =>
+                url.searchParams.get('status') === '1'
+                    ? json({
+                          status: attachments.annotationPinStatus(
+                              requireProject(store, id).id,
+                              url.searchParams.get('draftId') ?? '',
+                              pinId
+                          ),
+                      })
+                    : json({
+                          image:
+                              attachments.annotationPinImage(
+                                  requireProject(store, id).id,
+                                  url.searchParams.get('draftId') ?? '',
+                                  pinId
+                              ) ?? null,
+                      }),
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
+            handle: (_request, url, [id, pinId]) => {
+                attachments.acquireAnnotationPin(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    pinId
+                );
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-capture-pins\/([^/]+)$/,
+            handle: (_request, url, [id, pinId]) => {
+                attachments.finishAnnotationCapture(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    pinId,
+                    url.searchParams.get('onlyEmpty') === '1',
+                    url.searchParams.get('discard') === '1'
+                );
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-images$/,
+            maxBody: 3 * 1024 * 1024 + UPLOAD_BODY_SLACK,
+            handle: async (request, url, [id]) =>
+                json(
+                    await attachments.uploadAnnotation(
+                        requireProject(store, id),
+                        url.searchParams.get('draftId') ?? '',
+                        {
+                            name: url.searchParams.get('name'),
+                            contentType: request.headers.get('content-type'),
+                            body: request.body,
+                            declaredLength: declaredLength(request),
+                        },
+                        url.searchParams.get('pinId') ?? ''
+                    )
+                ),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-images\/([^/]+)$/,
+            handle: (_request, url, [id, attachmentId]) => {
+                const { record, bytes } = attachments.readAnnotationContent(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    attachmentId
+                );
+                return new Response(new Uint8Array(bytes), {
+                    headers: {
+                        'content-type': servedMediaType(record.mediaType),
+                        'content-disposition': contentDisposition(record.name),
+                        'x-content-type-options': 'nosniff',
+                        'content-security-policy': 'sandbox',
+                    },
+                });
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/annotation-images\/([^/]+)$/,
+            handle: (_request, url, [id, attachmentId]) => {
+                attachments.removeAnnotation(
+                    requireProject(store, id).id,
+                    url.searchParams.get('draftId') ?? '',
+                    attachmentId
+                );
+                return json({ ok: true });
+            },
+        },
+        {
             method: 'POST',
             pattern: /^\/v1\/projects\/([^/]+)\/attachments$/,
             maxBody: MAX_ATTACHMENT_BYTES + UPLOAD_BODY_SLACK,
@@ -1215,12 +1494,12 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/agents\/([^/]+)\/models$/,
-            handle: async (_request, _url, [id]) => {
+            handle: async (_request, url, [id]) => {
                 if (!services.agents.has(id!)) {
                     throw notFound('Agent', id!);
                 }
 
-                return json(await services.models.get(id!));
+                return json(await services.models.get(id!, url.searchParams.get('probe') === '1'));
             },
         },
         {

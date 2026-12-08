@@ -1,9 +1,9 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 
 import { ApprovalCard } from './ApprovalCard';
 import { AssistantMessage } from './AssistantMessage';
 import { BrowserSitePreview } from './BrowserSitePreview';
-import { browserNavigationUrl } from './browserTool';
+import { browserNavigationUrl, browserPageTitle } from './browserTool';
 import { CompactionLine } from './CompactionLine';
 import { COMPACT_TOOL } from './compaction';
 import { EditMessage } from './EditMessage';
@@ -14,7 +14,7 @@ import { ReasoningLine } from './ReasoningLine';
 import { SubagentCard } from './SubagentCard';
 import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
-import { ToolCard, ToolImage, ToolImages, ToolImageThumbnail } from './ToolCard';
+import { ToolCard, ToolImage, ToolImages } from './ToolCard';
 import { ToolGroup } from './ToolGroup';
 import { workflowLine } from './threadMessages';
 import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
@@ -98,6 +98,7 @@ export function StreamRow({
                     text={body.text}
                     reply={body.reply}
                     attachments={body.attachments}
+                    annotations={body.annotations}
                     at={item.at}
                     actions={actions}
                 />
@@ -162,6 +163,7 @@ export function StreamRow({
     }
 }
 
+/** The card of a site the call opened. It stands for the call: its page, its address and the way to open it. */
 function BrowserNavigationRow({
     url,
     item,
@@ -171,24 +173,15 @@ function BrowserNavigationRow({
     item: StreamItem;
     call: Extract<StreamItem['body'], { kind: 'tool' }>;
 }) {
-    const [source, setSource] = useState<string>();
-    const updateSource = useCallback((_key: string, value?: string) => setSource(value), []);
+    const more = (call.images?.length ?? 0) > 1 || Boolean(call.imageError);
     return (
         <>
             <BrowserSitePreview
                 url={url}
-                image={
-                    call.images?.[0] && (
-                        <ToolImage image={call.images[0]} item={item} index={0} onSourceChange={updateSource} />
-                    )
-                }
+                title={browserPageTitle(call)}
+                image={call.images?.[0] && <ToolImage image={call.images[0]} item={item} index={0} thumbnail plain />}
             />
-            <ToolCard
-                call={call}
-                item={item}
-                skipFirstImage
-                trailingScreenshot={source && <ToolImageThumbnail src={source} index={0} action />}
-            />
+            {more && <ToolImages call={call} item={item} skipFirstImage />}
         </>
     );
 }

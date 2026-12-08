@@ -24,6 +24,7 @@ export const SETTINGS_PAGES = [
     'appearance',
     'chat',
     'notifications',
+    'system-access',
     'files',
     'browser',
     'source-control',
@@ -187,6 +188,8 @@ export class ProjectUi {
     draft = false;
     /** Agents: the folder the new-chat page is for, `null` for the main folder. Not kept between sessions. */
     draftFolderId: FolderId | null = null;
+    /** The page the Browser tab shows now, not its new tab page or a blank one, for a message to carry; none while the tab is not mounted. Not kept between sessions. */
+    browserPage: { url: string; title: string } | null = null;
     /**
      * Agents: where the new-chat page's chat works in that folder: `null` is Project checkout, the folder itself; `{ mode: 'new' }` a worktree the chat's first turn makes (from `base`,
      * the folder's default branch when it has none), `{ mode: 'existing' }` one of the folder's worktrees. It is a choice about one folder, so it goes back to Project checkout when the
@@ -223,8 +226,20 @@ export class ProjectUi {
     collapsedWorktrees: readonly string[] = [];
     /** The side panel at the right of the window is open for this project. Closed until the person opens it, and kept for the project, whichever chat is on show. */
     sidePanelOpen = false;
-    /** The tab the side panel shows, kept for the project: the one it was left on. */
-    sidePanelTab: SidePanelTab = 'files';
+    /** The tab the side panel was left on, as the project chose it. `sidePanelTab` is what the panel shows. */
+    private chosenSidePanelTab: SidePanelTab = 'files';
+
+    /**
+     * The tab the side panel shows, kept for the project: the one it was left on. The Browser tab is not there while the built-in browser is turned off, and a project that was left on it,
+     * or a page address that names it, shows Info instead. The choice is kept, so turning the browser back on brings the tab back.
+     */
+    get sidePanelTab(): SidePanelTab {
+        return this.chosenSidePanelTab === 'browser' && !this.#browserEnabled() ? 'info' : this.chosenSidePanelTab;
+    }
+
+    set sidePanelTab(tab: SidePanelTab) {
+        this.chosenSidePanelTab = tab;
+    }
     /**
      * Each tab can take the place of the chat, leaving only the list of chats beside it. The choice is kept per project and tab, apart from whether the panel is open:
      * a shut panel shows the chat in full and brings the panel back expanded. Choosing a chat while the panel covers it shuts the panel and leaves the choice (`showChat`).
@@ -270,6 +285,8 @@ export class ProjectUi {
     readonly #tasks: (() => RevealTasks | undefined) | undefined;
     /** The window is wide enough for a panel with a tree beside the chat (`UiStore.windowFitsHalf`), read when the panel's size is asked for. */
     readonly #windowFitsHalf: () => boolean;
+    /** The built-in browser is on (Settings > Browser). While it is off the Browser tab does not exist. */
+    readonly #browserEnabled: () => boolean;
     /** Tasks: the comment each task's composer holds and has not sent, the one written last at the end. Not kept between sessions, and no place of the history. */
     readonly #commentDrafts = new Map<TaskId, string>();
     /** Chats: the running-agents strip starts folded and remembers only that chat's choice. */
@@ -286,7 +303,8 @@ export class ProjectUi {
         storage?: KeyValueStorage,
         initial: InitialProjectUi = {},
         tasks?: () => RevealTasks | undefined,
-        windowFitsHalf: () => boolean = () => true
+        windowFitsHalf: () => boolean = () => true,
+        browserEnabled: () => boolean = () => true
     ) {
         this.newChatDrafts = new NewChatDrafts(projectId, storage);
         const key = uiKey(projectId);
@@ -299,6 +317,7 @@ export class ProjectUi {
         this.#agentsFoldedByDefault = agentsFolded !== false;
         this.#tasks = tasks;
         this.#windowFitsHalf = windowFitsHalf;
+        this.#browserEnabled = browserEnabled;
         // On upgrade there is no read history. Start with the old completions already seen.
         this.#chatCompletionsSince = tracksCompletions ? since : Date.now();
         if (tracksCompletions && completions?.seen && typeof completions.seen === 'object') {
@@ -907,18 +926,29 @@ export class ProjectUi {
     }
 
     /** Selects a place for Files, Docs and Terminal without changing the open chat. */
+    setBrowserPage(page: { url: string; title: string } | null): void {
+        this.browserPage = page;
+    }
+
     setSidePanelPlace(place: Place | null): void {
         this.sidePanelPlace = place;
     }
 
-    /** Shows a tab of the side panel. */
+    /** The tab can be shown: every one can, but the Browser tab while the built-in browser is turned off, which has nothing behind it. */
+    #hasTab(tab: SidePanelTab): boolean {
+        return tab !== 'browser' || this.#browserEnabled();
+    }
+
+    /** Shows a tab of the side panel. A tab that was remembered and is not there any more (Browser, while the built-in browser is off) gives Info. */
     showSidePanelTab(tab: SidePanelTab): void {
         this.beginSidePanelNavigation();
-        this.sidePanelTab = tab;
+        this.sidePanelTab = this.#hasTab(tab) ? tab : 'info';
     }
 
     /** Opens the side panel on a tab, whether it is shut or shows another tab: what a click on the tab's item in the rail does, and the key of the tab. It never shuts the panel. */
     openSidePanelTab(tab: SidePanelTab): void {
+        if (!this.#hasTab(tab)) return;
+
         this.beginSidePanelNavigation();
         this.sidePanelOpen = true;
         this.sidePanelTab = tab;
@@ -926,6 +956,8 @@ export class ProjectUi {
 
     /** Opens the side panel on a tab, or shuts the panel when it already shows that tab: one key to get a tool and to get rid of it (the terminal's). */
     toggleSidePanelTab(tab: SidePanelTab): void {
+        if (!this.#hasTab(tab)) return;
+
         this.beginSidePanelNavigation();
         if (this.sidePanelOpen && this.sidePanelTab === tab) {
             this.sidePanelOpen = false;
@@ -1029,12 +1061,15 @@ export class UiStore {
     constructor(
         private readonly storage?: KeyValueStorage,
         private readonly initial?: InitialProjectUi,
-        private readonly tasksOf?: (projectId: ProjectId) => RevealTasks | undefined
+        private readonly tasksOf?: (projectId: ProjectId) => RevealTasks | undefined,
+        /** Whether the built-in browser is on: the root store hands over its setting, a test of the window state alone has the browser on. */
+        private readonly browserEnabled: () => boolean = () => true
     ) {
-        makeAutoObservable<UiStore, 'storage' | 'initial' | 'tasksOf'>(this, {
+        makeAutoObservable<UiStore, 'storage' | 'initial' | 'tasksOf' | 'browserEnabled'>(this, {
             storage: false,
             initial: false,
             tasksOf: false,
+            browserEnabled: false,
         });
     }
 
@@ -1047,7 +1082,8 @@ export class UiStore {
                 this.storage,
                 this.initial,
                 () => this.tasksOf?.(projectId),
-                () => this.windowFitsHalf
+                () => this.windowFitsHalf,
+                this.browserEnabled
             );
             this.#projects.set(projectId, ui);
         }

@@ -15,7 +15,11 @@ const [owner, repo] = releaseRepo?.split('/') ?? [];
 function daemonResources(platform: 'darwin' | 'win32'): FileSet[] {
     return [
         // electron-builder expands `${arch}`, not TypeScript.
-        { from: `runtime/${platform}-\${arch}`, to: 'bun', filter: ['**/*', '!scroll.node'] },
+        {
+            from: `runtime/${platform}-\${arch}`,
+            to: 'bun',
+            filter: ['**/*', '!scroll.node', '!computer-use', '!computer-build/**'],
+        },
     ];
 }
 
@@ -69,6 +73,7 @@ export default {
         extraResources: [
             ...daemonResources('darwin'),
             { from: 'runtime/darwin-${arch}/scroll.node', to: 'scroll.node' },
+            { from: 'runtime/darwin-${arch}/computer-use', to: 'computer-use' },
         ],
     },
 

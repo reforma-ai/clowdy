@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { readDelegation, writeDelegation } from '../src/db/appSettings';
 import { upsertChat } from '../src/db/chats';
 import { openDatabase } from '../src/db/connection';
 import {
@@ -623,6 +624,7 @@ describe('failure and retry (check 4)', () => {
         await waitFor(() => first.host.delays.length === 1, 'the first wait');
         expect(rowsOf(first, runId)[0]).toMatchObject({ state: 'queued', attempts: 1, error: 'overloaded' });
 
+        writeDelegation(first.db, { clowdyWorkflows: false });
         const second = restart(first);
 
         second.host.on('flaky', failing('overloaded', true));
@@ -726,6 +728,7 @@ describe('cancellation (check 5)', () => {
 
         await waitFor(() => held.starts === 1, 'the first worker to start');
 
+        writeDelegation(w.db, { clowdyWorkflows: false });
         const stopped = w.service.stop(runId, 'the user asked');
 
         expect(stopped).toMatchObject({ changed: true, state: 'cancelled' });
@@ -2132,4 +2135,15 @@ describe('a crash after every persisted change', () => {
         expect(sawOpen).toBe(true);
         expect(sawFinal).toBe(true);
     }, 60_000);
+});
+
+test('disabling Clowdy workflows denies new starts while existing runs remain inspectable', async () => {
+    const w = world();
+    expect(readDelegation(w.db).clowdyWorkflows ?? true).toBe(true);
+    const runId = await begin(w, script('return 1'));
+    writeDelegation(w.db, { clowdyWorkflows: false });
+    await expect(begin(w, script('return 2'))).rejects.toMatchObject({ code: 'conflict' });
+    expect(resultOf(await ended(w, runId))).toBe(1);
+    writeDelegation(w.db, { clowdyWorkflows: true });
+    expect(await begin(w, script('return 3'))).not.toBe(runId);
 });

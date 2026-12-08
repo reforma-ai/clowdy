@@ -1,0 +1,294 @@
+import { toast } from '@clowdy/components/Toast';
+import { errorMessage } from '@clowdy/lib';
+import { when } from 'mobx';
+
+import { TransportError } from '../../daemon/transport';
+import { browserPreference } from '../browser/browserPreference';
+import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
+import { terminalsStoreOf } from '../terminal/useTerminalsStore';
+import { SERVERS_REMOTE_NOTE, type ServerPlaceKey, serversAreRemote, serversOf } from './serversStore';
+
+import type { ProjectId, ServerInfo } from '@clowdy/protocol';
+import type { RootStore } from '../../stores';
+
+/** Where the actions of a surface act: the window's store, and the project and place whose servers the surface shows. */
+export interface ServerContext {
+    root: RootStore;
+    projectId: ProjectId;
+    place: Place;
+}
+
+/** How an action ended: `message` is one phrase with no period, for a place on the surface that has none of its own (a title, a tooltip). A refusal that was already told in a toast is told again here. */
+export type ServerResult = { ok: true } | { ok: false; message: string };
+
+const done: ServerResult = { ok: true };
+const refused = (message: string): ServerResult => ({ ok: false, message });
+
+/** How long a start waits for the server to answer on its port before it lets go of the toast; the row goes on saying `starting`. */
+export const START_WAIT_MS = 60_000;
+
+/** What a start does besides starting. */
+export interface StartOptions {
+    /** Show the server's terminal as soon as it is made, whether or not the server has an address to wait for. */
+    showOutput?: boolean;
+}
+
+/** The place of a context as the store keys it. */
+export const serverKeyOf = ({ projectId, place }: ServerContext): ServerPlaceKey => ({
+    projectId,
+    folderId: place.folder.id,
+    ...(place.workspace && { workspaceId: place.workspace.id }),
+});
+
+/** Why a start or a stop was refused, as one phrase: what the daemon's refusal means to a person, not its own sentence, which names the daemon's terms. */
+export function serverFailure(error: unknown, action: 'start' | 'stop'): string {
+    if (!(error instanceof TransportError)) return errorMessage(error);
+
+    const { reason, port } = (typeof error.details === 'object' && error.details !== null ? error.details : {}) as {
+        reason?: unknown;
+        port?: unknown;
+    };
+    const named = typeof port === 'number' ? `Port ${port}` : 'The port';
+
+    if (reason === 'external')
+        return action === 'start' ? `${named} is already in use` : `${named} is held by another program`;
+
+    if (reason === 'limit') return 'Too many terminals are running';
+
+    // A 404 is the entry that no file lists, which the daemon marks (`unlisted`), or the place of the server: a worktree that was removed, a folder or a project that is gone. The daemon names
+    // its ids in that sentence, so the place has a phrase of its own.
+    if (error.status === 404)
+        return reason === 'unlisted'
+            ? 'This server is no longer in the launch files'
+            : 'The place of this server is gone';
+
+    // The entry's own problem, as the daemon words it, is what to show for an entry that cannot run.
+    return error.message;
+}
+
+/**
+ * Starts a server at once, with no question asked: a toast with a bar shows the wait until the server answers on its port (or, with no port, as soon as it lives), and ends in a note that it
+ * runs or in the reason it did not. An entry with no address at all is a command: its terminal is shown, and nothing is waited for. While the toast is up the place is read as if a surface drew it, so the wait sees the server come up even when the surface that pressed Play has gone.
+ * Nothing is asked of the daemon on a remote host. Resolves when the toast has ended; a server that is still starting after `START_WAIT_MS` leaves the toast, and its row goes on saying so.
+ */
+export async function startServer(
+    context: ServerContext,
+    server: ServerInfo,
+    options: StartOptions = {}
+): Promise<ServerResult> {
+    if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
+
+    if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
+
+    const { name } = server;
+    const store = serversOf(context.root.transport);
+    const key = serverKeyOf(context);
+    const servers = store.of(key);
+    const release = store.observe(key);
+    const title = `Starting ${name}`;
+    const progress = toast.progress({ title, total: 1, initialValue: null, format: () => title });
+
+    try {
+        let started: ServerInfo;
+
+        try {
+            started = await store.start(key, name);
+        } catch (error) {
+            const message = serverFailure(error, 'start');
+
+            toast.error({ title: `Couldn’t start ${name}`, message });
+
+            return refused(message);
+        }
+
+        // A command that names no address (`bun install`) has nothing to wait for and nothing to open in the browser: what the person is waiting to see is its output, in the terminal it runs in.
+        // A surface that is the terminals' own (`showOutput`) wants it for a server with an address too, at once, while the wait for the address goes on.
+        if (started.url === null || options.showOutput) await showServerOutput(context, started);
+
+        if (started.url === null) return done;
+
+        // A server with no port is alive as soon as it is started, and a daemon that says so has nothing more to wait for.
+        if (started.status === 'running') {
+            toast.success({ message: `${name} is running` });
+
+            return done;
+        }
+
+        // The list was read again after the start, so what it says now is the daemon's, unless that read failed: then the wait goes on until one succeeds.
+        // An entry that cannot run may repeat the name of the one that runs; it is never the one that was started.
+        const current = () =>
+            servers.rows.find(candidate => candidate.server.name === name && candidate.server.status !== 'invalid')
+                ?.server;
+        const answered = () => !servers.stale && servers.settled && current()?.status !== 'starting';
+        const waited = await when(answered, { timeout: START_WAIT_MS }).then(
+            () => true,
+            () => false
+        );
+
+        if (!waited) return refused('The server is still starting');
+
+        const row = current();
+
+        if (row?.status === 'running') {
+            toast.success({ message: `${name} is running` });
+
+            return done;
+        }
+
+        // It ran to its end before its address answered (a launcher that starts the real thing in the background): its output says what happened, and there is nothing to open.
+        if (row?.status === 'finished') {
+            await showServerOutput(context, row);
+
+            return refused(`${name} finished before it answered`);
+        }
+
+        if (row?.status === 'failed' || row?.status === 'external') {
+            const message = row.problem ?? 'The server did not start';
+
+            toast.error({
+                title: `${name} did not start`,
+                message,
+                ...(row.terminalId !== null && {
+                    action: { label: 'Show output', onPress: () => void showServerOutput(context, row) },
+                }),
+            });
+
+            return refused(message);
+        }
+
+        return refused('The server stopped');
+    } finally {
+        progress.close();
+        release();
+    }
+}
+
+/** Ends a server and its process tree. Nothing is asked of the daemon on a remote host. A refusal is a toast and a result; a server that is not running is answered as it is. */
+export async function stopServer(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
+    if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
+
+    if (!isPlaceReady(context.place)) return refused('The worktree is not made yet');
+
+    try {
+        await serversOf(context.root.transport).stop(serverKeyOf(context), server.name);
+
+        return done;
+    } catch (error) {
+        const message = serverFailure(error, 'stop');
+
+        toast.error({ title: `Couldn’t stop ${server.name}`, message });
+
+        return refused(message);
+    }
+}
+
+/** Where an opened server goes: into the selected tab of the Browser panel (the surface is the panel's empty tab, which the address replaces), or into a new tab. Only 'new-tab' from outside the browser follows the link destination preference. */
+export type OpenMode = 'navigate' | 'browser-new-tab' | 'new-tab';
+
+/**
+ * Why a server cannot be opened now, as one phrase for a tooltip, or nothing when it can: the window has no browser (the app's shell has one, a page in a plain browser does not), no project is
+ * open, the daemon is remote (its `localhost` is not this computer's), the entry names no address, or nothing answers on it yet. With the built-in browser turned off the server opens in the
+ * system browser, which every window has.
+ */
+export function whyNotOpen(
+    projectId: ProjectId | undefined,
+    server: ServerInfo,
+    browserEnabled = true
+): string | undefined {
+    if (serversAreRemote()) return SERVERS_REMOTE_NOTE;
+
+    if (browserEnabled && !window.desktop?.browser) return 'The browser is available in the desktop app';
+
+    if (projectId === undefined) return 'No project is open';
+
+    if (server.url === null) return 'This server has no address';
+
+    // A link opens whether or not its port answers: the page it leads to says so.
+    if (server.kind === 'link') return server.status === 'invalid' ? 'This link can’t be used' : undefined;
+
+    if (server.status !== 'running' && server.status !== 'external') return 'This server is not answering yet';
+
+    return undefined;
+}
+
+/**
+ * Opens the server's own address, as the daemon gives it in `url`, in the Browser panel: the selected tab loads it (`navigate`, from inside the panel on an empty tab), or a new tab does after
+ * the panel is shown (`browser-new-tab` from a draft, or `new-tab` from outside the browser, respecting preferences). The window never builds a `localhost:port` address of its own. A no-op with the reason when `whyNotOpen` says so.
+ * With the built-in browser turned off in Settings the address opens in the system browser, the way the window opens any link (main sends it there while the browser is off).
+ */
+export async function openServer(
+    root: RootStore,
+    projectId: ProjectId | undefined,
+    server: ServerInfo,
+    mode: OpenMode
+): Promise<ServerResult> {
+    const enabled = root.browserSettings.enabled;
+    const why = whyNotOpen(projectId, server, enabled);
+    const browser = window.desktop?.browser;
+
+    if (why !== undefined || projectId === undefined || server.url === null)
+        return refused(why ?? 'This server has no address');
+
+    // The address goes to the system browser when the built-in browser is off, and, from outside the panel, where the person sends such links (Settings → Browser). The window's own `open` is a link like any other: the main process takes it there.
+    if (!enabled || (mode === 'new-tab' && browserPreference.destinationOf(server.url) === 'system')) {
+        window.open(server.url, '_blank', 'noopener');
+
+        return done;
+    }
+
+    if (!browser) return refused('The browser is available in the desktop app');
+
+    if (mode !== 'navigate') root.ui.forProject(projectId).openSidePanelTab('browser');
+
+    try {
+        await browser.command(
+            mode === 'navigate' ? { type: 'navigate', url: server.url } : { type: 'new', url: server.url }
+        );
+
+        return done;
+    } catch {
+        toast.error({ message: 'Couldn’t open the link' });
+
+        return refused('Couldn’t open the link');
+    }
+}
+
+/**
+ * Shows the output of a server: its terminal, chosen in the Terminal tab of the place, which is shown. The terminal belongs to the daemon and may be younger than the window's last read of
+ * the shells, so a terminal that is not known yet is looked for once more. A toast says so when it is gone. A call that another move of the side panel overtook ends quietly.
+ */
+export async function showServerOutput(context: ServerContext, server: ServerInfo): Promise<ServerResult> {
+    if (serversAreRemote()) return refused(SERVERS_REMOTE_NOTE);
+
+    const { terminalId } = server;
+
+    if (terminalId === null) return refused('This server has no output');
+
+    const { root, projectId, place } = context;
+    const ui = root.ui.forProject(projectId);
+    const version = ui.beginSidePanelNavigation();
+    const navigation = ui.navigationVersion;
+    const current = () => ui.sidePanelPlaceVersion === version && ui.navigationVersion === navigation;
+    const terminals = terminalsStoreOf(root.transport);
+    const find = () => terminals.sessions.find(session => session.id === terminalId);
+
+    await terminals.load(projectId);
+
+    if (!find()) await terminals.reload(projectId);
+
+    const session = find();
+
+    if (!current()) return done;
+
+    if (!session) {
+        toast.error({ title: 'Couldn’t show the output', message: 'The terminal is gone' });
+
+        return refused('The terminal is gone');
+    }
+
+    terminals.select(session);
+    ui.setSidePanelPlace(place);
+    ui.openSidePanelTab('terminal');
+
+    return done;
+}

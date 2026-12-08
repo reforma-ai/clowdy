@@ -6,11 +6,13 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathKey, placeOf } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
 import { isBelow } from '../fs/paths';
+import { disconnectedTransport } from '../github/gitTransport';
 import { printedLines } from './commit';
 import { checkGitWrite, runGitWrite } from './remote';
 import { WriteEnvironment } from './writeEnv';
 
 import type { GitCloneRequest, GitCloneTarget } from '@clowdy/protocol';
+import type { GitNetwork } from '../github/gitTransport';
 
 /** A clone of a large repository over a slow line takes a while; past this a clone that is still going is a hung one, and it is stopped and cleaned up. */
 export const CLONE_TIMEOUT_MS = 30 * 60_000;
@@ -302,6 +304,8 @@ export interface GitCloneOptions {
     projectsDir: string;
     environment?: WriteEnvironment;
     timeoutMs?: number;
+    /** The transport of the clone: a GitHub.com address clones with the GitHub App's access to that repository only. */
+    network?: GitNetwork;
 }
 
 /**
@@ -319,15 +323,22 @@ export class GitClone {
     readonly environment: WriteEnvironment;
     readonly #projectsDir: string;
     readonly #timeoutMs: number;
+    readonly #network: GitNetwork;
     readonly #stopper = new AbortController();
     /** The real places of the clones that are going on. */
     readonly #running = new Set<string>();
     readonly #active = new Set<Promise<string>>();
 
-    constructor({ projectsDir, environment = new WriteEnvironment(), timeoutMs = CLONE_TIMEOUT_MS }: GitCloneOptions) {
+    constructor({
+        projectsDir,
+        environment = new WriteEnvironment(),
+        timeoutMs = CLONE_TIMEOUT_MS,
+        network = disconnectedTransport(),
+    }: GitCloneOptions) {
         this.#projectsDir = projectsDir;
         this.environment = environment;
         this.#timeoutMs = timeoutMs;
+        this.#network = network;
     }
 
     /** Ends the clones that are going on and refuses new ones. It answers when each has taken away what it made, which the daemon waits for before it exits. */
@@ -421,26 +432,38 @@ export class GitClone {
         try {
             const output = new CloneOutput();
             const stopped = AbortSignal.any([signal, this.#stopper.signal]);
-            const run = await runGitWrite(
-                tmpdir(),
-                [
-                    '-c',
-                    'protocol.ext.allow=never',
-                    'clone',
-                    '--progress',
-                    '--no-recurse-submodules',
-                    '--',
-                    address,
-                    path,
-                ],
-                await this.environment.of(tmpdir(), address),
-                stopped,
-                this.#timeoutMs,
-                {
-                    untilGone: true,
-                    onStderr: text => {
-                        for (const step of output.feed(text)) progress(step);
-                    },
+            const environment = await this.environment.of(tmpdir(), address);
+            let cloned = address;
+            const run = await this.#network.run(
+                { cwd: tmpdir(), address },
+                'read',
+                environment,
+                (config, env, remote) => {
+                    // A GitHub.com address is cloned from the verified HTTPS address the transport gives; `origin` is set back to the person's after.
+                    cloned = remote;
+                    return runGitWrite(
+                        tmpdir(),
+                        [
+                            '-c',
+                            'protocol.ext.allow=never',
+                            ...config,
+                            'clone',
+                            '--progress',
+                            '--no-recurse-submodules',
+                            '--',
+                            remote,
+                            path,
+                        ],
+                        env,
+                        stopped,
+                        this.#timeoutMs,
+                        {
+                            untilGone: true,
+                            onStderr: text => {
+                                for (const step of output.feed(text)) progress(step);
+                            },
+                        }
+                    );
                 }
             );
             const lines = output.finish();
@@ -450,6 +473,17 @@ export class GitClone {
             if (signal.aborted) throw unavailable('The clone was cancelled');
 
             if (run.code === 0 && run.error === undefined) {
+                if (cloned !== address) {
+                    const restored = await runGitWrite(
+                        path,
+                        ['config', '--local', '--replace-all', '--', 'remote.origin.url', address],
+                        environment,
+                        stopped,
+                        this.#timeoutMs
+                    );
+                    checkGitWrite(restored, this.environment, 'clone', 'set the address of origin');
+                }
+
                 const real = realpathSync(path);
 
                 kept = true;

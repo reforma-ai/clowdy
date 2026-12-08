@@ -85,6 +85,42 @@ test('optional browser row suppression retains ledger identity and unrelated too
     });
 });
 
+test("a shell command that mentions clowdy and a runtime tool's word stays the shell's call", () => {
+    const command =
+        'cd /Users/me/Clowdy/workspaces/clowdy && grep -n "favicon" apps/desktop/src/renderer/features/browser/*.css; ls task_create';
+
+    for (const suppressed of [[], ['browser']]) {
+        const ledger = new ToolLedger(['browser', 'task_create'], suppressed);
+
+        expect(
+            ledger.apply({
+                toolCallId: 'shell',
+                title: command,
+                _meta: { claudeCode: { toolName: 'Bash' } },
+                rawInput: { command },
+                status: 'completed',
+                rawOutput: 'a.css',
+            })
+        ).toMatchObject({ name: 'Bash', state: 'done', output: 'a.css' });
+        // An agent that shows only the command, and no name of its own.
+        expect(ledger.apply({ toolCallId: 'bare', title: command, kind: 'execute', status: 'pending' })).toMatchObject({
+            name: 'Bash',
+        });
+    }
+});
+
+test('the name of a runtime tool is recognized with its arguments after it, and only as a name', () => {
+    const ledger = new ToolLedger(['browser', 'task_create']);
+    const name = (title: string) => ledger.apply({ toolCallId: title, title, status: 'pending' })?.name;
+
+    expect([
+        name('mcp.clowdy.browser (Inspect the page)'),
+        name('Tool: clowdy/task_create {"title":"x"}'),
+        name('clowdy/browser/notes.md'),
+        name('clowdy browser status'),
+    ]).toEqual(['browser', 'task_create', 'clowdy/browser/notes.md', 'clowdy browser status']);
+});
+
 test('browser provider failures remain visible when success rows are suppressed', () => {
     const ledger = new ToolLedger(['browser'], ['browser']);
     const first = { server: 'clowdy', tool: 'browser', arguments: { title: 'Same' } };

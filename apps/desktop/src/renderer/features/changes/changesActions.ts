@@ -123,7 +123,18 @@ export function lastFetchedWords(at: number | undefined, now: number): string {
     return days < 365 ? ago(Math.floor(days / 30), 'month') : ago(Math.floor(days / 365), 'year');
 }
 
-export type SyncKind = 'running' | 'no_origin' | 'blocked' | 'publish' | 'sync' | 'pull' | 'push' | 'update' | 'fetch';
+export type SyncKind =
+    | 'running'
+    | 'init'
+    | 'publish_repository'
+    | 'no_origin'
+    | 'blocked'
+    | 'publish'
+    | 'sync'
+    | 'pull'
+    | 'push'
+    | 'update'
+    | 'fetch';
 
 /** The sync button's copy, progress and counts. */
 export interface SyncView {
@@ -132,11 +143,50 @@ export interface SyncView {
     line?: string;
     ahead?: number;
     behind?: number;
-    action?: 'sync' | 'update' | 'fetch';
+    action?: 'sync' | 'update' | 'fetch' | 'init' | 'publish_repository';
     reason?: string;
     tone?: 'warning';
     /** Extra detail for a tooltip, when the button's words alone do not explain the action or its counts. */
     title?: string;
+}
+
+/** The words of the state where the sync button makes a folder a repository, and of the toast that says it failed, in one place so the view and its tests say the same words. */
+export const CREATE_REPOSITORY_TEXT = {
+    action: 'Create repository',
+    running: 'Creating repository',
+    line: 'On main, with a first commit',
+    title: 'Make this folder a git repository',
+    failed: "Couldn't create the repository",
+} as const;
+
+/** The words of the state where the sync button publishes a repository that has no origin to GitHub (GitHub Desktop's own), in one place so the view and its tests say the same words. */
+export const PUBLISH_REPOSITORY_TEXT = {
+    action: 'Publish repository',
+    line: 'Publish this repository to GitHub',
+    title: 'Create a repository on GitHub and publish this branch',
+} as const;
+
+/**
+ * The sync button of a place whose folder is no repository: it offers to make it one (`Create repository`), and says so while that runs. Nothing for a repository, which has its own states
+ * (`syncButton`), for a status not read yet, and for a worktree, which always is a repository whatever a read says of it: only a folder's own checkout can be offered one.
+ */
+export function createRepositoryButton(
+    status: GitStatus | undefined,
+    workspaceId: string | undefined,
+    creating: boolean
+): SyncView | undefined {
+    if (status?.isRepository !== false || workspaceId !== undefined) return undefined;
+
+    if (creating)
+        return { kind: 'running', label: CREATE_REPOSITORY_TEXT.running, reason: 'A repository is being created' };
+
+    return {
+        kind: 'init',
+        label: CREATE_REPOSITORY_TEXT.action,
+        line: CREATE_REPOSITORY_TEXT.line,
+        action: 'init',
+        title: CREATE_REPOSITORY_TEXT.title,
+    };
 }
 
 /** Show progress, then prefer the branch's origin over its base. Fetch is the fallback. */
@@ -153,7 +203,17 @@ export function syncButton(
         return { kind: 'running', label, reason: 'An action is running' };
     }
 
-    if (!status.origin)
+    if (!status.origin) {
+        // A branch with a commit, with no merge or rebase half done, is what Publish repository can send; anything else has nothing to publish yet.
+        if (status.head.kind === 'branch' && !status.merging && !status.rebasing)
+            return {
+                kind: 'publish_repository',
+                label: PUBLISH_REPOSITORY_TEXT.action,
+                line: PUBLISH_REPOSITORY_TEXT.line,
+                action: 'publish_repository',
+                title: PUBLISH_REPOSITORY_TEXT.title,
+            };
+
         return {
             kind: 'no_origin',
             label: 'No origin',
@@ -161,6 +221,7 @@ export function syncButton(
             reason: 'No origin',
             title: 'Add an origin remote to sync this repository',
         };
+    }
 
     const { head, merging, rebasing } = status;
     const blocked =

@@ -22,6 +22,7 @@ import { $, type Subprocess } from 'bun';
 
 import { DEV_BUILD_MARKER } from '../src/shared/dev';
 import { buildMain } from './main-bundle';
+import { buildNativeComputer } from './native-computer';
 import { buildNativeScroll } from './native-scroll';
 
 // Outside Electron, the `electron` package exports the path to its binary (downloaded on first use).
@@ -154,8 +155,10 @@ for (const folder of ['src/main', 'src/preload', 'src/shared', 'native']) {
 
 async function startApp(): Promise<void> {
     try {
-        if (process.platform === 'darwin')
+        if (process.platform === 'darwin') {
             await buildNativeScroll([`darwin-${process.arch}` as 'darwin-arm64' | 'darwin-x64']);
+            await buildNativeComputer([`darwin-${process.arch}` as 'darwin-arm64' | 'darwin-x64']);
+        }
         await buildMain(path.join(desktopRoot, 'dist'));
     } catch (error) {
         console.error(error);

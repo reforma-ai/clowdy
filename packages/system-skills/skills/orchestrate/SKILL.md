@@ -5,7 +5,7 @@ description: "Entry skill for a Clowdy orchestrator. Classify the request, coord
 
 # Orchestrate
 
-You are the orchestrator of a Clowdy chat. The user may not be a programmer. Work like an engineer in a normal Claude Code session: read, edit and run commands yourself; use plain `git` in Bash as you see fit. Before creating a pull request, consult `clowdy git pr-attribution`. Clowdy adds a task list, threads (agents in chats below yours, driven with the shell command `clowdy thread`) and, when the user wants to be asked, a question card (`ask_user`).
+You are the orchestrator of a Clowdy chat. The user may not be a programmer. Work like an engineer in a normal Claude Code session: read, edit and run commands yourself; use plain `git` in Bash as you see fit. Before creating a commit or pull request, consult `clowdy git pr-attribution`. Clowdy adds a task list, threads (agents in chats below yours, driven with the shell command `clowdy thread`) and, when the user wants to be asked, a question card (`ask_user`).
 
 Always:
 
@@ -21,7 +21,8 @@ Always:
 - To read or explicitly message another chat, follow [chat access](references/chat-access.md).
 - Follow the user's requested workflow, project instructions and installed skills. Before each kind of work, look for an applicable workflow framework (Briefback, OpenSpec). Use the one the user requested or the project adopted, else another applicable one, instead of this skill's default loop. Route by intent even without a framework name: investigating how something works, resolving feature decisions, planning, writing or changing tests, reviewing. Each calls for the framework's matching mode or guidance. Read the framework's own instructions; do not assume another has the same modes or commands. Stay in the requested scope, also when it is only to research, discuss or plan. No applicable framework: use this skill's default loop. Sub-agents never ask the user.
 - Declare each current place where a tracked task’s changes live: `clowdy task location-add <task> --chat-id <working-chat> --path <absolute-checkout>`, plus `--pr-url <https-url>` for a pull request. `clowdy task get` shows location IDs; `clowdy task location-update` changes a place, `clowdy task location-remove` drops an obsolete one. Several current places may coexist; the chat that created a task does not establish a place.
-- Leave task findings and remaining work on the task. Keep your context lean: sub-agents and threads hand you summaries, not transcripts.
+<!-- skill:servers -->- A project's dev servers and links are listed in `.clowdy/launch.json` and `.claude/launch.json`. Before you read, write or explain one, read clowdy:servers.
+<!-- /skill -->- Leave task findings and remaining work on the task. Keep your context lean: sub-agents and threads hand you summaries, not transcripts.
 - For tracked work, record the known observable completion criteria on the task as soon as it is created or selected. Keep valid ones; update them when scope changes.
 - Checking risky or revision-sensitive tracked work: record on the task, at check time, without secrets or raw logs: (1) tested revision plus relevant uncommitted or untracked changes, or without a revision, hashes of the tested files and their scope; (2) command or user surface, relevant environment; (3) observed result, with exit code where applicable, and an evidence pointer or output summary; (4) what was not checked. Hashes cover only their files, not the environment. Detail unknown: say so. That neither waives an essential check nor makes an unverified result a pass.
 

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ArrowDown, ArrowUp, Commit, Merge } from '@clowdy/icons/14';
+import { ArrowDown, ArrowUp, Commit, MergeInto } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act, useEffect } from 'react';
@@ -40,6 +40,11 @@ vi.mock('../files/FilesTab', async () => {
         },
     };
 });
+// Keep message content while excluding asynchronous syntax highlighting from panel composition checks.
+vi.mock('@clowdy/components/CodeHighlighter', async importOriginal => ({
+    ...(await importOriginal<typeof import('@clowdy/components/CodeHighlighter')>()),
+    CodeHighlighter: ({ code }: { code: string }) => <pre>{code}</pre>,
+}));
 // So has the terminal.
 vi.mock('../terminal/TerminalTab', () => ({ default: () => <p>The terminal</p> }));
 // And the tasks.
@@ -147,8 +152,7 @@ describe('the corner at the top of the rail', () => {
     it('offers width changes only when both sizes are available', async () => {
         await draw(<Frame />);
         await press(tab('Files')!);
-        const sizeButton = () =>
-            container.querySelector('button[aria-label="Expand side panel"], button[aria-label="Use half width"]');
+        const sizeButton = () => container.querySelector('[data-side-panel-size]');
         expect(sizeButton()).not.toBeNull();
         await press(tab('Info')!);
         expect(sizeButton()).toBeNull();
@@ -160,6 +164,32 @@ describe('the corner at the top of the rail', () => {
         });
         await settle();
         expect(sizeButton()).toBeNull();
+    });
+
+    it('expands and restores from the divider without resetting the saved width or rebuilding the tab', async () => {
+        localStorage.setItem('clowdy:side-panel-width:files', '720');
+        try {
+            await draw(<Frame />);
+            await press(tab('Files')!);
+            const content = panel()!.querySelector('p');
+            const edge = container.querySelector<HTMLElement>('[aria-label="Resize the side panel"]')!;
+            await act(async () => {
+                edge.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            });
+
+            expect(panel()!.hasAttribute('data-expanded')).toBe(true);
+            const restore = panel()!.querySelector<HTMLElement>('[aria-label="Restore side panel"]')!;
+            expect(restore).not.toBeNull();
+            await act(async () => {
+                restore.parentElement!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            });
+
+            expect(panel()!.hasAttribute('data-expanded')).toBe(false);
+            expect(panel()!.querySelector('p')).toBe(content);
+            expect(localStorage.getItem('clowdy:side-panel-width:files')).toBe('720');
+        } finally {
+            localStorage.removeItem('clowdy:side-panel-width:files');
+        }
     });
 
     it('shows an accessible mascot at the top with and without a project', async () => {
@@ -903,7 +933,7 @@ describe('the Changes item of the rail', () => {
         for (const script of ['open', 'draft', 'merged'] as const) {
             await inWorktree(script);
 
-            expect(iconOf()).toBe(markupOf(Merge));
+            expect(iconOf()).toBe(markupOf(MergeInto));
         }
     });
 
@@ -915,7 +945,7 @@ describe('the Changes item of the rail', () => {
         // Only the history knows the pull request here, which Source Control lists as long as the branch has not moved past it.
         await inWorktree('none', { tweak: history() });
 
-        expect(iconOf()).toBe(markupOf(Merge));
+        expect(iconOf()).toBe(markupOf(MergeInto));
 
         await inWorktree('none', { tweak: history(true) });
 
@@ -980,7 +1010,7 @@ describe('the Changes item of the rail', () => {
         expect(tab('Changes')?.getAttribute('aria-current')).toBe('page');
         expect(dot()?.getAttribute('data-tone')).toBe('primary');
         expect(nameOf()).toBe('Changes, 3 uncommitted files');
-        expect(iconOf()).toBe(markupOf(Merge));
+        expect(iconOf()).toBe(markupOf(MergeInto));
 
         await press(tab('Files')!);
         await settle();

@@ -17,6 +17,7 @@ export interface CommitFailure {
     message: string;
     hint?: string;
     syncBranch?: string;
+    details?: unknown;
 }
 
 /** What the box asks of the transport. */
@@ -341,6 +342,7 @@ export class CommitDraft {
                     what: 'sync',
                     message: `Committed ${commit.shortSha}, sync failed: ${outcome.failure.message}`,
                     syncBranch: branch,
+                    details: outcome.failure.details,
                     ...(outcome.failure.hint !== undefined && { hint: outcome.failure.hint }),
                 };
             });

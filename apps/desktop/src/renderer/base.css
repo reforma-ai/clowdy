@@ -39,6 +39,27 @@ body:has([data-side-rail-shown]) {
     --clowdy-toast-max-width: max(0px, calc(100vw - var(--clowdy-toast-right) - var(--spacing-12)));
 }
 
+/* Keep the same DOM toast region inside the browser chrome, never over the native page.
+ * The stack scrolls when multiple or unusually tall notifications exceed the available height. */
+body:has([data-browser-toast-anchor]) [data-toast-region] {
+    top: calc(anchor(--browser-toast-root top) + var(--spacing-6));
+    right: calc(anchor(--browser-toast-root right) + var(--spacing-6));
+    bottom: calc(anchor(--browser-toast-page top) + var(--spacing-4));
+    width: max-content;
+    height: max-content;
+    max-height: stretch;
+    max-width: min(400px, max(0px, calc(anchor-size(--browser-toast-root width) - var(--spacing-12))));
+    --clowdy-toast-max-width: 100%;
+    flex-direction: column;
+    overflow: hidden auto;
+    scrollbar-width: none;
+    app-region: no-drag;
+}
+
+body:has([data-browser-toast-anchor]) [data-toast-region] > [data-toast] {
+    flex: none;
+}
+
 html[data-window-buttons-leading] {
     --titlebar-leading-height: var(--titlebar-height);
 }

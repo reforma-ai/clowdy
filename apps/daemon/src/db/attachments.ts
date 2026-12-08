@@ -10,6 +10,7 @@ export interface AttachmentRecord extends Attachment {
     chatId?: string;
     runId?: string;
     createdAt: number;
+    annotationDraftId?: string;
 }
 
 interface AttachmentRow {
@@ -21,6 +22,7 @@ interface AttachmentRow {
     chat_id: string | null;
     run_id: string | null;
     created_at: number;
+    annotation_draft_id: string | null;
 }
 
 const toRecord = (row: AttachmentRow): AttachmentRecord =>
@@ -33,6 +35,7 @@ const toRecord = (row: AttachmentRow): AttachmentRecord =>
         chatId: row.chat_id,
         runId: row.run_id,
         createdAt: row.created_at,
+        annotationDraftId: row.annotation_draft_id,
     }) as AttachmentRecord;
 
 export function getAttachment(db: Database, id: string): AttachmentRecord | undefined {
@@ -43,7 +46,7 @@ export function getAttachment(db: Database, id: string): AttachmentRecord | unde
 
 export function insertAttachment(db: Database, record: AttachmentRecord): void {
     db.query(
-        'INSERT INTO attachments (id, project_id, name, media_type, size, chat_id, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO attachments (id, project_id, name, media_type, size, chat_id, run_id, created_at, annotation_draft_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(
         record.id,
         record.projectId,
@@ -52,7 +55,8 @@ export function insertAttachment(db: Database, record: AttachmentRecord): void {
         record.size,
         record.chatId ?? null,
         record.runId ?? null,
-        record.createdAt
+        record.createdAt,
+        record.annotationDraftId ?? null
     );
 }
 
@@ -76,11 +80,13 @@ export function deleteAttachment(db: Database, id: string): void {
 
 /** Removes the rows of the files sent in a chat and returns their ids. */
 export function deleteAttachmentsOfChat(db: Database, chatId: string): string[] {
-    const ids = (db.query('SELECT id FROM attachments WHERE chat_id = ?').all(chatId) as { id: string }[]).map(
-        row => row.id
-    );
+    const ids = (
+        db.query('SELECT id FROM attachments WHERE chat_id = ? OR annotation_draft_id = ?').all(chatId, chatId) as {
+            id: string;
+        }[]
+    ).map(row => row.id);
 
-    db.query('DELETE FROM attachments WHERE chat_id = ?').run(chatId);
+    db.query('DELETE FROM attachments WHERE chat_id = ? OR annotation_draft_id = ?').run(chatId, chatId);
 
     return ids;
 }
@@ -99,7 +105,11 @@ export function deleteAttachmentsOfProject(db: Database, projectId: string): str
 /** Files uploaded before `before` (epoch ms) that no message claimed. */
 export function unsentAttachmentIdsBefore(db: Database, before: number): string[] {
     return (
-        db.query('SELECT id FROM attachments WHERE chat_id IS NULL AND created_at < ?').all(before) as { id: string }[]
+        db
+            .query(
+                'SELECT id FROM attachments WHERE chat_id IS NULL AND annotation_draft_id IS NULL AND created_at < ?'
+            )
+            .all(before) as { id: string }[]
     ).map(row => row.id);
 }
 

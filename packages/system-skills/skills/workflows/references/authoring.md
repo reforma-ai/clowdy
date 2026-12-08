@@ -47,7 +47,7 @@ Starts one worker and returns a promise.
 | `label` (alias `title`) | The worker chat's title and the call's name in the run. At most 200 characters. Not in the replay key. Give every call one. |
 | `phase` | The phase of this call only. At most 200 characters. Not in the replay key. |
 | `schema` (alias `outputSchema`) | The shape of the result, from the subset of section 4. Both names given: they must be equal. |
-| `role` | `research`, `code` or `review`: the configured agent, model and effort of that role, as for a thread. Leave it out to inherit yours. |
+| `role` | A configured role ID from the delegation catalog: its model pool and additional instructions, as for a thread. Leave it out to use Default. |
 | `engine` (alias `provider`), `model`, `effort` (alias `reasoningLevel`) | An installed agent, a model and a reasoning level in the agent's own spelling. Checked when the call starts, and at validate when they are string literals. A selection is never replaced by another model: an agent that does not offer it fails the call. Leave them out unless the user asked. |
 | `isolation` | `'worktree'`: the worker gets its own git worktree and branch, made as for a thread started with a worktree. The script cannot merge it (section 6). |
 | `onRestart` | `'rerun'` (the default) or `'fail'`: what a restart does to this call if it finds it unfinished (section 5). Not in the replay key. |

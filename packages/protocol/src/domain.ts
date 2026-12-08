@@ -222,6 +222,8 @@ export interface Chat {
      * Absent on a chat the person made.
      */
     parentChatId?: ChatId;
+    /** Role selected when this delegated chat was created, including its name at that time. */
+    delegationRole?: { id: string; label: string };
     /**
      * Set on a worker: the chat that carries out one attempt of one `agent()` call of a workflow run (`WorkflowRun`). A worker is a thread of the chat that started
      * the run (`parentChatId`), marked: that chat is not told when it stops (it hears once, from the run, when the run ends), the thread limits do not count it, and
@@ -461,6 +463,7 @@ export interface QueuedMessage {
     text: string;
     /** The files of the message. The daemon keeps them for it from the moment it was queued. */
     attachments?: Attachment[];
+    annotations?: import('./browserAnnotations').BrowserAnnotation[];
     /** What the agent is told: the text and, after a blank line, where the files are (as `chat.send` tells it). */
     content: string;
     reply?: ReplyReference;
@@ -868,6 +871,7 @@ export type StreamItemBody =
           text: string;
           reply?: ReplyReference;
           attachments?: Attachment[];
+          annotations?: import('./browserAnnotations').BrowserAnnotation[];
           from?: MessageSource;
           handoffs?: { chatId: string; through: string; checkpoint: string }[];
           handoffDoc?: unknown;
@@ -1028,7 +1032,7 @@ export interface WorkflowCallOptions {
     phase?: string;
     /** The JSON Schema of the result the call asked for. */
     schema?: unknown;
-    role?: 'research' | 'code' | 'review';
+    role?: string;
     engine?: string;
     model?: string;
     effort?: string;
@@ -1036,7 +1040,19 @@ export interface WorkflowCallOptions {
     /** What a restart does to this call when it finds it unfinished: run it again (`rerun`) or fail it (`fail`). */
     onRestart: 'rerun' | 'fail';
     /** The agent the call runs on, as the daemon resolved it when the call started; absent while it has not. `mode` is the permission mode of the worker. */
-    selection?: { engine: string; model?: string; effort?: string; mode: string };
+    selection?: {
+        engine: string;
+        model?: string;
+        effort?: string;
+        mode: string;
+        strictModel?: boolean;
+        delegationRole?: Chat['delegationRole'];
+        profile?: {
+            id: string;
+            instructions?: string;
+            deny?: { categories?: string[]; tools?: string[]; claude?: string[] };
+        };
+    };
 }
 
 /** One `agent()` invocation of a run. A call that is retried has several workers (`chats`). */

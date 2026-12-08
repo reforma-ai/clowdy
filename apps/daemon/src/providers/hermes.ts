@@ -1,6 +1,6 @@
 import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
-import { failedRead, modelsOf, openedOptions, optionOf } from './acp-options';
+import { failedRead, modelsOf, openedOptions, openedSession, optionOf } from './acp-options';
 import { RpcError, RpcTimeout } from './appserver';
 import { hermesCommitRecipe, hermesTitleRecipe } from './hermes-text';
 import { pullRequestFrom } from './pullRequestRecipe';
@@ -100,12 +100,14 @@ function modelName(name: string): string {
  */
 export async function hermesModels(context: ProbeContext, timeoutMs = OPEN_TIMEOUT_MS): Promise<AgentModels> {
     try {
-        const models = modelsOf(await openedOptions(context, ['acp'], timeoutMs));
+        const session = await openedSession(context, ['acp'], timeoutMs);
+        const models = modelsOf(session.options);
 
         return models
             ? {
                   state: 'ok',
                   models: models.map(model => ({ ...model, name: modelName(model.name) })),
+                  ...(session.capabilities && { capabilities: session.capabilities }),
                   fetchedAt: context.now(),
               }
             : {
@@ -261,7 +263,6 @@ export const hermes: Provider = {
             },
             { id: 'full', description: 'Clowdy allows everything the agent asks permission for' },
         ],
-        default: 'full',
         apply: preset => ({
             ...(preset === 'ask' ? { mode: 'ask' } : preset === 'accept-edits' ? { mode: 'workspace_session' } : {}),
             ...(preset !== 'full' && { strictMode: true }),

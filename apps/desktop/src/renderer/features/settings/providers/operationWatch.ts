@@ -1,7 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import { reaction } from 'mobx';
 
-import type { AgentInfo } from '@clowdy/protocol';
+import type { AgentMaintenance } from '@clowdy/protocol';
 import type { RootStore } from '../../../stores';
 
 type Action = 'install' | 'update';
@@ -18,6 +18,22 @@ type Watch = {
     unregister?: () => void;
 };
 
+/** What an operation is on: a provider's client, or another program the app installs the same way (`GitHubStore`). `id` keys the operation, so it must not be another subject's. */
+export interface Subject {
+    id: string;
+    name: string;
+}
+
+/** The subject as the daemon says it now: what a watch reads to see the operation end. */
+export interface Watched {
+    name: string;
+    version?: string;
+    maintenance?: AgentMaintenance;
+}
+
+/** What a watch reads while it waits for the end: the subject, and whether the app knows it. A provider's is `root.agents`. */
+export type WatchSource = () => { subject: Watched | undefined; ready: boolean };
+
 const watches = new WeakMap<RootStore, Map<string, Watch>>();
 
 function entries(root: RootStore) {
@@ -26,7 +42,7 @@ function entries(root: RootStore) {
     return map;
 }
 
-function progress(watch: Watch, agent: AgentInfo) {
+function progress(watch: Watch, agent: Pick<Subject, 'name'>) {
     if (!watch.visible && !watch.progress) {
         watch.progress = toast.progress({
             title: agent.name,
@@ -40,7 +56,7 @@ function progress(watch: Watch, agent: AgentInfo) {
     }
 }
 
-export function operationWatch(root: RootStore, agent: AgentInfo, action: Action): Watch {
+export function operationWatch(root: RootStore, agent: Subject, action: Action): Watch {
     const map = entries(root);
     const current = map.get(agent.id);
     if (current) return current;
@@ -50,7 +66,7 @@ export function operationWatch(root: RootStore, agent: AgentInfo, action: Action
     return watch;
 }
 
-export function showOperation(watch: Watch, agent: AgentInfo, visible: boolean) {
+export function showOperation(watch: Watch, agent: Pick<Subject, 'name'>, visible: boolean) {
     watch.visible = visible;
     progress(watch, agent);
 }
@@ -74,12 +90,20 @@ export function dropOperation(root: RootStore, id: string, watch: Watch) {
     dropped?.();
 }
 
-export function acceptOperation(root: RootStore, id: string, watch: Watch) {
+export function acceptOperation(
+    root: RootStore,
+    id: string,
+    watch: Watch,
+    source: WatchSource = () => ({
+        subject: root.agents.find(agent => agent.id === id),
+        ready: root.agentsStatus === 'ready',
+    })
+) {
     if (entries(root).get(id) !== watch || watch.accepted) return;
     watch.accepted = true;
     watch.onAccepted?.();
-    const check = (agent: AgentInfo | undefined) => {
-        if (root.agentsStatus !== 'ready' || !agent) return;
+    const check = ({ subject: agent, ready }: ReturnType<WatchSource>) => {
+        if (!ready || !agent) return;
         const result = agent.maintenance;
         // The daemon starts an operation's record before it answers the command and keeps it after the end, so none left means the daemon was replaced meanwhile: the watch must not block the card for good.
         if (!result) {
@@ -108,11 +132,8 @@ export function acceptOperation(root: RootStore, id: string, watch: Watch) {
             notify?.(true);
         }
     };
-    watch.dispose = reaction(
-        () => ({ agent: root.agents.find(agent => agent.id === id), status: root.agentsStatus }),
-        value => check(value.agent)
-    );
-    check(root.agents.find(agent => agent.id === id));
+    watch.dispose = reaction(source, value => check(value));
+    check(source());
 }
 
 export function currentOperation(root: RootStore, id: string) {

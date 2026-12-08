@@ -1,0 +1,8 @@
+<svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect x="2" y="5" width="10" height="8" rx="1.5" stroke="#30343B"/>
+<mask id="stroke0_16933_134902" fill="white">
+<path d="M4 3.5C4 1.84315 5.34315 0.5 7 0.5C8.65685 0.5 10 1.84315 10 3.5V5.5H4V3.5Z"/>
+</mask>
+<path d="M10 5.5V3.5C10 1.84315 8.65685 0.5 7 0.5C5.34315 0.5 4 1.84315 4 3.5V5.5H10Z" stroke-width="2" stroke="#30343B" mask="url(#stroke0_16933_134902)"/>
+<circle cx="7" cy="9" r="1" fill="black"/>
+</svg>

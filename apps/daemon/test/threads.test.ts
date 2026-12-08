@@ -1,8 +1,10 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DELEGATION_TOOLS } from '@clowdy/protocol';
 
 import { BranchPrefixPreference } from '../../desktop/src/renderer/features/chats/branchPrefix';
+import { getDelegationSnapshot, readDelegation, setDelegationSnapshot } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
@@ -10,9 +12,9 @@ import { getRunWork } from '../src/db/runs';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
+import { codexWindows } from '../src/providers/codex/account';
 import { boundNote, threadIntro } from '../src/runs/prompts';
-import { clipOutput } from '../src/runs/threads';
-import { clip } from '../src/runs/tool-kit';
+import { delegationWeight } from '../src/runs/threads';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -188,6 +190,12 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
     };
 }
 
+/** The address and credential of a session's MCP server, which the agent process gets in its environment. */
+const mcpUrl = (access: { server?: { env: { name: string; value: string }[] } }) =>
+    access.server?.env.find(entry => entry.name === 'CLOWDY_BRIDGE_URL')?.value;
+const mcpToken = (access: { server?: { env: { name: string; value: string }[] } }) =>
+    access.server?.env.find(entry => entry.name === 'CLOWDY_BRIDGE_TOKEN')?.value;
+
 const fromChat = (chat: Chat): MessageSource => ({ kind: 'thread', chatId: chat.id, title: chat.title });
 const told = (sender: Chat, text: string) => `[Message from thread "${sender.title}" (${sender.id})]\n\n${text}`;
 
@@ -235,8 +243,8 @@ test('a result arriving during the parent usage limit is delivered after recover
     );
     expect(chatOf(parent.chat.id).queuePaused).toBeUndefined();
 });
-/** A turn's system prompt before the system skills inlined after it, which name `ask_user` and the like themselves. */
-const framed = (prompt: string | undefined) => prompt?.split('<skill name=')[0];
+/** A turn’s system prompt before the system skill catalog, which names `ask_user` and the like themselves. */
+const framed = (prompt: string | undefined) => prompt?.split('System skills are plain files')[0];
 /** What a thread's agent is told of its parent for these facts (the daemon's wording is not under test), with the base of its own worktree when it has one. */
 const toldOf = (parent: Chat, worktreeBase?: string) =>
     threadIntro({ id: parent.id, title: parent.title, ...(worktreeBase !== undefined && { worktreeBase }) }, true);
@@ -408,14 +416,141 @@ describe('thread_spawn', () => {
         childGate.release();
     });
 
-    test('uses role and default settings and explicit inheritance', async () => {
-        const { h, root, spawn } = await setup();
+    test('legacy stored choices migrate to pools with empty inheritance', async () => {
+        const { h } = await setup();
+        const choice = { kind: 'model' as const, engine: 'claude', model: 'sonnet' };
+        h.store.db
+            .query("INSERT INTO app_settings (key, value) VALUES ('delegation', ?)")
+            .run(JSON.stringify({ default: choice, code: { kind: 'inherit' }, research: { kind: 'default' } }));
+        expect(readDelegation(h.store.db)).toEqual({ default: [choice], code: [], research: [] });
+    });
+
+    test('balances usage before the reduction threshold', () => {
+        const weight = (usedPercent: number) =>
+            delegationWeight(
+                { state: 'ok', windows: [{ id: 'session', label: 'Session', usedPercent }] },
+                'sonnet',
+                80,
+                100
+            );
+        expect(weight(0)).toBe(1);
+        expect(weight(20)).toBeGreaterThan(weight(70));
+        expect(weight(70)).toBeGreaterThan(weight(80));
+        expect(weight(80) - weight(90)).toBeGreaterThan(weight(70) - weight(80));
+        expect(weight(100)).toBe(0);
+    });
+
+    test('compares reset time relative to window duration and respects the tightest quota', () => {
+        const hour = 3_600_000;
+        const now = 10 * hour;
+        const session = { id: 'session', label: 'Session', usedPercent: 90, resetsAt: now + hour };
+        const week = { id: 'weekly', label: 'Week', usedPercent: 90, resetsAt: now + (168 * hour) / 5 };
+        const weight = (...windows: (typeof session)[]) =>
+            delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, now);
+        expect(weight(session)).toBeCloseTo(weight(week), 10);
+        expect(weight(session)).toBeCloseTo(weight({ ...session, id: 'daily', resetsAt: now + (24 * hour) / 5 }), 10);
+        expect(weight(session)).toBeCloseTo(weight({ ...session, id: '5-hour' }), 10);
+        const codex = codexWindows({
+            rateLimits: {
+                primary: { usedPercent: 90, windowDurationMins: 10080, resetsAt: week.resetsAt / 1000 },
+            },
+        });
+        expect(delegationWeight({ state: 'ok', windows: codex }, 'sonnet', 80, 100, now)).toBeCloseTo(weight(week), 10);
+        expect(delegationWeight({ state: 'ok', windows: [session] }, 'sonnet', 70, 90, now)).toBe(0);
+
+        expect(weight(session)).toBeGreaterThan(weight({ ...session, resetsAt: now + 4 * hour }));
+        expect(weight({ ...session, usedPercent: 50 })).toBeGreaterThan(weight(session));
+        const tightWeek = { ...week, usedPercent: 99, resetsAt: now + 72 * hour };
+        expect(weight({ ...session, usedPercent: 50 }, tightWeek)).toBe(weight(tightWeek));
+        expect(weight({ ...week, usedPercent: 100, resetsAt: now + 1 })).toBe(0);
+        expect(weight({ ...week, usedPercent: 100, resetsAt: now })).toBe(1);
+        expect(weight({ ...session, usedPercent: 80.00001 })).toBeCloseTo(weight({ ...session, usedPercent: 80 }), 5);
+    });
+
+    test('quota weights use the highest active shared or matching scoped window', () => {
+        const windows = [
+            { id: 'session', label: 'Session', usedPercent: 90 },
+            { id: 'weekly', label: 'Week', usedPercent: 100, resetsAt: 10 },
+            { id: 'weekly:opus', label: 'Opus', kind: 'scoped' as const, usedPercent: 100 },
+        ];
+        expect(delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, 10)).toBeCloseTo(0.275);
+        expect(delegationWeight({ state: 'ok', windows }, 'opus', 80, 100, 10)).toBe(0);
+        expect(delegationWeight(undefined, 'sonnet', 80, 100, 10)).toBe(1);
+        expect(delegationWeight({ state: 'error', windows }, 'opus', 80, 100, 10)).toBe(1);
+    });
+
+    test('uses another selected choice when a provider or scoped quota is exhausted', async () => {
+        const { h, root, project } = await setup();
+        const { run } = await root('Pool parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                default: [
+                    { kind: 'model', engine: 'missing', model: 'x' },
+                    { kind: 'model', engine: 'claude', model: 'opus' },
+                    { kind: 'model', engine: 'claude', model: 'sonnet' },
+                ],
+            },
+        });
+        const { providers, threads } = h.daemon.services;
+        const original = providers.usageOf.bind(providers);
+        providers.usageOf = () => ({
+            state: 'ok',
+            windows: [{ id: 'weekly:opus', label: 'Opus', kind: 'scoped', usedPercent: 100 }],
+        });
+        try {
+            expect(threads.resolveSelection(run, getProject(h.store.db, project.id)!, {})).toMatchObject({
+                model: 'sonnet',
+            });
+            providers.usageOf = () => ({
+                state: 'ok',
+                windows: [{ id: 'weekly', label: 'Week', kind: 'quota', usedPercent: 100 }],
+            });
+            expect(() => threads.resolveSelection(run, getProject(h.store.db, project.id)!, {})).toThrow(
+                'No configured model'
+            );
+        } finally {
+            providers.usageOf = original;
+        }
+    });
+
+    test('weights random selection rather than always taking the least used model', async () => {
+        const { h, root, project } = await setup();
+        const { run } = await root('Pool parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                default: [
+                    { kind: 'model', engine: 'claude', model: 'opus' },
+                    { kind: 'model', engine: 'claude', model: 'sonnet' },
+                ],
+            },
+        });
+        const { providers, threads } = h.daemon.services;
+        const originalUsage = providers.usageOf.bind(providers);
+        const originalRandom = Math.random;
+        providers.usageOf = () => ({
+            state: 'ok',
+            windows: [{ id: 'weekly:opus', label: 'Opus', kind: 'scoped', usedPercent: 90 }],
+        });
+        try {
+            const selection = () => threads.resolveSelection(run, getProject(h.store.db, project.id)!, {});
+            Math.random = () => 0.1;
+            expect(selection().model).toBe('opus');
+            Math.random = () => 0.3;
+            expect(selection().model).toBe('sonnet');
+        } finally {
+            Math.random = originalRandom;
+            providers.usageOf = originalUsage;
+        }
+    });
+
+    test('uses role and default pools with empty role inheritance', async () => {
+        const { h, root, spawn, chatOf } = await setup();
         const parent = await root('Delegation parent', latch(), { model: 'big', effort: 'high' });
         h.ok('settings.setDelegation', {
             settings: {
-                default: { kind: 'model', engine: 'claude', model: 'sonnet', effort: 'low' },
-                research: { kind: 'model', engine: 'claude', model: 'opus', effort: 'high' },
-                review: { kind: 'inherit' },
+                default: [{ kind: 'model', engine: 'claude', model: 'sonnet', effort: 'low' }],
+                research: [{ kind: 'model', engine: 'claude', model: 'opus', effort: 'high' }],
+                review: [],
             },
         });
         const research = await spawn(parent.run, 'Research task', held(latch()), { role: 'research' });
@@ -423,14 +558,372 @@ describe('thread_spawn', () => {
         const review = await spawn(parent.run, 'Review task', held(latch()), { role: 'review' });
         expect(research.run()).toMatchObject({ engine: 'claude', model: 'opus', effort: 'high' });
         expect(code.run()).toMatchObject({ engine: 'claude', model: 'sonnet', effort: 'low' });
-        expect(review.run()).toMatchObject({ engine: 'fake', model: 'big', effort: 'high' });
+        expect(review.run()).toMatchObject({ engine: 'claude', model: 'sonnet', effort: 'low' });
+        expect(chatOf(research.threadId).delegationRole).toEqual({ id: 'research', label: 'Research' });
+        expect(chatOf(code.threadId).delegationRole).toEqual({ id: 'code', label: 'Code' });
+        expect(chatOf(review.threadId).delegationRole).toEqual({ id: 'review', label: 'Review' });
+        const fallback = await spawn(parent.run, 'Default task', held(latch()));
+        expect(chatOf(fallback.threadId).delegationRole).toEqual({ id: 'default', label: 'Default' });
+        expect(chatOf(parent.chat.id).delegationRole).toBeUndefined();
+    });
+
+    test('custom role instructions are private to the delegated chat and survive settings edits', async () => {
+        const { h, root, spawn, project, turnOf, exec, on } = await setup();
+        const parent = await root('Profile parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'custom-role',
+                        label: 'Custom role',
+                        description: 'Choose for documentation',
+                        instructions: 'Private role instruction',
+                        models: [],
+                    },
+                ],
+            },
+        });
+        const service = h.daemon.services.threads;
+        expect(service.roleCatalog()).toContainEqual({
+            id: 'custom-role',
+            label: 'Custom role',
+            description: 'Choose for documentation',
+        });
+        expect(() =>
+            service.resolveSelection(parent.run, getProject(h.store.db, project.id)!, { role: 'absent' })
+        ).toThrow('Unknown delegation role');
+        const gate = latch();
+        const thread = await spawn(parent.run, 'Profile task', held(gate), { role: 'custom-role' });
+        await waitFor(() => !!turnOf('Profile task'), 'profile turn');
+        expect(turnOf('Profile task')?.systemPrompt).toContain('Private role instruction');
+        expect(turnOf('Profile parent')?.systemPrompt).not.toContain('Private role instruction');
+        expect(getChat(h.store.db, thread.threadId)?.delegationRole).toEqual({
+            id: 'custom-role',
+            label: 'Custom role',
+        });
+        h.ok('settings.setDelegation', { settings: {} });
+        on('Profile followup', held(latch()));
+        await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Profile followup', mode: 'queue' });
+        gate.release();
+        await waitFor(() => !!turnOf('Profile followup'), 'profile followup');
+        expect(turnOf('Profile followup')?.systemPrompt).toContain('Private role instruction');
+        expect(getChat(h.store.db, thread.threadId)?.delegationRole).toEqual({
+            id: 'custom-role',
+            label: 'Custom role',
+        });
+    });
+
+    test('a role that denies Clowdy tools leaves them out of its threads, nested threads and workers, across settings edits and a restart', async () => {
+        const { h, engine, root, spawn, turnOf, exec, on, runOf } = await setup();
+        const parent = await root('Deny parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'reader',
+                        label: 'Reader',
+                        description: 'Reads only',
+                        deny: { categories: ['tasks'], tools: ['chat_tell'] },
+                    },
+                    { id: 'code', label: 'Code', description: 'Writes code', deny: { tools: ['worktree_name'] } },
+                ],
+            },
+        });
+        const names = (prompt: string) => turnOf(prompt)?.tools.map(tool => tool.name) ?? [];
+        const gate = latch();
+        const thread = await spawn(parent.run, 'Deny task', held(gate), { role: 'reader' });
+        expect(names('Deny task')).not.toContain('task_get');
+        expect(names('Deny task')).not.toContain('task_create');
+        expect(names('Deny task')).not.toContain('chat_tell');
+        expect(names('Deny task')).toContain('thread_spawn');
+        expect(names('Deny task')).toContain('chat_read');
+        expect(turnOf('Deny task')?.systemPrompt).toContain('Your delegated role denies these Clowdy tools');
+        expect(turnOf('Deny task')?.systemPrompt).toContain('task_create');
+        expect(names('Deny parent')).toContain('task_create');
+        expect(names('Deny parent')).toContain('chat_tell');
+        await expect(exec(thread.run(), 'task_list')).rejects.toThrow('has no task_list tool');
+
+        // A nested thread keeps its parent's denial whatever role it has, and adds its own role's.
+        const nested = await spawn(thread.run(), 'Nested code task', held(latch()), { role: 'code' });
+        expect(names('Nested code task')).not.toContain('task_list');
+        expect(names('Nested code task')).not.toContain('chat_tell');
+        expect(names('Nested code task')).not.toContain('worktree_name');
+        const plain = await spawn(thread.run(), 'Nested default task');
+        expect(names('Nested default task')).not.toContain('task_list');
+        expect(names('Nested default task')).toContain('chat_read');
+
+        // Settings edits apply to new threads only: the snapshot keeps the thread restricted on its next turn.
+        h.ok('settings.setDelegation', { settings: {} });
+        on('Deny followup', held(latch()));
+        await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Deny followup', mode: 'queue' });
+        gate.release();
+        await waitFor(() => !!turnOf('Deny followup'), 'deny followup');
+        expect(names('Deny followup')).not.toContain('task_list');
+        expect(names('Deny followup')).not.toContain('chat_tell');
+
+        // The bridge serves and calls only the tools it was given, through the `clowdy` command and the MCP server alike.
+        const { ToolBridge } = await import('../src/engine/acp/bridge');
+        const bridge = new ToolBridge();
+        const ended = new AbortController();
+        const run = runOf(thread.threadId);
+        const cli = bridge.register(toolsFor(toolDeps(h.daemon.services), run, 'autopilot'), ended.signal);
+        const mcp = bridge.register(toolsFor(toolDeps(h.daemon.services), run, 'autopilot', 'mcp'), ended.signal);
+        try {
+            const call = (access: typeof cli, name: string) =>
+                fetch(`${access.cli?.url ?? mcpUrl(access)}/call`, {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${access.cli?.auth ?? mcpToken(access)}` },
+                    body: JSON.stringify({ name, arguments: {} }),
+                }).then(response => response.json());
+            const listed = (access: typeof cli, path: string) =>
+                fetch(`${access.cli?.url ?? mcpUrl(access)}${path}`, {
+                    headers: { authorization: `Bearer ${access.cli?.auth ?? mcpToken(access)}` },
+                })
+                    .then(response => response.json())
+                    .then(body => (body as { tools: { name: string }[] }).tools.map(tool => tool.name));
+            expect(await listed(cli, '/cli/tools')).not.toContain('task_list');
+            expect(await listed(cli, '/cli/tools')).toContain('thread_list');
+            expect(await call(cli, 'task_list')).toEqual({ isError: true, text: 'Unknown tool task_list' });
+            expect(await call(cli, 'chat_tell')).toEqual({ isError: true, text: 'Unknown tool chat_tell' });
+            expect(await listed(mcp, '/tools')).toEqual([]);
+            expect(await call(mcp, 'task_list')).toEqual({ isError: true, text: 'Unknown tool task_list' });
+            expect((await call(cli, 'thread_list')).isError).toBe(false);
+        } finally {
+            ended.abort();
+            cli.dispose();
+            mcp.dispose();
+        }
+
+        // After a restart the snapshots still hold, the nested one with both denials.
+        const nestedRun = runOf(nested.threadId);
+        const plainRun = runOf(plain.threadId);
+        await h.stop();
+        const second = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(second);
+        const after = (run: Run) => toolsFor(toolDeps(second.daemon.services), run, 'autopilot').map(tool => tool.name);
+        expect(after(run)).not.toContain('task_list');
+        expect(after(nestedRun)).not.toContain('worktree_name');
+        expect(after(nestedRun)).not.toContain('chat_tell');
+        expect(after(plainRun)).not.toContain('task_get');
+        expect(after(parent.run)).toContain('task_get');
+    });
+
+    test("a role's Claude Code tool denial reaches only Claude Code sessions, adds up down the tree and holds across settings edits", async () => {
+        const { h, root, spawn, turnOf, exec, on } = await setup();
+        const parent = await root('Native parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    { id: 'reader', label: 'Reader', description: 'Reads only', deny: { claude: ['shell'] } },
+                    { id: 'offline', label: 'Offline', description: 'No web', deny: { claude: ['web'] } },
+                ],
+            },
+        });
+        const gate = latch();
+        const thread = await spawn(parent.run, 'Native claude task', held(gate), { role: 'reader', engine: 'claude' });
+        expect(turnOf('Native claude task')?.nativeToolDeny).toEqual({
+            agent: 'claude',
+            tools: ['Bash', 'Monitor', 'PowerShell'],
+        });
+        expect(turnOf('Native claude task')?.systemPrompt).toContain(
+            'Your delegated role removes these Claude Code tools from your session: Bash, Monitor, PowerShell'
+        );
+        expect(turnOf('Native claude task')?.systemPrompt).toContain('the `clowdy` command is not available either');
+        // No Clowdy tool is denied by a Claude Code denial.
+        expect(turnOf('Native claude task')?.tools.map(tool => tool.name)).toContain('task_list');
+        expect(turnOf('Native parent')?.nativeToolDeny).toBeUndefined();
+
+        // Another agent has no way to remove its own tools, so its session is not told of any and its prompt claims nothing.
+        await spawn(parent.run, 'Native fake task', held(latch()), { role: 'reader' });
+        expect(turnOf('Native fake task')?.nativeToolDeny).toBeUndefined();
+        expect(turnOf('Native fake task')?.systemPrompt).not.toContain('Claude Code tools');
+
+        // A nested thread keeps the shell denial and adds its role's.
+        await spawn(thread.run(), 'Native nested task', held(latch()), { role: 'offline', engine: 'claude' });
+        expect(turnOf('Native nested task')?.nativeToolDeny).toEqual({
+            agent: 'claude',
+            tools: ['Bash', 'Monitor', 'PowerShell', 'WebFetch', 'WebSearch'],
+        });
+
+        // Settings edits apply to new threads only.
+        h.ok('settings.setDelegation', { settings: {} });
+        on('Native followup', held(latch()));
+        await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Native followup', mode: 'queue' });
+        gate.release();
+        await waitFor(() => !!turnOf('Native followup'), 'native followup');
+        expect(turnOf('Native followup')?.nativeToolDeny).toEqual({
+            agent: 'claude',
+            tools: ['Bash', 'Monitor', 'PowerShell'],
+        });
+    });
+
+    test("a role's context choice reaches only sessions of its agent, narrows down the tree and holds across settings edits", async () => {
+        const { h, root, spawn, turnOf, exec, on, store } = await setup();
+        const parent = await root('Context parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'lean',
+                        label: 'Lean',
+                        description: 'Small sessions',
+                        context: { claude: { mcpServers: [] }, codex: { skillCatalog: false, mcpServers: ['a', 'b'] } },
+                    },
+                    {
+                        id: 'skills',
+                        label: 'Skills',
+                        description: 'No skill list',
+                        context: { claude: { skillCatalog: false }, codex: { mcpServers: ['b', 'c'] } },
+                    },
+                ],
+            },
+        });
+        const gate = latch();
+        const thread = await spawn(parent.run, 'Context claude task', held(gate), { role: 'lean', engine: 'claude' });
+        expect(turnOf('Context claude task')?.roleContext).toEqual({ agent: 'claude', context: { mcpServers: [] } });
+        expect(turnOf('Context parent')?.roleContext).toBeUndefined();
+
+        // A choice for another agent does not reach this one.
+        await spawn(parent.run, 'Context fake task', held(latch()), { role: 'lean' });
+        expect(turnOf('Context fake task')?.roleContext).toBeUndefined();
+
+        // A nested thread keeps what the role above it left out and adds its own; server selections keep only what both keep.
+        const nested = await spawn(thread.run(), 'Context nested task', held(latch()), {
+            role: 'skills',
+            engine: 'claude',
+        });
+        expect(turnOf('Context nested task')?.roleContext).toEqual({
+            agent: 'claude',
+            context: { skillCatalog: false, mcpServers: [] },
+        });
+        expect(getDelegationSnapshot(store.db, nested.threadId)?.context).toEqual({
+            claude: { skillCatalog: false, mcpServers: [] },
+            codex: { skillCatalog: false, mcpServers: ['b'] },
+        });
+
+        // Settings edits apply to new threads only.
+        h.ok('settings.setDelegation', { settings: {} });
+        on('Context followup', held(latch()));
+        await exec(parent.run, 'thread_tell', { thread: thread.threadId, message: 'Context followup', mode: 'queue' });
+        gate.release();
+        await waitFor(() => !!turnOf('Context followup'), 'context followup');
+        expect(turnOf('Context followup')?.roleContext).toEqual({ agent: 'claude', context: { mcpServers: [] } });
+    });
+
+    test("a role's context policy reaches sessions of every agent, keeps legacy choices and only narrows down the tree", async () => {
+        const { h, root, spawn, turnOf, store } = await setup();
+        const parent = await root('Policy parent', latch());
+        h.ok('settings.setDelegation', {
+            settings: {
+                profiles: [
+                    {
+                        id: 'lean',
+                        label: 'Lean',
+                        description: 'No optional servers',
+                        contextPolicy: { mcpServers: false },
+                        context: { claude: { skillCatalog: false } },
+                    },
+                    {
+                        id: 'skills',
+                        label: 'Skills',
+                        description: 'No skill list',
+                        contextPolicy: { skillCatalog: false },
+                    },
+                    { id: 'open', label: 'Open', description: 'Usual context' },
+                ],
+            },
+        });
+        const thread = await spawn(parent.run, 'Policy claude task', held(latch()), { role: 'lean', engine: 'claude' });
+        expect(turnOf('Policy claude task')?.roleContext).toEqual({
+            agent: 'claude',
+            context: { skillCatalog: false },
+            policy: { mcpServers: false },
+        });
+        // Any agent gets the policy: the engine applies what that agent supports and leaves the rest.
+        await spawn(parent.run, 'Policy fake task', held(latch()), { role: 'lean' });
+        expect(turnOf('Policy fake task')?.roleContext).toEqual({ agent: 'fake', policy: { mcpServers: false } });
+
+        const nested = await spawn(thread.run(), 'Policy nested task', held(latch()), {
+            role: 'skills',
+            engine: 'claude',
+        });
+        expect(getDelegationSnapshot(store.db, nested.threadId)).toMatchObject({
+            context: { claude: { skillCatalog: false } },
+            contextPolicy: { skillCatalog: false, mcpServers: false },
+        });
+        // A role with no policy below one that has it does not widen what the chat above left out.
+        const open = await spawn(thread.run(), 'Policy open task', held(latch()), { role: 'open', engine: 'claude' });
+        expect(getDelegationSnapshot(store.db, open.threadId)?.contextPolicy).toEqual({ mcpServers: false });
+    });
+
+    test('a Claude Code tool group a snapshot names but this version does not know fails the turn instead of denying nothing', async () => {
+        const { root, exec, store, runOf, turnOf } = await setup();
+        const parent = await root('Unknown group parent', latch());
+        setDelegationSnapshot(store.db, parent.chat.id, { id: 'reader', deny: { claude: ['teleport'] } });
+        const { threadId } = await exec(parent.run, 'thread_spawn', { prompt: 'Unknown group task', engine: 'claude' });
+        await waitFor(() => runOf(threadId).status === 'failed', 'the thread to fail');
+        expect(runOf(threadId).error).toContain('Unknown Claude Code tool group "teleport"');
+        expect(turnOf('Unknown group task')).toBeUndefined();
+    });
+
+    test('every Clowdy tool a chat gets can be denied, except asking the user and returning a worker result', async () => {
+        const { h, root } = await setup();
+        const parent = await root('Catalog parent', latch(), { mode: 'default' });
+        const names = toolsFor(toolDeps(h.daemon.services), parent.run, 'default', 'mcp').map(tool => tool.name);
+        expect(names).toContain('ask_user');
+        expect(names.filter(name => !(DELEGATION_TOOLS as string[]).includes(name))).toEqual(['ask_user']);
+    });
+
+    test('a role denial rejects an unknown category or tool when it is saved', async () => {
+        const { h } = await setup();
+        for (const deny of [{ categories: ['shell'] }, { tools: ['Bash'] }, { tools: ['workflow_result'] }]) {
+            const result = h.send('settings.setDelegation', {
+                settings: { profiles: [{ id: 'x', label: 'X', description: '', deny }] },
+            });
+            expect(result.ok).toBe(false);
+        }
+    });
+
+    test('removed built-in roles are not advertised or selectable', async () => {
+        const { h, root, project } = await setup();
+        const parent = await root('Role parent', latch());
+        const threads = h.daemon.services.threads;
+        h.ok('settings.setDelegation', { settings: { removedBuiltinRoles: ['review', 'advisor'] } });
+        expect(threads.roleCatalog().map(role => role.id)).not.toContain('review');
+        expect(threads.roleCatalog().map(role => role.id)).not.toContain('advisor');
+        expect(() =>
+            threads.resolveSelection(parent.run, getProject(h.store.db, project.id)!, { role: 'review' })
+        ).toThrow('Unknown delegation role');
+        h.ok('settings.setDelegation', { settings: { removedBuiltinRoles: [] } });
+        expect(
+            threads.resolveSelection(parent.run, getProject(h.store.db, project.id)!, { role: 'advisor' })
+                .delegationRole
+        ).toEqual({ id: 'advisor', label: 'Advisor' });
+    });
+
+    test('an unreadable delegation row leaves the built-in role catalog instead of failing', async () => {
+        const { h } = await setup();
+        h.store.db
+            .query(
+                "INSERT INTO app_settings (key, value) VALUES ('delegation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            )
+            .run('{"profiles":"bad"}');
+        expect(h.daemon.services.threads.roleCatalog().map(role => role.id)).toEqual([
+            'default',
+            'research',
+            'code',
+            'review',
+            'advisor',
+            'qa',
+            'design',
+        ]);
     });
 
     test('explicit engine and model override an unavailable role choice', async () => {
         const { h, root, spawn } = await setup();
         const parent = await root('Override parent', latch(), { model: 'big', effort: 'high' });
         h.ok('settings.setDelegation', {
-            settings: { research: { kind: 'model', engine: 'fake', model: 'gone', effort: 'low' } },
+            settings: { research: [{ kind: 'model', engine: 'fake', model: 'gone', effort: 'low' }] },
         });
         const thread = await spawn(parent.run, 'Override task', held(latch()), {
             role: 'research',
@@ -444,7 +937,9 @@ describe('thread_spawn', () => {
     test('persists strict configured model selection until the model changes', async () => {
         const { h, engine, root, spawn } = await setup();
         const parent = await root('Persist parent', latch());
-        h.ok('settings.setDelegation', { settings: { default: { kind: 'model', engine: 'claude', model: 'sonnet' } } });
+        h.ok('settings.setDelegation', {
+            settings: { default: [{ kind: 'model', engine: 'claude', model: 'sonnet' }] },
+        });
         const thread = await spawn(parent.run, 'Persist task');
         const runId = thread.run().id;
         expect(getRunWork(h.store.db, runId).strictModel).toBe(true);
@@ -461,7 +956,7 @@ describe('thread_spawn', () => {
     test('does not replace an unavailable configured provider', async () => {
         const { h, root, exec } = await setup();
         const parent = await root('Unavailable parent', latch());
-        h.ok('settings.setDelegation', { settings: { default: { kind: 'model', engine: 'missing', model: 'x' } } });
+        h.ok('settings.setDelegation', { settings: { default: [{ kind: 'model', engine: 'missing', model: 'x' }] } });
         await expect(exec(parent.run, 'thread_spawn', { prompt: 'Work' })).rejects.toThrow();
     });
 
@@ -912,7 +1407,7 @@ describe('thread_stop', () => {
 });
 
 describe('thread_output and thread_log', () => {
-    test("output is the latest turn's final answer, cut at 4,000 characters; a failed thread says why; background work it keeps open is listed", async () => {
+    test("output is the latest turn's complete final answer; a failed thread says why; background work it keeps open is listed", async () => {
         const { h, engine, exec, root, spawn, on } = await setup();
         const parent = await root('Plan the release', latch());
         const answered = await spawn(
@@ -944,18 +1439,11 @@ describe('thread_output and thread_log', () => {
             'The database is fine too.'
         );
 
-        const long = await spawn(parent.run, 'Write a lot', says('x'.repeat(5000)));
+        const report = `${'x'.repeat(4000)}😀${'y'.repeat(1000)}`;
+        const long = await spawn(parent.run, 'Write a lot', says(report));
 
         await waitFor(() => long.run().status === 'succeeded', 'the long answer');
-        expect((await exec(parent.run, 'thread_output', { thread: long.threadId })).text).toBe(
-            `${'x'.repeat(4000)}\n\n[... 1000 more characters cut ...]`
-        );
-
-        // A cut never splits an emoji (two UTF-16 units) in two: a lone half is not valid text, and a strict JSON reader refuses the result over it.
-        const emoji = `a${'😀'.repeat(2500)}`;
-
-        expect(clipOutput(emoji)).toBe(`a${'😀'.repeat(1999)}\n\n[... 1002 more characters cut ...]`);
-        expect(clip(`ab${'😀'.repeat(5)}`, 4)).toBe('ab…');
+        expect((await exec(parent.run, 'thread_output', { thread: long.threadId })).text).toBe(report);
 
         const failed = await spawn(parent.run, 'Fall over', async function* ({ number }) {
             yield { type: 'session', sessionId: `s-${number}` };
@@ -1179,7 +1667,7 @@ describe('thread limits', () => {
     test('snapshot keeps each configured limit and role independently after restart', async () => {
         const { h, engine } = await setup({ maxActiveThreads: 12, maxThreads: 120 });
         h.ok('settings.setThreadLimit', { key: 'maxThreads', value: 50 });
-        h.ok('settings.setDelegation', { settings: { default: { kind: 'inherit' } } });
+        h.ok('settings.setDelegation', { settings: { default: [] } });
         h.ok('settings.setThreadLimit', { key: 'maxThreadDepth', value: 2 });
         await h.stop();
         const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
@@ -1188,7 +1676,7 @@ describe('thread limits', () => {
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({
             threadLimits: { maxActiveThreads: 12, maxThreads: 50, maxThreadDepth: 2 },
-            delegation: { default: { kind: 'inherit' } },
+            delegation: { default: [] },
         });
     });
 
@@ -1763,7 +2251,8 @@ describe('notices to the parent', () => {
         const parent = await root('Plan the release', gate);
         const gateA = latch();
         const gateB = latch();
-        const a = await spawn(parent.run, 'Job A', answers(gateA, 'A is done'));
+        const report = `${'x'.repeat(4000)}😀 end`;
+        const a = await spawn(parent.run, 'Job A', answers(gateA, report));
         const b = await spawn(parent.run, 'Job B', answers(gateB, 'B is done'));
 
         gate.release();
@@ -1781,7 +2270,7 @@ describe('notices to the parent', () => {
 
         expect(noticesTo(parent.chat.id)).toHaveLength(1);
         expect([...notice].sort((x, y) => x.title.localeCompare(y.title))).toEqual([
-            finished(a.threadId, 'Job A', 'A is done'),
+            finished(a.threadId, 'Job A', report),
             finished(b.threadId, 'Job B', 'B is done'),
         ]);
         expect(engine.prompts).toContain(

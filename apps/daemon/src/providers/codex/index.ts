@@ -4,6 +4,7 @@ import { codexAccount } from './account';
 import { codexCommitRecipe } from './commitRecipe';
 import { codexModels } from './models';
 import { codexPullRequest } from './prRecipe';
+import { codexRoleContext } from './roleContext';
 import { codexTitleRecipe } from './titleRecipe';
 
 import type { Provider } from '../types';
@@ -57,6 +58,8 @@ export const codex: Provider = {
         // Fork or Edit, and a fork the adapter refuses fails with a message and creates nothing. Run the check in `real-checks.md` for Codex and turn the flag
         // off if it fails.
         fork: true,
+        // A delegation role's skill list and MCP server choices (`roleContext.ts`), through the same `CODEX_CONFIG` as the settings below.
+        roleContext: codexRoleContext,
         settings: [
             {
                 // Codex's memories are a feature that is off until the person turns it on, so "on" has to turn the feature on too; "off" is also stated, so a feature the person turned on in their own Codex does not reach Clowdy's runs.
@@ -90,17 +93,14 @@ export const codex: Provider = {
     models: codexModels,
     // The modes of `codex-acp@2.8.0` (`AgentMode`). Codex's permission profiles come from the person's own config and stay out. Only `agent-full-access` opens the
     // sandbox and the network; the others keep the workspace sandbox with the network off.
-    permissions: modePermissions(
-        [
-            { id: 'ask', mode: 'read-only', description: 'Asks before editing files or using the network' },
-            {
-                id: 'accept-edits',
-                mode: 'workspace-write',
-                description: 'Edits workspace files, asks before going outside them or using the network',
-            },
-            { id: 'auto', mode: 'agent', description: 'Reviews risky actions itself, asks about the rest' },
-            { id: 'full', mode: 'agent-full-access', description: 'No sandbox, never asks' },
-        ],
-        'auto'
-    ),
+    permissions: modePermissions([
+        { id: 'ask', mode: 'read-only', description: 'Asks before editing files or using the network' },
+        {
+            id: 'accept-edits',
+            mode: 'workspace-write',
+            description: 'Edits workspace files, asks before going outside them or using the network',
+        },
+        { id: 'auto', mode: 'agent', description: 'Reviews risky actions itself, asks about the rest' },
+        { id: 'full', mode: 'agent-full-access', description: 'No sandbox, never asks' },
+    ]),
 };

@@ -298,6 +298,8 @@ export interface SandboxRunOptions {
     ) => SandboxRuntimeError;
     /** Called once, as the run ends and before its promise settles: where a consumer takes back what it put on the run. It must not throw. */
     onEnd?: () => void;
+    /** Keep the context between evaluations. A script that only threw keeps it; one that was stopped, timed out or ran out of memory discards it. */
+    persistent?: boolean;
 }
 
 /**
@@ -328,6 +330,10 @@ export class SandboxRun {
     private poisoned = false;
     private resolve: (value: JsonValue) => void = () => {};
     private reject: (error: unknown) => void = () => {};
+    private installed?: QuickJSHandle;
+    private closed = false;
+    private started = false;
+    private readonly hostFunctions = new Map<string, (...args: QuickJSHandle[]) => QuickJSHandle | undefined>();
 
     constructor(
         private readonly engine: Engine,
@@ -377,6 +383,16 @@ export class SandboxRun {
     /** Runs the script and resolves with what it returned, as JSON (`undefined` becomes `null`), or rejects with the error that ended it. */
     run(script: SandboxScript): Promise<JsonValue> {
         return new Promise((resolve, reject) => {
+            if (this.closed || (this.options.persistent && !this.done && this.installed)) {
+                reject(new Error('The sandbox is unavailable'));
+                return;
+            }
+            this.done = false;
+            this.started = true;
+            this.reason = undefined;
+            this.interrupted = false;
+            this.timedOut = false;
+            this.interrupts = 0;
             this.resolve = resolve;
             this.reject = reject;
             this.scriptFile = script.script.file;
@@ -387,6 +403,25 @@ export class SandboxRun {
                 this.fail(error);
             }
         });
+    }
+
+    get disposed(): boolean {
+        return this.closed;
+    }
+
+    /** Release an idle persistent context. */
+    dispose(): void {
+        if (this.closed) return;
+        if (this.started && !this.done) throw new Error('The sandbox is running');
+        this.closed = true;
+        try {
+            this.installed?.dispose();
+            this.vm.dispose();
+            this.runtime.dispose();
+        } catch {
+            stats.abandoned += 1;
+        }
+        stats.open -= 1;
     }
 
     /** The run must stop for `reason`: a script that is running is interrupted, and the run ends from a microtask, never from inside the script's own call. */
@@ -574,19 +609,29 @@ export class SandboxRun {
         let body: QuickJSHandle | undefined;
 
         try {
+            this.hostFunctions.clear();
             script.host((name, implementation) => {
-                const handle = vm.newFunction(name, (...args) => implementation(...args) ?? undefined);
+                this.hostFunctions.set(name, implementation);
+                if (this.options.persistent && this.installed) return;
+                const handle = vm.newFunction(name, (...args) => this.hostFunctions.get(name)?.(...args) ?? undefined);
 
                 vm.setProp(host, name, handle);
                 handle.dispose();
             });
 
             this.enter();
-            install = this.unwrap(vm.evalCode(script.runtime.source, script.runtime.file));
+            if (this.options.persistent && this.installed) {
+                run = this.installed.dup();
+            } else {
+                install = this.unwrap(vm.evalCode(script.runtime.source, script.runtime.file));
+                this.enter();
+                run = this.unwrap(vm.callFunction(install, vm.undefined, host, argsText));
+                if (this.options.persistent) this.installed = run.dup();
+            }
             this.enter();
-            run = this.unwrap(vm.callFunction(install, vm.undefined, host, argsText));
-            this.enter();
-            body = this.unwrap(vm.evalCode(script.script.source, script.script.file));
+            body = this.unwrap(
+                vm.evalCode(script.script.source, script.script.file, this.options.persistent ? 128 : undefined)
+            );
             this.enter();
             this.root = this.unwrap(vm.callFunction(run, vm.undefined, body));
             this.checkDeadline();
@@ -715,6 +760,21 @@ export class SandboxRun {
         this.finish({ error: this.reason ?? reason });
     }
 
+    /**
+     * A persistent context survives a script that threw: nothing was cut off, the script was not stopped or timed out, and the heap is not full. What it
+     * left behind is its own bindings, which the next call can assign or declare again. Anything else discards the context.
+     */
+    private recoverable(error: Error): boolean {
+        return (
+            !!this.installed &&
+            !this.reason &&
+            !this.interrupted &&
+            !this.timedOut &&
+            !this.heapFull() &&
+            !error.message.includes(this.outOfMemory())
+        );
+    }
+
     /** Ends the run once: stops what is in flight, frees every handle, then settles the promise of `run`. */
     private finish(outcome: { value: JsonValue } | { error: Error }): void {
         if (this.done) {
@@ -740,10 +800,27 @@ export class SandboxRun {
 
         this.calls.clear();
 
+        if (this.options.persistent && !this.poisoned && ('value' in outcome || this.recoverable(outcome.error))) {
+            this.root?.dispose();
+            this.root = undefined;
+            this.hostFunctions.clear();
+
+            if ('value' in outcome) {
+                this.resolve(outcome.value);
+            } else {
+                this.reject(outcome.error);
+            }
+
+            return;
+        }
+
+        this.closed = true;
+
         // An engine cut off by an overflow of the host's stack cannot close: QuickJS would abort. Its memory is its own, and goes with it.
         if (!this.poisoned) {
             try {
                 this.root?.dispose();
+                this.installed?.dispose();
                 this.vm.dispose();
                 this.runtime.dispose();
             } catch {

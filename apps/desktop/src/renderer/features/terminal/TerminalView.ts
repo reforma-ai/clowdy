@@ -11,6 +11,7 @@ import { createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 
+import { PREFERRED_BROWSER_TARGET } from '../../../shared/browser';
 import { hotkeys } from '../../hotkeys/registry';
 import { isAppShortcut, shellSequence } from './shellKeys';
 import styles from './TerminalView.module.css';
@@ -251,10 +252,10 @@ export class TerminalView implements TerminalViewHandle {
         }
     }
 
-    /** Cmd+click (Ctrl+click off Mac) opens a link, as in native terminals; the shell decides which links go to the system browser. */
+    /** Cmd+click (Ctrl+click off Mac) opens a link using the browser preference. */
     #openLink(event: MouseEvent, uri: string): void {
         if (hotkeys.platform === 'darwin' ? event.metaKey : event.ctrlKey)
-            window.open(uri, '_blank', 'noopener,noreferrer');
+            window.open(uri, PREFERRED_BROWSER_TARGET, 'noopener,noreferrer');
     }
 
     /** `false` keeps xterm from handling the key. */

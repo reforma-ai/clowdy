@@ -5,6 +5,13 @@ const PROMPT = '\x1b[32mdev@clowdy\x1b[0m \x1b[34m~\x1b[0m $ ';
 
 const encoder = new TextEncoder();
 
+/** What a preview server's terminal shows (`TerminalInfo.server`): the command line it was started with, and how it ended when it has. */
+export interface FixtureServerTerminal {
+    name: string;
+    command: string;
+    exitCode?: number;
+}
+
 /**
  * A shell in memory: it prints a prompt, echoes what is typed, and answers a line with the line itself. A stand-in for the daemon's PTY so the terminal
  * can be drawn, typed into and screenshotted without one; it knows no real command except `exit`.
@@ -15,7 +22,13 @@ class FixtureShell {
     #line = '';
     readonly #streams = new Set<TerminalStreamHandlers>();
 
-    constructor(id: TerminalId, request: TerminalCreate, cwd: string, createdAt: number) {
+    constructor(
+        id: TerminalId,
+        request: TerminalCreate,
+        cwd: string,
+        createdAt: number,
+        server?: FixtureServerTerminal
+    ) {
         this.info = {
             id,
             projectId: request.projectId,
@@ -25,9 +38,18 @@ class FixtureShell {
             shell: 'zsh',
             cols: request.cols,
             rows: request.rows,
-            state: 'running',
+            state: server?.exitCode === undefined ? 'running' : 'exited',
+            ...(server?.exitCode !== undefined && { exitCode: server.exitCode }),
             createdAt,
+            ...(server && { server: server.name }),
         };
+
+        // A server's terminal holds the command that was typed and what it did, not a prompt that waits.
+        if (server) {
+            this.#screen = `${PROMPT}${server.command}\r\n${
+                server.exitCode === undefined ? '' : `Exited with code ${server.exitCode}\r\n`
+            }`;
+        }
     }
 
     open(handlers: TerminalStreamHandlers): TerminalStream {
@@ -109,8 +131,16 @@ export class FixtureTerminals {
             .map(shell => structuredClone(shell.info));
     }
 
-    /** Starts a shell in the folder, or in the worktree of it that `workspace` is (the transport has judged it), or in a folder below either. */
-    create(project: Project, request: TerminalCreate, workspace?: ChatWorkspace): TerminalInfo {
+    /**
+     * Starts a shell in the folder, or in the worktree of it that `workspace` is (the transport has judged it), or in a folder below either. With `server` it is the terminal of a
+     * preview server, named for it.
+     */
+    create(
+        project: Project,
+        request: TerminalCreate,
+        workspace?: ChatWorkspace,
+        server?: FixtureServerTerminal
+    ): TerminalInfo {
         const folder = project.folders.find(candidate => candidate.id === request.folderId);
 
         if (!folder) throw new Error(`Folder ${request.folderId} does not exist`);
@@ -120,7 +150,8 @@ export class FixtureTerminals {
             `trm_fixture${++this.#counter}`,
             request,
             request.path ? `${root}/${request.path}` : root,
-            Date.now()
+            Date.now(),
+            server
         );
 
         this.#shells.set(shell.info.id, shell);

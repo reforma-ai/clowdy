@@ -13,7 +13,8 @@ export type ComposerMentionKind =
     | 'task'
     | 'doc'
     | 'chat'
-    | 'attachment';
+    | 'attachment'
+    | 'annotation';
 
 export type ComposerMentionAttrs = {
     id: string;

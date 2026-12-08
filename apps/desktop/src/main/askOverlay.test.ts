@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ screen: { getCursorScreenPoint: () => ({ x: 730, y: 210 }) } }));
 
+import { IPC_CHANNELS } from '../shared/bridge';
 import {
     ASK_OVERLAY_NAME,
     ASK_OVERLAY_URL,
@@ -33,24 +34,73 @@ function fixture(id: number, zoom = 1) {
         isFocused: vi.fn(() => false),
         setBounds: vi.fn(),
         showInactive: vi.fn(),
+        focus: vi.fn(),
         hide: vi.fn(),
         destroy: vi.fn(),
+        setIgnoreMouseEvents: vi.fn(),
     });
     attachAskOverlay(parent as never);
-    let invoke: (event: unknown, bounds: unknown) => void = () => {};
+    const handlers = new Map<string, (...args: any[]) => void>();
     let cursor: (event: { sender: typeof contents; senderFrame: unknown; returnValue?: unknown }) => void = () => {};
     registerAskOverlayIpc({
         on: (_channel: string, callback: typeof cursor) => {
             cursor = callback;
         },
-        handle: (_channel: string, callback: typeof invoke) => {
-            invoke = callback;
+        handle: (channel: string, callback: (...args: any[]) => void) => {
+            handlers.set(channel, callback);
         },
     } as never);
-    return { parent, contents, child, event: { sender: contents, senderFrame: contents.mainFrame }, invoke, cursor };
+    return {
+        parent,
+        contents,
+        child,
+        event: { sender: contents, senderFrame: contents.mainFrame },
+        invoke: handlers.get(IPC_CHANNELS.askOverlayBounds)!,
+        surface: handlers.get(IPC_CHANNELS.surfaceOverlayBounds)!,
+        cursor,
+    };
 }
 
 describe('native Ask window', () => {
+    it('keeps bounded surfaces separate from Ask and from other windows', () => {
+        const first = fixture(410);
+        const second = fixture(411);
+        const id = '9a72820f-f986-44aa-9b99-2fbd119c4100';
+        const name = `clowdy-surface-${id}`;
+        expect(allowAskOverlay(first.contents as never, ASK_OVERLAY_URL, name)?.action).toBe('allow');
+        expect(allowAskOverlay(first.contents as never, ASK_OVERLAY_URL, name)).toBeUndefined();
+        expect(allowAskOverlay(first.contents as never, ASK_OVERLAY_URL, 'clowdy-surface-bad')).toBeUndefined();
+        expect(() => second.surface(second.event, id, null)).toThrow();
+        first.surface(first.event, id, { x: 20, y: 30, width: 100, height: 80 }, { ignoreMouseEvents: true });
+        first.contents.emit('did-create-window', first.child, { frameName: name });
+        expect(first.child.setBounds).toHaveBeenCalledWith({ x: 120, y: 230, width: 100, height: 80 });
+        expect(first.child.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true });
+        expect(allowAskOverlay(first.contents as never, ASK_OVERLAY_URL, ASK_OVERLAY_NAME)?.action).toBe('allow');
+        first.parent.emit('sheet-begin');
+        expect(first.child.hide).toHaveBeenCalled();
+        first.parent.emit('sheet-end');
+        first.surface(first.event, id, null);
+        expect(first.child.hide).toHaveBeenCalled();
+        first.contents.emit('did-start-navigation', {}, 'app://clowdy/', false, true);
+        expect(first.child.destroy).toHaveBeenCalledOnce();
+        first.parent.emit('closed');
+        second.parent.emit('closed');
+    });
+    it('focuses an interactive surface once only when the owning app is focused', () => {
+        const { parent, contents, child, event, surface } = fixture(412);
+        const id = '9a72820f-f986-44aa-9b99-2fbd119c4100';
+        const name = `clowdy-surface-${id}`;
+        const bounds = { x: 20, y: 30, width: 100, height: 80 };
+        allowAskOverlay(contents as never, ASK_OVERLAY_URL, name);
+        contents.emit('did-create-window', child, { frameName: name });
+        child.isVisible.mockReturnValue(true);
+        parent.isFocused.mockReturnValue(true);
+        surface(event, id, bounds, { focusOnShow: true });
+        surface(event, id, { ...bounds, x: 40 }, { focusOnShow: true });
+        expect(child.focus).toHaveBeenCalledOnce();
+        parent.emit('closed');
+    });
+
     it('provides the screen cursor only to the owning trusted app while its child exists', () => {
         const { parent, contents, child, event, cursor } = fixture(406, 1.25);
         const before = { ...event, returnValue: undefined as unknown };

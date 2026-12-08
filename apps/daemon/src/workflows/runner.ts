@@ -63,12 +63,43 @@ export class CallRunner {
 
         if (promptProblem === undefined) {
             try {
-                selection = this.host.select(ctx.run.originChatId, {
-                    ...(options.role !== undefined && { role: options.role }),
-                    ...(options.engine !== undefined && { engine: options.engine }),
-                    ...(options.model !== undefined && { model: options.model }),
-                    ...(options.effort !== undefined && { effort: options.effort }),
-                });
+                const matches = (previous: WorkflowCall, sameRun: boolean) => {
+                    const selected = previous.options.selection;
+                    // A role can be removed while a run is suspended. Matching calls of that same run keep their selection.
+                    return (
+                        (selected?.strictModel === true ||
+                            (sameRun &&
+                                selected !== undefined &&
+                                (selected.profile !== undefined || previous.options.role !== undefined))) &&
+                        previous.options.role === options.role &&
+                        previous.options.effort === options.effort &&
+                        previous.options.engine === options.engine &&
+                        previous.options.model === options.model &&
+                        previous.key ===
+                            callKey({
+                                prompt,
+                                selection: selected,
+                                ...(options.isolation !== undefined && { isolation: options.isolation }),
+                                schema: options.schema ?? null,
+                            })
+                    );
+                };
+                const recorded =
+                    ctx.book.nextMatching(previous => matches(previous, true)) ??
+                    (ctx.resume?.replaying
+                        ? ctx.resume.book.nextMatching(
+                              previous => answered(previous) && matches(previous, false),
+                              ctx.book
+                          )
+                        : undefined);
+                selection =
+                    recorded?.options.selection ??
+                    this.host.select(ctx.run.originChatId, {
+                        ...(options.role !== undefined && { role: options.role }),
+                        ...(options.engine !== undefined && { engine: options.engine }),
+                        ...(options.model !== undefined && { model: options.model }),
+                        ...(options.effort !== undefined && { effort: options.effort }),
+                    });
             } catch (error) {
                 refusal = errorMessage(error);
             }

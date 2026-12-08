@@ -65,12 +65,15 @@
 
 .detail {
     overflow-wrap: anywhere;
+    white-space: pre-wrap;
 }
 
 .outcome {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: var(--spacing-md);
+    margin-left: auto;
 }
 
 .outcome[data-tone='allowed'] {

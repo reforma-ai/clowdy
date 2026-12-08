@@ -179,6 +179,7 @@ describe('the folder of a chat', () => {
     });
 
     it('says the short hash of a detached HEAD in place of a branch, and so on hover', async () => {
+        vi.spyOn(store.transport, 'getGitHead').mockResolvedValue({ branch: '5c4d3e2', detached: true });
         vi.spyOn(store.transport, 'getProjectsInfo').mockImplementation(async () => [
             {
                 projectId: FIXTURE_PROJECT_ID,
@@ -507,6 +508,13 @@ describe('the folder of a chat that works in a worktree', () => {
             },
         ]);
 
+        // Both endpoints describe the same checkout; the head endpoint is authoritative for its current branch.
+        vi.spyOn(store.transport, 'getGitHead').mockImplementation(async () => {
+            const projects = await info();
+            const current = projects[0]?.workspaces?.find(row => row.workspaceId === workspace.id);
+            return current?.exists ? { branch: current.branch, detached: current.detached } : {};
+        });
+
         return info;
     };
 
@@ -566,6 +574,7 @@ describe('the folder of a chat that works in a worktree', () => {
     });
 
     it('names no branch until the read has answered, and none that the read does not know once the worktree is made', async () => {
+        vi.spyOn(store.transport, 'getGitHead').mockReturnValue(new Promise(() => undefined));
         const never = vi.spyOn(store.transport, 'getProjectsInfo').mockReturnValue(new Promise(() => undefined));
 
         await draw({ workspace });
@@ -710,8 +719,9 @@ describe('the folder of a chat that works in a worktree', () => {
         });
         await press(pill()!);
 
-        expect(items().map(row => row.textContent)).toEqual(['New chat', 'Copy path', 'Open in…']);
+        expect(items().map(row => row.textContent)).toEqual(['New chat', 'Copy path', 'Open in…', 'Remove worktree…']);
         expect(item('New chat').getAttribute('aria-disabled')).toBe('true');
+        expect(item('Remove worktree…').getAttribute('aria-disabled')).not.toBe('true');
     });
 
     it("is read only outside the desktop app, with the worktree's path on hover", async () => {

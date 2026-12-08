@@ -1,20 +1,21 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mainFolder } from '@clowdy/protocol';
+import { BROWSER_DISABLED_MESSAGE, mainFolder } from '@clowdy/protocol';
 
 import { spellReference } from '../domain/taskReferences';
 import { CLOWDY_TAG_PREFIX, clowdyTagged } from '../engine/tags';
+import { parseSkillFile, SKILL_FILE } from '../skills/frontmatter';
 import { clip } from './tool-kit';
 
 import type { BackgroundItem, ChatMode, Project, ProjectFolder, Task } from '@clowdy/protocol';
 
 /**
- * The system skill every run the daemon drives starts from: each one is a chat's orchestrator. It is named in the first message and its text is in the
- * system prompt, because a skill listing alone is advisory.
+ * The system skill every run the daemon drives starts from: each one is a chat's orchestrator. It is named in the system prompt and the first message, and
+ * the system prompt says where it is and when to read it (`skillPrompt`); its text is not inlined.
  */
 const ENTRY_SKILL = 'orchestrate';
 
-/** The system skill a thread's orchestrator also has in its system prompt: how a thread takes its assignment and reports to its parent. */
+/** The system skill a thread's orchestrator is also pointed to: how a thread takes its assignment and reports to its parent. */
 const THREAD_SKILL = 'thread';
 
 const INTRO = 'You are the orchestrator of a Clowdy chat. Follow clowdy:orchestrate.';
@@ -22,6 +23,29 @@ const INTRO = 'You are the orchestrator of a Clowdy chat. Follow clowdy:orchestr
 /** Undefined is used by callers without skill configuration. */
 export function skillAvailable(dir: string | undefined, name: string): boolean {
     return dir === undefined || existsSync(join(dir, 'skills', name, 'SKILL.md'));
+}
+
+export function computerSkillAvailable(dir: string | undefined): boolean {
+    if (!dir) return false;
+    try {
+        return !!readFileSync(join(dir, 'skills', 'computer-use', 'SKILL.md'), 'utf8')
+            .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+            .trim();
+    } catch {
+        return false;
+    }
+}
+
+/** Route computer work only when the run includes the CLI and the materialized skill exists. */
+export function computerUsePrompt(
+    skillsDir: string | undefined,
+    cliRegistered: boolean,
+    browserEnabled = true
+): string {
+    if (!skillsDir || !cliRegistered || !computerSkillAvailable(skillsDir)) return '';
+    if (!browserEnabled)
+        return `For interaction with a macOS app, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI is available. ${BROWSER_DISABLED_MESSAGE}, so there is no browser tool and the browser part of the computer CLI (cua.getBrowser, cua.listTabs, cua.getTab, cua.createBrowserTab) refuses, so ignore the browser sections of that skill. Do not offer to open or control websites in Clowdy; web search remains available for search.`;
+    return `For website interaction, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI or browser tool is available, unless the user chose another browser. Pass this guidance to subagents working on browser tasks. Web search remains available for search; the desktop may be unavailable or remote.`;
 }
 
 /**
@@ -198,39 +222,65 @@ export function systemPrompt(
         .join('\n');
 }
 
-/**
- * The text of a skill without its front matter, or `undefined` when it cannot be read. Skills are plain `SKILL.md`
- * files, so any agent can read them; loading them as a plugin is something only Claude Code does.
- */
-function skillBody(skillsDir: string, name: string): string | undefined {
+/** The description in a skill's front matter, or `undefined` when the skill cannot be read or has none. */
+function skillDescription(skillsDir: string, folder: string): string | undefined {
     try {
-        return readFileSync(join(skillsDir, 'skills', name, 'SKILL.md'), 'utf8')
-            .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
-            .trim();
+        const parsed = parseSkillFile(readFileSync(join(skillsDir, 'skills', folder, SKILL_FILE), 'utf8'), folder);
+
+        return parsed.ok ? parsed.description : undefined;
     } catch {
         return undefined;
     }
 }
 
+/** Skills the catalog leaves out: `computer-use` is routed by `computerUsePrompt` only when the run has the computer CLI, with the browser state. */
+const ROUTED_SKILLS = new Set(['computer-use']);
+
+/** The system skills a run can read, entry skills first, each with its description: what the materialized folder holds, so a disabled skill is absent. */
+function skillCatalog(skillsDir: string, entry: readonly string[]): string[] {
+    let folders: string[];
+
+    try {
+        folders = readdirSync(join(skillsDir, 'skills'))
+            .filter(name => !ROUTED_SKILLS.has(name))
+            .sort();
+    } catch {
+        return [];
+    }
+
+    const ordered = [...entry.filter(name => folders.includes(name)), ...folders.filter(name => !entry.includes(name))];
+
+    return ordered.flatMap(name => {
+        const description = skillDescription(skillsDir, name);
+
+        return description ? [`- clowdy:${name}: ${description}`] : [];
+    });
+}
+
 /**
- * The entry skill, in the system prompt, with where the other system skills are, and for a thread's run the thread skill after it. No agent is asked to
- * load a plugin: the skills it starts from are here, and the rest are files it reads when a skill says to follow them.
+ * Where the system skills are and what each is for, in the system prompt; their bodies are not. An agent reads a skill with its file tool when it needs it:
+ * the entry skill (and for a thread's run the thread skill) before work beyond a direct answer, the others when their description applies or a skill says to
+ * follow them. No agent is asked to load a plugin.
  */
 export function skillPrompt(skillsDir: string | undefined, thread = false): string {
     if (!skillsDir) {
         return '';
     }
 
-    const blocks = (thread ? [ENTRY_SKILL, THREAD_SKILL] : [ENTRY_SKILL]).flatMap(name => {
-        const body = skillBody(skillsDir, name);
-
-        return body ? [`<skill name="clowdy:${name}">\n${body}\n</skill>`] : [];
-    });
+    const entry = (thread ? [ENTRY_SKILL, THREAD_SKILL] : [ENTRY_SKILL]).filter(name =>
+        skillAvailable(skillsDir, name)
+    );
+    const catalog = skillCatalog(skillsDir, entry);
+    const names = entry.map(name => `clowdy:${name}`).join(' and ');
 
     return [
-        `System skills are plain files: \`clowdy:<name>\` is ${join(skillsDir, 'skills', '<name>', 'SKILL.md')}; a skill's references/ folder is beside its SKILL.md. The ${thread ? 'skills you start from are' : 'skill you start from is'} below. Read any other skill with your file tool when a skill says to follow it.`,
-        ...blocks,
-    ].join('\n\n');
+        `System skills are plain files: \`clowdy:<name>\` is ${join(skillsDir, 'skills', '<name>', SKILL_FILE)}; a skill's references/ folder is beside its SKILL.md. Their text is not in this prompt: read a skill with your file tool when its description applies or a skill says to follow it, and only the references it points you to.`,
+        entry.length > 0 &&
+            `Before work beyond a direct answer (changing files, tracked tasks, delegation, review, commits or pull requests), read ${names} and follow ${entry.length > 1 ? 'them' : 'it'}.`,
+        catalog.length > 0 && `Available:\n${catalog.join('\n')}`,
+    ]
+        .filter(Boolean)
+        .join('\n');
 }
 
 /** What every first message of a run starts with: the tag of the entry line. */
@@ -361,15 +411,19 @@ export function lostBackgroundMessage(items: readonly BackgroundItem[]): string 
 /** The link added to a pull request when attribution is on. Generation and the turn instruction share it. */
 export const PULL_REQUEST_ATTRIBUTION = 'Made with [Clowdy](https://github.com/reforma-ai/clowdy)';
 
+/** The trailer added to a commit when attribution is on. The daemon's commits and the turn instruction share it. */
+export const COMMIT_ATTRIBUTION = 'Co-Authored-By: Clowdy <noreply@clowdy.app>';
+
 /**
  * On every non-compact turn, including one that resumes a session: the preference can change between turns, and a
- * resumed session does not see an instruction that lived only in an earlier message.
+ * resumed session does not see an instruction that lived only in an earlier message. One setting covers commits and
+ * pull requests. Every turn pays for these words: add none without need.
  */
 export const PULL_REQUEST_ATTRIBUTION_TURN = [
-    'Before creating any pull request, consult `clowdy git pr-attribution`',
+    'Before creating any commit or pull request, consult `clowdy git pr-attribution`',
     '(or `"$CLOWDY_CLI" git pr-attribution`) and use its current enabled value.',
-    `When enabled, end the body with \`${PULL_REQUEST_ATTRIBUTION}\` once; when disabled, omit it.`,
-    'The user’s explicit instructions for that PR take precedence.',
+    `When enabled, end each commit message with the trailer \`${COMMIT_ATTRIBUTION}\` once and the PR body with \`${PULL_REQUEST_ATTRIBUTION}\` once; when disabled, omit both.`,
+    'The user’s explicit instructions for that commit or PR take precedence.',
     'If the setting cannot be read, do not assume it is enabled.',
-    'Pass this instruction to delegated agents creating PRs.',
+    'Pass this instruction to delegated agents creating commits or PRs.',
 ].join(' ');

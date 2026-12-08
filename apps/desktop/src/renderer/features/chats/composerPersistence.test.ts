@@ -116,6 +116,40 @@ describe('chat draft persistence', () => {
         expect(new NewChatDrafts('project').get(id)).toBeUndefined();
     });
 
+    it('keeps comments and an unfinished edit in separate new chat drafts after reopening', async () => {
+        const { NewChatDrafts } = await import('../../stores/NewChatDrafts');
+        const { setAnnotationDraft } = await import('./composerAnnotations');
+        const drafts = new NewChatDrafts('project');
+        const one = drafts.createOrOpen(null, null).id;
+        const two = drafts.forTask('task', plainTextToDoc(''), null).id;
+        const document = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const annotation = {
+            version: 1 as const,
+            id: 'note',
+            owner: { projectId: 'project', draftId: `@new-chat:project:${one}` },
+            comment: 'Change this',
+            page: { url: 'https://example.com', document, frame: document },
+            viewport: { width: 800, height: 600 },
+            target: { kind: 'regions' as const, rects: [{ x: 1, y: 2, width: 3, height: 4 }] },
+            screenshotId: 'image',
+        };
+        expect(
+            setAnnotationDraft(`@new-chat:project:${one}`, {
+                annotations: [annotation],
+                annotationEdit: { text: 'unfinished' },
+            })
+        ).toBe(true);
+        expect(
+            setAnnotationDraft(`@new-chat:project:${two}`, { annotations: [], annotationEdit: { text: 'other' } })
+        ).toBe(true);
+        const reloaded = new NewChatDrafts('project');
+        expect([
+            reloaded.get(one)?.annotations,
+            reloaded.get(one)?.annotationEdit,
+            reloaded.get(two)?.annotationEdit,
+        ]).toEqual([[annotation], { text: 'unfinished' }, { text: 'other' }]);
+    });
+
     it('reports storage failures instead of claiming the draft was saved', async () => {
         const { toast } = await import('@clowdy/components/Toast');
         const { saveDraftStorage } = await import('./draftStorage');
@@ -129,6 +163,21 @@ describe('chat draft persistence', () => {
         expect(saveDraftStorage(storage, 'draft', { text: 'new' })).toBe(false);
         expect(warning).toHaveBeenCalledOnce();
         warning.mockRestore();
+    });
+
+    it('keeps the saved comment draft when a later write fails', async () => {
+        const { annotationDraftOf, setAnnotationDraft } = await import('./composerAnnotations');
+        expect(setAnnotationDraft('chat-comments', { annotations: [], annotationEdit: { text: 'saved' } })).toBe(true);
+        const storageModule = await import('../../stores/storage');
+        const storage = vi.spyOn(storageModule, 'browserStorage').mockReturnValue({
+            getItem: () => null,
+            setItem: () => {
+                throw new Error('quota');
+            },
+        });
+        expect(setAnnotationDraft('chat-comments', { annotations: [], annotationEdit: { text: 'lost' } })).toBe(false);
+        expect(annotationDraftOf('chat-comments').annotationEdit).toEqual({ text: 'saved' });
+        storage.mockRestore();
     });
 
     it('keeps a cleared draft empty in memory if saving its removal fails', async () => {

@@ -96,6 +96,7 @@ describe('Kimi Code as a provider', () => {
 
         s.signIn();
         s.set('start-mode', 'default');
+        s.registry.update('kimi', { permission: 'ask' });
 
         const engine = new AcpEngine('kimi', { registry: s.registry, bridge: new ToolBridge() });
         const events = await collect(
@@ -106,9 +107,8 @@ describe('Kimi Code as a provider', () => {
         expect(s.log().filter(line => line.startsWith('set '))).toEqual([]);
     });
 
-    test('offers three presets and starts on `ask`; the modes of ask and auto are required, not guessed', () => {
+    test('offers three presets; the modes of ask and auto are required, not guessed', () => {
         expect(kimi.permissions?.presets.map(preset => preset.id)).toEqual(['ask', 'auto', 'full']);
-        expect(kimi.permissions?.default).toBe('ask');
         // A CLI that no longer offers the mode fails the start instead of running on another one.
         expect(kimi.permissions?.apply('ask')).toMatchObject({ mode: 'default', strictMode: true });
         expect(kimi.permissions?.apply('auto')).toMatchObject({ mode: 'yolo', strictMode: true });
@@ -202,7 +202,12 @@ describe('Kimi Code update and install', () => {
         const done = await settle();
 
         expect(done.version).toBe('2.9.0');
-        expect(done.maintenance).toEqual({ state: 'done', action: 'update', message: 'Updated from 2.8.1 to 2.9.0' });
+        expect(done.maintenance).toEqual({
+            state: 'done',
+            action: 'update',
+            message: 'Updated from 2.8.1 to 2.9.0',
+            log: 'Updated @moonshot-ai/kimi-code to 2.9.0. Restart the CLI to use the new version.\n',
+        });
         expect(s.log()).toContain('kimi update --yes');
         maintenance.stop();
     });
@@ -216,6 +221,7 @@ describe('Kimi Code update and install', () => {
             state: 'done',
             action: 'update',
             message: 'Kimi Code is already up to date (v2.8.1).',
+            log: 'Kimi Code is already up to date (v2.8.1).\n',
         });
         maintenance.stop();
     });

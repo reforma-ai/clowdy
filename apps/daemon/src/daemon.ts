@@ -18,16 +18,28 @@ import { GitWrites } from './git/commit';
 import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
+import { GitInit } from './git/init';
 import { CommitMessages } from './git/message';
+import { CreatePullRequests as NativeCreatePullRequests } from './git/nativeCreatePullRequest';
+import { GitPublish as NativeGitPublish } from './git/nativePublish';
+import { PullRequests as NativePullRequests } from './git/nativePullRequest';
 import { PullRequests } from './git/pullRequest';
 import { GitRemote } from './git/remote';
 import { treeReadsAfterRest } from './git/state';
 import { GitSwitch } from './git/switch';
 import { WriteEnvironment } from './git/writeEnv';
+import { announceGitHubChanged } from './github/announce';
+import { GitHubAppAuth } from './github/appAuth';
+import { createAppTokenStore } from './github/appWindowsStore';
+import { GitHubConnection } from './github/connection';
+import { GitHubGitTransport } from './github/gitTransport';
+import { GitHubRepositoryModes } from './github/repositoryModes';
+import { GitHubSetupService } from './github/setup';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
 import { PowerService, type SleepBlocker } from './power';
+import { inheritedEnv } from './process/env';
 import { announceAgentsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
@@ -43,6 +55,7 @@ import { ChatQueue } from './runs/queue';
 import { RunService } from './runs/service';
 import { ThreadService } from './runs/threads';
 import { toolsFor } from './runs/tools';
+import { ServerService } from './servers/service';
 import { SkillsService } from './skills/service';
 import { Store } from './store';
 import { runTerminalOperation } from './terminals/operation';
@@ -57,6 +70,8 @@ import type { Services } from './commands';
 import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
 import type { EventLogPrunerOptions } from './maintenance/eventLog';
+import type { OperationRunner } from './providers/maintenance';
+import type { ServerTuning } from './servers/service';
 
 /** Set by `scripts/bundle.ts`: the version of the app bundle this daemon was built into. */
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
@@ -82,8 +97,16 @@ export interface DaemonOptions {
     models?: ModelCatalog;
     /** Replaces the terminal service; tests use it to run a shell of their own on a PTY of their own. */
     terminals?: TerminalService;
+    /** The timings of the preview servers' look at their ports and of the sweep of those whose place is gone; tests shorten them. */
+    servers?: ServerTuning;
     /** Replaces the reader of pull requests; tests use it to put a `gh` of their own in the place of the person's. */
-    pullRequests?: PullRequests;
+    nativePullRequests?: NativePullRequests;
+    pullRequests?: Pick<PullRequests, 'read' | 'readHistory' | 'archiveHistory' | 'baseHint' | 'forget' | 'stop'> &
+        Partial<Pick<PullRequests, 'clearModeCache'>>;
+    /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
+    github?: GitHubSetupService;
+    /** Replaces the GitHub App connection; tests use it to put a mocked GitHub and a store of their own in the place of the real ones. */
+    githubApp?: GitHubAppAuth;
     /** Replaces the environment of the git writes and its search for the signing agent; tests use it to put an `ssh` and a shell of their own in the place of the person's. */
     gitEnvironment?: WriteEnvironment;
     /** Replaces the runner of the agents' no-tools runs (commit messages); tests use it to give a run a limit of its own. */
@@ -153,8 +176,19 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const chatTitles = new ChatTitles({ store, agents, generation: textGeneration });
         const eventLog = new EventLogPruner(store, options.eventLog);
         // A turn asks for its tools when it starts, by which time the thread service below exists.
+        // The one GitHub App connection: the only holder of the user's GitHub token, which reaches built-in source control operations through a callback and nothing else.
+        const githubApp =
+            options.githubApp ?? new GitHubAppAuth({ store: createAppTokenStore(join(config.dataDir, 'github-app')) });
+        // Native Git is the default; App transport requires an explicit repository preference.
+        const githubModes = new GitHubRepositoryModes(store.db);
+        const gitNetwork = new GitHubGitTransport({
+            modes: githubModes,
+            tokens: githubApp,
+            directory: join(config.dataDir, 'github-git'),
+        });
         const driver = new RunDriver({
             store,
+            gitNetwork,
             config,
             runs,
             engines,
@@ -187,7 +221,18 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
         const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents });
         const completions = new ChatCompletions(store, queue);
-        const threads = new ThreadService({ store, config, runs, driver, queue, attachments, agents, notices });
+        const threads = new ThreadService({
+            store,
+            config,
+            runs,
+            driver,
+            queue,
+            attachments,
+            agents,
+            notices,
+            usageOf: id => providers.usageOf(id),
+            modelsOf: id => models.known(id),
+        });
         // After the threads, whose selection and depth rules the workers follow. The workers take over `RunService.workerResults`, the door of the `workflow_result` tool.
         const workers = new WorkflowWorkers(
             { store, config, runs, driver, queue, attachments, agents, threads, autopilot },
@@ -195,22 +240,48 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         );
         const workflows = new WorkflowService({ store, host: workers, config, delay: options.workflowDelay });
         const terminals = options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') });
+        // What an install runs in: a terminal of the personal space, which the person watches.
+        const operationRunner: OperationRunner = (command, signal, onStart) => {
+            const project = getPersonalProject(store.db);
+            if (!project) throw new Error('The personal space is not available on this machine');
+            return runTerminalOperation(terminals, project, command, signal, onStart);
+        };
+        const models =
+            options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() });
         const providers =
             options.providers ??
             new ProvidersService({
                 registry: agents,
                 providers: agents.providerDeclarations(),
                 dataDir: config.dataDir,
-                operationRunner: (command, signal, onStart) => {
-                    const project = getPersonalProject(store.db);
-                    if (!project) throw new Error('The personal space is not available on this machine');
-                    return runTerminalOperation(terminals, project, command, signal, onStart);
-                },
+                operationRunner,
+                onSignedIn: id => models.forget(id),
                 announce: () => announceAgentsChanged(store),
             });
         const files = new FilesService();
         // One environment for every write, so the signing agent found for a commit is the one a push uses.
         const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
+        // API operations follow the repository mode; new repositories publish through the existing gh login.
+        const nativePullRequests =
+            options.nativePullRequests ??
+            (options.pullRequests instanceof NativePullRequests ? options.pullRequests : new NativePullRequests());
+        const useApp = async (place: import('./domain/places').Place) => {
+            const route = await gitNetwork.route({ cwd: place.path, remote: 'origin' }, inheritedEnv());
+            return route !== undefined && githubModes.read(route.owner, route.name) === 'app';
+        };
+        const pullRequests =
+            options.pullRequests ?? new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
+        const gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
+        const gitPublish = new NativeGitPublish({ store, pullRequests: nativePullRequests, remote: gitRemote });
+        // Settings uses the same native gh discovery and account reader as source control.
+        const github =
+            options.github ??
+            new GitHubSetupService({
+                pullRequests: nativePullRequests,
+                publish: gitPublish,
+                operationRunner,
+                announce: () => announceGitHubChanged(store),
+            });
         const archiveRetention = new ArchiveRetentionService(
             store,
             () => services,
@@ -218,6 +289,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         );
         const services: Services = {
             browser,
+            githubApp,
+            githubConnection: new GitHubConnection({
+                modes: githubModes,
+                modeChanged: () => pullRequests.clearModeCache?.(),
+                auth: githubApp,
+                network: gitNetwork,
+                announce: () => announceGitHubChanged(store),
+            }),
             config,
             store,
             runs,
@@ -234,27 +313,48 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             skills,
             agents,
             providers,
-            models: options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() }),
+            models,
             terminals,
-            pullRequests: options.pullRequests ?? new PullRequests(),
+            servers: new ServerService({ ...options.servers, store, terminals }),
+            pullRequests,
             createPullRequests: new CreatePullRequests(
                 agents,
                 providers,
                 new PullRequestDescriptions({
                     target: id => agents.probeTarget(id),
                     providers: agents.providerDeclarations(),
-                })
+                }),
+                githubApp,
+                {
+                    useApp,
+                    native: new NativeCreatePullRequests(
+                        agents,
+                        providers,
+                        new PullRequestDescriptions({
+                            target: id => agents.probeTarget(id),
+                            providers: agents.providerDeclarations(),
+                        })
+                    ),
+                }
             ),
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
-            gitRemote: new GitRemote({ store, environment: gitEnvironment }),
-            gitClone: new GitClone({ projectsDir: config.projectsDir, environment: gitEnvironment }),
+            gitRemote,
+            gitClone: new GitClone({
+                projectsDir: config.projectsDir,
+                environment: gitEnvironment,
+                network: gitNetwork,
+            }),
             gitBranchMerge: new GitBranchMerge({
                 store,
                 environment: gitEnvironment,
                 workspacesDir: config.workspacesDir,
+                network: gitNetwork,
             }),
-            gitSwitch: new GitSwitch({ store, environment: gitEnvironment }),
+            gitSwitch: new GitSwitch({ store, environment: gitEnvironment, network: gitNetwork }),
             gitDiscard: new GitDiscard({ store, environment: gitEnvironment }),
+            gitInit: new GitInit({ store }),
+            gitPublish,
+            github,
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),
         };
 
@@ -287,6 +387,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
                 await services.gitClone.stop();
+                // Before the terminals, which hang their shells up and let go of what a server's group would still hold.
+                await services.servers.stopAll();
                 services.terminals.stop();
                 services.pullRequests.stop();
                 services.createPullRequests.stop();
@@ -295,6 +397,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.gitBranchMerge.stop();
                 services.gitSwitch.stop();
                 services.gitDiscard.stop();
+                services.gitInit.stop();
+                services.gitPublish.stop();
+                services.github.stop();
                 chatTitles.stop();
                 services.commitMessages.stop();
                 await pruning;

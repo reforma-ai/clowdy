@@ -62,6 +62,8 @@ export class AcpEngine implements AgentEngine {
         additionalDirectories,
         systemPrompt,
         tools,
+        nativeToolDeny,
+        roleContext,
         signal,
     }: EngineForkOptions): Promise<EngineFork> {
         const session = new AcpSession(
@@ -72,6 +74,8 @@ export class AcpEngine implements AgentEngine {
                 systemPrompt,
                 resumeSessionId: sessionId,
                 tools: tools ?? [],
+                nativeToolDeny,
+                roleContext,
                 signal: signal ?? new AbortController().signal,
             },
             this.sessionDeps()

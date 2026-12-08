@@ -78,6 +78,14 @@ export interface AgentSpec {
     /** Sent as the `_meta` of `session/new`: options the agent's adapter reads (Claude's adapter takes SDK options under `claudeCode.options`). */
     sessionMeta?: Record<string, unknown>;
     /**
+     * The session's `_meta` (as settings and the permission preset folded it) with `tools`, the agent's own tools a run may not have, added to what its
+     * adapter removes from the session. It only adds: what the settings deny stays denied. Only an agent whose adapter is known to remove the tools has
+     * it (Claude Code: `disallowedTools`); a run that denies tools of an agent without it is refused (`NativeToolDeny`).
+     */
+    denyNativeTools?: (meta: Record<string, unknown> | undefined, tools: readonly string[]) => Record<string, unknown>;
+    /** What a delegation role can change about what this agent loads into a session (`RoleContextAdapter`). Absent: nothing, and a role's choice for it refuses the turn. */
+    roleContext?: RoleContextAdapter;
+    /**
      * For an agent that takes the system prompt in the `_meta` of its session requests and not in the `systemPrompt` field (Antigravity's `_meta.antigravity.systemPrompt.append`): the
      * `_meta` that carries `text`, merged into `sessionMeta` on `session/new`, `session/resume` and `session/load` (the agent forgets it between processes, so every request needs it).
      * Its session then has the prompt, and the first message is not put behind it. ACP v1 only.
@@ -153,6 +161,38 @@ export interface AgentSpec {
      * only after a real check shows that the shell route fails for the agent or needs a person's approval on every call (`.briefback/task-cli/research/real-agents.md`).
      */
     taskTools?: TaskChannel;
+}
+
+/** What an agent starts with that a role's context choice can change: its environment and the `_meta` of its session requests. */
+export interface RoleContextStart {
+    env: Record<string, string>;
+    sessionMeta?: Record<string, unknown>;
+}
+
+/**
+ * How a delegation role's context policy (`DelegationContextPolicy`, and legacy `DelegationAgentContext`) reaches an agent, declared by its provider module for the parts its adapter was
+ * checked to apply (`AgentRoleContextSupport` tells clients). Each part only takes away from what the agent loads: permissions, hooks, policy and the
+ * runtime's own MCP server stay as they are.
+ */
+export interface RoleContextAdapter {
+    /** The list of the agent's skills can be left out of a session. */
+    skillCatalog?: boolean;
+    /**
+     * The optional MCP servers can be left out. `select`: a legacy selection can also keep some of the person's own servers by name; `none`: only all of
+     * them can be left out.
+     */
+    mcpServers?: 'select' | 'none';
+    /** For a person: what stays loaded when the optional servers are left out, for an agent that cannot leave out all of them. */
+    note?: string;
+    /**
+     * The start with `context` applied; only parts declared above are ever passed. `env` is the whole environment the process would get (the daemon's
+     * own with the agent's on top), for what the agent reads from it. A refusal when the start cannot carry the choice: the turn does not start then.
+     */
+    apply: (
+        start: RoleContextStart,
+        context: { skillCatalog?: false; mcpServers?: string[] },
+        env: Readonly<Record<string, string | undefined>>
+    ) => RoleContextStart | { refused: string };
 }
 
 /** The two doors to the runtime's task tools (`AgentSpec.taskTools`). */

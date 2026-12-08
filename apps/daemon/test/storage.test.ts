@@ -48,6 +48,38 @@ const tables = (db: Database) =>
 const version = (db: Database) => (db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
 
 describe('migrations', () => {
+    test('version 55 leaves older thread roles unknown and keeps new role labels across reopen', () => {
+        const path = join(tempDir(), 'clowdy.db');
+        const before = openDatabase(
+            path,
+            MIGRATIONS.filter(migration => migration.version < 55)
+        );
+        before
+            .query('INSERT INTO projects (id, name, task_prefix, created_at) VALUES (?, ?, ?, ?)')
+            .run('prj_1', 'Old', 'OLD', 1);
+        before
+            .query('INSERT INTO chats (id, project_id, title, mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run('cht_parent', 'prj_1', 'Parent', 'default', 1, 1);
+        before
+            .query(
+                'INSERT INTO chats (id, project_id, title, mode, parent_chat_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+            )
+            .run('cht_old', 'prj_1', 'Old thread', 'default', 'cht_parent', 1, 1);
+        before.close();
+        const db = openDatabase(path);
+        expect(getChat(db, 'cht_old')?.delegationRole).toBeUndefined();
+        const parent = getChat(db, 'cht_parent')!;
+        const delegationRole = { id: 'research', label: 'Research' };
+        const thread = { ...parent, id: 'cht_new', title: 'New thread', parentChatId: parent.id, delegationRole };
+        upsertChat(db, thread);
+        upsertChat(db, { ...thread, title: 'Renamed thread', delegationRole: undefined });
+        db.close();
+        const reopened = openDatabase(path);
+        expect(getChat(reopened, 'cht_new')?.delegationRole).toEqual(delegationRole);
+        expect(getChat(reopened, 'cht_old')?.delegationRole).toBeUndefined();
+        reopened.close();
+    });
+
     test('version 38 keeps an older pending prompt while adding empty attachment references', () => {
         const path = join(tempDir(), 'clowdy.db');
         const before = openDatabase(

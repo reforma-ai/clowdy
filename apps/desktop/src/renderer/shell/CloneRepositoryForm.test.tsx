@@ -12,6 +12,7 @@ import { homeFolder } from '../shared/homeFolder';
 import { openCloneRepository } from './CloneRepositoryForm';
 
 import type { GitCloneRequest, GitCloneTarget } from '@clowdy/protocol';
+import type { CloneJob } from './cloneJob';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,7 +41,9 @@ async function open(overrides: Partial<Transport> = {}, bridge?: { chooseDirecto
     toastRoot = createRoot(toastHost);
     await act(async () => toastRoot.render(<ToastRegion />));
     onAdd = vi.fn();
-    act(() => openCloneRepository({ transport: overrideTransport(new FixtureTransport(), overrides), onAdd }));
+    // What a list does with the clone, as a list that shows no row for it does: the folder is added once it is made.
+    const onClone = (job: CloneJob) => void job.result.then(made => made !== undefined && onAdd([made]));
+    act(() => openCloneRepository({ transport: overrideTransport(new FixtureTransport(), overrides), onClone }));
     await settle();
 }
 

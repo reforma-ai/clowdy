@@ -1,0 +1,106 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { FixtureTransport } from '../../../daemon/fixtureTransport';
+import { overrideTransport } from '../../../daemon/testing';
+import { GitHubAppConnection } from './GitHubAppConnection';
+
+import type { Transport } from '../../../daemon/transport';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+});
+
+async function render(transport: Transport, settings = false) {
+    await act(async () => root.render(<GitHubAppConnection transport={transport} settings={settings} />));
+}
+async function press(label: string) {
+    await act(async () => {
+        const button = [...container.querySelectorAll('button')].find(item => item.textContent === label);
+        expect(button, label).toBeDefined();
+        button!.click();
+    });
+}
+
+it('authorizes without gh, shows the device code and cancels without completing later', async () => {
+    const base = new FixtureTransport({ gitWrites: { github: 'not_signed_in' }, gitHub: { signin: 'running' } });
+    await render(base);
+    await press('Connect GitHub App');
+    expect(container.textContent).toContain('ABCD-1234');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://github.com/login/device');
+    await press('Cancel authorization');
+    expect(container.textContent).not.toContain('ABCD-1234');
+    expect((await base.getGitHubAppStatus()).connected).toBe(false);
+});
+
+it('disconnects the GitHub App and keeps the disconnected state after remount', async () => {
+    const base = new FixtureTransport();
+    await render(base, true);
+    expect(container.textContent).toContain('Connected');
+    expect(
+        [...container.querySelectorAll('a')].some(item =>
+            item.getAttribute('href')?.includes('/clowdy-app/installations/new')
+        )
+    ).toBe(true);
+    await press('Disconnect GitHub App');
+    expect((await base.getGitHubAppStatus()).connected).toBe(false);
+    await act(async () => root.render(null));
+    await render(base, true);
+    expect(container.textContent).toContain('Connect GitHub App');
+});
+
+it('refreshes after returning from GitHub and reports a failed status read with retry', async () => {
+    const base = new FixtureTransport();
+    const read = vi.fn(() => base.getGitHubAppStatus());
+    await render(overrideTransport(base, { getGitHubAppStatus: read }));
+    read.mockRejectedValueOnce(new Error('GitHub is unavailable'));
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(container.textContent).toContain('GitHub is unavailable');
+    await press('Try again');
+    expect(container.textContent).not.toContain('GitHub is unavailable');
+    expect(read).toHaveBeenCalledTimes(3);
+});
+
+it('follows the current cursor and keeps Connect pending until the code arrives', async () => {
+    const base = new FixtureTransport();
+    let event: Parameters<Transport['subscribe']>[1] | undefined;
+    let status = { connected: false, installUrl: 'https://github.com/apps/clowdy-app/installations/new' } as Awaited<
+        ReturnType<Transport['getGitHubAppStatus']>
+    >;
+    const subscribe = vi.fn((cursor: number, callback: Parameters<Transport['subscribe']>[1]) => {
+        event = callback;
+        return () => {};
+    });
+    await render(
+        overrideTransport(base, {
+            getRootSnapshot: async () => ({ ...(await base.getRootSnapshot()), cursor: 42 }),
+            subscribe,
+            getGitHubAppStatus: async () => status,
+            startGitHubAppAuthorization: async () => {
+                status = { ...status, authorizing: true };
+            },
+        })
+    );
+    expect(subscribe.mock.calls[0]?.[0]).toBe(42);
+    await press('Connect GitHub App');
+    expect(container.querySelector('button[data-pending="true"]')).not.toBeNull();
+    status = {
+        ...status,
+        authorizing: false,
+        authorization: { userCode: 'CODE-1234', verificationUri: 'https://github.com/login/device', expiresAt: 1234 },
+    };
+    await act(async () => event?.({ cursor: 43, at: 0, projectId: 'test', data: { type: 'github.changed' } }));
+    expect(container.textContent).toContain('CODE-1234');
+});

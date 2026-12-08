@@ -1,6 +1,11 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
+import {
+    equivalentAnnotationEvidence,
+    groupedAnnotationPng,
+    readAnnotationEvidence,
+} from '@clowdy/protocol/browserAnnotationEvidence';
 
 import { safeImageDimensions } from '../../imageDimensions';
 
@@ -62,16 +67,88 @@ export async function promptImages(
     capable: boolean
 ): Promise<(TextContent | ImageContent)[]> {
     const content: (TextContent | ImageContent)[] = [{ type: 'text', text }];
+    const annotations = files.filter(file => file.annotation);
+    if (annotations.length && !capable) throw new Error('This provider cannot receive browser comment images');
+    if (annotations.length && Buffer.byteLength(JSON.stringify(text)) > MAX_PROMPT_TEXT_BYTES)
+        throw new Error('The message is too large to send browser comment images');
     if (!capable || Buffer.byteLength(JSON.stringify(text)) > MAX_PROMPT_TEXT_BYTES) return content;
     let total = 0;
     let count = 0;
-    for (const file of files) {
-        if (count >= MAX_ATTACHMENTS_PER_MESSAGE || total + file.size > MAX_IMAGE_TOTAL) continue;
-        const image = await readImage(file);
-        if (!image) continue;
+    // Large combined/recovered prompts retain the original sequential path and its existing byte/count bounds.
+    const canGroup =
+        annotations.length <= 8 && annotations.reduce((sum, file) => sum + file.size, 0) <= MAX_IMAGE_TOTAL;
+    const loaded = canGroup
+        ? await Promise.all(annotations.map(async file => ({ file, image: await readImage(file) })))
+        : [];
+    let evidenceBudget = 64 * 1024 * 1024;
+    const groups: (typeof loaded)[] = [];
+    const evidence = loaded.map(({ image }) => {
+        const result =
+            image?.mimeType === 'image/png'
+                ? readAnnotationEvidence(Buffer.from(image.data, 'base64'), evidenceBudget)
+                : undefined;
+        if (result) evidenceBudget -= result.pixels.length;
+        return result;
+    });
+    for (const [index, item] of loaded.entries()) {
+        const e = evidence[index];
+        const group = e
+            ? groups.find(group =>
+                  group.every(member => {
+                      const other = evidence[loaded.indexOf(member)];
+                      return other && equivalentAnnotationEvidence(e, other);
+                  })
+              )
+            : undefined;
+        if (group) group.push(item);
+        else groups.push([item]);
+    }
+    const deliveries: { file: AgentFile; image?: ImageContent; mapping?: string }[] = canGroup
+        ? []
+        : annotations.map(file => ({ file }));
+    for (const group of groups) {
+        if (group.length > 1) {
+            try {
+                const png = groupedAnnotationPng(
+                    group.map(member => ({
+                        evidence: evidence[loaded.indexOf(member)]!,
+                        number: loaded.indexOf(member) + 1,
+                    }))
+                );
+                if (png.length > MAX_IMAGE_BYTES) throw new Error('Grouped image exceeds limit');
+                deliveries.push({
+                    file: { ...group[0]!.file, size: png.length },
+                    image: { type: 'image', mimeType: 'image/png', data: png.toString('base64') },
+                    mapping:
+                        'Combined historical browser evidence. Numbered marks map to original screenshot paths:\n' +
+                        group
+                            .map(member => `Mark ${loaded.indexOf(member) + 1}: ${JSON.stringify(member.file.path)}`)
+                            .join('\n'),
+                });
+                continue;
+            } catch {
+                /* Uncertain rendering retains every independent original */
+            }
+        }
+        deliveries.push(...group);
+    }
+    for (const file of files.filter(file => !file.annotation)) deliveries.push({ file });
+    for (const { file, image: prepared, mapping } of deliveries) {
+        if (count >= MAX_ATTACHMENTS_PER_MESSAGE || total + file.size > MAX_IMAGE_TOTAL) {
+            if (file.annotation) throw new Error('Browser comment images exceed the provider image limit');
+            continue;
+        }
+        const image = prepared ?? (await readImage(file));
+        if (!image) {
+            if (file.annotation) throw new Error('A browser comment image could not be read');
+            continue;
+        }
         total += file.size;
         count++;
-        content.push({ type: 'text', text: `Attached image (attachment path: ${JSON.stringify(file.path)})` }, image);
+        content.push(
+            { type: 'text', text: mapping ?? `Attached image (attachment path: ${JSON.stringify(file.path)})` },
+            image
+        );
     }
     return content;
 }

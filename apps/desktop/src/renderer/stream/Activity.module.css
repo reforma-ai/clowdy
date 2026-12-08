@@ -1,3 +1,28 @@
+/*
+ * The calls, thoughts and phases of a turn are one list. A row stands `--spacing-md` under the one above it, closer than the `--spacing-lg` the stream leaves around text, and a thin rule
+ * runs through that space from the icon of one row to the icon of the next. It is the rule an opened call draws down its input and output (`ToolCard.module.css` `.content`), carried on
+ * through the rows that are closed: the lower row draws it, so a row that follows text or a card has none above it, and the first row of a list starts clean.
+ *
+ * The rule stands under the icon column (`--spacing-sm` for the row's side padding and again for the step to the icon's centre) and keeps the air the icon leaves in its line, 3px for
+ * a 14px icon in a 20px line, at both ends.
+ * The space is the stream's `--spacing-lg` gap pulled in to `--spacing-md`; a container that lists rows with another gap has to change the pull here too. The line of what is running
+ * (`WorkingLine`) is no step of the list, it only says that the work goes on: it has no rule above it (`data-unconnected`).
+ */
+.row {
+    position: relative;
+}
+
 .row + .row {
-    margin-top: calc(var(--spacing-xs) - var(--spacing-lg));
+    margin-top: calc(var(--spacing-md) - var(--spacing-lg));
+}
+
+.row + .row:not([data-unconnected])::before {
+    content: '';
+    position: absolute;
+    top: calc(-1 * var(--spacing-md));
+    left: calc(2 * var(--spacing-sm));
+    width: 1px;
+    height: var(--spacing-md);
+    background: var(--color-secondary-border);
+    pointer-events: none;
 }

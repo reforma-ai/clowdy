@@ -1,25 +1,60 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import BrowserTab from './BrowserTab';
+import { siteIcons } from './siteIcons';
 
 import type { BrowserState } from '../../../shared/browser';
 
-vi.mock('../../stores', () => ({ useRootStore: () => ({ ui: { settingsOpen: false } }) }));
-vi.mock('./browserBounds', () => ({ watchBrowserBounds: () => () => undefined }));
-vi.mock('./browserImportOffer', () => ({ shouldOfferBrowserImport: () => false }));
+const closeSidePanel = vi.hoisted(() => vi.fn());
+const importOffer = vi.hoisted(() => ({ value: false }));
+const cardMounts = vi.hoisted(() => vi.fn());
+const setBrowserPage = vi.hoisted(() => vi.fn());
+
+vi.mock('../../stores', () => {
+    const projectUi = { closeSidePanel, setBrowserPage };
+
+    return { useRootStore: () => ({ ui: { settingsOpen: false } }), useProjectUi: () => projectUi };
+});
+const watcher = vi.hoisted(() => ({
+    report: (_bounds: { x: number; y: number; width: number; height: number } | null, _covered: boolean) => {},
+}));
+
+vi.mock('./browserBounds', () => ({
+    watchBrowserBounds: (_host: HTMLElement, send: typeof watcher.report) => {
+        watcher.report = send;
+
+        return () => undefined;
+    },
+}));
+vi.mock('./browserImportOffer', () => ({ shouldOfferBrowserImport: () => importOffer.value }));
 vi.mock('./BrowserWelcome', () => ({ BrowserWelcome: () => null }));
+vi.mock('./BrowserServers', async () => {
+    const { useEffect } = await import('react');
+
+    return {
+        BrowserServersCard: ({ mode }: { mode?: string }) => {
+            useEffect(() => cardMounts(), []);
+
+            return <div data-testid="servers-card" data-mode={mode} />;
+        },
+    };
+});
 vi.mock('../sidePanel/ClosePanelButton', () => ({ ClosePanelButton: () => null }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => {
     delete (window as { desktop?: unknown }).desktop;
+    closeSidePanel.mockClear();
+    setBrowserPage.mockClear();
+    cardMounts.mockClear();
+    importOffer.value = false;
 });
 
-it('shows the current call title only while the agent is active', async () => {
+it('shows agent control in the address bar and restores pause controls when paused', async () => {
     const state: BrowserState = {
         selectedId: 'one',
         tabs: [
@@ -36,11 +71,12 @@ it('shows the current call title only while the agent is active', async () => {
         ],
     };
     let update: (state: BrowserState) => void = () => {};
+    const command = vi.fn().mockResolvedValue(state);
     Object.defineProperty(window, 'desktop', {
         configurable: true,
         value: {
             browser: {
-                command: vi.fn().mockResolvedValue(state),
+                command,
                 onState: (callback: typeof update) => {
                     update = callback;
                     return () => {};
@@ -54,15 +90,22 @@ it('shows the current call title only while the agent is active', async () => {
     const root = createRoot(container);
     try {
         await act(async () => root.render(<BrowserTab />));
-        const status = container.querySelector('[role="status"]')!;
-        expect(status.textContent).toContain('Inspect the form');
+        const status = container.querySelector<HTMLElement>('[role="status"]')!;
+        const address = container.querySelector('input[aria-label="Address or search"]')!;
+        expect(status.textContent).toBe('Agent controls this tab');
+        expect(status.closest('[slot="suffix"]')?.parentElement?.contains(address)).toBe(true);
+        expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Stop')).toBe(false);
+        expect(status.closest('button')).toBeNull();
+        await act(async () => status.click());
+        expect(command).not.toHaveBeenCalledWith({ type: 'agentPause' });
         await act(async () =>
             update({
                 ...state,
                 tabs: [{ ...state.tabs[0], control: { phase: 'paused', callTitle: 'Inspect the form' } }],
             })
         );
-        expect(status.textContent).not.toContain('Inspect the form');
+        expect(container.querySelector('[role="status"]')?.textContent).toBe('Paused');
+        expect([...container.querySelectorAll('button')].map(button => button.textContent)).toContain('Resume');
     } finally {
         await act(async () => root.unmount());
         container.remove();
@@ -246,6 +289,648 @@ it('offers dismissal retry only for an isolated dialog and always permits closin
         expect(command).toHaveBeenCalledWith({ type: 'agentRetry', id: 'one' });
         await act(async () => button('Close tab')?.click());
         expect(command).toHaveBeenCalledWith({ type: 'agentClose', id: 'one' });
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it('shuts the side panel when the last tab is closed, and not when the browser starts with none', async () => {
+    const tab = {
+        id: 'one',
+        title: 'Example',
+        url: 'https://example.test',
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+    };
+    const open: BrowserState = { selectedId: 'one', tabs: [tab, { ...tab, id: 'two' }] };
+    let update: (state: BrowserState) => void = () => {};
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command: vi.fn().mockResolvedValue(open),
+                onState: (callback: typeof update) => {
+                    update = callback;
+                    return () => {};
+                },
+                onFocusAddress: () => () => {},
+            },
+        },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<BrowserTab />));
+        await act(async () => update({ selectedId: 'two', tabs: [{ ...tab, id: 'two' }] }));
+        expect(closeSidePanel).not.toHaveBeenCalled();
+        await act(async () => update({ selectedId: null, tabs: [] }));
+        expect(closeSidePanel).toHaveBeenCalledTimes(1);
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command: vi.fn().mockResolvedValue({ selectedId: null, tabs: [] }),
+                onState: () => () => {},
+                onFocusAddress: () => () => {},
+            },
+        },
+    });
+    const emptyContainer = document.createElement('div');
+    document.body.append(emptyContainer);
+    const emptyRoot = createRoot(emptyContainer);
+    try {
+        await act(async () => emptyRoot.render(<BrowserTab />));
+        expect(closeSidePanel).toHaveBeenCalledTimes(1);
+    } finally {
+        await act(async () => emptyRoot.unmount());
+        emptyContainer.remove();
+    }
+});
+
+describe('the empty tab', () => {
+    const tab = (id: string, url: string, extra: object = {}) => ({
+        id,
+        title: url,
+        url,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+        ...extra,
+    });
+    let container: HTMLDivElement;
+    let root: ReturnType<typeof createRoot>;
+    let update: (state: BrowserState) => void = () => {};
+
+    /** The browser panel with the bridge's first state; `update` sends it a later one. */
+    async function show(state: BrowserState) {
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command: vi.fn().mockResolvedValue(state),
+                    onState: (callback: typeof update) => {
+                        update = callback;
+                        return () => {};
+                    },
+                    onFocusAddress: () => () => {},
+                },
+            },
+        });
+        container = document.createElement('div');
+        document.body.append(container);
+        root = createRoot(container);
+        await act(async () => root.render(<BrowserTab />));
+    }
+    const card = () => container.querySelector('[data-testid="servers-card"]');
+
+    afterEach(async () => {
+        await act(async () => root.unmount());
+        container.remove();
+    });
+
+    it('shows the servers in place of a blank page, takes them away once a page is loaded, and has no Servers button in the toolbar', async () => {
+        await show({ selectedId: 'one', tabs: [tab('one', 'about:blank')] });
+        expect(!!card()).toBe(true);
+        // The card on the empty tab is the only place of the servers in the browser: the toolbar has no button for them.
+        expect(container.querySelector('button[aria-label="Servers"]')).toBeNull();
+
+        await act(async () => update({ selectedId: 'one', tabs: [tab('one', 'http://localhost:3000')] }));
+        expect(!!card()).toBe(false);
+    });
+
+    it('keeps the servers off a blank tab that the agent controls', async () => {
+        await show({
+            selectedId: 'one',
+            tabs: [tab('one', 'about:blank', { control: { phase: 'active', callTitle: 'Open the app' } })],
+        });
+
+        expect(card()).toBeNull();
+    });
+
+    it('waits for the import offer to be answered before it draws the servers', async () => {
+        importOffer.value = true;
+        await show({ selectedId: 'one', tabs: [tab('one', 'about:blank')] });
+
+        expect(card()).toBeNull();
+    });
+
+    it('starts the servers over for each empty tab, so a Play pressed in one is not carried into another', async () => {
+        await show({ selectedId: 'one', tabs: [tab('one', 'about:blank'), tab('two', 'about:blank')] });
+        await act(async () =>
+            update({ selectedId: 'two', tabs: [tab('one', 'about:blank'), tab('two', 'about:blank')] })
+        );
+
+        expect(cardMounts).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('the new tab page', () => {
+    const tab = (id: string, url = `https://${id}.test/`) => ({
+        id,
+        title: id,
+        url,
+        loading: false,
+        canGoBack: true,
+        canGoForward: false,
+        error: null,
+    });
+    const two: BrowserState = { selectedId: 'one', tabs: [tab('one'), tab('two')] };
+    let container: HTMLDivElement;
+    let root: ReturnType<typeof createRoot>;
+    let update: (state: BrowserState) => void = () => {};
+    let newTabRequested = () => {};
+    let command = vi.fn();
+
+    /** The browser panel on `state`; every command answers with it. */
+    async function show(state: BrowserState) {
+        command = vi.fn().mockResolvedValue(state);
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command,
+                    onState: (callback: typeof update) => {
+                        update = callback;
+                        return () => {};
+                    },
+                    onFocusAddress: () => () => {},
+                    onNewTab: (callback: () => void) => {
+                        newTabRequested = callback;
+                        return () => {};
+                    },
+                },
+            },
+        });
+        container = document.createElement('div');
+        document.body.append(container);
+        root = createRoot(container);
+        await act(async () => root.render(<BrowserTab />));
+    }
+    const card = () => container.querySelector<HTMLElement>('[data-testid="servers-card"]');
+    const plus = () => container.querySelector<HTMLButtonElement>('button[aria-label="New tab"]')!;
+    const address = () => container.querySelector<HTMLInputElement>('input[aria-label="Address or search"]')!;
+    const selectedTabs = () =>
+        [...container.querySelectorAll('[role="tab"]')].map(item => item.getAttribute('aria-selected') === 'true');
+    const commandsOf = (type: string) => command.mock.calls.filter(([sent]) => sent.type === type);
+
+    afterEach(async () => {
+        await act(async () => root.unmount());
+        container.remove();
+    });
+
+    it('opens no tab of its own when the panel has none, and when [+] is pressed', async () => {
+        await show({ selectedId: null, tabs: [] });
+        expect([card()?.dataset.mode, plus().getAttribute('aria-pressed')]).toEqual(['browser-new-tab', 'true']);
+
+        await show(two);
+        await act(async () => plus().click());
+
+        expect(commandsOf('new')).toEqual([]);
+    });
+
+    it('makes [+] the active tab, with the new tab page and an empty address, until an address is entered', async () => {
+        await show(two);
+        expect([selectedTabs(), plus().getAttribute('aria-pressed'), card()]).toEqual([[true, false], 'false', null]);
+
+        await act(async () => plus().click());
+
+        expect([selectedTabs(), plus().getAttribute('aria-pressed'), card()?.dataset.mode]).toEqual([
+            [false, false],
+            'true',
+            'browser-new-tab',
+        ]);
+        expect([address().value, document.activeElement === address()]).toEqual(['', true]);
+        // The tab that is hidden behind the page is not the one these belong to.
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.disabled).toBe(true);
+        expect(container.querySelector<HTMLButtonElement>('button[aria-label="Reload"]')!.disabled).toBe(true);
+
+        await act(async () => update({ selectedId: 'one', tabs: [tab('one'), tab('two')] }));
+        expect(plus().getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('opens a new tab for the address, instead of loading it in the tab that was selected', async () => {
+        await show(two);
+        await act(async () => plus().click());
+        await act(async () => {
+            const input = address();
+            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+
+            set.call(input, 'example.com');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () =>
+            address().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        );
+
+        expect(commandsOf('new')).toEqual([[{ type: 'new', url: 'https://example.com/' }]]);
+        expect(commandsOf('navigate')).toEqual([]);
+        // Even when the tab that comes up is the one that was selected before: the draft is over.
+        expect([plus().getAttribute('aria-pressed'), selectedTabs()]).toEqual(['false', [true, false]]);
+    });
+
+    it('ends when a tab is chosen, and does not come back when the same tab is selected later', async () => {
+        await show(two);
+        await act(async () => plus().click());
+        await act(async () => container.querySelectorAll<HTMLElement>('[role="tab"]')[1].click());
+
+        expect(commandsOf('select')).toEqual([[{ type: 'select', id: 'two' }]]);
+        expect([plus().getAttribute('aria-pressed'), card()]).toEqual(['false', null]);
+
+        await act(async () => update({ selectedId: 'two', tabs: [tab('one'), tab('two')] }));
+        await act(async () => update({ selectedId: 'one', tabs: [tab('one'), tab('two')] }));
+        expect([plus().getAttribute('aria-pressed'), selectedTabs()]).toEqual(['false', [true, false]]);
+    });
+
+    it('ends when another tab comes up, as one the agent opened does', async () => {
+        await show(two);
+        await act(async () => plus().click());
+        await act(async () => update({ selectedId: 'three', tabs: [tab('one'), tab('two'), tab('three')] }));
+
+        expect([plus().getAttribute('aria-pressed'), selectedTabs()]).toEqual(['false', [false, false, true]]);
+    });
+
+    it('starts from the shortcut of a page, and starts over for each draft', async () => {
+        await show(two);
+        await act(async () => newTabRequested());
+        expect([plus().getAttribute('aria-pressed'), document.activeElement === address()]).toEqual(['true', true]);
+
+        await act(async () => update({ selectedId: 'two', tabs: [tab('one'), tab('two')] }));
+        await act(async () => newTabRequested());
+        expect(cardMounts).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('the page menu in the toolbar', () => {
+    const page = (extra: Record<string, unknown> = {}): BrowserState => ({
+        selectedId: 'one',
+        tabs: [
+            {
+                id: 'one',
+                title: 'Example',
+                url: 'https://example.com/',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                error: null,
+                ...extra,
+            },
+        ],
+    });
+    let update: (state: BrowserState) => void = () => {};
+    let command: ReturnType<typeof vi.fn>;
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    const bar = () => container.querySelector('[role="search"]');
+    const field = () => container.querySelector<HTMLInputElement>('input[aria-label="Find in page"]');
+
+    const show = async (state: BrowserState, extra: Record<string, unknown> = {}) => {
+        command = vi.fn().mockResolvedValue(state);
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command,
+                    onState: (callback: typeof update) => {
+                        update = callback;
+                        return () => {};
+                    },
+                    onFocusAddress: () => () => {},
+                    ...extra,
+                },
+            },
+        });
+        document.body.append(container);
+        await act(async () => root.render(<BrowserTab />));
+    };
+
+    afterEach(async () => {
+        await act(async () => root.render(null));
+        container.remove();
+    });
+
+    it('puts the More button at the end of the toolbar, and opens the menu with the zoom of the page', async () => {
+        await show(page({ zoom: 150 }));
+        const toolbar = button('More')!.parentElement!;
+        const labels = [...toolbar.querySelectorAll('button')].map(item => item.getAttribute('aria-label'));
+
+        expect(labels.at(-1)).toBe('More');
+        expect(labels).not.toContain('Servers');
+
+        await act(async () => button('More')!.click());
+
+        expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('150%');
+    });
+
+    it('puts the device size button just before More, with an accessible width', async () => {
+        const viewport = { width: 402, height: 874, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro' };
+        await show(page({ viewport }));
+        const size = container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
+
+        expect(size.nextElementSibling).toBe(button('More'));
+        expect(size.textContent).toBe('');
+        expect(size.getAttribute('aria-label')).toBe('Device size, 402 pixels wide');
+        expect(size.disabled).toBe(false);
+
+        await act(async () => update(page({ viewport: { ...viewport, width: 1000, mobile: false } })));
+        expect(size.getAttribute('aria-label')).toBe('Device size, 1000 pixels wide');
+    });
+
+    it('sets the size of the tab from the picker, and leaves a draft without a button to press', async () => {
+        await show(page());
+        const size = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Device size"]')!;
+
+        await act(async () => size().click());
+        const max = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
+            item.textContent?.startsWith('iPhone 18 Pro Max')
+        )!;
+        await act(async () => max.click());
+
+        expect(command).toHaveBeenCalledWith({
+            type: 'viewport',
+            viewport: { width: 440, height: 956, mobile: true, deviceScaleFactor: 3, device: 'iphone-18-pro-max' },
+        });
+
+        await act(async () => update({ tabs: [], selectedId: null }));
+        expect(size().disabled).toBe(true);
+    });
+
+    it('leaves Clear browsing data out of the menu where the shell cannot delete it', async () => {
+        await show(page());
+        await act(async () => button('More')!.click());
+
+        expect(document.body.querySelector('[role="menu"]')?.textContent).not.toContain('Clear browsing data');
+    });
+
+    it('offers Clear browsing data where the shell can delete it', async () => {
+        await show(page(), { clearBrowsingData: vi.fn() });
+        await act(async () => button('More')!.click());
+
+        expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Clear browsing data');
+    });
+
+    it('shows 100% for a page that reports no zoom, and sends the zoom of the menu', async () => {
+        await show(page());
+        await act(async () => button('More')!.click());
+
+        expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('100%');
+
+        await act(async () => document.body.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!.click());
+
+        expect(command).toHaveBeenCalledWith({ type: 'zoom', step: 'in' });
+    });
+
+    it('draws the find bar of the selected tab under the toolbar, with the matches the page counted', async () => {
+        await show(page());
+        expect(bar()).toBeNull();
+
+        await act(async () => update(page({ find: { text: 'needle', ordinal: 2, matches: 7, request: 1 } })));
+
+        expect(bar()).not.toBeNull();
+        expect(field()?.value).toBe('needle');
+        expect(bar()?.textContent).toContain('2 of 7');
+        expect(document.activeElement).toBe(field());
+    });
+
+    it('searches, steps and closes through commands', async () => {
+        await show(page({ find: { text: '', ordinal: 0, matches: 0, request: 1 } }));
+
+        await act(async () => {
+            const input = field()!;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'needle');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(command).toHaveBeenLastCalledWith({ type: 'find', text: 'needle', forward: true, findNext: false });
+
+        await act(async () => button('Next match')!.click());
+        expect(command).toHaveBeenLastCalledWith({ type: 'find', text: 'needle', forward: true, findNext: true });
+
+        await act(async () => button('Close find')!.click());
+        expect(command).toHaveBeenLastCalledWith({ type: 'stopFind' });
+
+        // The page ends the search itself when it navigates or another tab is chosen: no find in the state, no bar.
+        await act(async () => update(page()));
+        expect(bar()).toBeNull();
+    });
+});
+
+describe('the page on show', () => {
+    const tab = (extra: Record<string, unknown> = {}) => ({
+        id: 'one',
+        title: 'Pricing',
+        url: 'https://example.com/pricing',
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+        ...extra,
+    });
+    const mount = async (state: BrowserState) => {
+        let update: (state: BrowserState) => void = () => {};
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command: vi.fn().mockResolvedValue(state),
+                    onState: (callback: typeof update) => {
+                        update = callback;
+                        return () => {};
+                    },
+                    onFocusAddress: () => () => {},
+                },
+            },
+        });
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        await act(async () => root.render(<BrowserTab />));
+
+        return {
+            update: (next: BrowserState) => act(async () => update(next)),
+            unmount: async () => {
+                await act(async () => root.unmount());
+                container.remove();
+            },
+        };
+    };
+
+    it('tells the project the address and title of the selected page, and takes them back when the tab goes', async () => {
+        const view = await mount({ selectedId: 'one', tabs: [tab()] });
+
+        expect(setBrowserPage).toHaveBeenLastCalledWith({ url: 'https://example.com/pricing', title: 'Pricing' });
+
+        await view.update({ selectedId: 'one', tabs: [tab({ title: 'Plans', url: 'https://example.com/plans' })] });
+        expect(setBrowserPage).toHaveBeenLastCalledWith({ url: 'https://example.com/plans', title: 'Plans' });
+
+        await view.unmount();
+        expect(setBrowserPage).toHaveBeenLastCalledWith(null);
+    });
+
+    it('has no page to tell of for a blank tab or no tab at all', async () => {
+        const view = await mount({ selectedId: 'one', tabs: [tab({ url: 'about:blank', title: '' })] });
+        expect(setBrowserPage).toHaveBeenLastCalledWith(null);
+
+        await view.update({ selectedId: null, tabs: [] });
+        expect(setBrowserPage).toHaveBeenLastCalledWith(null);
+        await view.unmount();
+    });
+
+    it('has none while the panel is on its new tab page', async () => {
+        let startDraft: () => void = () => {};
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                browser: {
+                    command: vi.fn().mockResolvedValue({ selectedId: 'one', tabs: [tab()] }),
+                    onState: () => () => {},
+                    onFocusAddress: () => () => {},
+                    onNewTab: (callback: () => void) => {
+                        startDraft = callback;
+                        return () => {};
+                    },
+                },
+            },
+        });
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        await act(async () => root.render(<BrowserTab />));
+        expect(setBrowserPage).toHaveBeenLastCalledWith({ url: 'https://example.com/pricing', title: 'Pricing' });
+
+        await act(async () => startDraft());
+        expect(setBrowserPage).toHaveBeenLastCalledWith(null);
+
+        await act(async () => root.unmount());
+        container.remove();
+    });
+});
+
+it('remembers the icon of each site its tabs show, from the state it reads and from the ones it is sent', async () => {
+    const ICON = 'data:image/png;base64,iVBORw0KGgo=';
+    const NEXT = 'data:image/png;base64,AAAA';
+    const tab = (id: string, url: string, favicon?: string) => ({
+        id,
+        title: id,
+        url,
+        ...(favicon && { favicon }),
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        error: null,
+    });
+    let update: (state: BrowserState) => void = () => {};
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command: vi
+                    .fn()
+                    .mockResolvedValue({ selectedId: 'one', tabs: [tab('one', 'https://reforma.ai/pricing', ICON)] }),
+                onState: (callback: typeof update) => {
+                    update = callback;
+                    return () => {};
+                },
+                onFocusAddress: () => () => {},
+            },
+        },
+    });
+    siteIcons.clear();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    await act(async () => root.render(<BrowserTab />));
+
+    expect(siteIcons.iconOf('https://reforma.ai')).toBe(ICON);
+
+    await act(async () =>
+        update({
+            selectedId: 'two',
+            tabs: [tab('one', 'https://reforma.ai', ICON), tab('two', 'http://localhost:3000/', NEXT)],
+        })
+    );
+
+    expect(siteIcons.iconOf('http://localhost:3000')).toBe(NEXT);
+
+    await act(async () => root.unmount());
+    container.remove();
+    siteIcons.clear();
+});
+
+it('keeps the page in view as a picture while a menu covers it, and lets it go when the menu does', async () => {
+    const state: BrowserState = {
+        selectedId: 'one',
+        tabs: [
+            {
+                id: 'one',
+                title: 'Example',
+                url: 'https://example.com',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                error: null,
+            },
+        ],
+    };
+    const bounds = { x: 400, y: 100, width: 300, height: 400 };
+    const command = vi.fn().mockResolvedValue(state);
+    const freeze = vi.fn().mockResolvedValue('data:image/png;base64,AA');
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: { browser: { command, freeze, onState: () => () => {}, onFocusAddress: () => () => {} } },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<BrowserTab />));
+        await act(async () => watcher.report(bounds, false));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds });
+        expect(container.querySelector('[data-frozen-page]')).toBeNull();
+
+        await act(async () => watcher.report(null, true));
+        await vi.waitFor(() => expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: null }));
+        const picture = container.querySelector<HTMLImageElement>('[data-frozen-page] img');
+        expect(freeze).toHaveBeenCalledTimes(1);
+        expect(picture?.getAttribute('src')).toBe('data:image/png;base64,AA');
+        // It has the size the native page had, not the one the overlay leaves.
+        expect(container.querySelector<HTMLElement>('[data-frozen-page]')?.style.height).toBe('400px');
+
+        await act(async () => watcher.report(bounds, false));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds });
+        await vi.waitFor(() => expect(container.querySelector('[data-frozen-page]')).toBeNull());
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it('hides the page for a menu when the shell cannot take a picture of it', async () => {
+    const state: BrowserState = { selectedId: null, tabs: [] };
+    const command = vi.fn().mockResolvedValue(state);
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: { browser: { command, onState: () => () => {}, onFocusAddress: () => () => {} } },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<BrowserTab />));
+        await act(async () => watcher.report({ x: 400, y: 100, width: 300, height: 400 }, false));
+        await act(async () => watcher.report(null, true));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: null });
+        expect(container.querySelector('[data-frozen-page]')).toBeNull();
     } finally {
         await act(async () => root.unmount());
         container.remove();

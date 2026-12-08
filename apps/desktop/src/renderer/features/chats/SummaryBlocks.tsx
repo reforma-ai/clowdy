@@ -1,11 +1,14 @@
 import { Button } from '@clowdy/components/Button';
 import { GridList } from '@clowdy/components/List';
+import { openConfirmModal } from '@clowdy/components/modals';
 import { Meter } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
-import { Collapse, Merge } from '@clowdy/icons/14';
+import { Collapse, MergeInto } from '@clowdy/icons/14';
 
-import { useAgents } from '../../stores';
+import { GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
+import { useAgents, useRootStore } from '../../stores';
 import { BranchPullRequestList } from '../changes/BranchPullRequestList';
+import { placeRef } from '../changes/gitFacts';
 import { accessHint, accessHintTitle } from '../changes/gitSummary';
 import { ChangesNote } from './ChangesItem';
 import { compactState } from './compactState';
@@ -91,6 +94,7 @@ export function hasOwnCommits(git: SummaryGit): boolean {
 /** Pull request rows and meaningful lookup states for the branch. */
 export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const { facts, pullRequests } = git;
+    const root = useRootStore();
     const closeSummary = useCloseSummary();
     const words = { reading: 'Reading pull requests', unreadable: "Couldn't read pull requests" };
     let content: ReactNode;
@@ -104,13 +108,37 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
         const { pullRequest } = facts;
 
         content = hint ? (
-            <ChangesNote icon={<Merge />} title={accessHintTitle(facts.access, facts.repo)}>
+            <ChangesNote
+                icon={<MergeInto />}
+                title={accessHintTitle(facts.access, facts.repo)}
+                onPress={() => {
+                    closeSummary();
+                    // GitHub CLI is set up in Settings; a repository switched to the GitHub App is granted in context.
+                    if (facts.access !== 'grant_required') {
+                        root.ui.openSettings('source-control');
+                        return;
+                    }
+                    openConfirmModal({
+                        title: 'GitHub repository access',
+                        message: (
+                            <GitHubRepositoryAccess
+                                transport={root.transport}
+                                projectId={facts.key.projectId}
+                                place={placeRef(facts.key)}
+                            />
+                        ),
+                        confirmLabel: 'Close',
+                        showCancel: false,
+                        onConfirm: () => {},
+                    });
+                }}
+            >
                 {hint}
             </ChangesNote>
         ) : !pullRequest.settled || git.pullRequestsReading ? (
-            <ChangesNote icon={<Merge />}>{words.reading}</ChangesNote>
+            <ChangesNote icon={<MergeInto />}>{words.reading}</ChangesNote>
         ) : (pullRequest.error !== undefined && pullRequest.value === undefined) || git.pullRequestsError ? (
-            <ChangesNote icon={<Merge />}>{words.unreadable}</ChangesNote>
+            <ChangesNote icon={<MergeInto />}>{words.unreadable}</ChangesNote>
         ) : null;
     }
 

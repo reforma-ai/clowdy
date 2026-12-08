@@ -3,6 +3,7 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { BrowserBroker } from '../src/browser/broker';
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
 import { getTask, upsertTask } from '../src/db/tasks';
@@ -82,7 +83,19 @@ async function setup(
 }
 
 describe('the tool vocabulary', () => {
-    const coordinationTools = ['board_post', 'board_list', 'lock_acquire', 'lock_release'];
+    const sharedShellTools = ['board_post', 'board_list', 'lock_acquire', 'lock_release', 'computer_cleanup'];
+    test('computer CLI remains registered when the desktop is disconnected', async () => {
+        const { h, orchestrator } = await setup();
+        const broker = new BrowserBroker();
+        const tools = toolsFor({ ...toolDeps(h.daemon.services), browser: broker }, orchestrator, 'default');
+        const computer = tools.find(tool => tool.name === 'computer_js');
+        expect(computer?.cli).toBeDefined();
+        expect(tools.some(tool => tool.name === 'browser')).toBe(false);
+        await expect(
+            computer!.execute({ title: 'Browser', code: 'await cua.getBrowser()' }, new AbortController().signal)
+        ).rejects.toThrow('unavailable');
+        broker.stop();
+    });
     test('an agent reads the current attribution preference each time it consults the command', async () => {
         const { h, exec, orchestrator } = await setup();
         expect(await exec(orchestrator, 'git_pr_attribution')).toEqual({ enabled: true });
@@ -154,7 +167,7 @@ describe('the tool vocabulary', () => {
 
         expect(names(orchestrator)).toEqual([
             'git_pr_attribution',
-            ...coordinationTools,
+            ...sharedShellTools,
             'task_get',
             'task_list',
             'task_comments',
@@ -180,7 +193,7 @@ describe('the tool vocabulary', () => {
 
         expect(asking.toolsOf(asking.orchestrator).map(tool => tool.name)).toEqual([
             'git_pr_attribution',
-            ...coordinationTools,
+            ...sharedShellTools,
             'task_get',
             'task_list',
             'task_comments',
@@ -255,9 +268,9 @@ describe('the tool vocabulary', () => {
             'chat_tell',
         ];
 
-        expect(shell()).toEqual(['git_pr_attribution', ...coordinationTools, ...taskTools, ...chatTools]);
-        expect(shell('cli')).toEqual(['git_pr_attribution', ...coordinationTools, ...taskTools, ...chatTools]);
-        expect(shell('mcp')).toEqual(['git_pr_attribution', ...coordinationTools, ...chatTools]);
+        expect(shell()).toEqual(['git_pr_attribution', ...sharedShellTools, ...taskTools, ...chatTools]);
+        expect(shell('cli')).toEqual(['git_pr_attribution', ...sharedShellTools, ...taskTools, ...chatTools]);
+        expect(shell('mcp')).toEqual(['git_pr_attribution', ...sharedShellTools, ...chatTools]);
         expect(tools('mcp').map(tool => tool.name)).toEqual(tools('cli').map(tool => tool.name));
         expect(tools('mcp').find(tool => tool.name === 'task_get')?.cli).toBeUndefined();
 
@@ -285,13 +298,13 @@ describe('the tool vocabulary', () => {
             expect(viaMcp.server).toBeDefined();
             expect(viaShell.cli && (await listed(viaShell.cli.url, viaShell.cli.auth, '/cli/tools'))).toEqual([
                 'git_pr_attribution',
-                ...coordinationTools,
+                ...sharedShellTools,
                 ...taskTools,
                 ...chatTools,
             ]);
             expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/cli/tools'))).toEqual([
                 'git_pr_attribution',
-                ...coordinationTools,
+                ...sharedShellTools,
                 ...chatTools,
             ]);
             expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/tools'))).toEqual(taskTools);

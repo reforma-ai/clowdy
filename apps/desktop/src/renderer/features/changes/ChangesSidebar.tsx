@@ -4,8 +4,9 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import { Globe, Version } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
+import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useRootStore } from '../../stores';
 import { openEffects, useFolderGit } from '../openWith';
 import { repositoryLink } from '../openWith/openTarget';
@@ -16,7 +17,10 @@ import styles from './ChangesSidebar.module.css';
 import viewStyles from './ChangesView.module.css';
 import { CommitBox } from './CommitBox';
 import { CreatePullRequest } from './CreatePullRequest';
+import { createRepositoryButton } from './changesActions';
+import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubSetup } from './GitHubSetup';
+import { gitFactsOf, placeRef } from './gitFacts';
 import { accessHint } from './gitSummary';
 import { RemoteMenu } from './RemoteMenu';
 
@@ -52,7 +56,8 @@ export function ChangesSidebar({
 }) {
     const { facts } = model;
     const git = useFolderGit(projectId, place.folder.id, place.workspace);
-    const histories = branchPullRequestsOf(useRootStore().transport);
+    const { transport } = useRootStore();
+    const histories = branchPullRequestsOf(transport);
     const status = facts.status.value;
     const currentBranch =
         !git?.gone && status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
@@ -86,9 +91,19 @@ export function ChangesSidebar({
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, facts.pullRequest.stale);
     const hasOpen = rows.some(row => row.state === 'open' || row.state === 'draft');
     const hint = accessHint(facts.access, facts.repo);
+    // A folder that is no repository gets the sync button too, in its state that makes one.
+    const offersRepository = !git?.gone && createRepositoryButton(status, workspaceId, false) !== undefined;
     const repository = repositoryLink(git);
     const host = repository && new URL(repository).hostname;
     const provider = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : undefined;
+    const refreshAccess = useCallback(() => gitFactsOf(transport).refresh(facts.key), [transport, facts.key]);
+    const github = useGitHubRepositoryAccess({
+        transport,
+        projectId,
+        place: placeRef(facts.key),
+        onAccessChanged: refreshAccess,
+        enabled: provider === 'GitHub' && !git?.gone,
+    });
 
     const priorRead = useRef({ history, generation: facts.generation });
     // Git writes and run completion refresh these facts, including a PR created outside Clowdy.
@@ -147,12 +162,26 @@ export function ChangesSidebar({
             </PanelHeader>
 
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
-                {(rows.length > 0 || hint || status?.isRepository === true) && (
+                {(rows.length > 0 || hint || status?.isRepository === true || offersRepository) && (
                     <div className={styles.facts}>
-                        {!git?.gone && <RemoteMenu facts={facts} checkoutBranch={git?.checkoutBranch} model={model} />}
-                        {!git?.gone && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
+                        {!git?.gone && (
+                            <RemoteMenu
+                                facts={facts}
+                                checkoutBranch={git?.checkoutBranch}
+                                folderPath={place.folder.path}
+                                model={model}
+                                github={provider === 'GitHub' ? github : undefined}
+                            />
+                        )}
+                        {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={rows} />
-                        {hint && !git?.gone && <GitHubSetup facts={facts} />}
+                        {!git?.gone && provider === 'GitHub' && (
+                            <GitHubAccessCard facts={facts} controller={github}>
+                                {(facts.access === 'no_gh' || facts.access === 'not_signed_in') && (
+                                    <GitHubSetup facts={facts} />
+                                )}
+                            </GitHubAccessCard>
+                        )}
                     </div>
                 )}
 

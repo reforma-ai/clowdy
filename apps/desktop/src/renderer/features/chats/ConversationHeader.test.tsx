@@ -98,6 +98,19 @@ describe('ConversationHeader, a chat', () => {
 });
 
 describe('ConversationHeader, a thread', () => {
+    it('shows the saved role in the thread header only when known', async () => {
+        const badge = () => container.querySelector('[data-slot="delegation-role"]');
+        await draw({ ...chatOf('c-6a'), delegationRole: { id: 'research', label: 'Research' } });
+        expect(badge()?.textContent).toBe('Research');
+        expect(badge()?.getAttribute('title')).toBe('Research');
+        await draw({ ...chatOf('c-6a'), delegationRole: { id: 'research', label: 'Research' } }, runOf('r-na-02'));
+        expect(badge()).toBeNull();
+        await draw(chatOf('c-6a'));
+        expect(badge()).toBeNull();
+        await draw(chatOf('c-6'));
+        expect(badge()).toBeNull();
+    });
+
     it('shows the chat it belongs to and then its own title', async () => {
         await draw(chatOf('c-6a'));
 

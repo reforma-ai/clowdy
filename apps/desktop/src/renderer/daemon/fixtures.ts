@@ -1,14 +1,31 @@
-import { createFixtureData, withFixtureLastRun, withFixtureWorkspace, withFixtureWorktrees } from './fixtureData';
+import {
+    createFixtureData,
+    withFixtureBrowser,
+    withFixtureLastRun,
+    withFixtureWorkspace,
+    withFixtureWorktrees,
+} from './fixtureData';
 import { FIXTURE_BRANCH_SCRIPTS } from './fixtureGitBranches';
 import { FIXTURE_CLONE_SCRIPTS } from './fixtureGitClone';
+import { FIXTURE_GITHUB_INSTALL_SCRIPTS, FIXTURE_GITHUB_SIGNIN_SCRIPTS } from './fixtureGitHubSetup';
+import { FIXTURE_GITHUB_SCRIPTS, FIXTURE_PUBLISH_SCRIPTS } from './fixtureGitPublish';
 import { FIXTURE_REMOTE_SCRIPTS } from './fixtureGitRemote';
+import { fixtureServersOptions } from './fixtureServers';
 import { FixtureTransport } from './fixtureTransport';
 
 import type { FixturePullRequestScript } from './fixtureData';
 import type { FixtureBranchScript } from './fixtureGitBranches';
 import type { FixtureCloneScript } from './fixtureGitClone';
+import type { FixtureGitHubInstallScript, FixtureGitHubSignInScript } from './fixtureGitHubSetup';
+import type { FixtureGitHubScript, FixturePublishScript } from './fixtureGitPublish';
 import type { FixtureRemoteScript } from './fixtureGitRemote';
-import type { FixtureCommitScript, FixtureDiscardScript, FixtureMessageScript } from './fixtureGitWrites';
+import type {
+    FixtureCommitScript,
+    FixtureDiscardScript,
+    FixtureInitScript,
+    FixtureMessageScript,
+} from './fixtureGitWrites';
+import type { FixtureServersOptions } from './fixtureServers';
 
 /*
  * The fixture daemon as the page's address asks for it. Only the dev server and the tests load this module (`createTransport` imports it on demand in
@@ -19,15 +36,22 @@ export interface FixtureOptions {
     timeline: boolean;
     worktree?: true;
     worktrees?: true;
+    browser?: true;
     clean?: true;
     base?: true;
     commit?: FixtureCommitScript;
     message?: FixtureMessageScript;
     discard?: Exclude<FixtureDiscardScript, 'ok'>;
+    init?: Exclude<FixtureInitScript, 'ok'>;
+    publish?: Exclude<FixturePublishScript, 'ok'>;
+    github?: Exclude<FixtureGitHubScript, 'ready'>;
+    install?: FixtureGitHubInstallScript;
+    signin?: FixtureGitHubSignInScript;
     remote?: FixtureRemoteScript;
     pr?: FixturePullRequestScript;
     branches?: FixtureBranchScript[];
     clone?: FixtureCloneScript;
+    servers?: FixtureServersOptions;
 }
 
 /** The words the page's `&pr=` switch knows: what `GET git/pull-request` says of the fixture's worktree. */
@@ -49,19 +73,26 @@ const oneOf = <T extends string>(value: string | null, words: readonly T[]): T |
 
 /**
  * The fixtures the page's address asks for with `?fixtures` (`?fixtures=static` leaves out the timed events, `&worktree` adds the chat that works in a dirty worktree, `?chat=c-9`, whose changes
- * the side panel's Changes tab shows; `&commit=signing|hook|slow` and `&message=failed|slow` say how a commit and a request for its message end there, which the screenshots of the commit
- * box use; `&discard=slow|refused|hook` says how a discard of a file's changes ends (it takes a while, git refuses the file, a post-checkout hook fails after the file is back); `&remote=slow|behind|ahead|level|never|diverged|rejected|signing|offline|renamed|no_origin|detached|unborn` says how a fetch, a pull and a push end and where the branch stands against its upstream
+ * the side panel's Changes tab shows; `&browser` adds `?chat=c-13`, whose finished turn drove the browser (the cards of the sites it opened and the rows of its calls); `&commit=signing|hook|slow` and `&message=failed|slow` say how a commit and a request for its message end there, which the screenshots of the commit
+ * box use; `&discard=slow|refused|hook` says how a discard of a file's changes ends (it takes a while, git refuses the file, a post-checkout hook fails after the file is back); `&init=slow|failed` says how Create repository ends in a folder that is none (it takes a while, or the first commit fails); `&publish=slow|failed|taken` says how Publish Repository ends for a repository with no `origin` (`&remote=no_origin`): it takes a while, it makes the repository and then fails to push the branch (so `origin` is set and the sync button offers Publish branch), or the folder's own name is already a repository of the account; `&github=slow|no_gh|not_signed_in|failed|no_git|none|no_installer` says what the machine has, which the dialog's read of the GitHub account and Settings > Source control > GitHub both show: the read takes a while, `gh` is not installed, it has no login for github.com, the read cannot be asked, `git` is not installed, neither is, or `gh` is not installed and the machine has no installer for it (the guide); `&install=running|failed` and `&signin=running|failed` say how an install of `git` or `gh` from that block and its sign-in end (they never end, or they fail; they go through without it); `&remote=slow|behind|ahead|level|never|diverged|rejected|signing|offline|renamed|no_origin|detached|unborn` says how a fetch, a pull and a push end and where the branch stands against its upstream
  * and when the repository last fetched (the sync button's states), `&pr=none|open|draft|merged|closed|no_gh|not_signed_in|no_remote|unavailable` what GitHub says of the worktree's branch (`open` by default,
  * `none` is the one that offers Create PR), `&clean` leaves the worktree with nothing uncommitted (hiding the commit form), and `&base` puts the worktree on `main`, the branch the work is compared with; `&branches=remote,held,dirty,refused,slow,warned,merged,idle`, any of the
  * words joined by commas, says what the folder's branches and a switch from the Changes sidebar's branch button, or from the new chat's pill, are like: branches only origin has, branches that worktrees hold, a checkout with
  * changes, a switch that is refused for the chats working there, a switch that takes a while, a switch whose `post-checkout` hook failed after it, a merged worktree, and every chat at rest, which the new chat's pill needs to show a tree with changes alone: it counts the chats of the fixtures that work in the folder;
- * `&clone=slow|failed` says how a Clone repository… ends: it stops at 42% and waits to be cancelled, or git fails with its line and a hint; without it the clone goes through). A word a switch does not know is left out.
+ * `&clone=slow|failed` says how a Clone repository… ends: it stops at 42% and waits to be cancelled, or git fails with its line and a hint; without it the clone goes through;
+ * `&servers=running,failed` says what the two preview servers of the Car Rental project (`buzz-api`, `buzz-web`) start as, each of `stopped`, `starting`, `running`, `external`, `failed` and `invalid`, and
+ * `none` leaves the project with no server and no launch file, `problem` adds a launch file that cannot be read; without it both are stopped, and Play and Stop move them: see `fixtureServers.ts`). A word a switch does not know is left out.
  */
 export function fixtureOptions(search: string): FixtureOptions {
     const params = new URLSearchParams(search);
     const commit = oneOf(params.get('commit'), ['signing', 'hook', 'slow'] as const);
     const message = oneOf(params.get('message'), ['failed', 'slow'] as const);
     const discard = oneOf(params.get('discard'), ['slow', 'refused', 'hook'] as const);
+    const init = oneOf(params.get('init'), ['slow', 'failed'] as const);
+    const publish = oneOf(params.get('publish'), FIXTURE_PUBLISH_SCRIPTS);
+    const github = oneOf(params.get('github'), FIXTURE_GITHUB_SCRIPTS);
+    const install = oneOf(params.get('install'), FIXTURE_GITHUB_INSTALL_SCRIPTS);
+    const signin = oneOf(params.get('signin'), FIXTURE_GITHUB_SIGNIN_SCRIPTS);
     const remote = oneOf(params.get('remote'), FIXTURE_REMOTE_SCRIPTS);
     const clone = oneOf(params.get('clone'), FIXTURE_CLONE_SCRIPTS);
     const pr = oneOf(params.get('pr'), PULL_REQUEST_SCRIPTS);
@@ -73,26 +104,51 @@ export function fixtureOptions(search: string): FixtureOptions {
         timeline: params.get('fixtures') !== 'static',
         ...(params.has('worktree') && { worktree: true as const }),
         ...(params.has('worktrees') && { worktrees: true as const }),
+        ...(params.has('browser') && { browser: true as const }),
         ...(params.has('clean') && { clean: true as const }),
         ...(params.has('base') && { base: true as const }),
         ...(commit && { commit }),
         ...(message && { message }),
         ...(discard && { discard }),
+        ...(init && { init }),
+        ...(publish && { publish }),
+        ...(github && { github }),
+        ...(install && { install }),
+        ...(signin && { signin }),
         ...(remote && { remote }),
         ...(pr && { pr }),
         ...(branches.length > 0 && { branches }),
         ...(clone && { clone }),
+        ...(params.has('servers') && { servers: fixtureServersOptions(params.get('servers') ?? '') }),
     };
 }
 
 /** The fixture daemon, with the data and the scripted answers `options` asks for. */
 export function createFixtureTransport(options: FixtureOptions): FixtureTransport {
-    const { timeline, commit, message, discard, remote, pr, branches, clean, base, clone } = options;
-    const data = options.worktrees
+    const {
+        timeline,
+        commit,
+        message,
+        discard,
+        init,
+        publish,
+        github,
+        install,
+        signin,
+        remote,
+        pr,
+        branches,
+        clean,
+        base,
+        clone,
+        servers,
+    } = options;
+    const fixtures = options.worktrees
         ? withFixtureWorktrees(createFixtureData())
         : options.worktree
           ? withFixtureLastRun(withFixtureWorkspace(createFixtureData()))
           : createFixtureData();
+    const data = options.browser ? withFixtureBrowser(fixtures) : fixtures;
 
     // The worktree's branch is the branch the work is compared with, which is where a commit goes straight to the base.
     if (base) for (const chat of data.chats) if (chat.workspace) chat.workspace.branch = 'main';
@@ -103,8 +159,10 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
     return new FixtureTransport({
         timeline,
         data,
-        gitWrites: { commit, message, discard, remote, ...(clean && { clean }) },
+        gitWrites: { commit, message, discard, init, publish, github, remote, ...(clean && { clean }) },
         branches,
         clone,
+        gitHub: { install, signin },
+        servers,
     });
 }

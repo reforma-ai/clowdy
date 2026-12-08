@@ -11,6 +11,7 @@ import { BranchPicker } from '../changes/BranchPicker';
 import { gitFactsOf } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
+import { openFolderWorkspace } from '../settings/projects/FolderWorkspaceDialog';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
@@ -340,6 +341,17 @@ function WorktreeCardMenu({
             onNewChat={onNewChat}
             onOpenPlace={tab => void openPlace(tab)}
             onClose={onClose}
+            onManageWorktrees={
+                card.main && !card.missing && !card.pending && !project.project.personal
+                    ? () =>
+                          openFolderWorkspace({
+                              root,
+                              projectId: project.id,
+                              folderId: card.folder.id,
+                              name: card.folderName,
+                          })
+                    : undefined
+            }
             extra={[
                 { id: 'archive', label: 'Archived chats', icon: <Archive aria-hidden="true" />, run: onArchive },
                 ...(!card.missing &&
@@ -355,7 +367,7 @@ function WorktreeCardMenu({
                           },
                       ]
                     : []),
-                ...(!card.main && !card.pending
+                ...(!card.main
                     ? worktreeMenuExtras({
                           root,
                           projectId: project.id,

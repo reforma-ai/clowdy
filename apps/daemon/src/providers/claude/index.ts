@@ -10,7 +10,7 @@ import { claudeModels } from './models';
 import { claudePullRequest } from './prRecipe';
 import { claudeTitleRecipe } from './titleRecipe';
 
-import type { SettingEffect } from '../../engine/acp/catalog';
+import type { RoleContextAdapter, SettingEffect } from '../../engine/acp/catalog';
 import type { Provider } from '../types';
 
 /** A settings file that cannot be inspected is not proof that no policy exists. */
@@ -28,6 +28,40 @@ function hasSettingsOrUnknown(path: string): boolean {
  * about the runtime's own calls (the adapter hands `_meta.claudeCode.options.allowedTools` to the SDK as permission rules).
  */
 const CLOWDY_COMMAND: SettingEffect = { providerData: { allowedTools: ['Bash(clowdy:*)'] } };
+
+/**
+ * Claude Code: a role's choices go into the SDK options the pinned adapter spreads into `query` on new, resumed and forked sessions
+ * (`claude-agent-acp@0.109.0`, `dist/v2/agent.js`, before the session's own `mcpServers`, permission mode and callback). `strictMcpConfig` loads only
+ * the MCP servers of the session request, which is where the runtime's own server is, and none of the person's (user and project settings, plugins,
+ * `.mcp.json`); `skills: []` lists no skill to the model and adds no `Skill(...)` permission rule (`sdk.d.ts` and `sdk.mjs` of the SDK 0.3.328 the
+ * adapter pins). Setting sources, permissions and hooks stay as they are. Only all of the person's servers can be left out: keeping some would mean
+ * passing their configuration, which is theirs.
+ */
+const claudeRoleContext: RoleContextAdapter = {
+    skillCatalog: true,
+    mcpServers: 'none',
+    apply(start, context) {
+        const record = (value: unknown): value is Record<string, unknown> =>
+            typeof value === 'object' && value !== null && !Array.isArray(value);
+        const meta = start.sessionMeta ?? {};
+        const claudeCode = record(meta.claudeCode) ? meta.claudeCode : {};
+        const options = record(claudeCode.options) ? claudeCode.options : {};
+        return {
+            ...start,
+            sessionMeta: {
+                ...meta,
+                claudeCode: {
+                    ...claudeCode,
+                    options: {
+                        ...options,
+                        ...(context.skillCatalog === false && { skills: [] }),
+                        ...(context.mcpServers && { strictMcpConfig: true }),
+                    },
+                },
+            },
+        };
+    },
+};
 
 export const claude: Provider = {
     managedNpm: {
@@ -121,10 +155,24 @@ export const claude: Provider = {
                 effect: on => ({ env: { ENABLE_CLAUDEAI_MCP_SERVERS: on ? null : 'false' } }),
             },
             {
+                id: 'chrome',
+                label: 'Claude Code Chrome integration',
+                description:
+                    'Allow Claude Code to use its Chrome integration when enabled in Claude Code. Changes apply when a new session starts.',
+                default: true,
+                effect: on => (on ? {} : { providerData: { extraArgs: { 'no-chrome': null } } }),
+            },
+            {
+                id: 'nativeWorkflows',
+                label: 'Native workflows',
+                description: 'Allow Claude Code to start native workflows within a run',
+                default: false,
+                effect: on => (on ? {} : { providerData: { disallowedTools: ['Workflow'] } }),
+            },
+            {
                 id: 'subagents',
                 label: 'Enable sub-agents',
-                description:
-                    'Let Claude Code start sub-agents inside a run. Off hides them, so agents delegate through Clowdy only.',
+                description: 'Let Claude Code start sub-agents inside a run. Off hides native sub-agent tools.',
                 default: true,
                 effect: on => (on ? {} : { providerData: { disallowedTools: ['Agent', 'Task', 'ListAgents'] } }),
             },
@@ -154,41 +202,48 @@ export const claude: Provider = {
             },
         ],
         login: 'claude auth login',
-        // Hide tools that need a terminal and Claude's native Workflow tool; Clowdy provides its own workflows.
-        sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } } },
+        // Hide tools that need a terminal; native workflows have their own setting.
+        sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'] } } },
+        // A delegated role's denial of Claude Code's own tools (`CLAUDE_NATIVE_TOOL_CATEGORIES`), joined to `disallowedTools` as the settings are: the pinned
+        // adapter passes `_meta.claudeCode.options.disallowedTools` to the SDK's `query` on new, resumed and forked sessions (`dist/v2/agent.js`), and the
+        // SDK removes those tools from the session "even if they would otherwise be allowed" (`sdk.d.ts`). Read, not run live, on 2026-12-06.
+        denyNativeTools: (meta, tools) =>
+            foldToolRules([{ providerData: { disallowedTools: [...tools] } }], meta).sessionMeta ?? {},
+        roleContext: claudeRoleContext,
     },
     ...claudeAccount,
     models: claudeModels,
     // The modes of `claude-agent-acp@0.107.0` (`session-mode.js`). `plan` is a way of working, not a permission, and stays out. `auto` is offered unless the
     // account or the model cannot use it; a start on one it does not offer is logged and left to the agent.
-    permissions: modePermissions(
-        [
-            { id: 'ask', mode: 'default', description: 'Asks before every edit and command', effect: CLOWDY_COMMAND },
-            {
-                id: 'accept-edits',
-                mode: 'acceptEdits',
-                description: 'Applies file edits, asks before commands and anything else',
-                effect: CLOWDY_COMMAND,
-            },
-            {
-                id: 'auto',
-                mode: 'auto',
-                description: 'Approves what its own check finds safe, asks about the rest',
-                effect: CLOWDY_COMMAND,
-            },
-            { id: 'full', mode: 'bypassPermissions', description: 'Never asks, edits any file and runs any command' },
-        ],
-        'auto'
-    ),
+    permissions: modePermissions([
+        { id: 'ask', mode: 'default', description: 'Asks before every edit and command', effect: CLOWDY_COMMAND },
+        {
+            id: 'accept-edits',
+            mode: 'acceptEdits',
+            description: 'Applies file edits, asks before commands and anything else',
+            effect: CLOWDY_COMMAND,
+        },
+        {
+            id: 'auto',
+            mode: 'auto',
+            description: 'Approves what its own check finds safe, asks about the rest',
+            effect: CLOWDY_COMMAND,
+        },
+        { id: 'full', mode: 'bypassPermissions', description: 'Never asks, edits any file and runs any command' },
+    ]),
 };
 
 function foldToolRules(effects: readonly SettingEffect[], meta: Record<string, unknown> | undefined) {
     const rules = effects.map(
-        effect => effect.providerData as { allowedTools?: string[]; disallowedTools?: string[] } | undefined
+        effect =>
+            effect.providerData as
+                | { allowedTools?: string[]; disallowedTools?: string[]; extraArgs?: Record<string, string | null> }
+                | undefined
     );
     const allowedTools = rules.flatMap(rule => rule?.allowedTools ?? []);
     const disallowedTools = rules.flatMap(rule => rule?.disallowedTools ?? []);
-    if (!allowedTools.length && !disallowedTools.length) return { sessionMeta: meta };
+    const extraArgs = Object.assign({}, ...rules.map(rule => rule?.extraArgs ?? {}));
+    if (!allowedTools.length && !disallowedTools.length && !Object.keys(extraArgs).length) return { sessionMeta: meta };
     const record = (value: unknown): value is Record<string, unknown> =>
         typeof value === 'object' && value !== null && !Array.isArray(value);
     const claudeCode = record(meta?.claudeCode) ? meta.claudeCode : {};
@@ -202,6 +257,9 @@ function foldToolRules(effects: readonly SettingEffect[], meta: Record<string, u
                 ...claudeCode,
                 options: {
                     ...options,
+                    ...(Object.keys(extraArgs).length && {
+                        extraArgs: { ...(record(options.extraArgs) ? options.extraArgs : {}), ...extraArgs },
+                    }),
                     ...union('disallowedTools', disallowedTools),
                     ...union('allowedTools', allowedTools),
                 },

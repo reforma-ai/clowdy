@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
-import { MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
+import { GLOBAL_PERMISSION_PRESETS, MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS } from './agents';
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
+import { browserAnnotationSchema, MAX_BROWSER_COMMENTS } from './browserAnnotations';
 import {
     LAST_USED,
     MAX_TASK_LABEL_NAME,
@@ -43,19 +44,334 @@ const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
 const labelName = z.string().max(MAX_TASK_LABEL_NAME * 4);
 /** A label's color as a hex color (`#rrggbb`, in any case; the daemon keeps it in lower case). */
 const labelColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A color is written #rrggbb');
-export const delegationChoiceSchema = z.union([
-    z.object({ kind: z.literal('inherit') }).strict(),
-    z.object({ kind: z.literal('model'), engine, model, effort: effort.optional() }).strict(),
-]);
-export const delegationSettingsSchema = z
+export const delegationChoiceSchema = z
+    .object({ kind: z.literal('model'), engine, model, effort: effort.optional() })
+    .strict();
+const delegationPoolSchema = z
+    .array(delegationChoiceSchema)
+    .refine(
+        pool =>
+            new Set(pool.map(choice => JSON.stringify([choice.engine, choice.model, choice.effort]))).size ===
+            pool.length,
+        'A model and effort can only appear once in a role'
+    );
+export const delegationRoleIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,79}$/);
+/**
+ * The Clowdy tools a delegated role can be denied, by category. They are the daemon's own tools (shell commands and MCP tools it serves); the agent's
+ * native tools (its shell, file edits, web access) are not here. A tool not listed stays available to every role: `workflow_result` is how a worker
+ * returns its answer, and `ask_user` is never given to a delegated chat.
+ */
+export const DELEGATION_TOOL_CATEGORIES = [
+    {
+        id: 'tasks',
+        label: 'Tasks',
+        tools: [
+            'task_get',
+            'task_list',
+            'task_comments',
+            'task_location_add',
+            'task_location_update',
+            'task_location_remove',
+            'task_link',
+            'task_create',
+            'task_update',
+            'task_comment',
+            'task_archive',
+            'task_unarchive',
+        ],
+    },
+    {
+        id: 'threads',
+        label: 'Threads',
+        tools: [
+            'thread_spawn',
+            'thread_tell',
+            'thread_stop',
+            'thread_wait',
+            'thread_output',
+            'thread_log',
+            'thread_list',
+        ],
+    },
+    {
+        id: 'workflows',
+        label: 'Workflows',
+        tools: [
+            'workflow_validate',
+            'workflow_run',
+            'workflow_status',
+            'workflow_history',
+            'workflow_list',
+            'workflow_stop',
+        ],
+    },
+    { id: 'chats', label: 'Other chats', tools: ['chat_read', 'chat_find', 'chat_field', 'chat_search', 'chat_tell'] },
+    {
+        id: 'coordination',
+        label: 'Board and locks',
+        tools: ['board_post', 'board_list', 'lock_acquire', 'lock_release'],
+    },
+    { id: 'browser', label: 'Browser and computer', tools: ['browser', 'computer_js', 'computer_cleanup'] },
+    { id: 'git', label: 'Worktree and Git', tools: ['worktree_name', 'git_pr_attribution'] },
+] as const;
+export type DelegationToolCategory = (typeof DELEGATION_TOOL_CATEGORIES)[number]['id'];
+export type DelegationTool = (typeof DELEGATION_TOOL_CATEGORIES)[number]['tools'][number];
+export const DELEGATION_TOOLS = DELEGATION_TOOL_CATEGORIES.flatMap(category => category.tools) as DelegationTool[];
+const categoryIds = DELEGATION_TOOL_CATEGORIES.map(category => category.id) as [
+    DelegationToolCategory,
+    ...DelegationToolCategory[],
+];
+/** What a role may not use: whole categories, and single tools besides. Empty or absent leaves every Clowdy tool available. */
+/**
+ * Claude Code's own tools a delegated role can be denied, by group. Only Claude Code: its adapter hands `disallowedTools` to the Agent SDK, which
+ * removes the named tools from the session (`AgentSpec.denyNativeTools`); no other agent has a channel Clowdy can check, so their tools stay as they
+ * are. The names are those of the SDK pinned with the adapter (`sdk-tools.d.ts`), with `PowerShell` and `MultiEdit` from the Claude Code program it
+ * bundles; a name a version does not have denies nothing. Denying a tool takes nothing else away: the shell, if left, can still edit files and reach
+ * the network, so this is no sandbox. Denying the shell also takes away the `clowdy` command, which is how Claude Code reaches tasks and threads.
+ */
+export const CLAUDE_NATIVE_TOOL_CATEGORIES = [
+    { id: 'shell', label: 'Shell', tools: ['Bash', 'PowerShell', 'Monitor'] },
+    { id: 'edits', label: 'File edits', tools: ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'] },
+    { id: 'web', label: 'Web fetch and search', tools: ['WebFetch', 'WebSearch'] },
+    { id: 'subagents', label: 'Sub-agents', tools: ['Agent', 'Task', 'ListAgents'] },
+] as const;
+export type ClaudeNativeToolCategory = (typeof CLAUDE_NATIVE_TOOL_CATEGORIES)[number]['id'];
+const claudeCategoryIds = CLAUDE_NATIVE_TOOL_CATEGORIES.map(category => category.id) as [
+    ClaudeNativeToolCategory,
+    ...ClaudeNativeToolCategory[],
+];
+export const delegationToolDenySchema = z
     .object({
-        default: delegationChoiceSchema.optional(),
-        research: delegationChoiceSchema.optional(),
-        code: delegationChoiceSchema.optional(),
-        review: delegationChoiceSchema.optional(),
+        categories: z.array(z.enum(categoryIds)).max(categoryIds.length).optional(),
+        tools: z
+            .array(z.enum(DELEGATION_TOOLS as [DelegationTool, ...DelegationTool[]]))
+            .max(DELEGATION_TOOLS.length)
+            .optional(),
+        /** Claude Code's own tool groups (`CLAUDE_NATIVE_TOOL_CATEGORIES`), denied only when the chat runs on Claude Code. */
+        claude: z.array(z.enum(claudeCategoryIds)).max(claudeCategoryIds.length).optional(),
     })
     .strict();
+export type DelegationToolDeny = z.infer<typeof delegationToolDenySchema>;
+/** A name an agent's MCP server can have in a selection: the characters Codex accepts in a `mcp_servers.<name>` key, so a name is never a path. */
+export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+/**
+ * Legacy: what one agent loaded into a delegated chat's session, as roles saved it per agent before `contextPolicy`. Still read and applied, so a
+ * restriction saved that way stays until the person changes that part in the role; new choices go into `contextPolicy`. A part the agent cannot apply
+ * refuses the turn. `skillCatalog: false` leaves the list of the agent's skills out. `mcpServers` names the person's own MCP servers that stay on; the
+ * rest of them are off. Clowdy's own server is not among them and always stays.
+ */
+export const delegationAgentContextSchema = z
+    .object({
+        skillCatalog: z.literal(false).optional(),
+        mcpServers: z.array(z.string().regex(MCP_SERVER_NAME)).max(100).optional(),
+    })
+    .strict();
+export type DelegationAgentContext = z.infer<typeof delegationAgentContextSchema>;
+/** Legacy context choices by agent id (`claude`, `codex`); an agent not named keeps its own configuration. */
+export const delegationContextSchema = z
+    .record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/), delegationAgentContextSchema)
+    .refine(context => Object.keys(context).length <= 64, 'Too many agents');
+export type DelegationContext = z.infer<typeof delegationContextSchema>;
+/**
+ * What a role leaves out of its sessions, whichever agent runs them: `skillCatalog: false` leaves out the agent's list of its own skills,
+ * `mcpServers: false` the optional MCP servers the agent would load. Clowdy's own server always stays. Each part applies on every agent that declares
+ * it (`AgentInfo.roleContext`) and is skipped on the others, which keep their usual context; an absent part keeps it too.
+ */
+export const delegationContextPolicySchema = z
+    .object({
+        skillCatalog: z.literal(false).optional(),
+        mcpServers: z.literal(false).optional(),
+    })
+    .strict();
+export type DelegationContextPolicy = z.infer<typeof delegationContextPolicySchema>;
+export const delegationRoleProfileSchema = z
+    .object({
+        id: delegationRoleIdSchema,
+        label: z.string().trim().min(1).max(100),
+        description: z.string().max(2000),
+        instructions: z.string().max(20000).optional(),
+        models: delegationPoolSchema.optional(),
+        deny: delegationToolDenySchema.optional(),
+        context: delegationContextSchema.optional(),
+        contextPolicy: delegationContextPolicySchema.optional(),
+    })
+    .strict();
+export type DelegationRoleProfile = z.infer<typeof delegationRoleProfileSchema>;
+export const BUILTIN_DELEGATION_ROLES = [
+    {
+        id: 'default',
+        label: 'Default',
+        description: 'Handle general tasks or work that does not fit a specialized role',
+    },
+    {
+        id: 'research',
+        label: 'Research',
+        description: 'Investigate questions, explore code, and gather evidence to guide decisions',
+    },
+    { id: 'code', label: 'Code', description: 'Implement features, fix bugs, and update tests' },
+    {
+        id: 'review',
+        label: 'Review',
+        description: 'Independently review changes, identify defects, and verify results',
+    },
+    { id: 'advisor', label: 'Advisor', description: 'Evaluate options, trade-offs, and risks to recommend a decision' },
+    { id: 'qa', label: 'QA', description: 'Test product behavior, user flows, and edge cases' },
+    { id: 'design', label: 'Design', description: 'Design interfaces, user experiences, and visual solutions' },
+] as const;
+/** Old built-in copy may have been saved when another field of the role was edited. */
+const LEGACY_ROLE_DESCRIPTIONS = {
+    default: 'Threads without a role and roles that inherit Default',
+    research: 'Investigate questions, explore code and gather information',
+    code: 'Implement changes and fix issues',
+    review: 'Review changes and check results',
+} as const;
+
+export function isLegacyDelegationRole(id: string): id is keyof typeof LEGACY_ROLE_DESCRIPTIONS {
+    return Object.hasOwn(LEGACY_ROLE_DESCRIPTIONS, id);
+}
+
+const removableBuiltinRoleSchema = z.enum(['research', 'code', 'review', 'advisor', 'qa', 'design']);
+
+export const delegationSettingsSchema = z
+    .object({
+        clowdyWorkflows: z.boolean().optional(),
+        default: delegationPoolSchema.optional(),
+        research: delegationPoolSchema.optional(),
+        code: delegationPoolSchema.optional(),
+        review: delegationPoolSchema.optional(),
+        removedBuiltinRoles: z.array(removableBuiltinRoleSchema).max(6).optional(),
+        profiles: z
+            .array(delegationRoleProfileSchema)
+            .max(100)
+            .refine(
+                profiles => new Set(profiles.map(profile => profile.id)).size === profiles.length,
+                'Role IDs must be unique'
+            )
+            .optional(),
+        reduceUsageAt: z.number().int().min(0).max(100).optional(),
+        stopUsageAt: z.number().int().min(0).max(100).optional(),
+    })
+    .strict()
+    .refine(settings => (settings.reduceUsageAt ?? 80) < (settings.stopUsageAt ?? 100), {
+        message: 'Reduce usage must be below stop usage',
+    });
 export type DelegationSettings = z.infer<typeof delegationSettingsSchema>;
+
+export function delegationProfiles(settings: DelegationSettings): DelegationRoleProfile[] {
+    const profiles = settings.profiles ?? [];
+    return [
+        ...BUILTIN_DELEGATION_ROLES.filter(
+            builtin => builtin.id === 'default' || !settings.removedBuiltinRoles?.includes(builtin.id)
+        ).map(builtin => {
+            const profile = profiles.find(profile => profile.id === builtin.id);
+            const description =
+                isLegacyDelegationRole(builtin.id) && profile?.description === LEGACY_ROLE_DESCRIPTIONS[builtin.id]
+                    ? builtin.description
+                    : (profile?.description ?? builtin.description);
+            return {
+                ...builtin,
+                ...profile,
+                description,
+                models: (isLegacyDelegationRole(builtin.id) ? settings[builtin.id] : undefined) ?? profile?.models,
+            };
+        }),
+        ...profiles.filter(profile => !BUILTIN_DELEGATION_ROLES.some(builtin => builtin.id === profile.id)),
+    ];
+}
+
+/** Removing a built-in role keeps it out of the catalog until it is restored. */
+export function removeDelegationRole(settings: DelegationSettings, id: string): DelegationSettings {
+    if (id === 'default') return settings;
+    const next = { ...settings, profiles: settings.profiles?.filter(profile => profile.id !== id) };
+    if (isLegacyDelegationRole(id)) delete next[id];
+    const builtin = removableBuiltinRoleSchema.safeParse(id);
+    if (builtin.success)
+        next.removedBuiltinRoles = [...new Set([...(settings.removedBuiltinRoles ?? []), builtin.data])];
+    return next;
+}
+
+/** A denial as a delegated chat's snapshot keeps it: plain names, so a snapshot written by another version still reads. */
+export type ToolDenyRecord = { categories?: string[]; tools?: string[]; claude?: string[] };
+
+/**
+ * Both denials at once, for a delegated chat below one that has its own: a role can only take tools away from what its parent may use. Unknown
+ * entries (from a stored snapshot of another version) are kept, so a merge never drops a restriction. Absent when nothing is denied.
+ */
+export function mergeToolDeny(...denials: (ToolDenyRecord | undefined)[]): ToolDenyRecord | undefined {
+    const union = (key: keyof ToolDenyRecord) => [...new Set(denials.flatMap(deny => deny?.[key] ?? []))].sort();
+    const categories = union('categories');
+    const tools = union('tools');
+    const claude = union('claude');
+    if (!categories.length && !tools.length && !claude.length) return undefined;
+    return {
+        ...(categories.length && { categories }),
+        ...(tools.length && { tools }),
+        ...(claude.length && { claude }),
+    };
+}
+
+/** Context choices as a delegated chat's snapshot keeps them: plain values, so a snapshot written by another version still reads. */
+export type AgentContextRecord = { skillCatalog?: boolean; mcpServers?: string[] };
+export type ContextRecord = Record<string, AgentContextRecord>;
+
+/**
+ * The choices of a delegated chat below one that has its own, by agent: a role only narrows what the chat above it loads. A skill catalog left out by
+ * either stays out; the MCP servers that stay on are those every selection keeps (a selection that is absent keeps all). Absent when nothing is chosen.
+ */
+export function mergeContext(...contexts: (ContextRecord | undefined)[]): ContextRecord | undefined {
+    const agents = [...new Set(contexts.flatMap(context => Object.keys(context ?? {})))].sort();
+    const merged: ContextRecord = {};
+    for (const agent of agents) {
+        const choices = contexts.flatMap(context => (context && Object.hasOwn(context, agent) ? [context[agent]] : []));
+        const lists = choices.flatMap(choice => (Array.isArray(choice?.mcpServers) ? [choice.mcpServers] : []));
+        const mcpServers = lists.length
+            ? [...new Set(lists[0])].filter(name => lists.every(list => list.includes(name))).sort()
+            : undefined;
+        const entry: AgentContextRecord = {
+            ...(choices.some(choice => choice?.skillCatalog === false) && { skillCatalog: false }),
+            ...(mcpServers && { mcpServers }),
+        };
+        if (Object.keys(entry).length) merged[agent] = entry;
+    }
+    return Object.keys(merged).length ? merged : undefined;
+}
+
+/** A role's context policy as a delegated chat's snapshot keeps it: plain values, so a snapshot written by another version still reads. */
+export type ContextPolicyRecord = { skillCatalog?: boolean; mcpServers?: boolean };
+
+/** The policy of a delegated chat below one that has its own: a part any of them leaves out stays out. Absent when nothing is left out. */
+export function mergeContextPolicy(
+    ...policies: (ContextPolicyRecord | undefined)[]
+): DelegationContextPolicy | undefined {
+    const merged: DelegationContextPolicy = {
+        ...(policies.some(policy => policy?.skillCatalog === false) && { skillCatalog: false }),
+        ...(policies.some(policy => policy?.mcpServers === false) && { mcpServers: false }),
+    };
+    return Object.keys(merged).length ? merged : undefined;
+}
+
+/**
+ * The Claude Code tool names a denial removes, sorted: every tool of each denied group. An unknown group (from a snapshot of a newer version) cannot
+ * be told apart from a typo, so it fails the run instead of denying nothing.
+ */
+export function deniedClaudeTools(deny: ToolDenyRecord | undefined): string[] {
+    const names = new Set<string>();
+    for (const id of deny?.claude ?? []) {
+        const category = CLAUDE_NATIVE_TOOL_CATEGORIES.find(item => item.id === id);
+        if (!category) throw new Error(`Unknown Claude Code tool group "${id}" in the role's restrictions`);
+        for (const tool of category.tools) names.add(tool);
+    }
+    return [...names].sort();
+}
+
+/** The tool names a denial removes: every tool of each denied category, and each denied tool. */
+export function deniedToolNames(deny: ToolDenyRecord | undefined) {
+    const names = new Set<string>(deny?.tools ?? []);
+    for (const category of DELEGATION_TOOL_CATEGORIES) {
+        if (deny?.categories?.includes(category.id)) for (const tool of category.tools) names.add(tool);
+    }
+    return names;
+}
 
 const actor = z.object({ kind: z.literal('user') });
 const queuedMode = z.enum(['steer', 'queue']);
@@ -76,6 +392,14 @@ const editorContext = z
             })
             .optional(),
         dirty: z.boolean(),
+    })
+    .strict();
+
+/** The page the Browser tab shows beside the composer when the message is sent: its address and title, for the model to know what the person is looking at. */
+const browserContext = z
+    .object({
+        url: z.string().min(1).max(8192),
+        title: z.string().max(512),
     })
     .strict();
 
@@ -210,6 +534,7 @@ export const commandSchema = z.discriminatedUnion('type', [
      * does not have, that is gone from the disk or that is not the root of a repository. The branch the worktree has checked out is deleted (`git branch -D`, merged or not) only
      * with `deleteBranch`: without it the branch stays and no commit is lost. A worktree whose folder is gone has its record removed alone, and no other stale record of the
      * repository. With `chatDisposition` all linked chats and their descendants must be stopped; they are archived or permanently deleted only after the tree goes. `expectedChatIds` optionally pins the disposition to the exact set confirmed by the person.
+     * `forgetMissing` permits a confirmed chat disposition when Git no longer lists the worktree; it leaves any files and the branch untouched and requires `expectedChatIds`.
      * `expectedBranch` pins a branch deletion to the confirmed checkout and full commit; a changed checkout or tip is refused. If the branch changes after removing the tree,
      * the branch is kept and the partial result is reported. External Git processes can race the final checks. `tidy: true` requires a present, clean, merged worktree and protects the base branch. It refuses discard and chat deletion; optional chat archiving requires the exact confirmed chat IDs. The command waits for git.
      */
@@ -227,6 +552,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         chatDisposition: z.enum(['archive', 'delete']).optional(),
         expectedChatIds: z.array(z.string().min(1)).optional(),
         tidy: z.boolean().optional(),
+        /** Finish the confirmed chat disposition when Git no longer lists the worktree; leaves files and branch untouched. */
+        forgetMissing: z.boolean().optional(),
     }),
 
     /* Chats */
@@ -252,6 +579,13 @@ export const commandSchema = z.discriminatedUnion('type', [
         type: z.literal('chat.create'),
         projectId: z.string(),
         sideChat: z.boolean().optional(),
+        annotationDraft: z
+            .object({
+                draftId: z.string().min(1).max(200),
+                screenshotIds: z.array(z.string().min(1).max(200)).max(MAX_BROWSER_COMMENTS),
+            })
+            .strict()
+            .optional(),
         taskId: z.string().min(1).optional(),
         title: z.string().optional(),
         mode: chatMode.optional(),
@@ -302,8 +636,11 @@ export const commandSchema = z.discriminatedUnion('type', [
         chatId: z.string(),
         text: z.string(),
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+        annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
+        annotationRevision: z.number().int().nonnegative().optional(),
         mode: queuedMode.optional(),
         editorContext: editorContext.optional(),
+        browserContext: browserContext.optional(),
         reply: replyReference.optional(),
         handoffs: z
             .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
@@ -565,7 +902,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         args: z.array(z.string()).optional(),
         /** Turns the agent's own settings (`AgentInfo.settings`) on or off by id; settings left out keep their value. */
         settings: z.record(z.string(), z.boolean()).optional(),
-        /** Picks one of the agent's permission presets (`AgentInfo.permissions`); `null` goes back to the agent's default. Left out, the choice stays. */
+        /** Picks one of the agent's permission presets (`AgentInfo.permissions`); `null` takes the choice back, and the agent follows the global one (`agents.setPermission`). Left out, the choice stays. */
         permission: z.enum(PERMISSION_PRESETS).nullable().optional(),
     }),
     /** Starts the agent's own login for the person (also to sign in again as someone else). Answers at once; the progress is `AgentInfo.signInSession`. Refused when one is running. */
@@ -604,7 +941,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('agents.setSharedSetting'),
-        id: z.enum(['subagents', 'promptSuggestions']),
+        id: z.enum(['subagents', 'nativeWorkflows', 'promptSuggestions']),
         enabled: z.boolean(),
     }),
     /** Chooses the one provider that writes commit messages. `null` turns generation off. */
@@ -626,6 +963,9 @@ export const commandSchema = z.discriminatedUnion('type', [
             .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
             .nullable(),
     }),
+
+    /** Chooses what every agent runs on that has no choice of its own (Settings > Chat). */
+    z.object({ ...base, type: z.literal('agents.setPermission'), preset: z.enum(GLOBAL_PERMISSION_PRESETS) }),
 
     z.object({ ...base, type: z.literal('settings.setDelegation'), settings: delegationSettingsSchema }),
     z.object({ ...base, type: z.literal('settings.setWorkflowConcurrency'), value: z.number().int().min(1).max(64) }),

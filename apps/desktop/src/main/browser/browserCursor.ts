@@ -37,25 +37,46 @@ function installCursor(key: string) {
             host.setAttribute('aria-hidden', 'true');
             host.setAttribute('inert', '');
             host.style.cssText =
-                'all:initial;position:fixed;inset:0 auto auto 0;margin:0;border:0;padding:0;background:transparent;overflow:visible;pointer-events:none;width:24px;height:28px;z-index:2147483647;will-change:transform';
+                'all:initial;position:fixed;inset:0 auto auto 0;margin:0;border:0;padding:0;background:transparent;overflow:visible;pointer-events:none;width:16px;height:17px;z-index:2147483647;will-change:transform';
             host.style.setProperty('pointer-events', 'none', 'important');
             const shadow = host.attachShadow({ mode: 'closed' });
+            const style = document.createElement('style');
+            style.textContent =
+                '@keyframes clowdy-rock{0%,100%{transform:rotate(-1deg)}50%{transform:rotate(1deg)}}' +
+                '.rock{transform-origin:0 0;animation:clowdy-rock 2.4s ease-in-out infinite}' +
+                ':host([data-paused]) .rock{animation-play-state:paused}' +
+                '@media (prefers-reduced-motion:reduce){.rock{animation:none}}';
+            const rock = document.createElement('div');
+            rock.className = 'rock';
             mark = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            mark.setAttribute('width', '24');
-            mark.setAttribute('height', '28');
-            mark.setAttribute('viewBox', '0 0 24 28');
-            mark.style.cssText = 'display:block;pointer-events:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))';
-            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-            path.setAttribute('d', 'M2 2v19l5-5 4 9 4-2-4-9h8L2 2z');
-            path.setAttribute('fill', '#7558ed');
-            path.setAttribute('stroke', 'white');
-            path.setAttribute('stroke-width', '2');
-            path.setAttribute('stroke-linejoin', 'round');
-            mark.append(path);
-            shadow.append(mark);
+            mark.setAttribute('width', '16');
+            mark.setAttribute('height', '17');
+            mark.setAttribute('viewBox', '0 0 16 17');
+            // The artwork's tip is (2, 1); place it at the input point.
+            mark.style.cssText =
+                'display:block;position:relative;left:-2px;top:-1px;pointer-events:none;transform-origin:2px 1px;filter:drop-shadow(-0.5px 1px 0.5px rgba(0,0,0,.15))';
+            // Paths from packages/icons/src/cursors/computer-use..svg.
+            for (const [d, fill] of [
+                [
+                    'M6.88189 13.9077C6.53142 14.5218 5.61495 14.4127 5.41855 13.7334L2.03311 2.02473C1.83501 1.3396 2.56466 0.757301 3.18877 1.10244L14.1707 7.17538C14.794 7.52007 14.69 8.44615 14.0057 8.64399L9.28171 10.0099C9.16034 10.045 9.05491 10.1211 8.98339 10.2252L6.88189 13.9077Z',
+                    'white',
+                ],
+                [
+                    'M4.18304 2.78577C3.79297 2.57011 3.33699 2.93405 3.46079 3.36223L5.90549 11.8173C6.02804 12.2411 6.5995 12.3101 6.81933 11.9275L8.28869 9.37066L8.30231 9.3496C8.36775 9.24841 8.46753 9.17426 8.58329 9.14079L12.0838 8.12865C12.5115 8.00499 12.5765 7.42615 12.1869 7.21075L4.18304 2.78577Z',
+                    'black',
+                ],
+            ]) {
+                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                path.setAttribute('d', d);
+                path.setAttribute('fill', fill);
+                mark.append(path);
+            }
+            rock.append(mark);
+            shadow.append(style, rock);
         }
         if (!host.isConnected) document.documentElement.append(host);
         host.style.opacity = shown && position ? (paused ? '0.35' : '1') : '0';
+        host.toggleAttribute('data-paused', paused || !shown || !position);
         if (position) host.style.transform = `translate(${position.x}px, ${position.y}px)`;
         if (shown && position) promote();
     };
@@ -95,6 +116,17 @@ function installCursor(key: string) {
             paused = value;
             if (value) host?.getAnimations().forEach(animation => animation.cancel());
             mount();
+        },
+        click() {
+            mark?.getAnimations().forEach(animation => animation.cancel());
+            mark?.animate(
+                [
+                    { transform: 'rotate(0deg) scale(1)', offset: 0, easing: 'ease-in-out' },
+                    { transform: 'rotate(-2deg) scale(0.99)', offset: 1 / 3, easing: 'ease-in-out' },
+                    { transform: 'rotate(0deg) scale(1)', offset: 1 },
+                ],
+                { duration: 180 }
+            );
         },
         promote,
         dispose() {
@@ -250,6 +282,10 @@ export class BrowserCursor {
 
     async promote(): Promise<void> {
         await this.call('promote', []);
+    }
+
+    async click(): Promise<void> {
+        await this.call('click', []);
     }
 
     dispose(): Promise<void> {

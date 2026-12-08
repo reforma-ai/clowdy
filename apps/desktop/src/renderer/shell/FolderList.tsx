@@ -12,6 +12,7 @@ import styles from './FolderList.module.css';
 import { FolderRow } from './FolderRow';
 
 import type { Transport } from '../daemon/transport';
+import type { CloneJob } from './cloneJob';
 
 export interface FolderListProps<T> {
     /** The folders in order: the first is the main one, marked Main where the list can hold more than one. */
@@ -35,6 +36,12 @@ export interface FolderListProps<T> {
     canDrop?: (context: SortableListDropContext<T>) => boolean;
     /** The paths the person picked or typed. Absent: nothing can be added here. */
     onAdd?: (paths: string[]) => void;
+    /**
+     * Called with a clone as soon as it starts, for a list that shows the folder while it is made (`useDraftFolders`). Absent: the folder is added with `onAdd` once the clone has made it.
+     */
+    onClone?: (job: CloneJob) => void;
+    /** Whether the first folder carries the Main mark. Off where the list is only what is about to be added to a project that has a main folder already. */
+    markMain?: boolean;
     /**
      * The daemon the list clones a repository with, so that Clone repository… sits beside Add folders…: the folder it makes goes to `onAdd` like one the person picked.
      * Absent: the list does not clone.
@@ -62,6 +69,8 @@ export function FolderList<T>({
     onReorder,
     canDrop,
     onAdd,
+    onClone,
+    markMain = true,
     transport,
     useAddDialog,
     empty,
@@ -100,7 +109,7 @@ export function FolderList<T>({
         <FolderRow
             name={getName(item)}
             path={getPath(item)}
-            isMain={index === 0 && (onAdd !== undefined || items.length > 1)}
+            isMain={markMain && index === 0 && (onAdd !== undefined || items.length > 1)}
             onRemove={remove && (() => remove(item, index))}
             isRemoveDisabled={isRemoveDisabled?.(item)}
             actions={renderActions?.(item)}
@@ -148,11 +157,11 @@ export function FolderList<T>({
                             className={styles.add}
                             onClick={() => openAddFolderDialog(transport, onAdd)}
                         >
-                            <Plus /> Add…
+                            <Plus /> Add to space…
                         </button>
                     </div>
                 ) : (
-                    <FolderAdder onAdd={onAdd} transport={transport} />
+                    <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />
                 ))}
         </div>
     );
@@ -170,13 +179,30 @@ function typedPath(text: string): string {
  * field in a plain browser, which has no dialog that answers a path. Beside it Clone repository…, when the list has a daemon to clone
  * with: a repository from an address becomes a folder the list adds like a picked one.
  */
-function FolderAdder({ onAdd, transport }: { onAdd: (paths: string[]) => void; transport?: Transport }) {
+function FolderAdder({
+    onAdd,
+    onClone,
+    transport,
+}: {
+    onAdd: (paths: string[]) => void;
+    onClone?: (job: CloneJob) => void;
+    transport?: Transport;
+}) {
     const [path, setPath] = useState('');
     // The system's dialog picks a folder of this computer, so for a daemon on a server the path is typed, or the repository is cloned there.
     const { remote, environmentName } = useRemoteMode();
     const choose = nativeFolderDialog();
     const clone = transport && (
-        <button type="button" className={styles.add} onClick={() => openCloneRepository({ transport, onAdd })}>
+        <button
+            type="button"
+            className={styles.add}
+            onClick={() =>
+                openCloneRepository({
+                    transport,
+                    onClone: onClone ?? (job => void job.result.then(made => made !== undefined && onAdd([made]))),
+                })
+            }
+        >
             <Version />
             Clone repository…
         </button>
@@ -185,7 +211,11 @@ function FolderAdder({ onAdd, transport }: { onAdd: (paths: string[]) => void; t
     if (choose) {
         return (
             <div className={styles.adders} data-folder-adder>
-                <button type="button" className={styles.add} onClick={() => void choose().then(onAdd)}>
+                <button
+                    type="button"
+                    className={styles.add} // A dialog that fails to open is a dialog that was closed: nothing is added.
+                    onClick={() => void choose().then(onAdd, () => undefined)}
+                >
                     <Plus />
                     Add folders…
                 </button>

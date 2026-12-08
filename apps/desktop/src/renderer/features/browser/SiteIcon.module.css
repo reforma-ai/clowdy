@@ -1,0 +1,8 @@
+/* The icon of a site in a row, the size of the 14px marks around it. */
+.icon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    object-fit: contain;
+}

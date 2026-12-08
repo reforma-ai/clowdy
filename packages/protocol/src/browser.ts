@@ -14,7 +14,7 @@ import { z } from 'zod';
  */
 
 /** The version of this contract; see the notes above for when to raise it. */
-export const BROWSER_CONTRACT_VERSION = 4;
+export const BROWSER_CONTRACT_VERSION = 7;
 
 /** A lease is what a run holds over one tab: it works, the user paused it, the agent handed the page to the user, or it is over. Only a crashed page or an input that cannot be sent destroys the page. */
 export const BROWSER_LEASE_STATES = ['active', 'paused', 'handed_off', 'ended'] as const;
@@ -31,6 +31,13 @@ const id = z.string().min(1).max(200);
 const url = z.string().min(1).max(MAX_BROWSER_URL_CHARS);
 /** A numbered line of the page the agent read; it carries the generation it was read in, which the desktop checks. */
 const ref = z.number().int().min(1).max(1_000_000_000);
+/**
+ * The sides of a viewport the desktop draws a page at, in CSS pixels, and the pixel ratios it may ask for. The desktop's own list of devices (`shared/browserDevices.ts`)
+ * keeps the same limits, and a test holds them equal.
+ */
+export const BROWSER_VIEWPORT_LIMITS = { minSize: 200, maxSize: 3840, minRatio: 1, maxRatio: 4 } as const;
+const viewportSize = z.number().int().min(BROWSER_VIEWPORT_LIMITS.minSize).max(BROWSER_VIEWPORT_LIMITS.maxSize);
+
 /** A point in CSS pixels of the viewport. */
 const coordinate = z.number().finite().min(0).max(32_768);
 /** What an action points at: a numbered line of the page or, for a canvas and the widgets that have no line, a point. */
@@ -77,7 +84,18 @@ export const BROWSER_HANDOFF_REASONS = ['authentication', 'captcha', 'user_reque
 
 /** The actions of one tab. `open` makes the tab a lease holds; every other action names that lease in its request. */
 export const browserActionSchema = z.discriminatedUnion('type', [
-    z.object({ type: z.literal('open'), url, attachSelected: z.boolean().optional() }).strict(),
+    z
+        .object({
+            type: z.literal('open'),
+            url,
+            attachSelected: z.boolean().optional(),
+            resume: z.boolean().optional(),
+            newTab: z.boolean().optional(),
+            blank: z.boolean().optional(),
+            navigateSelected: z.boolean().optional(),
+            tabId: id.optional(),
+        })
+        .strict(),
     /** Origin and document identities only; never page content. */
     z.object({ type: z.literal('context') }).strict(),
     // Either an address to go to or a step in the page's history, never both.
@@ -130,6 +148,15 @@ export const browserActionSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('type'), ref: ref.nullable(), text: z.string().max(MAX_BROWSER_TYPED_CHARS) }).strict(),
     z
         .object({
+            type: z.literal('paste'),
+            ref: ref.nullable(),
+            text: z.string().max(MAX_BROWSER_TYPED_CHARS),
+            format: z.enum(['text', 'md', 'html']),
+        })
+        .strict(),
+    z.object({ type: z.literal('markTab'), marker: z.enum(['deliverable', 'handoff']) }).strict(),
+    z
+        .object({
             type: z.literal('key'),
             ref: ref.nullable(),
             key: z
@@ -140,6 +167,16 @@ export const browserActionSchema = z.discriminatedUnion('type', [
         })
         .strict(),
     z.object({ type: z.literal('setValue'), ref, value: z.string().max(MAX_BROWSER_TYPED_CHARS) }).strict(),
+    z
+        .object({
+            type: z.literal('selectText'),
+            ref,
+            text: z.string().min(1).max(MAX_BROWSER_TYPED_CHARS),
+            prefix: z.string().max(MAX_BROWSER_TYPED_CHARS).optional(),
+            suffix: z.string().max(MAX_BROWSER_TYPED_CHARS).optional(),
+            selectionType: z.enum(['text', 'cursor_before', 'cursor_after']).optional(),
+        })
+        .strict(),
     z.object({ type: z.literal('select'), ref, option: z.string().min(1).max(1000) }).strict(),
     z
         .object({
@@ -164,6 +201,35 @@ export const browserActionSchema = z.discriminatedUnion('type', [
             fullPage: z.boolean().optional(),
         })
         .strict(),
+    /**
+     * The size the page is drawn at. With `width` and `height` it is set (a phone, a tablet or any size, with its touch and mobile user agent when `mobile`), with `reset`
+     * the page fills the panel again, with neither the answer is the size it has now. The person's toolbar shows what the agent sets, and the person may change it: the last
+     * one wins. Clicks and screenshots follow the size.
+     */
+    z
+        .object({
+            type: z.literal('viewport'),
+            width: viewportSize.optional(),
+            height: viewportSize.optional(),
+            mobile: z.boolean().optional(),
+            deviceScaleFactor: z
+                .number()
+                .finite()
+                .min(BROWSER_VIEWPORT_LIMITS.minRatio)
+                .max(BROWSER_VIEWPORT_LIMITS.maxRatio)
+                .optional(),
+            reset: z.literal(true).optional(),
+        })
+        .strict()
+        .refine(
+            action => {
+                const sets = action.width !== undefined || action.height !== undefined;
+                if (action.reset) return !sets && action.mobile === undefined && action.deviceScaleFactor === undefined;
+                if (sets) return action.width !== undefined && action.height !== undefined;
+                return action.mobile === undefined && action.deviceScaleFactor === undefined;
+            },
+            { message: 'A viewport is a width and a height, or a reset, or nothing' }
+        ),
     /** The console, exceptions and failed requests the desktop buffered since the last read. */
     z
         .object({
@@ -203,6 +269,21 @@ const image = z
     .strict();
 export type BrowserImage = z.infer<typeof image>;
 
+/** Space-scoped browser metadata; file and opaque addresses are withheld. */
+export const browserTabInventorySchema = z
+    .array(
+        z
+            .object({
+                id,
+                url: url.optional(),
+                title: z.string().max(2048).optional(),
+                ownedBlank: z.literal(true).optional(),
+                marker: z.enum(['deliverable', 'handoff']).optional(),
+            })
+            .strict()
+    )
+    .max(1000);
+
 /** What every action answers with: where the tab is now, and what the action produced. The desktop clips `url` and `title` to these limits: a longer one fails the action. */
 export const browserResultSchema = z
     .object({
@@ -210,6 +291,8 @@ export const browserResultSchema = z
         title: z.string().max(2048),
         /** Moves on every change of the main frame's document and when the renderer is lost; a ref read in an older one is stale. */
         generation: z.number().int().min(0),
+        /** The actual desktop tab ID, when supplied by the desktop. */
+        tabId: id.optional(),
         text: z.string().max(MAX_BROWSER_RESULT_TEXT_CHARS).optional(),
         /** For the model, only when it asked for it (`screenshot`). */
         image: image.optional(),
@@ -245,10 +328,49 @@ export const browserEndRequestSchema = z.object({ type: z.literal('end'), leaseI
 export const browserActivityRequestSchema = z
     .object({ type: z.literal('activity'), leaseId: id, callTitle: browserCallTitleSchema.optional() })
     .strict();
+export const nativeComputerRequestSchema = z
+    .object({
+        type: z.literal('native-computer'),
+        actionId: id,
+        runId: id,
+        chatId: id,
+        name: z.enum([
+            'list_apps',
+            'list_apps_structured',
+            'get_app_state',
+            'click',
+            'type_text',
+            'press_key',
+            'paste',
+            'scroll',
+            'screenshot',
+            'list_app_windows',
+            'select_app_window',
+            'window_screenshot',
+            'window_click',
+            'window_drag',
+            'window_scroll',
+            'set_value',
+            'select_text_exact',
+            'secondary_action',
+            'launch_app',
+            'activate_app',
+            'browser_tabs',
+            'browser_close_tab',
+        ]),
+        arguments: z.string().max(32000),
+    })
+    .strict();
+export type NativeComputerRequest = z.infer<typeof nativeComputerRequestSchema>;
+export const nativeComputerCancelSchema = z
+    .object({ type: z.literal('native-computer-cancel'), actionId: id })
+    .strict();
 export const browserRequestSchema = z.discriminatedUnion('type', [
     browserActionRequestSchema,
     browserEndRequestSchema,
     browserActivityRequestSchema,
+    nativeComputerRequestSchema,
+    nativeComputerCancelSchema,
 ]);
 export type BrowserRequest = z.infer<typeof browserRequestSchema>;
 
@@ -279,11 +401,23 @@ export type BrowserResultMessage = z.infer<typeof browserResultMessageSchema>;
 export const browserStateMessageSchema = z
     .object({ type: z.literal('state'), leaseId: id, state: z.enum(['active', 'paused', 'handed_off', 'ended']) })
     .strict();
+export const nativeComputerResultSchema = z
+    .object({
+        type: z.literal('native-computer-result'),
+        actionId: id,
+        result: z
+            .string()
+            .max(4 * 1024 * 1024)
+            .optional(),
+        error: z.string().max(2048).optional(),
+    })
+    .strict();
 
 export const browserDesktopMessageSchema = z.discriminatedUnion('type', [
     browserStateMessageSchema,
     browserHelloSchema,
     browserResultMessageSchema,
+    nativeComputerResultSchema,
 ]);
 export type BrowserDesktopMessage = z.infer<typeof browserDesktopMessageSchema>;
 

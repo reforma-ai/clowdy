@@ -5,11 +5,13 @@ import { controlledPages } from './browserControlledPages';
 import { installBrowserDevices } from './browserDevices';
 
 import type { BaseWindow, Session } from 'electron';
+import type { BrowserDownloads } from './browserDownloads';
 
 /** Ask before exposing capabilities to a site. Grants stay scoped to what the user allowed. */
 export function installBrowserPermissions(
     session: Session,
-    windowFor: (contentsId: number) => BaseWindow | undefined
+    windowFor: (contentsId: number) => BaseWindow | undefined,
+    downloads?: BrowserDownloads
 ): void {
     const granted = new Set<string>();
     const originOf = (url: string | undefined) => {
@@ -183,6 +185,7 @@ export function installBrowserPermissions(
             event.preventDefault();
             return;
         }
+        if (downloads?.save(item, window)) return;
         const path = dialog.showSaveDialogSync(window, { defaultPath: item.getFilename() });
         if (path) item.setSavePath(path);
         else event.preventDefault();

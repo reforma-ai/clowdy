@@ -26,7 +26,7 @@ export function SkillRow({ skill, isPending, isDisabled, sourceFolder, onToggle 
         <SettingsLayout.Block as="li" className={styles.row} data-off={!enabled || undefined}>
             <div className={styles.body}>
                 <div className={styles.titleLine}>
-                    <Text variant="md" weight="medium" truncate className={styles.name}>
+                    <Text variant="sm" weight="medium" truncate className={styles.name}>
                         {name}
                     </Text>
                 </div>

@@ -24,6 +24,7 @@ export interface RemoteFailure {
     message: string;
     hint?: string;
     syncBranch?: string;
+    details?: unknown;
 }
 
 type Outcome<T> = { ok: true; result: T } | { ok: false; failure: RemoteFailure };
@@ -253,6 +254,7 @@ export class RemoteActions {
             const failure: RemoteFailure = {
                 action: id,
                 message: errorMessage(error),
+                details: error instanceof TransportError ? error.details : undefined,
                 ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
             };
 

@@ -5,7 +5,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
 import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
-import { ArrowUp, Clip, Collapse, EditPen, Trash } from '@clowdy/icons/14';
+import { ArrowUp, Clip, Collapse, EditPen, Message, Trash } from '@clowdy/icons/14';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import { Unavailable } from '../../shared/Unavailable';
@@ -38,7 +38,21 @@ const filesLabel = (count: number) => (count === 1 ? '1 file' : `${count} files`
  */
 export function queuedLabel(item: QueuedMessage): string {
     const count = item.attachments?.length ?? 0;
-    const words = item.text.trim() || (count > 0 ? filesLabel(count) : 'Queued message');
+    const comments = item.annotations ?? [];
+    const words =
+        item.text.trim().replace(/`browser-comment:([a-zA-Z0-9_-]+)`/g, (reference, id) => {
+            const index = comments.findIndex(comment => comment.id === id);
+            if (index < 0) return reference;
+            const text = comments[index]!.comment.trim().replace(/\s+/g, ' ');
+            return `Comment ${index + 1}${text ? `: ${text}` : ''}`;
+        }) ||
+        (comments.length
+            ? comments.length === 1
+                ? '1 browser comment'
+                : `${comments.length} browser comments`
+            : count > 0
+              ? filesLabel(count)
+              : 'Queued message');
 
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
 
@@ -65,8 +79,6 @@ export interface ComposerQueueProps {
     running: boolean;
     /** Edit: the message has left the queue, and its words and files go back into the message box. */
     onEdit: (item: QueuedMessage) => void;
-    onBeforeEdit?: (item: QueuedMessage) => boolean;
-    onEditDone?: (item: QueuedMessage) => void;
 }
 
 /**
@@ -74,7 +86,7 @@ export interface ComposerQueueProps {
  * The up arrow steers or sends an item, and a steer says `Steering…` until the agent takes it. The head shows
  * actions at rest, and the other rows show them on hover or focus. Dragging reorders items of the same kind.
  */
-export function ComposerQueue({ chat, busy, running, onEdit, onBeforeEdit, onEditDone }: ComposerQueueProps) {
+export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProps) {
     const root = useRootStore();
     const [dropped, setDropped] = useState<DroppedOrder>();
     // Rows with an in-flight send read `Steering…` while the daemon responds.
@@ -116,22 +128,7 @@ export function ComposerQueue({ chat, busy, running, onEdit, onBeforeEdit, onEdi
         });
     };
 
-    const edit = async (item: QueuedMessage) => {
-        if (onBeforeEdit && !onBeforeEdit(item)) return;
-        // The files go back to the project unsent, so the message box can send them again.
-        try {
-            const result = await perform(root, {
-                type: 'chat.removeQueued',
-                chatId: chat.id,
-                itemId: item.id,
-                keepFiles: true,
-            });
-
-            if (result.ok) onEdit(item);
-        } finally {
-            onEditDone?.(item);
-        }
-    };
+    const edit = (item: QueuedMessage) => onEdit(item);
 
     const remove = (item: QueuedMessage) =>
         void perform(root, { type: 'chat.removeQueued', chatId: chat.id, itemId: item.id });
@@ -271,6 +268,7 @@ function QueuedRow({
     const label = queuedLabel(item);
     const files = item.attachments?.length ?? 0;
     const hasText = item.text.trim() !== '';
+    const hasComments = !!item.annotations?.length;
 
     useEffect(() => {
         if (isDragging) draggedRef.current = true;
@@ -293,8 +291,12 @@ function QueuedRow({
                         draggedRef.current = false;
                     }}
                 >
-                    {files > 0 && <Clip className={styles.mark} aria-hidden />}
-                    {hasText && <span className={styles.text}>{item.text}</span>}
+                    {hasComments ? (
+                        <Message className={styles.mark} aria-hidden />
+                    ) : (
+                        files > 0 && <Clip className={styles.mark} aria-hidden />
+                    )}
+                    {(hasText || hasComments) && <span className={styles.text}>{label}</span>}
                 </div>
             </Pressable>
 

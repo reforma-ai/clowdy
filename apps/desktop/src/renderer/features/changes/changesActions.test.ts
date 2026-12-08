@@ -6,6 +6,7 @@ import {
     commitBlock,
     commitLabel,
     commitTarget,
+    createRepositoryButton,
     gitHubPullRequestLink,
     githubBaseName,
     gitLabMergeRequestLink,
@@ -152,6 +153,27 @@ describe('lastFetchedWords', () => {
     });
 });
 
+describe('createRepositoryButton', () => {
+    it('offers to make a folder that is no repository one, and says so while that runs', () => {
+        expect(createRepositoryButton({ isRepository: false }, undefined, false)).toMatchObject({
+            kind: 'init',
+            label: 'Create repository',
+            action: 'init',
+        });
+        expect(createRepositoryButton({ isRepository: false }, undefined, true)).toMatchObject({
+            kind: 'running',
+            label: 'Creating repository',
+        });
+        expect(createRepositoryButton({ isRepository: false }, undefined, true)?.action).toBeUndefined();
+    });
+
+    it('has nothing for a repository, a status not read yet, or a worktree, which always is a repository', () => {
+        expect(createRepositoryButton(status(), undefined, false)).toBeUndefined();
+        expect(createRepositoryButton(undefined, undefined, false)).toBeUndefined();
+        expect(createRepositoryButton({ isRepository: false }, 'wks_1', false)).toBeUndefined();
+    });
+});
+
 describe('syncButton', () => {
     const NOW = Date.UTC(2026, 10, 23, 12, 0, 0);
     const FETCHED = NOW - 3 * 60_000;
@@ -171,13 +193,37 @@ describe('syncButton', () => {
         expect(syncButton(status(), 'pull', NOW)?.label).toBe('Pulling origin');
     });
 
-    it('explains when Sync cannot run', () => {
-        expect(sync(status({ origin: false }))).toMatchObject({
-            kind: 'no_origin',
-            label: 'No origin',
-            line: 'Nothing to sync with',
-            title: 'Add an origin remote to sync this repository',
+    it('offers to publish a repository with no origin, as GitHub Desktop does', () => {
+        expect(sync(status({ origin: false }, null))).toEqual({
+            kind: 'publish_repository',
+            label: 'Publish repository',
+            line: 'Publish this repository to GitHub',
+            action: 'publish_repository',
+            title: 'Create a repository on GitHub and publish this branch',
         });
+        // Nothing to push when the branch has no commit, HEAD is on no branch, or a merge or a rebase is half done: the old words stay.
+        for (const fields of [
+            { head: { kind: 'detached', commit: 'a'.repeat(40) } },
+            { head: { kind: 'unborn', name: 'main' } },
+            { merging: { conflicts: 0 } },
+            { merging: { conflicts: 2 } },
+            { rebasing: true },
+        ] satisfies Partial<RepositoryStatus>[]) {
+            expect(sync(status({ origin: false, ...fields }, null))).toMatchObject({
+                kind: 'no_origin',
+                label: 'No origin',
+                line: 'Nothing to sync with',
+                title: 'Add an origin remote to sync this repository',
+            });
+        }
+        // A repository that has an origin never offers it, and Publish branch is a different state.
+        expect(sync(status())?.kind).not.toBe('publish_repository');
+        expect(sync(status({}, null))).toMatchObject({ kind: 'publish', label: 'Publish branch' });
+        // While an action runs, the button says so and offers nothing.
+        expect(syncButton(status({ origin: false }, null), 'fetch', NOW)).toMatchObject({ kind: 'running' });
+    });
+
+    it('explains when Sync cannot run', () => {
         expect(sync(status({ head: { kind: 'detached', commit: 'a'.repeat(40) } }, null))).toMatchObject({
             kind: 'blocked',
             line: 'HEAD is detached',

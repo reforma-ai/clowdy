@@ -45,6 +45,16 @@ export class CallBook {
         return this.byKey.get(key)?.[occurrence];
     }
 
+    /** The next unclaimed matching pooled call, preserving its recorded random selection on restart. */
+    nextMatching(matches: (call: WorkflowCall) => boolean, occurrences: CallBook = this): WorkflowCall | undefined {
+        let found: WorkflowCall | undefined;
+        for (const [key, same] of this.byKey) {
+            const call = same[occurrences.invoked.get(key) ?? 0];
+            if (call && matches(call) && (!found || call.index < found.index)) found = call;
+        }
+        return found;
+    }
+
     /** The number of a call that no stored call stands for. */
     takeIndex(): number {
         const index = this.next;

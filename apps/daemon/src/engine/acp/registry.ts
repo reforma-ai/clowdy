@@ -1,6 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import { COMMIT_MESSAGE_SETTING_ID, PERMISSION_PRESET_NAMES, PERMISSION_PRESETS } from '@clowdy/protocol';
+import {
+    COMMIT_MESSAGE_SETTING_ID,
+    DEFAULT_GLOBAL_PERMISSION,
+    followedPreset,
+    GLOBAL_PERMISSION_PRESETS,
+    PERMISSION_PRESET_NAMES,
+    PERMISSION_PRESETS,
+} from '@clowdy/protocol';
 
 import { errorMessage } from '../../errors';
 import { PROVIDERS } from '../../providers/builtin';
@@ -16,8 +23,10 @@ import type {
     AgentInfo,
     AgentNode,
     AgentPermissions,
+    AgentRoleContextSupport,
     AgentSetting,
     CommitMessageProvider,
+    GlobalPermissionPresetId,
     PermissionPresetId,
 } from '@clowdy/protocol';
 import type { NodeChoice } from '../../providers/node-runtime';
@@ -58,6 +67,10 @@ export interface ResolvedAgent {
     wakesOnBackgroundEnd?: boolean;
     /** The `_meta` of `session/new`, for the options its adapter reads. */
     sessionMeta?: Record<string, unknown>;
+    /** `AgentSpec.denyNativeTools`: how a run's denial of the agent's own tools goes into `sessionMeta`. */
+    denyNativeTools?: AgentSpec['denyNativeTools'];
+    /** `AgentSpec.roleContext`: how a delegation role's context choice reaches the agent's start. */
+    roleContext?: AgentSpec['roleContext'];
     /** `AgentSpec.systemPromptMeta`: the `_meta` of the session requests that carries the system prompt, for an agent that takes it there. */
     systemPromptMeta?: AgentSpec['systemPromptMeta'];
     /** `AgentSpec.systemPromptEnv`: how the system prompt reaches an agent through the environment it starts with. */
@@ -70,7 +83,7 @@ export interface ResolvedAgent {
     resumeModelConfigId?: string;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
-    /** The permission preset the agent runs on and what it means for this start: the person's choice, else the provider's default. */
+    /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice, else Full access where the agent has no such preset. */
     permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
 
@@ -79,9 +92,11 @@ export type Resolution = { ok: true; agent: ResolvedAgent } | { ok: false; messa
 interface Stored {
     agents: CustomAgent[];
     overrides: Record<string, AgentOverride>;
-    shared?: Partial<Record<'subagents' | 'promptSuggestions', boolean>>;
+    shared?: Partial<Record<'subagents' | 'nativeWorkflows' | 'promptSuggestions', boolean>>;
     /** The provider the person chose to write the title of a chat whose agent gives none; absent for the first words of the message. */
     chatTitleProvider?: string;
+    /** What every agent without a choice of its own runs on (Settings > Chat); absent for Full access. */
+    permission?: GlobalPermissionPresetId;
 }
 
 export interface AgentRegistryOptions {
@@ -112,7 +127,7 @@ export class AgentRegistryError extends Error {
  */
 export class AgentRegistry {
     private stored: Stored = { agents: [], overrides: {} };
-    private cache?: { at: number; infos: Promise<AgentInfo[]> };
+    private cache?: { at: number; infos: Promise<AgentInfo[]>; result?: AgentInfo[] };
     private snapshots = new WeakMap<AgentInfo, object>();
     private discovery: Discovery;
     private now: () => number;
@@ -215,14 +230,14 @@ export class AgentRegistry {
         const override = this.stored.overrides[id] ?? {};
         const supported = settingsFor(this.spec(id));
         const settings = { ...override.settings };
-        for (const key of ['subagents', 'promptSuggestions'] as const) {
+        for (const key of ['subagents', 'nativeWorkflows', 'promptSuggestions'] as const) {
             const value = this.stored.shared?.[key];
             if (value !== undefined && supported.some(setting => setting.id === key)) settings[key] = value;
         }
         return { ...override, settings };
     }
 
-    setSharedSetting(id: 'subagents' | 'promptSuggestions', value: boolean): void {
+    setSharedSetting(id: 'subagents' | 'nativeWorkflows' | 'promptSuggestions', value: boolean): void {
         this.change(() => {
             this.stored.shared = { ...this.stored.shared, [id]: value };
         });
@@ -257,6 +272,12 @@ export class AgentRegistry {
         return this.spec(id)?.name ?? this.stored.agents.find(agent => agent.id === id)?.name ?? id;
     }
 
+    /** Synchronous availability from the current discovery snapshot, if one has completed. */
+    knownStatus(id: string): AgentInfo['status'] | undefined {
+        if (!this.cache || this.now() - this.cache.at > INFO_TTL_MS) return undefined;
+        return this.cache.result?.find(info => info.id === id)?.status;
+    }
+
     /** Every agent with its state on this machine. */
     async list(): Promise<AgentInfo[]> {
         for (;;) {
@@ -273,6 +294,7 @@ export class AgentRegistry {
             }
             // A refresh during discovery invalidates even callers already waiting for the old promise.
             if (this.cache === snapshot) {
+                snapshot.result = infos;
                 for (const info of infos) this.snapshots.set(info, snapshot);
                 return infos;
             }
@@ -296,6 +318,10 @@ export class AgentRegistry {
         return await this.resolveAs(id, true);
     }
 
+    isCustom(id: string): boolean {
+        return this.stored.agents.some(agent => agent.id === id);
+    }
+
     /**
      * What a read of the agent's account, its models or its sign-in needs: its program and the environment a run of it gets (so a probe sees the
      * `CLAUDE_CONFIG_DIR` or `CODEX_HOME` a run would), except the folder a run keeps apart from the person's (`AgentSpec.isolation`): nothing
@@ -304,7 +330,7 @@ export class AgentRegistry {
     async probeTarget(
         id: string,
         daemonEnv: Record<string, string | undefined> = process.env
-    ): Promise<{ program: string; env: Record<string, string> } | undefined> {
+    ): Promise<{ program: string; args?: string[]; env: Record<string, string> } | undefined> {
         const resolution = await this.resolveAs(id, false);
 
         if (!resolution.ok) {
@@ -315,6 +341,7 @@ export class AgentRegistry {
 
         return {
             program: agent.program,
+            args: [...agent.args],
             env: buildAgentEnv({ daemonEnv, path: await this.pathFor(id), set: agent.env }),
         };
     }
@@ -417,6 +444,23 @@ export class AgentRegistry {
         return this.providers.filter(provider => provider.chatTitle).map(provider => provider.spec.id);
     }
 
+    /** What every agent without a choice of its own runs on: the person's choice, else Full access. */
+    globalPermission(): GlobalPermissionPresetId {
+        return this.stored.permission ?? DEFAULT_GLOBAL_PERMISSION;
+    }
+
+    /** Saves the one choice in `agents.json`, which a restart keeps. Agents the person chose a preset for keep it. */
+    setGlobalPermission(preset: GlobalPermissionPresetId): void {
+        if (!GLOBAL_PERMISSION_PRESETS.includes(preset)) {
+            throw new AgentRegistryError('invalid', `There is no preset called "${preset}" for every agent`);
+        }
+
+        this.change(() => {
+            if (preset === DEFAULT_GLOBAL_PERMISSION) delete this.stored.permission;
+            else this.stored.permission = preset;
+        });
+    }
+
     /** The provider the person chose to write titles, or `undefined` for the first words of the message: a stored choice that no provider can honour any more counts as none. */
     chatTitleProvider(): string | undefined {
         const chosen = this.stored.chatTitleProvider;
@@ -504,7 +548,7 @@ export class AgentRegistry {
         override: AgentOverride
     ): { permission: ResolvedAgent['permission']; effect: SettingEffect } {
         const support = this.permissionsOf(id);
-        const preset = chosenPreset(support, override) ?? support.default;
+        const preset = effectivePreset(support, override, this.globalPermission());
         const { mode, strictMode, effect, answer } = support.apply(preset);
 
         return {
@@ -645,6 +689,8 @@ export class AgentRegistry {
             ...(spec.elicitation && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
+            ...(spec.denyNativeTools && { denyNativeTools: spec.denyNativeTools }),
+            ...(spec.roleContext && { roleContext: spec.roleContext }),
             ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
             ...(spec.systemPromptEnv && { systemPromptEnv: spec.systemPromptEnv }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
@@ -731,6 +777,7 @@ export class AgentRegistry {
             id: entry.id,
             name: entry.name,
             custom: entry.custom,
+            ...(entry.custom && { customCommand: { command: entry.agent.command, args: [...entry.agent.args] } }),
             enabled,
             status: !enabled ? 'disabled' : resolution.ok ? 'ready' : missingRunner ? 'needs-runtime' : 'missing',
             ...(!resolution.ok && enabled && { detail: resolution.message }),
@@ -749,6 +796,7 @@ export class AgentRegistry {
             ...(spec?.compact && { canCompact: true }),
             ...(spec?.promptCacheTtlMs !== undefined && { promptCacheTtlMs: spec.promptCacheTtlMs }),
             ...(spec?.envExample && { envExample: spec.envExample }),
+            ...(spec?.roleContext && { roleContext: roleContextInfo(spec.roleContext) }),
             settings: settingsOf(spec, override),
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
@@ -760,7 +808,7 @@ export class AgentRegistry {
                 },
             }),
             ...(provider?.textNote && { textNote: provider.textNote }),
-            permissions: permissionsInfo(this.permissionsOf(entry.id), override),
+            permissions: permissionsInfo(this.permissionsOf(entry.id), override, this.globalPermission()),
             ...((override.path || override.env) && {
                 overrides: {
                     ...(override.path && { path: override.path }),
@@ -874,6 +922,8 @@ export class AgentRegistry {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 const isPreset = (value: unknown): value is PermissionPresetId => PERMISSION_PRESETS.some(preset => preset === value);
+const isGlobalPreset = (value: unknown): value is GlobalPermissionPresetId =>
+    GLOBAL_PERMISSION_PRESETS.some(preset => preset === value);
 const isStrings = (value: unknown): value is Record<string, string> =>
     isRecord(value) && Object.values(value).every(item => typeof item === 'string');
 
@@ -946,6 +996,9 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
 
     const shared = isRecord(record.shared)
         ? {
+              ...(typeof record.shared.nativeWorkflows === 'boolean' && {
+                  nativeWorkflows: record.shared.nativeWorkflows,
+              }),
               ...(typeof record.shared.subagents === 'boolean' && { subagents: record.shared.subagents }),
               ...(typeof record.shared.promptSuggestions === 'boolean' && {
                   promptSuggestions: record.shared.promptSuggestions,
@@ -958,6 +1011,8 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
         ...(shared && { shared }),
         ...(typeof record.chatTitleProvider === 'string' &&
             AGENT_ID.test(record.chatTitleProvider) && { chatTitleProvider: record.chatTitleProvider }),
+        ...(isGlobalPreset(record.permission) &&
+            record.permission !== DEFAULT_GLOBAL_PERMISSION && { permission: record.permission }),
     };
 }
 
@@ -994,14 +1049,31 @@ function settingsOf(spec: AgentSpec | undefined, override: AgentOverride): Agent
 const chosenPreset = (support: PermissionSupport, override: AgentOverride): PermissionPresetId | undefined =>
     support.presets.some(preset => preset.id === override.permission) ? override.permission : undefined;
 
+/** What an agent runs on: the person's choice for it, else the global choice, else Full access where the agent has no such preset. */
+const effectivePreset = (
+    support: PermissionSupport,
+    override: AgentOverride,
+    global: GlobalPermissionPresetId
+): PermissionPresetId =>
+    chosenPreset(support, override) ??
+    followedPreset(
+        support.presets.map(preset => preset.id),
+        global
+    );
+
 /** The permission presets of an agent for a person to see and pick from: the names are the same for every agent, the descriptions are the agent's own. A chosen preset the agent no longer offers is not shown as chosen. */
-function permissionsInfo(support: PermissionSupport, override: AgentOverride): AgentPermissions {
+function permissionsInfo(
+    support: PermissionSupport,
+    override: AgentOverride,
+    global: GlobalPermissionPresetId
+): AgentPermissions {
     const chosen = chosenPreset(support, override);
 
     return {
         presets: support.presets.map(({ id, description }) => ({ id, name: PERMISSION_PRESET_NAMES[id], description })),
         ...(chosen && { value: chosen }),
-        default: support.default,
+        global,
+        effective: effectivePreset(support, override, global),
     };
 }
 
@@ -1034,3 +1106,12 @@ function launchLine({ launch, programs }: AgentSpec): string {
 type Entry =
     | { id: string; name: string; custom: false; spec: AgentSpec }
     | { id: string; name: string; custom: true; agent: CustomAgent };
+
+/** What a role's context policy changes on the agent (`AgentInfo.roleContext`): the parts its adapter declares. */
+function roleContextInfo(adapter: NonNullable<AgentSpec['roleContext']>): AgentRoleContextSupport {
+    return {
+        ...(adapter.skillCatalog && { skillCatalog: true }),
+        ...(adapter.mcpServers && { mcpServers: true }),
+        ...(adapter.note && { note: adapter.note }),
+    };
+}

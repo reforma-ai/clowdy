@@ -1,19 +1,22 @@
-import { statSync } from 'node:fs';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
 import { gitAnswer, gitRead } from '../domain/git';
-import { conflict, invalid, unavailable } from '../errors';
-import { runProgram } from '../process/run';
+import { CommandError, conflict, invalid, unavailable } from '../errors';
+import { failureMessage, GitHubApi, UNREADABLE } from '../github/api';
 import { PullRequestDescriptionError } from '../providers/prDescription';
 import { PULL_REQUEST_ATTRIBUTION } from '../runs/prompts';
-import { parseRemote, remoteAccess } from './githubRemote';
+import { parseRemote } from './githubRemote';
+import { hostAccess } from './pullRequest';
 import { asObject, asString } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
 import { commitAt, mergeBaseOf } from './status';
 
 import type { Place } from '../domain/places';
 import type { AgentRegistry } from '../engine/acp/registry';
+import type { GitHubTokens } from '../github/access';
+import type { GitHubCall } from '../github/api';
 import type { ProvidersService } from '../providers/service';
+import type { CreatePullRequests as NativeCreatePullRequests } from './nativeCreatePullRequest';
 import type { BaseOptions } from './status';
 
 /** The generated body plus the footer when attribution is on, without a second copy, and without a trailing footer when it is off. */
@@ -35,19 +38,33 @@ interface DescriptionWriter {
     stop(): void;
 }
 
-/** Creates only a new PR for the published commit the caller saw. */
+/**
+ * Creates only a new PR for the published commit the caller saw, through GitHub's REST API with the GitHub App user token of the connected account, for a github.com repository
+ * granted to the app (re-checked for every group of requests). No `gh` or other credential of the machine is used, and the token is never held while the agent writes.
+ */
 export class CreatePullRequests {
     readonly #running = new Set<string>();
     readonly #stopper = new AbortController();
+    readonly #api: GitHubApi;
 
     constructor(
         readonly agents: Pick<AgentRegistry, 'setting' | 'gitTextProviders'>,
         readonly providers: Pick<ProvidersService, 'signedIn'>,
-        readonly writer: DescriptionWriter
-    ) {}
+        readonly writer: DescriptionWriter,
+        github: GitHubTokens,
+        private readonly options: {
+            fetch?: typeof fetch;
+            native?: NativeCreatePullRequests;
+            useApp?: (place: Place) => Promise<boolean>;
+        } = {}
+    ) {
+        this.#api = new GitHubApi({ tokens: github, ...(options.fetch && { fetch: options.fetch }) });
+    }
 
     stop(): void {
+        this.options.native?.stop();
         this.#stopper.abort();
+        this.#api.stop();
         this.writer.stop();
     }
 
@@ -57,12 +74,14 @@ export class CreatePullRequests {
         requestSignal: AbortSignal,
         current: () => Promise<{ place: Place; options: BaseOptions }> = async () => ({ place, options: {} })
     ): Promise<{ url: string }> {
+        if (this.options.native && !(await this.options.useApp!(place)))
+            return this.options.native.create(place, target, requestSignal, current);
         const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
         signal.throwIfAborted();
         if (!(await workingTreeRoot(place.path))) throw invalid('Choose a repository');
         const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
         const repo = address && parseRemote(address);
-        if (!repo || remoteAccess(repo)) throw invalid('Add a supported GitHub origin remote');
+        if (!repo || hostAccess(repo)) throw invalid('Add a GitHub.com origin remote');
         const key = `${repo.host.toLowerCase()}\0${repo.owner.toLowerCase()}\0${repo.name.toLowerCase()}\0${target.branch}`;
         if (this.#running.has(key)) throw conflict('A pull request is already being created for this branch');
         this.#running.add(key);
@@ -72,44 +91,18 @@ export class CreatePullRequests {
                 .find(id => this.agents.setting(id, COMMIT_MESSAGE_SETTING_ID));
             if (!provider) throw invalid('Choose a Git text provider in Settings');
             if (!(await this.providers.signedIn(provider))) throw invalid('Sign in to the selected agent');
-            const gh =
-                Bun.which('gh', { PATH: process.env.PATH ?? '' }) ??
-                ['/opt/homebrew/bin/gh', '/usr/local/bin/gh'].find(path => {
-                    try {
-                        return statSync(path).isFile();
-                    } catch {
-                        return false;
-                    }
-                });
-            if (!gh) throw unavailable('Install GitHub CLI and sign in');
-            const path = `repos/${repo.owner}/${repo.name}`;
-            const api = async (args: string[], creating = false): Promise<unknown> => {
+            const path = `/repos/${repo.owner}/${repo.name}`;
+            /** One group of requests, on the repository's token, which is re-checked for each group and never kept between them. */
+            const withRepository = <T>(run: (call: GitHubCall) => Promise<T>): Promise<T> => {
                 signal.throwIfAborted();
-                const result = await runProgram(gh, ['api', '--hostname', repo.host, ...args], {
-                    cwd: place.path,
-                    env: Object.fromEntries(
-                        Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
-                    ),
-                    signal,
-                    timeoutMs: 30_000,
-                    maxChars: 2 * 1024 * 1024,
-                });
+                return this.#api.repository(repo.owner, repo.name, run, signal);
+            };
+            const read = async (call: GitHubCall, url: string, missing?: () => never): Promise<unknown> => {
+                const response = await call('GET', url);
                 signal.throwIfAborted();
-                if (result.code !== 0 || result.error || result.timedOut)
-                    throw unavailable(
-                        creating
-                            ? 'GitHub did not confirm creation; refresh Changes before retrying'
-                            : 'GitHub request failed; check GitHub CLI sign-in and repository access'
-                    );
-                try {
-                    return JSON.parse(result.stdout) as unknown;
-                } catch {
-                    throw unavailable(
-                        creating
-                            ? 'GitHub did not confirm creation; refresh Changes before retrying'
-                            : "GitHub's answer couldn't be read"
-                    );
-                }
+                if (response.status === 404 && missing) missing();
+                if (response.status < 200 || response.status >= 300) throw unavailable(failureMessage(response));
+                return response.body;
             };
             const initial = await current();
             const configuredBase = initial.place.folder.settings?.baseBranch;
@@ -126,21 +119,28 @@ export class CreatePullRequests {
                     fresh.options.base !== hint
                 )
                     throw conflict('The comparison base changed; refresh and try again');
-                const [branch, commit, currentAddress, comparison, refs, pulls] = await Promise.all([
+                const [branch, commit, currentAddress, comparison, [refs, pulls]] = await Promise.all([
                     gitAnswer(place.path, ['branch', '--show-current']),
                     gitAnswer(place.path, ['rev-parse', '--verify', 'HEAD']),
                     gitAnswer(place.path, ['remote', 'get-url', 'origin']),
                     mergeBaseOf(fresh.place, fresh.options),
-                    api([`${path}/git/ref/heads/${encodeURIComponent(target.branch)}`]),
-                    api([
-                        `${path}/pulls?state=open&head=${encodeURIComponent(`${repo.owner}:${target.branch}`)}&per_page=100`,
-                    ]),
+                    withRepository(call =>
+                        Promise.all([
+                            read(call, `${path}/git/ref/heads/${encodeURIComponent(target.branch)}`, () => {
+                                throw conflict('Publish the current branch before creating a pull request');
+                            }),
+                            read(
+                                call,
+                                `${path}/pulls?state=open&head=${encodeURIComponent(`${repo.owner}:${target.branch}`)}&per_page=100`
+                            ),
+                        ])
+                    ),
                 ]);
                 if (branch !== target.branch || commit !== target.commit || currentAddress !== address)
                     throw conflict('The branch or remote changed; refresh and try again');
                 if (asString(asObject(asObject(refs)?.object)?.sha) !== target.commit)
                     throw conflict('Publish the current branch before creating a pull request');
-                if (!Array.isArray(pulls)) throw unavailable("GitHub's answer couldn't be read");
+                if (!Array.isArray(pulls)) throw unavailable(UNREADABLE);
                 if (pulls.length) throw conflict('A pull request already exists for this branch; refresh Changes');
                 if (
                     comparison.state !== 'ready' ||
@@ -160,7 +160,11 @@ export class CreatePullRequests {
                 if (!baseName || (await commitAt(place.path, localRef)) !== comparison.commit)
                     throw invalid('Choose a local or origin branch as the comparison base');
                 if (baseName === target.branch) throw invalid('Choose a branch other than the comparison base');
-                const base = await api([`${path}/git/ref/heads/${encodeURIComponent(baseName)}`]);
+                const base = await withRepository(call =>
+                    read(call, `${path}/git/ref/heads/${encodeURIComponent(baseName)}`, () => {
+                        throw conflict('Publish the base branch before creating a pull request');
+                    })
+                );
                 const baseCommit = asString(asObject(asObject(base)?.object)?.sha);
                 if (!baseCommit || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(baseCommit))
                     throw unavailable("GitHub's base branch couldn't be read");
@@ -232,24 +236,42 @@ export class CreatePullRequests {
                 latestBase.commit !== target.base.commit
             )
                 throw conflict('The branch or comparison base changed; refresh and try again');
-            const created = await api(
-                [
-                    path + '/pulls',
-                    '--method',
-                    'POST',
-                    '-f',
-                    `title=${description.title}`,
-                    '-f',
-                    `body=${pullRequestBody(description.body, target.attribution)}`,
-                    '-f',
-                    `head=${target.branch}`,
-                    '-f',
-                    `base=${base.branch}`,
-                ],
-                true
-            );
+            const created = await withRepository(async call => {
+                let response: Awaited<ReturnType<GitHubCall>>;
+                try {
+                    response = await call('POST', `${path}/pulls`, {
+                        title: description.title,
+                        body: pullRequestBody(description.body, target.attribution),
+                        head: target.branch,
+                        base: base.branch,
+                    });
+                } catch (error) {
+                    signal.throwIfAborted();
+                    // A request that got no answer may have created it: the user is told to look before retrying.
+                    if (error instanceof CommandError)
+                        throw unavailable('GitHub did not confirm creation; refresh Changes before retrying');
+                    throw error;
+                }
+                if (response.status === 422)
+                    throw conflict('GitHub did not take the pull request; refresh Changes and check the branches');
+                if (response.status !== 201)
+                    throw unavailable(
+                        response.rateLimited || response.status === 403 || response.status === 404
+                            ? failureMessage(response)
+                            : 'GitHub did not confirm creation; refresh Changes before retrying'
+                    );
+                return response.body;
+            });
             const url = asString(asObject(created)?.html_url);
-            if (!url || !/^https?:\/\//.test(url))
+            const link = url === undefined ? undefined : URL.parse(url);
+            if (
+                !url ||
+                !link ||
+                link.protocol !== 'https:' ||
+                link.host !== 'github.com' ||
+                link.username ||
+                link.password
+            )
                 throw unavailable('GitHub did not confirm the pull request; refresh Changes before retrying');
             return { url };
         } finally {

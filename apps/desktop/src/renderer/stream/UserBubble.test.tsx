@@ -91,6 +91,42 @@ describe('UserBubble', () => {
         expect(other).not.toContain('data-chip');
     });
 
+    it('keeps referenced and unreferenced comments as chips in the message', () => {
+        const document = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const annotation = {
+            version: 1 as const,
+            id: 'note',
+            owner: { projectId: 'p', draftId: 'chat' },
+            comment: 'Change the title',
+            page: { url: 'https://example.test', document, frame: document },
+            viewport: { width: 800, height: 600 },
+            target: { kind: 'element' as const, rect: { x: 0, y: 0, width: 10, height: 10 } },
+            screenshotId: 'comment-image',
+        };
+        const out = renderToStaticMarkup(
+            <UserBubble
+                text={'`browser-comment:note`'}
+                at={0}
+                annotations={[
+                    annotation,
+                    {
+                        ...annotation,
+                        id: 'unreferenced',
+                        comment: 'Remove the extra space',
+                        screenshotId: 'other-image',
+                    },
+                ]}
+            />
+        );
+        expect(out).toContain('data-chip');
+        expect(out).not.toContain('browser-comment:note');
+        expect(out).toContain('Change the title');
+        expect(out).toContain('Remove the extra space');
+        expect(out.match(/data-chip/g)).toHaveLength(2);
+        expect(out).not.toContain('<strong>Comment');
+        expect(out).not.toContain('<img');
+    });
+
     it('shows the files of a message above its text, and no bubble for a message of files alone', () => {
         const files = [
             { id: 'a-1', name: 'shot.png', mediaType: 'image/png', size: 2048 },

@@ -32,16 +32,21 @@
         gap: var(--spacing-4);
     }
 
+    /* With no tab the row is left to what follows it, so a lone button sits where a first tab would: an empty box would still take its gap. */
+    .tabs:empty {
+        display: none;
+    }
+
     /* Shaped like a small kit button. */
     .tab {
+        position: relative;
         display: flex;
         flex: none;
         align-items: center;
         gap: var(--spacing-4);
         max-width: 240px;
         height: var(--spacing-30);
-        /* The 24px close button sits 3px in on every side. */
-        padding-inline-end: 3px;
+        padding-inline-end: var(--spacing-10);
         border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
         color: var(--color-secondary-muted-text);
@@ -62,9 +67,9 @@
         display: flex;
         align-self: stretch;
         align-items: center;
-        gap: var(--spacing-6);
+        gap: var(--spacing-10);
         min-width: 0;
-        padding: 0 0 0 var(--spacing-10);
+        padding: 0 0 0 var(--spacing-8);
         border: none;
         background: none;
         color: inherit;
@@ -77,33 +82,67 @@
         text-decoration: line-through;
     }
 
-    /* Close button; a dot stands in for it while the tab has unsaved edits. */
-
-    .close {
+    .icon {
+        display: flex;
         flex: none;
-        opacity: 0;
+        align-items: center;
+        justify-content: center;
+        width: 14px;
+        height: 14px;
     }
 
-    .tab:hover .close,
-    .tab:focus-within .close,
-    .tab[data-active] .close,
-    .tab[data-dirty] .close {
+    .tab:is(:hover, :has(:focus-visible)) .icon {
+        visibility: hidden;
+    }
+
+    .tab .close {
+        position: absolute;
+        inset-inline-start: 3px;
+        top: 50%;
+        translate: 0 -50%;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    .tab:is(:hover, :has(:focus-visible)) .close {
         opacity: 1;
+        pointer-events: auto;
+    }
+
+    /* The button that adds a tab, shaped as a tab: 30px tall, as wide as its plus (8px, 14px, 8px) or, with a label, as the plus and the text after it. */
+    .add {
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: var(--spacing-6);
+        height: var(--spacing-30);
+        padding: 0 var(--spacing-8);
+        border: none;
+        border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        background: none;
+        color: var(--color-text);
+        font: inherit;
+        cursor: pointer;
+        outline: none;
+        user-select: none;
+    }
+
+    .add[data-labelled] {
+        padding-inline: var(--spacing-10) var(--spacing-12);
+    }
+
+    .add:hover,
+    .add:focus-visible,
+    .add[data-active] {
+        background-color: var(--color-secondary-muted-light);
     }
 
     .dirtyDot {
-        display: none;
+        flex: none;
         width: var(--spacing-8);
         height: var(--spacing-8);
         border-radius: 50%;
         background-color: currentColor;
-    }
-
-    .tab[data-dirty]:not(:hover) .closeIcon {
-        display: none;
-    }
-
-    .tab[data-dirty]:not(:hover) .dirtyDot {
-        display: block;
     }
 }

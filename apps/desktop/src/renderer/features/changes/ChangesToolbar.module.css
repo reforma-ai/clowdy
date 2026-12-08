@@ -65,9 +65,8 @@
     white-space: nowrap;
 }
 
+/* A toggle that is on keeps the fill of the button, and says so with the primary colour of its icon: a tinted fill as well was too bright beside the other buttons. */
 .activeToggle[aria-pressed='true'] {
-    --clowdy-button-bg: var(--color-primary-muted-light);
     --clowdy-button-color: var(--color-primary);
-    --clowdy-button-bg--hover: var(--color-primary-muted);
     --clowdy-button-color--hover: var(--color-primary);
 }

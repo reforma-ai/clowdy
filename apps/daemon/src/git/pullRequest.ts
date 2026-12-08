@@ -1,6 +1,4 @@
-import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { MAX_GIT_CHECKS } from '@clowdy/protocol';
 
 import {
@@ -13,9 +11,9 @@ import {
 } from '../db/pullRequests';
 import { gitAnswer, gitLine, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
+import { accessProblemOf, GitHubApi, graphql, NO_ANSWER, NOT_VISIBLE, RATE_LIMIT, UNREADABLE } from '../github/api';
 import { TtlCache } from '../lib/cache';
 import { Slots } from '../lib/slots';
-import { runProgram } from '../process/run';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import { workingTreeRoot } from './state';
@@ -30,39 +28,29 @@ import type {
     GitPullRequestSummary,
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
-import type { RunResult } from '../process/run';
+import type { GitHubTokens } from '../github/access';
 import type { Store } from '../store';
-import type { Json } from './pullRequestRollup';
-
-type Env = Record<string, string | undefined>;
+import type { PullRequests as NativePullRequests } from './nativePullRequest';
 
 /** How long one answer about a branch is kept: windows that ask within it share it, and a check that finishes shows within it. */
 const ANSWER_TTL_MS = 15_000;
 
-/** How long `gh` being there, and signed in for a host, is kept. What was found missing is kept briefly, since the person installs it or signs in and comes back. */
+/** How long whether a repository is granted is kept for a branch that is not read (a detached HEAD, no commit yet): a yes for a minute, a no for a few seconds. */
 const ACCESS_TTL_MS = 60_000;
 const ACCESS_MISS_TTL_MS = 5000;
 
 /** How long the base branch of a place's pull request is offered to the git reads that do not ask GitHub (`PullRequests.baseHint`). */
 const HINT_TTL_MS = 10 * 60_000;
 
-/** How many answers, places and hosts are kept; the oldest go first. */
+/** How many answers, places and repositories are kept; the oldest go first. */
 const MAX_KEPT = 200;
-
-/** What `gh` is given to do: ask whether it is installed, whether a host knows it, and one read of GitHub. */
-const VERSION_TIMEOUT_MS = 10_000;
-const LOGIN_TIMEOUT_MS = 15_000;
-const READ_TIMEOUT_MS = 30_000;
-
-/** The most `gh` prints of a read: past it the answer is cut and cannot be read (about 20 pull requests with 100 checks of 300 characters each is 600 KB). */
-const READ_MAX_CHARS = 2 * 1024 * 1024;
 
 /** How many pull requests of one branch are read: a branch name that was used again and again has more, and the newest are what counts. */
 const PULL_REQUESTS_READ = 20;
 
 /** History reads are much cheaper than the current PR's check rollup; limit the concurrent branch reads across windows. */
 const HISTORY_READ_CONCURRENCY = 4;
-/** The pull request of a branch with its checks is read with `gh` for every place a window shows: a few at a time, so a window with many places does not start a crowd of `gh`. */
+/** The pull request of a branch with its checks is read for every place a window shows: a few at a time, so a window with many places does not start a crowd of requests. */
 const FIND_CONCURRENCY = 4;
 const HISTORY_TTL_MS = 30_000;
 const HISTORY_QUERY = [
@@ -72,124 +60,54 @@ const HISTORY_QUERY = [
     'pageInfo { hasNextPage endCursor } } } }',
 ].join(' ');
 
-/** The fields of a pull request that an older GitHub Enterprise may not have: a server that says it has none of one is asked again without it, and remembered. */
-const OPTIONAL_FIELDS = ['reviewDecision', 'mergeStateStatus', 'mergeable'];
+/** The read of a branch's pull requests with their checks and the repository's default branch. The `$`-names are variables, so no value is part of the text. */
+const QUERY = [
+    'query($owner: String!, $name: String!, $head: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { name }',
+    `pullRequests(headRefName: $head, first: ${PULL_REQUESTS_READ}, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {`,
+    'number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } reviewDecision mergeStateStatus mergeable',
+    `commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: ${MAX_GIT_CHECKS}) {`,
+    'nodes { __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } }',
+    'pageInfo { hasNextPage } } } } } } } } } }',
+].join(' ');
 
-// ---------------------------------------------------------------------------------------------------------------------
-// gh
-// ---------------------------------------------------------------------------------------------------------------------
-
-/** What `gh` is run to read: the branch's pull requests of a repository and the repository's own default branch. The `$`-names are variables, so no value is part of the text. */
-function queryOf(omitted: ReadonlySet<string>): string {
-    const optional = OPTIONAL_FIELDS.filter(field => !omitted.has(field)).join(' ');
-
-    return [
-        'query($owner: String!, $name: String!, $head: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { name }',
-        `pullRequests(headRefName: $head, first: ${PULL_REQUESTS_READ}, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {`,
-        `number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } ${optional}`,
-        `commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: ${MAX_GIT_CHECKS}) {`,
-        'nodes { __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state createdAt } }',
-        'pageInfo { hasNextPage } } } } } } } } } }',
-    ].join(' ');
+/** A GraphQL answer with no repository, in our words: GitHub does not show it, a rate limit, or something unreadable. */
+function noRepository(errors: unknown[]): CommandError {
+    const type = asString(asObject(errors[0])?.type);
+    if (type === 'NOT_FOUND') return unavailable(NOT_VISIBLE);
+    if (type === 'RATE_LIMITED') return unavailable(RATE_LIMIT);
+    return unavailable(UNREADABLE);
 }
 
-/** What the app shows when GitHub cannot be read, in our own words. */
-const RATE_LIMIT = "GitHub's rate limit is reached";
-const NOT_VISIBLE = "GitHub doesn't show this repository to the signed-in account";
-const UNREADABLE = "GitHub's answer couldn't be read";
-
-const RATE_LIMITED = /rate limit|abuse detection|secondary rate|HTTP 429/i;
-const NOT_SIGNED_IN =
-    /gh auth login|not logged in|authentication required|HTTP 401|bad credentials|requires authentication/i;
-const NOT_FOUND = /HTTP 404|could not resolve to a repository/i;
-const NO_ANSWER =
-    /HTTP 5\d\d|time(?:d )?out|connection|no such host|dial tcp|\bEOF\b|network|unreachable|reset by peer/i;
-
-/** What a failed `gh` run came to: that its login is no good, or why the pull request could not be read. */
-type Failure = { signedIn: false } | { signedIn: true; message: string };
-
-/** Why `gh` failed, from its exit code and what it said, in words of our own: its text is not passed on. */
-function failureOf(result: Pick<RunResult, 'code' | 'stderr'>): Failure {
-    const said = result.stderr;
-
-    if (RATE_LIMITED.test(said)) return { signedIn: true, message: RATE_LIMIT };
-
-    if (result.code === 4 || NOT_SIGNED_IN.test(said)) return { signedIn: false };
-
-    if (NOT_FOUND.test(said)) return { signedIn: true, message: NOT_VISIBLE };
-
-    if (NO_ANSWER.test(said)) return { signedIn: true, message: "GitHub didn't answer" };
-
-    if (/HTTP 403/i.test(said)) return { signedIn: true, message: 'GitHub refused the request' };
-
-    return { signedIn: true, message: "Couldn't read the pull request" };
+/** The access of a repository that is not read: GitLab.com and nested paths as `remoteAccess` says, and any host but github.com (GitHub Enterprise included) `unsupported`. */
+export function hostAccess(repo: GitHubRepo): 'unsupported' | 'unknown_host' | undefined {
+    return remoteAccess(repo) ?? (repo.host === 'github.com' ? undefined : 'unsupported');
 }
 
-/** `gh`'s answer to the read as the JSON GitHub sent, which it prints also when it exits with a failure for the errors in it. */
-function bodyOf(stdout: string): Json | undefined {
-    if (!stdout.trimStart().startsWith('{')) return undefined;
-
-    try {
-        return asObject(JSON.parse(stdout));
-    } catch {
-        return undefined;
-    }
-}
-
-/** The optional field a GraphQL error says the server does not have, nothing for any other error. */
-function missingField(error: unknown): string | undefined {
-    const object = asObject(error);
-    const named =
-        asString(asObject(object?.extensions)?.fieldName) ??
-        /Field '(\w+)' doesn't exist on type/.exec(asString(object?.message) ?? '')?.[1];
-
-    return named !== undefined && OPTIONAL_FIELDS.includes(named) ? named : undefined;
+/** The access an answer says for a failure of the connection (no account, no grant); nothing for any other failure, which stays an error. */
+function accessOfFailure(error: unknown): Extract<GitHubAccess, 'grant_required'> | undefined {
+    const problem = accessProblemOf(error);
+    if (problem === 'login_required') return 'grant_required';
+    if (problem === 'grant_required') return 'grant_required';
+    return undefined;
 }
 
 /** What a read of one branch's pull requests found. */
-type Found = { signedIn: false } | { signedIn: true; defaultBranch?: string; pullRequests: unknown[] };
-
-// ---------------------------------------------------------------------------------------------------------------------
-// The service
-// ---------------------------------------------------------------------------------------------------------------------
-
-/** What is known about reaching a host: `gh` and its path, or why not. */
-type Access = { kind: 'ready'; gh: string } | { kind: Exclude<GitHubAccess, 'ready' | 'no_remote'> };
+interface Found {
+    defaultBranch?: string;
+    pullRequests: unknown[];
+}
 
 export interface PullRequestsOptions {
-    /** The environment `gh` runs in, and the `PATH` it is looked for on: the daemon's own, which already has the login shell's `PATH`. Read at each call. */
-    env?: () => Env;
-    /** Where `gh` is looked for after the `PATH`: the usual places of the platform. */
-    fallbackPaths?: readonly string[];
+    native?: NativePullRequests;
+    useApp?: (place: Place) => Promise<boolean>;
+    /** The GitHub App connection: the only credential pull requests are read with. */
+    github: GitHubTokens;
+    /** The HTTP client of the API: the global `fetch` unless a test gives one. */
+    fetch?: typeof fetch;
     /** The clock, in milliseconds. */
     now?: () => number;
-    /** How many answers (and as many places and hosts) are kept, the oldest going first: `MAX_KEPT`. */
+    /** How many answers (and as many places and repositories) are kept, the oldest going first: `MAX_KEPT`. */
     keep?: number;
-}
-
-/** The places the person's `gh` is usually installed, which a `PATH` of an app started from the dock may not have. */
-function usualPaths(env: Env): string[] {
-    return process.platform === 'win32'
-        ? [join(env.ProgramFiles ?? 'C:\\Program Files', 'GitHub CLI', 'gh.exe')]
-        : ['/opt/homebrew/bin/gh', '/usr/local/bin/gh'];
-}
-
-/** Whether a file is at the path. */
-function isFile(path: string): boolean {
-    try {
-        return statSync(path).isFile();
-    } catch {
-        return false;
-    }
-}
-
-/** Why a run of `gh` gave nothing to go on, when it did not: it did not answer in time, the daemon was stopping, or it could not be started. */
-function unanswered(run: RunResult, subject: string): CommandError | undefined {
-    if (run.timedOut) return unavailable(`${subject} didn't answer in time`);
-
-    if (run.error === 'stopped') return unavailable('The daemon is stopping');
-
-    return run.error === undefined ? undefined : unavailable("Couldn't run gh");
 }
 
 /** What an answer about a branch is kept by: the repository, the branch and the commit the place is at (a new commit asks again). */
@@ -300,48 +218,59 @@ async function movedPast(cwd: string, headCommit: string): Promise<boolean> {
 }
 
 /**
- * The pull request of a place's branch, read through the person's own `gh`: the one door to GitHub, with no token kept, read or asked for (`gh` holds the login, and its
- * environment is the daemon's own with nothing added). Three things are kept for a time, each asked for once at a time however many windows ask: that `gh` is there, that it
- * is signed in for a host (a minute; a no is kept for a few seconds), and the answer for a branch (a few seconds, by host, repository, branch and the commit the place is
- * at). The address of `origin` is read to get the host, the owner and the name, and goes no further.
+ * The pull request of a place's branch, read from GitHub's API with the GitHub App user token of the connected account, for a github.com repository granted to the app (each
+ * read re-checks the grant). No `gh`, SSH key or other credential of the machine is used. Kept for a time, each asked for once at a time however many windows ask: the answer for
+ * a branch (a few seconds, by repository, branch and the commit the place is at) and, for a branch that is not read, whether the repository is granted. The address of `origin`
+ * is read to get the owner and the name, and goes no further.
  */
 export class PullRequests {
-    readonly #env: () => Env;
-    readonly #fallbackPaths?: readonly string[];
-    readonly #presence: TtlCache<string | undefined>;
-    readonly #logins: TtlCache<boolean>;
+    readonly #api: GitHubApi;
+    readonly #github: GitHubTokens;
+    readonly #access: TtlCache<GitHubAccess>;
     readonly #answers: TtlCache<GitPullRequestInfo>;
     readonly #historyAnswers: TtlCache<GitBranchPullRequests>;
     readonly #historySlots = new Slots(HISTORY_READ_CONCURRENCY);
     readonly #findSlots = new Slots(FIND_CONCURRENCY);
     /** The base of the pull request last found for a place, and the branch it was found for. */
     readonly #hints: TtlCache<{ branch: string; base: string }>;
-    /** What a host's server does not have of `OPTIONAL_FIELDS`. */
-    readonly #omitted = new Map<string, Set<string>>();
     readonly #stopper = new AbortController();
 
-    constructor({ env = () => process.env, fallbackPaths, now = Date.now, keep = MAX_KEPT }: PullRequestsOptions = {}) {
-        this.#env = env;
-        this.#fallbackPaths = fallbackPaths;
-        this.#presence = new TtlCache({ limit: keep, now });
-        this.#logins = new TtlCache({ limit: keep, now });
+    constructor(private readonly options: PullRequestsOptions) {
+        const { github, fetch, now = Date.now, keep = MAX_KEPT } = options;
+        this.#github = github;
+        this.#api = new GitHubApi({ tokens: github, ...(fetch && { fetch }) });
+        this.#access = new TtlCache({ limit: keep, now });
         this.#answers = new TtlCache({ limit: keep, now });
         this.#historyAnswers = new TtlCache({ limit: keep, now });
         this.#hints = new TtlCache({ limit: keep, now });
     }
 
-    /** Ends the `gh` runs that are going on, and refuses new ones. */
+    /** Ends the requests that are going on, and refuses new ones. */
     stop(): void {
+        this.options.native?.stop();
         this.#stopper.abort();
+        this.#api.stop();
+    }
+
+    #modeGeneration = 0;
+
+    clearModeCache(): void {
+        this.#modeGeneration++;
+        this.options.native?.clearModeCache();
+        this.#access.clear();
+        this.#answers.clear();
+        this.#historyAnswers.clear();
+        this.#hints.clear();
     }
 
     /**
      * The base branch of the pull request this place was last found to have (`main`), for the git reads that compare a place with its base (`BaseOptions.base`). It is what
-     * `read` last found for the branch the place has checked out now: it asks git for that branch and never runs `gh`, so the routes of status and changes can pass it freely.
+     * `read` last found for the branch the place has checked out now: it asks git for that branch and never asks GitHub, so the routes of status and changes can pass it freely.
      * It is nothing for a place that has had no read, whose last read found no pull request, that has moved to another branch (or a detached HEAD) since, or when the read was a
      * while ago (`HINT_TTL_MS`).
      */
     async baseHint(place: Place): Promise<string | undefined> {
+        if (this.options.native && !(await this.options.useApp!(place))) return this.options.native.baseHint(place);
         const hint = this.#hints.peek(place.path);
 
         // Most places have none: git is not asked for those.
@@ -355,6 +284,7 @@ export class PullRequests {
      * opened for it, its checks started) without moving HEAD, which is what the answer is kept by; a fetch brings the commit of a merged pull request that `read` judges it by.
      */
     async forget(place: Place): Promise<void> {
+        await this.options.native?.forget(place);
         const { branch, commit, repo } = await this.#target(place.path);
 
         if (repo && branch !== undefined) {
@@ -375,10 +305,12 @@ export class PullRequests {
 
     /** One complete history per repository and branch, with the archives shared by every checkout and chat. */
     async readHistory(store: Store, place: Place, branch: string): Promise<GitBranchPullRequests> {
+        if (this.options.native && !(await this.options.useApp!(place)))
+            return this.options.native.readHistory(store, place, branch);
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) return { branch, access: 'no_remote', pullRequests: [] };
-        const remoteState = remoteAccess(repo);
+        const remoteState = hostAccess(repo);
         const repository = repositoryKey(repo);
         if (remoteState) {
             const saved = readPullRequestHistory(store.db, repository, branch);
@@ -408,15 +340,7 @@ export class PullRequests {
                     };
                 };
                 try {
-                    const access = await this.#accessTo(repo.host);
-                    if (access.kind !== 'ready') return stale(access.kind);
-
-                    const pullRequests = await this.#findHistory(access.gh, repo, branch);
-
-                    if (pullRequests === undefined) {
-                        this.#logins.delete(repo.host);
-                        return stale('not_signed_in');
-                    }
+                    const pullRequests = await this.#findHistory(repo, branch);
 
                     if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
                     store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
@@ -424,7 +348,7 @@ export class PullRequests {
                     return { value: { branch, repo, access: 'ready' as const, pullRequests }, keepMs: HISTORY_TTL_MS };
                 } catch (error) {
                     if (!(error instanceof CommandError) || this.#stopper.signal.aborted) throw error;
-                    return stale('ready');
+                    return stale(accessOfFailure(error) ?? 'ready');
                 }
             })
         );
@@ -465,6 +389,8 @@ export class PullRequests {
         archived: boolean,
         expectedRepo: GitHubRepo
     ): Promise<GitBranchPullRequests> {
+        if (this.options.native && !(await this.options.useApp!(place)))
+            return this.options.native.archiveHistory(store, place, branch, number, archived, expectedRepo);
         const repo = await this.#historyRepository(place, branch);
 
         if (!repo) throw invalid('This folder has no GitHub remote');
@@ -488,7 +414,7 @@ export class PullRequests {
             return {
                 branch,
                 repo,
-                access: remoteAccess(repo) ?? cached?.access ?? 'ready',
+                access: hostAccess(repo) ?? cached?.access ?? 'ready',
                 pullRequests: withPullRequestArchives(store.db, repository, pullRequests),
                 ...((cached === undefined || cached.stale) && { stale: true as const }),
             };
@@ -531,16 +457,20 @@ export class PullRequests {
 
     /** What GitHub says of the place's branch (`GET .../git/pull-request`): see `GitPullRequestInfo`. */
     async read(place: Place): Promise<GitPullRequestInfo> {
+        if (this.options.native && !(await this.options.useApp!(place))) return this.options.native.read(place);
         const cwd = place.path;
+        const generation = this.#modeGeneration;
+        const answer = (cwd: string, info: GitPullRequestInfo, branch?: string) =>
+            generation === this.#modeGeneration ? this.#answer(cwd, info, branch) : info;
 
-        if (!(await workingTreeRoot(cwd))) return this.#answer(cwd, { isRepository: false });
+        if (!(await workingTreeRoot(cwd))) return answer(cwd, { isRepository: false });
 
-        const { branch, commit, repo, githubCom, address } = await this.#target(cwd);
+        const { branch, commit, repo, githubCom } = await this.#target(cwd);
 
-        if (!repo) return this.#answer(cwd, { isRepository: true, access: 'no_remote' });
-        const remoteState = remoteAccess(repo);
+        if (!repo) return answer(cwd, { isRepository: true, access: 'no_remote' });
+        const remoteState = hostAccess(repo);
         // The app pushes to origin explicitly. `get-url` applies insteadOf and pushInsteadOf, so compare those
-        // effective addresses before a browser link or an enterprise push.
+        // effective addresses before a browser link.
         const push = await gitRead(cwd, ['remote', 'get-url', '--push', '--all', 'origin']);
         const addresses = push?.ok && push.stdout.endsWith('\n') ? push.stdout.slice(0, -1).split('\n') : [];
         const same =
@@ -551,31 +481,32 @@ export class PullRequests {
             });
         const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
         if (remoteState) {
-            return this.#answer(cwd, {
+            // GitLab.com is known; any other host, GitHub Enterprise included, is not read.
+            return answer(cwd, {
                 isRepository: true,
                 repo,
                 access: remoteState,
-                ...(remoteState === 'unsupported' && same && { gitLabCreate: true as const }),
+                ...(remoteState === 'unsupported' &&
+                    repo.host === 'gitlab.com' &&
+                    same && { gitLabCreate: true as const }),
             });
         }
 
-        // A detached HEAD and a branch with no commit have no branch to look up: `gh` is not asked.
-        if (branch === undefined || commit === undefined)
-            return this.#answer(cwd, { isRepository: true, access: 'ready', repo, ...browser });
-
-        const access = await this.#accessTo(repo.host);
-
-        if (access.kind !== 'ready')
-            return this.#answer(cwd, { isRepository: true, access: access.kind, repo, ...browser });
+        // A detached HEAD and a branch with no commit have no branch to look up: only whether the repository is granted is asked.
+        if (branch === undefined || commit === undefined) {
+            const access = await this.#accessOf(repo);
+            return answer(cwd, { isRepository: true, access, repo, ...(access === 'ready' && browser) });
+        }
 
         const info = await this.#answers.get(answerKey(repo, branch, commit), async () => {
-            const found = await this.#findSlots.run(() => this.#find(access.gh, repo, branch));
-
-            // The login is no good any more, whatever was believed a moment ago: ask again next time.
-            if (!found.signedIn) {
-                this.#logins.delete(repo.host);
-
-                return { value: { isRepository: true, access: 'not_signed_in', repo }, keepMs: 0 };
+            let found: Found;
+            try {
+                found = await this.#findSlots.run(() => this.#find(repo, branch));
+            } catch (error) {
+                const access = accessOfFailure(error);
+                // No account or no grant is an answer, never kept: connecting or granting shows at the next read.
+                if (access) return { value: { isRepository: true, access, repo }, keepMs: 0 };
+                throw error;
             }
 
             const pullRequest = await this.#choose(cwd, repo, branch, found);
@@ -586,19 +517,7 @@ export class PullRequests {
             };
         });
 
-        // An enterprise host is only identified as GitHub after a successful gh read.
-        // Require exact effective addresses: parsed repository identities discard SSH ports,
-        // and different schemes, accounts or rewrites cannot be assumed equivalent here.
-        const enterprise =
-            repo.host !== 'github.com' &&
-            info.isRepository &&
-            info.access === 'ready' &&
-            address !== undefined &&
-            addresses.length > 0 &&
-            addresses.every(pushAddress => pushAddress === address)
-                ? { gitHubCreate: true as const }
-                : {};
-        return this.#answer(cwd, { ...info, ...browser, ...enterprise }, branch);
+        return answer(cwd, { ...info, ...(info.isRepository && info.access === 'ready' && browser) }, branch);
     }
 
     /** Remembers the base of the pull request in the answer for the place and its branch (and forgets it when there is none), and gives the answer back. */
@@ -612,130 +531,32 @@ export class PullRequests {
         return info;
     }
 
-    /** `gh`, run with the daemon's environment and nothing more, away from any repository. */
-    #run(gh: string, args: string[], timeoutMs: number, maxChars?: number): Promise<RunResult> {
-        const env = Object.fromEntries(
-            Object.entries(this.#env()).filter((entry): entry is [string, string] => entry[1] !== undefined)
-        );
-
-        return runProgram(gh, args, {
-            env,
-            cwd: tmpdir(),
-            timeoutMs,
-            ...(maxChars !== undefined && { maxChars }),
-            signal: this.#stopper.signal,
-        });
-    }
-
-    /** Where a `gh` that runs is, nothing when there is none. A `gh` that was started and did not answer is `unavailable`. */
-    #locateGh(): Promise<string | undefined> {
-        return this.#presence.get('gh', async () => {
-            const env = this.#env();
-            const found = Bun.which('gh', { PATH: env.PATH ?? '' });
-            const candidates = [...(found ? [found] : []), ...(this.#fallbackPaths ?? usualPaths(env))];
-
-            for (const path of candidates) {
-                if (!isFile(path)) continue;
-
-                const run = await this.#run(path, ['--version'], VERSION_TIMEOUT_MS);
-
-                // A `gh` that cannot be started is no `gh`; one that does not answer, or a daemon that is stopping, is no answer.
-                if (run.timedOut || run.error === 'stopped') throw unanswered(run, 'gh');
-
-                if (run.code === 0) return { value: path, keepMs: ACCESS_TTL_MS };
-            }
-
-            return { value: undefined, keepMs: ACCESS_MISS_TTL_MS };
+    /** Whether the repository is granted, as an access, for a branch that is not read; kept a minute, a no a few seconds. */
+    #accessOf(repo: GitHubRepo): Promise<GitHubAccess> {
+        return this.#access.get(`${repo.owner}/${repo.name}`.toLowerCase(), async () => {
+            if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
+            const checked = await this.#github.checkRepository(repo.owner, repo.name);
+            if (checked.state === 'unavailable') throw unavailable(NO_ANSWER);
+            const access: GitHubAccess =
+                checked.state === 'granted'
+                    ? 'ready'
+                    : checked.state === 'login_required'
+                      ? 'grant_required'
+                      : 'grant_required';
+            return { value: access, keepMs: access === 'ready' ? ACCESS_TTL_MS : ACCESS_MISS_TTL_MS };
         });
     }
 
     /**
-     * Whether `gh` is signed in for the host, by the exit code of `gh auth status --hostname`: a token is never asked for, and what it prints is read only to tell a `gh` that
-     * lacks `--active`. The command fails when any account of the host has a bad token, so it is asked of the active account alone, the one `gh api` uses; a `gh` too old to
-     * have the flag says so and is asked without it.
+     * One GraphQL read of the branch's pull requests with the repository's token. A missing account or grant fails with `gitHubAccessError`; any other failure is `unavailable`
+     * with a short reason of our own, never an answer that says there is none.
      */
-    async #accessTo(host: string): Promise<Access> {
-        const gh = await this.#locateGh();
+    #find(repo: GitHubRepo, branch: string): Promise<Found> {
+        return this.#api.repository(repo.owner, repo.name, async call => {
+            const { data, errors } = await graphql(call, QUERY, { owner: repo.owner, name: repo.name, head: branch });
+            const repository = asObject(data?.repository);
 
-        if (gh === undefined) return { kind: 'no_gh' };
-
-        const signedIn = await this.#logins.get(host, async () => {
-            let run = await this.#run(gh, ['auth', 'status', '--hostname', host, '--active'], LOGIN_TIMEOUT_MS);
-
-            if (run.code !== 0 && /unknown flag/i.test(run.stderr))
-                run = await this.#run(gh, ['auth', 'status', '--hostname', host], LOGIN_TIMEOUT_MS);
-
-            const failed = unanswered(run, 'gh');
-
-            if (failed) throw failed;
-
-            return { value: run.code === 0, keepMs: run.code === 0 ? ACCESS_TTL_MS : ACCESS_MISS_TTL_MS };
-        });
-
-        return signedIn ? { kind: 'ready', gh } : { kind: 'not_signed_in' };
-    }
-
-    /**
-     * One `gh api graphql` read of the branch's pull requests. A server that has not a field of `OPTIONAL_FIELDS` says so in its errors, and is asked again without it (the
-     * names it lacks are kept for its host). Any failure but a login that is no good is `unavailable` with a short reason of our own, never an answer that says there is none.
-     */
-    async #find(gh: string, repo: GitHubRepo, branch: string): Promise<Found> {
-        const omitted = this.#omitted.get(repo.host) ?? new Set<string>();
-
-        this.#omitted.set(repo.host, omitted);
-
-        for (let attempt = 0; attempt <= OPTIONAL_FIELDS.length; attempt++) {
-            const args = [
-                'api',
-                'graphql',
-                '--hostname',
-                repo.host,
-                '--method',
-                'POST',
-                '-f',
-                `query=${queryOf(omitted)}`,
-                '-f',
-                `owner=${repo.owner}`,
-                '-f',
-                `name=${repo.name}`,
-                '-f',
-                `head=${branch}`,
-            ];
-            const run = await this.#run(gh, args, READ_TIMEOUT_MS, READ_MAX_CHARS);
-
-            const failed = unanswered(run, 'GitHub');
-
-            if (failed) throw failed;
-
-            const body = bodyOf(run.stdout);
-            const errors = Array.isArray(body?.errors) ? (body.errors as unknown[]) : [];
-            const lacking = errors
-                .map(missingField)
-                .find((field): field is string => field !== undefined && !omitted.has(field));
-
-            if (lacking !== undefined) {
-                omitted.add(lacking);
-
-                continue;
-            }
-
-            const repository = asObject(asObject(body?.data)?.repository);
-
-            if (!repository) {
-                const type = asString(asObject(errors[0])?.type);
-
-                if (type === 'NOT_FOUND') throw unavailable(NOT_VISIBLE);
-
-                if (type === 'RATE_LIMITED') throw unavailable(RATE_LIMIT);
-
-                if (run.code === 0) throw unavailable(UNREADABLE);
-
-                const failure = failureOf(run);
-
-                if (!failure.signedIn) return { signedIn: false };
-
-                throw unavailable(failure.message);
-            }
+            if (!repository) throw noRepository(errors);
 
             const pullRequests = asObject(repository.pullRequests)?.nodes;
 
@@ -743,85 +564,50 @@ export class PullRequests {
 
             const defaultBranch = asString(asObject(repository.defaultBranchRef)?.name);
 
-            return { signedIn: true, ...(defaultBranch && { defaultBranch }), pullRequests };
-        }
-
-        throw unavailable("Couldn't read the pull request");
+            return { ...(defaultBranch && { defaultBranch }), pullRequests };
+        });
     }
 
     /** Fetch every page, retaining only PRs from this repository's source branch. A partial read never replaces the stored history. */
-    async #findHistory(gh: string, repo: GitHubRepo, branch: string): Promise<GitPullRequestSummary[] | undefined> {
-        const entries = new Map<number, GitPullRequestSummary>();
-        const seen = new Set<string>();
-        let cursor: string | undefined;
+    #findHistory(repo: GitHubRepo, branch: string): Promise<GitPullRequestSummary[]> {
+        return this.#api.repository(repo.owner, repo.name, async call => {
+            const entries = new Map<number, GitPullRequestSummary>();
+            const seen = new Set<string>();
+            let cursor: string | undefined;
 
-        do {
-            const args = [
-                'api',
-                'graphql',
-                '--hostname',
-                repo.host,
-                '--method',
-                'POST',
-                '-f',
-                `query=${HISTORY_QUERY}`,
-                '-f',
-                `owner=${repo.owner}`,
-                '-f',
-                `name=${repo.name}`,
-                '-f',
-                `head=${branch}`,
-                ...(cursor === undefined ? [] : ['-f', `cursor=${cursor}`]),
-            ];
-            const run = await this.#run(gh, args, READ_TIMEOUT_MS, READ_MAX_CHARS);
-            const failed = unanswered(run, 'GitHub');
+            do {
+                const { data, errors } = await graphql(call, HISTORY_QUERY, {
+                    owner: repo.owner,
+                    name: repo.name,
+                    head: branch,
+                    ...(cursor !== undefined && { cursor }),
+                });
+                const repository = asObject(data?.repository);
 
-            if (failed) throw failed;
+                if (errors.length > 0 || !repository) throw noRepository(errors);
 
-            const body = bodyOf(run.stdout);
-            const errors = Array.isArray(body?.errors) ? body.errors : [];
-            const repository = asObject(asObject(body?.data)?.repository);
+                const connection = asObject(repository.pullRequests);
+                const nodes = connection?.nodes;
+                const page = asObject(connection?.pageInfo);
 
-            if (errors.length > 0 || run.code !== 0 || !repository) {
-                const type = asString(asObject(errors[0])?.type);
-                if (type === 'NOT_FOUND') throw unavailable(NOT_VISIBLE);
-                if (type === 'RATE_LIMITED') throw unavailable(RATE_LIMIT);
+                if (!Array.isArray(nodes) || typeof page?.hasNextPage !== 'boolean') throw unavailable(UNREADABLE);
 
-                if (run.code !== 0) {
-                    const failure = failureOf(run);
-                    if (!failure.signedIn) return undefined;
-                    throw unavailable(failure.message);
+                for (const node of nodes) {
+                    const summary = summaryOf(node, repo, branch);
+                    if (summary) entries.set(summary.number, summary);
                 }
 
-                throw unavailable(UNREADABLE);
-            }
+                cursor = page.hasNextPage ? asString(page.endCursor) : undefined;
+                if (page.hasNextPage && (!cursor || seen.has(cursor))) throw unavailable(UNREADABLE);
+                if (cursor) seen.add(cursor);
+            } while (cursor !== undefined);
 
-            const connection = asObject(repository.pullRequests);
-            const nodes = connection?.nodes;
-            const page = asObject(connection?.pageInfo);
-
-            if (!Array.isArray(nodes) || typeof page?.hasNextPage !== 'boolean') throw unavailable(UNREADABLE);
-
-            for (const node of nodes) {
-                const summary = summaryOf(node, repo, branch);
-                if (summary) entries.set(summary.number, summary);
-            }
-
-            cursor = page.hasNextPage ? asString(page.endCursor) : undefined;
-            if (page.hasNextPage && (!cursor || seen.has(cursor))) throw unavailable(UNREADABLE);
-            if (cursor) seen.add(cursor);
-        } while (cursor !== undefined);
-
-        return [...entries.values()].sort((a, b) => b.number - a.number);
+            return [...entries.values()].sort((a, b) => b.number - a.number);
+        });
     }
 
     /** The pull request that is the branch's own, or nothing: the choice among those found, less one that HEAD has moved past. */
-    async #choose(
-        cwd: string,
-        repo: GitHubRepo,
-        branch: string,
-        found: Extract<Found, { signedIn: true }>
-    ): Promise<GitPullRequest | undefined> {
+    async #choose(cwd: string, repo: GitHubRepo, branch: string, found: Found): Promise<GitPullRequest | undefined> {
         const candidates = found.pullRequests.flatMap(node => {
             const pr = readPullRequest(node, repo.owner);
 

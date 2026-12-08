@@ -5,13 +5,18 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     DEFAULT_ARCHIVE_RETENTION,
+    delegationProfiles,
     delegationSettingsSchema,
+    mergeContext,
+    mergeContextPolicy,
+    mergeToolDeny,
     parseArchiveRetention,
 } from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
+import type { ContextPolicyRecord, ContextRecord, ToolDenyRecord } from '@clowdy/protocol';
 
 const ATTRIBUTION_CONFLICT = 'Pull request attribution preferences conflict; resolve this in Source Control settings';
 
@@ -24,21 +29,33 @@ export function readBrowserSiteAccess(db: Database): import('@clowdy/protocol').
     throw invalid('Browser settings could not be read');
 }
 
+/** The switch of Settings → Browser: on until the user turns it off. */
+export function readBrowserEnabled(db: Database): boolean {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'browserEnabled'")
+        .get()?.value;
+    if (value === undefined || value === 'true') return true;
+    if (value === 'false') return false;
+    throw invalid('Browser settings could not be read');
+}
+
 /** A read fences any older request that has not yet committed. */
 export function readBrowserSettings(db: Database): import('@clowdy/protocol').BrowserSettings {
     return db.transaction(() => {
         const siteAccess = readBrowserSiteAccess(db);
+        const enabled = readBrowserEnabled(db);
         const revision = randomUUID();
         db.query(
             "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccessRevision', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
         ).run(revision);
-        return { siteAccess, revision };
+        return { siteAccess, enabled, revision };
     })();
 }
 
-export function writeBrowserSiteAccess(
+/** Stores the given fields and leaves the others as they are; the revision must be the one the caller read last. */
+export function writeBrowserSettings(
     db: Database,
-    value: import('@clowdy/protocol').BrowserSiteAccess,
+    update: Pick<import('@clowdy/protocol').BrowserSettingsUpdate, 'siteAccess' | 'enabled'>,
     revision: string
 ): import('@clowdy/protocol').BrowserSettings {
     return db.transaction(() => {
@@ -46,12 +63,17 @@ export function writeBrowserSiteAccess(
             .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'browserSiteAccessRevision'")
             .get()?.value;
         if (current !== revision) throw conflict('Browser settings changed, reload and try again');
-        db.query(
-            "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccess', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
-        ).run(value);
+        if (update.siteAccess !== undefined)
+            db.query(
+                "INSERT INTO app_settings (key, value) VALUES ('browserSiteAccess', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            ).run(update.siteAccess);
+        if (update.enabled !== undefined)
+            db.query(
+                "INSERT INTO app_settings (key, value) VALUES ('browserEnabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            ).run(String(update.enabled));
         const next = randomUUID();
         db.query("UPDATE app_settings SET value = ? WHERE key = 'browserSiteAccessRevision'").run(next);
-        return { siteAccess: value, revision: next };
+        return { siteAccess: readBrowserSiteAccess(db), enabled: readBrowserEnabled(db), revision: next };
     })();
 }
 
@@ -114,10 +136,36 @@ export function readDelegation(db: Database) {
     const raw = db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'delegation'").get()?.value;
     if (!raw) return {};
     try {
-        return delegationSettingsSchema.parse(JSON.parse(raw));
+        const settings = JSON.parse(raw);
+        for (const role of ['default', 'research', 'code', 'review']) {
+            const choice = settings[role];
+            if (choice && !Array.isArray(choice)) {
+                if (choice.kind === 'model') settings[role] = [choice];
+                else if (choice.kind === 'inherit' || choice.kind === 'default') settings[role] = [];
+            }
+        }
+        return delegationSettingsSchema.parse(settings);
     } catch {
         throw new Error('Delegation settings could not be read');
     }
+}
+
+/** Whether agents may start Clowdy workflows: on unless the person turned it off. Unreadable settings leave it on, so a bad row never stops a run. */
+export function readClowdyWorkflowsEnabled(db: Database): boolean {
+    try {
+        return readDelegation(db).clowdyWorkflows !== false;
+    } catch {
+        return true;
+    }
+}
+
+/** The role catalog shown to agents: names and descriptions only. Unreadable settings leave the built-in roles, so a bad row never stops a run. */
+export function readRoleCatalog(db: Database) {
+    let settings: import('@clowdy/protocol').DelegationSettings = {};
+    try {
+        settings = readDelegation(db);
+    } catch {}
+    return delegationProfiles(settings).map(({ id, label, description }) => ({ id, label, description }));
 }
 
 export function writeDelegation(db: Database, settings: import('@clowdy/protocol').DelegationSettings) {
@@ -272,4 +320,52 @@ export function writeSweptAt(db: Database, at: number): void {
     db.query(
         "INSERT INTO app_settings (key, value) VALUES ('archiveRetentionSweptAt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
     ).run(String(at));
+}
+
+/**
+ * Private profile snapshot belongs to a chat, not to a mutable settings row. `deny` is every Clowdy tool the chat may not use: its role's and those of
+ * the chats above it (`delegatedSnapshot`), so it holds across turns, restarts and settings edits. `contextPolicy` is what the chat's sessions leave
+ * out on any agent (`DelegationContextPolicy`) and `context` the legacy choices by agent (`DelegationContext`), both narrowed the same way.
+ */
+export type DelegationSnapshot = {
+    id: string;
+    instructions?: string;
+    deny?: ToolDenyRecord;
+    context?: ContextRecord;
+    contextPolicy?: ContextPolicyRecord;
+};
+
+/**
+ * The snapshot a new delegated chat below `parentChatId` gets: its role's profile with the parent's denial and context choices added, since a role
+ * only narrows what the chat that started it may use. Absent when there is neither a profile nor anything denied or chosen.
+ */
+export function delegatedSnapshot(
+    db: Database,
+    parentChatId: string,
+    role: string | undefined,
+    profile: DelegationSnapshot | undefined
+): DelegationSnapshot | undefined {
+    const parent = getDelegationSnapshot(db, parentChatId);
+    const deny = mergeToolDeny(parent?.deny, profile?.deny);
+    const context = mergeContext(parent?.context, profile?.context);
+    const contextPolicy = mergeContextPolicy(parent?.contextPolicy, profile?.contextPolicy);
+    if (!profile && !deny && !context && !contextPolicy) return undefined;
+    const {
+        deny: _own,
+        context: _ownContext,
+        contextPolicy: _ownPolicy,
+        ...rest
+    } = profile ?? { id: role ?? 'default' };
+    return { ...rest, ...(deny && { deny }), ...(context && { context }), ...(contextPolicy && { contextPolicy }) };
+}
+
+export function setDelegationSnapshot(db: Database, chatId: string, profile: DelegationSnapshot) {
+    db.query('INSERT INTO delegation_snapshots (chat_id, profile) VALUES (?, ?)').run(chatId, JSON.stringify(profile));
+}
+
+export function getDelegationSnapshot(db: Database, chatId: string): DelegationSnapshot | undefined {
+    const row = db
+        .query<{ profile: string }, [string]>('SELECT profile FROM delegation_snapshots WHERE chat_id = ?')
+        .get(chatId);
+    return row ? JSON.parse(row.profile) : undefined;
 }

@@ -3,7 +3,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 
 import { createRoutes } from '../src/http/routes';
-import { cleanTempDirs, startHarness } from './helpers';
+import { cleanTempDirs, restartHarness, startHarness } from './helpers';
 
 afterAll(cleanTempDirs);
 
@@ -118,5 +118,85 @@ test('a read recovers a committed setting when the write response is lost', asyn
         expect(retry.status).toBe(409);
     } finally {
         await h.stop();
+    }
+});
+
+test('the built-in browser is on by default, turns off and on with its own write, and keeps the site access', async () => {
+    const h = await startHarness();
+    try {
+        const path = '/v1/browser-settings';
+        const get = async () =>
+            (await (await h.fetch(path)).json()) as { siteAccess: string; enabled: boolean; revision: string };
+        const write = (body: Record<string, unknown>) =>
+            h.fetch(path, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+        const first = await get();
+        expect(first.enabled).toBe(true);
+        expect((await write({ siteAccess: 'allow', revision: first.revision })).status).toBe(200);
+        const second = await get();
+        expect(second).toMatchObject({ siteAccess: 'allow', enabled: true });
+        const off = await write({ enabled: false, revision: second.revision });
+        expect(off.status).toBe(200);
+        const offBody = (await off.json()) as { siteAccess: string; enabled: boolean; revision: string };
+        expect(offBody).toMatchObject({ siteAccess: 'allow', enabled: false });
+        expect(offBody.revision).not.toBe(second.revision);
+        // The old revision is spent: the write is fenced like a site access write.
+        expect((await write({ enabled: true, revision: second.revision })).status).toBe(409);
+        const third = await get();
+        expect(third).toMatchObject({ siteAccess: 'allow', enabled: false });
+        expect((await write({ siteAccess: 'ask', revision: third.revision })).status).toBe(200);
+        const fourth = await get();
+        expect(fourth).toMatchObject({ siteAccess: 'ask', enabled: false });
+        const on = await write({ enabled: true, siteAccess: 'ask', revision: fourth.revision });
+        expect(await on.json()).toMatchObject({ siteAccess: 'ask', enabled: true });
+    } finally {
+        await h.stop();
+    }
+});
+
+test('a write must change something, and a value that is not a boolean is refused', async () => {
+    const h = await startHarness();
+    try {
+        const path = '/v1/browser-settings';
+        const { revision } = (await (await h.fetch(path)).json()) as { revision: string };
+        const write = (body: Record<string, unknown>) =>
+            h.fetch(path, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+        expect((await write({ revision })).status).toBe(400);
+        expect((await write({ enabled: 'false', revision })).status).toBe(400);
+        expect((await write({ enabled: null, revision })).status).toBe(400);
+        // None of the refusals spent the revision.
+        expect((await write({ enabled: false, revision })).status).toBe(200);
+    } finally {
+        await h.stop();
+    }
+});
+
+test('the switch survives a daemon restart', async () => {
+    const first = await startHarness();
+    let second: Awaited<ReturnType<typeof restartHarness>> | undefined;
+    try {
+        const { revision } = (await (await first.fetch('/v1/browser-settings')).json()) as { revision: string };
+        const write = await first.fetch('/v1/browser-settings', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ enabled: false, revision }),
+        });
+        expect(write.status).toBe(200);
+        await first.stop();
+        second = await restartHarness(first);
+        expect(await (await second.fetch('/v1/browser-settings')).json()).toMatchObject({
+            enabled: false,
+            siteAccess: 'ask',
+        });
+    } finally {
+        await first.stop().catch(() => undefined);
+        await second?.stop();
     }
 });

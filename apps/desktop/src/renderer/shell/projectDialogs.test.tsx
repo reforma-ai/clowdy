@@ -74,8 +74,13 @@ function desktop(...answers: string[][]) {
     return chooseDirectories;
 }
 
-async function open(overrides: Partial<Transport> = {}) {
-    store = new RootStore(overrideTransport(new FixtureTransport(), overrides), { storage: memoryStorage() });
+/** `overrides` may be made from the daemon they are laid over, for a test that lets some commands through. */
+async function open(overrides: Partial<Transport> | ((base: Transport) => Partial<Transport>) = {}) {
+    const base = new FixtureTransport();
+
+    store = new RootStore(overrideTransport(base, typeof overrides === 'function' ? overrides(base) : overrides), {
+        storage: memoryStorage(),
+    });
     await store.load();
     act(() => openAddProject(store));
     await settle();
@@ -374,6 +379,135 @@ describe('the Add space form', () => {
             // Only the clone dialog went; the form is where it was, with the folder in its list.
             expect(document.body.querySelectorAll('form')).toHaveLength(1);
             expect(button('Add space')!.disabled).toBe(false);
+        });
+
+        /** A clone the test ends itself. */
+        const pendingClone = () => {
+            let settleClone!: (path: string) => void;
+            const cloneGit = vi.fn(
+                () =>
+                    new Promise<string>(resolve => {
+                        settleClone = resolve;
+                    })
+            ) as unknown as Transport['cloneGit'];
+
+            return { cloneGit, finish: (path: string) => act(async () => settleClone(path)) };
+        };
+        const startClone = async () => {
+            await press(button('Clone repository…'));
+            type(cloneAddress(), 'https://github.com/acme/booking-api.git');
+            await afterDelay();
+            await press(button('Clone'));
+        };
+        const spaceWith = (path: string) =>
+            store.projects.find(project => project.folders.some(folder => folder.path === path));
+
+        it('lists the folder at once with how far its clone has got, and lets the space be added meanwhile', async () => {
+            const clone = pendingClone();
+            desktop([]);
+            await open({ cloneGit: clone.cloneGit });
+            await startClone();
+
+            expect(paths()).toEqual(['/Users/dev/Clowdy/Projects/booking-api']);
+            expect(rows()[0]!.textContent).toContain('Starting the clone');
+            expect(button('Add space')!.disabled).toBe(false);
+            // The daemon's own folder for a space with none is not made while a clone is there to be its folder.
+            expect(input('Name').placeholder).toBe('booking-api');
+        });
+
+        it('makes the space of the folders that are there and adds the clone to it when it is made', async () => {
+            const clone = pendingClone();
+            desktop(['/Users/dev/web']);
+            await open({ cloneGit: clone.cloneGit });
+            await press(button('Add folders…'));
+            await startClone();
+            await press(button('Add space'));
+
+            expect(form()).toBeNull();
+            expect(spaceWith('/Users/dev/web')?.folders.map(folder => folder.path)).toEqual(['/Users/dev/web']);
+
+            await clone.finish('/Users/dev/Clowdy/Projects/booking-api');
+            await settle();
+
+            expect(spaceWith('/Users/dev/web')?.folders.map(folder => folder.path)).toEqual([
+                '/Users/dev/web',
+                '/Users/dev/Clowdy/Projects/booking-api',
+            ]);
+        });
+
+        it('makes a space of nothing but clones when the first of them ends, in that folder and not a new one', async () => {
+            const clone = pendingClone();
+            desktop([]);
+            await open({ cloneGit: clone.cloneGit });
+            const before = store.projects.length;
+            const selected = store.selectedProjectId;
+            await startClone();
+            await press(button('Add space'));
+
+            expect(form()).toBeNull();
+            expect(store.projects).toHaveLength(before);
+
+            await clone.finish('/Users/dev/Clowdy/Projects/booking-api');
+            await settle();
+
+            expect(store.projects).toHaveLength(before + 1);
+            // The space is there, and the window did not jump to it.
+            expect(store.selectedProjectId).toBe(selected);
+            expect(toasts.info).toHaveBeenCalledWith({ message: 'Added booking-api' });
+            expect(spaceWith('/Users/dev/Clowdy/Projects/booking-api')).toMatchObject({
+                name: 'booking-api',
+                folders: [{ path: '/Users/dev/Clowdy/Projects/booking-api' }],
+            });
+        });
+
+        it('does not keep a clone as a row when it ended while the space was being refused', async () => {
+            const clone = pendingClone();
+            let refuse!: () => void;
+            let refused = false;
+            desktop(['/Users/dev/web']);
+            await open(base => ({
+                cloneGit: clone.cloneGit,
+                // The first command, the form's own, waits to be refused; the one a clone's end sends goes through.
+                command: command =>
+                    refused
+                        ? base.command(command)
+                        : new Promise(resolve => {
+                              refused = true;
+                              refuse = () =>
+                                  resolve({
+                                      ok: false,
+                                      requestId: 'r',
+                                      error: { code: 'invalid', message: 'The space was refused' },
+                                  });
+                          }),
+            }));
+            await press(button('Add folders…'));
+            await startClone();
+            await act(async () => button('Add space')!.click());
+            await clone.finish('/Users/dev/Clowdy/Projects/booking-api');
+            await act(async () => refuse());
+            await settle();
+
+            expect(alert()).toBe('The space was refused');
+            // The folder the clone made went to a space of its own; it is not a ready folder of the form that was refused.
+            expect(paths()).toEqual(['/Users/dev/web']);
+            expect(spaceWith('/Users/dev/Clowdy/Projects/booking-api')).toBeDefined();
+        });
+
+        it('makes that space even when the form was dismissed before the clone ended', async () => {
+            const clone = pendingClone();
+            desktop([]);
+            await open({ cloneGit: clone.cloneGit });
+            const before = store.projects.length;
+            await startClone();
+            await act(async () => {
+                for (const modal of Modal.opened) await modal.close(false);
+            });
+            await clone.finish('/Users/dev/Clowdy/Projects/booking-api');
+            await settle();
+
+            expect(store.projects).toHaveLength(before + 1);
+            expect(spaceWith('/Users/dev/Clowdy/Projects/booking-api')).toBeDefined();
         });
     });
 });

@@ -1,0 +1,38 @@
+@reference '@clowdy/styles/rulesets';
+
+/* A launch file that could not be read: the row says so quietly, and the press goes to the file. */
+.problem {
+    padding-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
+}
+
+/* The name over what is wrong with the file; each line is cut on its own. */
+.label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.name,
+.note {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* A launch file that could not be read: what was wrong can take two lines before it is cut, the full phrase in a hover. */
+.note {
+    display: -webkit-box;
+    color: var(--color-secondary-muted-text);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* What the group says in place of rows on a remote host: a muted line that wraps, under the heading's own inset. */
+.explanation {
+    margin-inline: var(--spacing-xs);
+    padding: var(--spacing-xs) var(--spacing-md);
+}

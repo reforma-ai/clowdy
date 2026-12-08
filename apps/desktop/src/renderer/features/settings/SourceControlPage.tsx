@@ -16,6 +16,7 @@ import {
     sourceControlPreferences,
 } from '../changes/sourceControlPreferences';
 import { BranchPrefixRow } from './BranchPrefixRow';
+import { GitHubSection } from './github/GitHubSection';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
@@ -96,6 +97,7 @@ export const SourceControlPage = observer(function SourceControlPage() {
 
     return (
         <SettingsLayout.Page>
+            <GitHubSection />
             <SettingsLayout.Section title="Commit messages and pull requests">
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
@@ -139,16 +141,12 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
-            <SettingsLayout.Section title="Pull requests">
-                <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Clowdy attribution"
                         description={
                             attributionError
                                 ? 'Could not load the attribution setting; try choosing a preference again'
-                                : 'Add a link to pull requests created by Clowdy'
+                                : 'Credit Clowdy on commits and pull requests'
                         }
                     >
                         {attributionError ? (
@@ -208,6 +206,26 @@ export const SourceControlPage = observer(function SourceControlPage() {
                             size="sm"
                             isSelected={sourceControlPreferences.collapseDiffs}
                             onChange={collapse => sourceControlPreferences.setCollapseDiffs(collapse)}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Hide viewed files by default"
+                        description="Leave files you marked as viewed out of the list when you open Changes"
+                    >
+                        <Switch
+                            size="sm"
+                            isSelected={sourceControlPreferences.hideViewed}
+                            onChange={hide => sourceControlPreferences.setHideViewed(hide)}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        title="Wrap lines by default"
+                        description="Wrap long lines in diffs when you open Changes"
+                    >
+                        <Switch
+                            size="sm"
+                            isSelected={sourceControlPreferences.wrapLines}
+                            onChange={wrap => sourceControlPreferences.setWrapLines(wrap)}
                         />
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
