@@ -203,9 +203,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         threads,
                         workflows,
                         config,
-                        ...(agents.questionElicitation(run.engine) === false && {
-                            pauseQuestion: (id, question) => driver.pauseQuestion(id, question),
-                        }),
+                        directQuestionDefault: agents.questionElicitation(run.engine) === false,
+                        pauseQuestion: (id, question) => driver.pauseQuestion(id, question),
                     },
                     run,
                     mode,

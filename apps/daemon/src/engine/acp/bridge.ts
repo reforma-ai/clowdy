@@ -250,7 +250,8 @@ export class ToolBridge {
         try {
             const result = await tool.execute(
                 body.arguments ?? {},
-                AbortSignal.any([registration.signal, request.signal])
+                AbortSignal.any([registration.signal, request.signal]),
+                true
             );
 
             const text = resultText(result);
