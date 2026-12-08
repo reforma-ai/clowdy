@@ -69,6 +69,8 @@ export const REVOKED = 'Access to the machine was revoked';
 export const MACHINE_REMOVED = 'The machine was removed';
 export const UNDELIVERED_EARLIER = 'An earlier message of this chat was not delivered';
 export const WITHDRAWN = 'Withdrawn by its sender';
+/** Chat operations that act on the run as it is now (stop it, answer it): never held back by an earlier message, and holding nothing back. */
+const UNHELD = new Set<string>(['chat.cancel', 'chat.respond']);
 const isOp = (op: unknown): op is BackendMachineOp => typeof op === 'string' && Object.hasOwn(BACKEND_MACHINE_OPS, op);
 
 /**
@@ -503,9 +505,9 @@ export class BackendMachines {
         const held = new Set<string>();
         for (const row of rows) {
             const chatOp = row.chatId && BACKEND_MACHINE_OPS[row.op].access === 'chat';
-            // Only a command still waiting is held back (one already delivered may be running); a cancel always goes out.
+            // Only a command still waiting is held back (one already delivered may be running); a cancel or a response always goes out.
             const error =
-                chatOp && row.state === 'pending' && row.op !== 'chat.cancel' && held.has(row.chatId as string)
+                chatOp && row.state === 'pending' && !UNHELD.has(row.op) && held.has(row.chatId as string)
                     ? UNDELIVERED_EARLIER
                     : this.allowed(machine, row.requesterUserId, row.op, row.spaceId)
                       ? REVOKED
@@ -516,7 +518,7 @@ export class BackendMachines {
                     Date.now(),
                     row.seq,
                 ]);
-                if (chatOp && row.state === 'pending' && row.op !== 'chat.cancel') held.add(row.chatId as string);
+                if (chatOp && row.state === 'pending' && !UNHELD.has(row.op)) held.add(row.chatId as string);
                 failed = true;
                 continue;
             }

@@ -536,6 +536,15 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
         [
             'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/responses$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.respond(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
             /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/edits$/,
             ({ actor, params: [space, chat], body }) => {
                 const command = chats.edit(actor, space, chat, body);
