@@ -75,6 +75,8 @@ test('admin provisions users and membership removal revokes Space and assignee a
             })
         ).status
     ).toBe(200);
+    expect(await (await request(second.credential.token, 'teams')).json()).toEqual([team]);
+    expect(await (await request(bootstrap.client.token, 'teams')).json()).toContainEqual(bootstrap.team);
     const space = await (await request(bootstrap.client.token, 'spaces', { teamId: team.id, name: 'Shared' })).json();
     expect((await request(second.credential.token, `spaces/${space.id}`)).status).toBe(200);
     expect((await (await request(second.credential.token, `users?teamId=${team.id}`)).json()).length).toBe(2);
@@ -85,6 +87,7 @@ test('admin provisions users and membership removal revokes Space and assignee a
         (await request(bootstrap.admin.token, 'memberships', { teamId: team.id, userId: second.user.id, role: null }))
             .status
     ).toBe(200);
+    expect(await (await request(second.credential.token, 'teams')).json()).toEqual([]);
     expect((await request(second.credential.token, `spaces/${space.id}`)).status).toBe(403);
     expect((await request(second.credential.token, `users?teamId=${team.id}`)).status).toBe(403);
 });

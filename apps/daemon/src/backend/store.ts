@@ -193,8 +193,14 @@ export class BackendStore {
         return this.db.query('SELECT * FROM users ORDER BY id').all() as BackendUser[];
     }
     teams(actor: BackendPrincipal): BackendTeam[] {
-        this.assertAdmin(actor);
-        return this.db.query('SELECT * FROM teams ORDER BY id').all() as BackendTeam[];
+        if (actor.backendId !== this.backendId) throw new BackendError('forbidden');
+        if (actor.kind === 'admin') return this.db.query('SELECT * FROM teams ORDER BY id').all() as BackendTeam[];
+        if (actor.kind !== 'client') throw new BackendError('forbidden');
+        return this.db
+            .query(
+                'SELECT teams.* FROM teams JOIN memberships ON memberships.teamId=teams.id WHERE memberships.userId=? ORDER BY teams.id'
+            )
+            .all(actor.userId) as BackendTeam[];
     }
     memberships(actor: BackendPrincipal, teamId: string): BackendMembership[] {
         this.assertAdmin(actor);

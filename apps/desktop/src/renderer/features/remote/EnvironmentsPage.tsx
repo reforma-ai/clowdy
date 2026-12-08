@@ -23,39 +23,8 @@ export function AddEnvironmentButton() {
             onPress={() => openEnvironmentDialog({ bridge: reopeningSettings(bridge) })}
         >
             <Plus />
-            Add remote server
+            Add machine
         </Button>
-    );
-}
-
-function ServerSetup() {
-    return (
-        <SettingsLayout.Section title="Set up a server" description="The server keeps working when this app is closed">
-            <SettingsLayout.Card>
-                <SettingsLayout.Block className={styles.step}>
-                    <Text variant="sm" color="secondary">
-                        Connect to a Linux server over SSH and install Clowdy from the app, or set it up manually for a
-                        direct connection on a trusted network. The server needs glibc, systemd, tar and git. SSH needs
-                        a key that works without a prompt.
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        Install and sign in to your coding agent separately on the server
-                    </Text>
-                    <Text as="div" variant="sm">
-                        <Button
-                            variant="inline"
-                            color="primary"
-                            size="sm"
-                            href="https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install"
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            Manual server setup guide
-                        </Button>
-                    </Text>
-                </SettingsLayout.Block>
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
     );
 }
 
@@ -115,7 +84,6 @@ export function EnvironmentsPage() {
                     ))}
                 </div>
             </SettingsLayout.Section>
-            <ServerSetup />
         </>
     );
 }

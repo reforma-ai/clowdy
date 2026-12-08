@@ -37,7 +37,7 @@ export function openEnvironmentDialog(props: EnvironmentDialogProps): void {
     } else {
         openFormDialog({
             width: 480,
-            ariaLabel: 'Add remote server',
+            ariaLabel: 'Add machine',
             tabs: [
                 { id: 'ssh', title: 'SSH', component: <EnvironmentForm {...props} direct={false} /> },
                 { id: 'direct', title: 'Direct', component: <EnvironmentForm {...props} direct /> },
@@ -183,11 +183,9 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
     return (
         <DialogLayout
             className={styles.layout}
-            title={environment ? 'Edit remote server' : 'Add remote server'}
+            title={environment ? 'Edit machine' : 'Add machine'}
             description={
-                direct
-                    ? 'Connect to a server on a network you trust'
-                    : 'Connect to a Linux server over SSH with a key that needs no prompt'
+                direct ? 'Connect to a server on a network you trust' : 'Install Clowdy on a Linux machine over SSH'
             }
             onSubmit={() => void submit()}
             actions={
@@ -238,40 +236,7 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                         Clowdy does not encrypt this connection or verify your VPN or server identity. Use a network you
                         trust.
                     </Text>
-                    <Text variant="sm" color="secondary">
-                        Find your app bundle in Settings &gt; About, then choose its server-&lt;bundle&gt; release or
-                        app release with the same bundle. Direct connections require a server release with direct
-                        support; older releases may not have it. Choose linux-x64 for x86_64 or linux-arm64 for aarch64
-                        or arm64 (<code>uname -m</code>), then copy the archive to the server.
-                    </Text>
-                    <Text as="div" variant="sm">
-                        <Button
-                            variant="inline"
-                            color="primary"
-                            size="sm"
-                            href="https://github.com/reforma-ai/clowdy/releases"
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            Download server archive from GitHub Releases
-                        </Button>
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        On the server, replace &lt;version&gt; and &lt;arch&gt; with the package values and run:
-                        <br />
-                        <code>tar -xzf clowdy-server-&lt;version&gt;-linux-&lt;arch&gt;.tar.gz</code>
-                        <br />
-                        <code>./clowdy-server-&lt;version&gt;-linux-&lt;arch&gt;/install.sh</code>
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        Use the server's trusted-network IP and a free port, then copy the token securely:
-                        <br />
-                        <code>~/.local/bin/clowdy-server direct-enable &lt;ip&gt; &lt;port&gt;</code>
-                        <br />
-                        <code>~/.local/bin/clowdy-server restart</code>
-                        <br />
-                        <code>~/.local/bin/clowdy-server token-show</code>
-                    </Text>
+                    <SetupGuide direct />
                 </>
             ) : (
                 <>
@@ -281,10 +246,11 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                     </div>
                     <Field
                         label="Identity file"
-                        description="The private key SSH uses, or empty for your agent and default keys"
+                        description="Optional, uses your default SSH key"
                         placeholder="~/.ssh/id_ed25519"
                         {...field('identityFile')}
                     />
+                    <SetupGuide />
                 </>
             )}
             {failure && (
@@ -293,5 +259,26 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                 </Text>
             )}
         </DialogLayout>
+    );
+}
+
+function SetupGuide({ direct = false }: { direct?: boolean }) {
+    return (
+        <Text as="div" variant="sm" color="secondary">
+            <Button
+                variant="inline"
+                color="primary"
+                size="sm"
+                href={
+                    direct
+                        ? 'https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#direct-connections-on-a-trusted-network'
+                        : 'https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install'
+                }
+                target="_blank"
+                rel="noreferrer"
+            >
+                {direct ? 'Direct connection setup' : 'Linux setup guide'}
+            </Button>
+        </Text>
     );
 }
