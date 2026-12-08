@@ -919,6 +919,20 @@ test('shared history is safe: retries must match, an edit never drops a teammate
         f.store.db.query('SELECT actorUserId FROM chat_items WHERE chatId=? AND itemId=?').get(forkId, 'late-fork')
     ).toEqual({ actorUserId: null });
 
+    // A delayed fork copy keeps its original attribution even after the source transcript is truncated.
+    const sourceUser = (await f.itemsOf(f.alice.token, chatId)).items.find(
+        row => row.item?.body.kind === 'user' && row.item.body.text === 'hello from alice'
+    )!;
+    const sourceItem = sourceUser.item!;
+    chats.ingest(machineId, chatId, { kind: 'truncate', runId: sourceItem.runId, fromSeq: sourceItem.seq });
+    chats.ingest(machineId, forkId, {
+        kind: 'item',
+        item: { ...sourceItem, id: 'delayed-fork-copy', runId: 'run-fork' },
+    });
+    expect(
+        (await f.itemsOf(f.alice.token, forkId)).items.find(row => row.itemId === 'delayed-fork-copy')?.actorUserId
+    ).toBe(f.aliceUser.id);
+
     // A private chat forks only into a private chat.
     const secret = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
         commandId: 'p1',

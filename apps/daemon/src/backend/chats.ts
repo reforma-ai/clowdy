@@ -686,6 +686,18 @@ export class BackendChats {
                     updatedAt: now,
                 };
                 this.insertChat(row);
+                // Snapshot provenance before dispatch: the source may be edited while the fork is offline.
+                this.db.run(
+                    `INSERT INTO chat_fork_senders (chatId, itemSeq, text, actorUserId)
+                    SELECT ?, source.itemSeq, json_extract(source.body,'$.body.text'), MIN(source.actorUserId)
+                    FROM chat_items source JOIN chat_items point ON point.chatId=source.chatId AND point.itemId=?
+                    WHERE source.chatId=? AND source.runId=point.runId AND source.itemSeq<=point.itemSeq
+                    AND source.body IS NOT NULL AND json_extract(source.body,'$.body.kind')='user'
+                    AND json_extract(source.body,'$.body.from') IS NULL
+                    GROUP BY source.itemSeq, json_extract(source.body,'$.body.text')
+                    HAVING COUNT(*)=COUNT(source.actorUserId) AND COUNT(DISTINCT source.actorUserId)=1`,
+                    [row.id, itemId, chatId]
+                );
                 // The command's text names the source and the message, so a retry with another one is a conflict.
                 const command = this.route(
                     row,
@@ -770,28 +782,12 @@ export class BackendChats {
             .immediate();
     }
 
-    /** The sender of the source message a fork copied at this position, if this chat is a fork. */
+    /** The unambiguous sender recorded when this fork was accepted, independent of later source edits. */
     private inheritedSender(chatId: string, itemSeq: number, text: string): string | null {
-        const fork = this.db.query("SELECT text FROM chat_commands WHERE chatId=? AND kind='fork'").get(chatId) as {
-            text: string | null;
-        } | null;
-        const cut = fork?.text?.indexOf(':') ?? -1;
-        if (!fork?.text || cut < 1) return null;
-        // Only what the fork copied: the run of the fork point, up to it.
-        const point = this.db
-            .query('SELECT runId, itemSeq FROM chat_items WHERE chatId=? AND itemId=?')
-            .get(fork.text.slice(0, cut), fork.text.slice(cut + 1)) as { runId: string; itemSeq: number } | null;
-        if (!point || itemSeq > point.itemSeq) return null;
-        const copies = this.db
-            .query(
-                `SELECT DISTINCT actorUserId FROM chat_items WHERE chatId=? AND runId=? AND itemSeq=? AND body IS NOT NULL
-                AND json_extract(body,'$.body.kind')='user' AND json_extract(body,'$.body.from') IS NULL
-                AND json_extract(body,'$.body.text')=?`
-            )
-            .all(fork.text.slice(0, cut), point.runId, itemSeq, text) as { actorUserId: string | null }[];
-        // One sender or none: an ambiguous copy is attributed to nobody.
-        const copied = copies.length === 1 && copies[0]?.actorUserId ? copies[0] : null;
-        return copied?.actorUserId ?? null;
+        const row = this.db
+            .query('SELECT actorUserId FROM chat_fork_senders WHERE chatId=? AND itemSeq=? AND text=?')
+            .get(chatId, itemSeq, text) as { actorUserId: string } | null;
+        return row?.actorUserId ?? null;
     }
 
     /** Its sender takes back a command that has not reached the machine. */

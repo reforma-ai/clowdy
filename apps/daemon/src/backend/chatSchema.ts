@@ -22,4 +22,7 @@ export const CHAT_SCHEMA = `
         chatId TEXT NOT NULL REFERENCES chats(id), itemId TEXT NOT NULL, runId TEXT NOT NULL, itemSeq INTEGER NOT NULL,
         seq INTEGER NOT NULL, body TEXT, actorUserId TEXT REFERENCES users(id), PRIMARY KEY(chatId, itemId));
     CREATE INDEX IF NOT EXISTS chat_items_seq ON chat_items(chatId, seq);
+    CREATE TABLE IF NOT EXISTS chat_fork_senders (
+        chatId TEXT NOT NULL REFERENCES chats(id), itemSeq INTEGER NOT NULL, text TEXT NOT NULL,
+        actorUserId TEXT NOT NULL REFERENCES users(id), PRIMARY KEY(chatId, itemSeq, text));
 `;
