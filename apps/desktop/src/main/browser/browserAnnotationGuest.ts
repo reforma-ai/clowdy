@@ -49,7 +49,7 @@ type Anchor = (
           regionEpoch: number;
           samples: RegionSample[];
       }
-) & { invalid?: boolean; pin?: { x: number; y: number } };
+) & { invalid?: boolean; pin?: { x: number; y: number }; pinOffset?: { x: number; y: number } };
 
 type Controller = {
     start(accent?: string): void;
@@ -61,6 +61,7 @@ type Controller = {
     pointer(
         input: AnnotationGuestPointer
     ): { id: string; position: { x: number; y: number; viewport: Viewport } } | null | undefined;
+    dragPin(input: AnnotationGuestPointer & { id?: string }): boolean;
     space(held: boolean, point?: AnnotationGuestPoint | null): void;
     position(id: string): { x: number; y: number; viewport: Viewport } | null | undefined;
     bind(input: AnnotationGuestBind): boolean;
@@ -109,6 +110,9 @@ function guestController(): Controller {
     let nativeOwned: { anchor: Node; focus: Node; anchorOffset: number; focusOffset: number } | undefined;
     let markerPressed: string | undefined;
     let editingMarker = false;
+    let pinDrag:
+        | { anchor: Anchor; x: number; y: number; offsetX: number; offsetY: number; pinX: number; pinY: number }
+        | undefined;
     let markerHits: {
         id: string;
         x: number;
@@ -286,6 +290,8 @@ function guestController(): Controller {
                 y -= scrollY;
             }
         }
+        x += anchor.pinOffset?.x ?? 0;
+        y += anchor.pinOffset?.y ?? 0;
         if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
         const size = 24 * visualScale;
         return {
@@ -487,7 +493,7 @@ function guestController(): Controller {
         width: Math.abs(e.clientX - start.x),
         height: Math.abs(e.clientY - start.y),
     });
-    function setCursor(cursor: 'comment' | 'text' | 'pointer' | null) {
+    function setCursor(cursor: 'comment' | 'text' | 'pointer' | 'grab' | 'grabbing' | null) {
         if (cursorNode) {
             cursorNode.dataset.kind = cursor ?? '';
             if (lastPointer)
@@ -749,6 +755,39 @@ function guestController(): Controller {
             updateHover(true);
         }
     }
+    function dragPin(input: AnnotationGuestPointer & { id?: string }): boolean {
+        if (!running || suspended) return false;
+        visualScale = input.visualScale ?? 1;
+        const anchor = current?.anchor ?? (input.id ? markerAnchors.get(input.id) : undefined);
+        const pin = anchor && pinPosition(anchor);
+        const size = 24 * visualScale;
+        const hit = !!pin && input.x >= pin.x && input.x <= pin.x + size && input.y >= pin.y - size && input.y <= pin.y;
+        if (input.phase === 'down') {
+            pinDrag = undefined;
+            if (!anchor || !hit || input.button !== 0) return false;
+            pinDrag = {
+                anchor,
+                x: input.x,
+                y: input.y,
+                pinX: pin.x,
+                pinY: pin.y,
+                offsetX: anchor.pinOffset?.x ?? 0,
+                offsetY: anchor.pinOffset?.y ?? 0,
+            };
+        } else if (pinDrag && anchor === pinDrag.anchor) {
+            const x = Math.max(0, Math.min(innerWidth - size, pinDrag.pinX + input.x - pinDrag.x));
+            const y = Math.max(size, Math.min(innerHeight, pinDrag.pinY + input.y - pinDrag.y));
+            anchor.pinOffset = {
+                x: pinDrag.offsetX + x - pinDrag.pinX,
+                y: pinDrag.offsetY + y - pinDrag.pinY,
+            };
+            paint();
+        }
+        if (input.phase === 'up') pinDrag = undefined;
+        setCursor(pinDrag ? 'grabbing' : hit ? 'grab' : null);
+        return !!pinDrag || hit;
+    }
+
     function pointer(input: AnnotationGuestPointer) {
         if (observer) checkMutations(observer.takeRecords());
         if (!running || !root?.isConnected || !Number.isFinite(input.x) || !Number.isFinite(input.y)) return;
@@ -794,6 +833,7 @@ function guestController(): Controller {
         } else if (input.phase === 'up') finish(event);
     }
     function reset() {
+        pinDrag = undefined;
         if (gesture) clearOwnedSelection();
         suspended = false;
         lastPointer = undefined;
@@ -805,6 +845,7 @@ function guestController(): Controller {
         paint();
     }
     function blur() {
+        pinDrag = undefined;
         if (gesture) clearOwnedSelection();
         gesture = undefined;
         markerPressed = undefined;
@@ -948,6 +989,7 @@ function guestController(): Controller {
         if (external.length) changed(external);
     }
     function stop() {
+        pinDrag = undefined;
         if (!running) return;
         running = false;
         window.removeEventListener('pointercancel', reset, true);
@@ -988,6 +1030,7 @@ function guestController(): Controller {
         theme,
         stop,
         pointer,
+        dragPin,
         space,
         position(id) {
             if (observer) checkMutations(observer.takeRecords());
@@ -1012,6 +1055,7 @@ function guestController(): Controller {
             lastPointer = point ? { x: point.x, y: point.y } : undefined;
             if (point) visualScale = point.visualScale;
             current = undefined;
+            pinDrag = undefined;
             editingMarker = false;
             preview = [];
             clearOwnedSelection();
@@ -1070,6 +1114,7 @@ export function annotationGuestScript(
         | 'markers'
         | 'verify'
         | 'pointer'
+        | 'dragPin'
         | 'space'
         | 'position'
         | 'theme'
@@ -1080,7 +1125,7 @@ export function annotationGuestScript(
         | AnnotationGuestMarker[]
         | string
         | number
-        | AnnotationGuestPointer
+        | (AnnotationGuestPointer & { id?: string })
         | AnnotationGuestPoint
         | { held: boolean; point: AnnotationGuestPoint | null }
         | boolean
@@ -1102,6 +1147,8 @@ export function annotationGuestScript(
             return `${reference}?.editor()`;
         case 'dismiss':
             return `${reference}?.dismiss(${JSON.stringify(data)})`;
+        case 'dragPin':
+            return `${reference}?.dragPin(${JSON.stringify(data)})`;
         case 'pointer':
             return `${reference}?.pointer(${JSON.stringify(data)})`;
         case 'theme':

@@ -623,6 +623,11 @@ export function useBrowserAnnotations(
             ? liveAnchor.position
             : undefined;
     const dock = annotationComposerDock(pageArea, live ?? anchor, editorHeight);
+    const pin = live ?? anchor;
+    const pinX = pageArea && pin ? pageArea.x + (pin.x / pin.viewport.width) * pageArea.width : dock.left;
+    const pinY = pageArea && pin ? pageArea.y + (pin.y / pin.viewport.height) * pageArea.height : dock.top;
+    const origin =
+        pinX < dock.left ? 'left' : pinX > dock.left + dock.width ? 'right' : pinY < dock.top ? 'top' : 'bottom';
     const editorHidden = suspended || live === null || dock.width < 32 || dock.maxHeight < 18;
     const previewDock = annotationComposerDock(pageArea, hover?.position, previewHeight, 240, true);
     return {
@@ -750,6 +755,7 @@ export function useBrowserAnnotations(
                     hidden={editorHidden}
                     model={{
                         warning,
+                        origin,
                         text,
                         editing: !!edit.id,
                         pending,

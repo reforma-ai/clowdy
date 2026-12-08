@@ -73,6 +73,7 @@ export function AnnotationComposerCard({
     return (
         <div className={styles.surface}>
             <div
+                data-origin={model.origin ?? 'left'}
                 className={styles.editor}
                 style={{ maxHeight: Math.max(0, model.maxHeight - 8) }}
                 onKeyDown={event => {

@@ -49,6 +49,19 @@ describe('annotation guest isolated program', () => {
         expect(run('verify', result.selection!.sequence)).toBe(false);
     });
 
+    it('moves the draft pin independently of the selected element', () => {
+        point('down', 35, 40);
+        point('up', 35, 40);
+        const { selection } = run('poll') as AnnotationGuestPoll;
+        expect(run('bind', { sequence: selection!.sequence, id: 'draft' })).toBe(true);
+        expect(run('dragPin', { phase: 'down', x: 45, y: 30, button: 0 })).toBe(true);
+        run('dragPin', { phase: 'move', x: 75, y: 50, button: 0 });
+        run('dragPin', { phase: 'up', x: 75, y: 50, button: 0 });
+        expect(run('position', 'draft')).toMatchObject({ x: 65, y: 60 });
+        expect(run('verify', selection!.sequence)).toBe(true);
+        expect(run('dragPin', { phase: 'down', x: 200, y: 200, button: 0 })).toBe(false);
+    });
+
     it('does not outline or capture document gaps, but still allows a region drag there', () => {
         vi.spyOn(document, 'elementFromPoint').mockReturnValue(document.body);
         point('move', 200, 200);

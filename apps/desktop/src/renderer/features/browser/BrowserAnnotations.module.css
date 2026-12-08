@@ -26,6 +26,10 @@
     corner-shape: round;
 }
 
+.surface > .editor:has(.form[data-multiline]) {
+    border-radius: var(--spacing-18);
+}
+
 .surface {
     box-sizing: border-box;
     padding: var(--spacing-4);
@@ -155,4 +159,36 @@
     overflow-wrap: anywhere;
     overflow: hidden;
     pointer-events: none;
+}
+
+.editor[data-origin] {
+    animation: comment-enter 140ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+    transform-origin: left center;
+}
+
+.editor[data-origin='right'] {
+    transform-origin: right center;
+}
+.editor[data-origin='top'] {
+    transform-origin: center top;
+}
+.editor[data-origin='bottom'] {
+    transform-origin: center bottom;
+}
+
+@keyframes comment-enter {
+    from {
+        scale: 0.88;
+        opacity: 0.5;
+    }
+    to {
+        scale: 1;
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .editor[data-origin] {
+        animation: none;
+    }
 }
