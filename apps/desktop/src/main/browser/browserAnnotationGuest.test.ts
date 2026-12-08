@@ -42,10 +42,13 @@ describe('annotation guest isolated program', () => {
         expect(result.selection?.pin).toMatchObject({ x: 35, y: 40 });
         const pin = shadow.querySelector<HTMLElement>('.annotation-pin')!;
         expect(pin.dataset.enter).toBe('comment');
-        window.dispatchEvent(new Event('scroll'));
-        expect(shadow.querySelector('.annotation-pin')).toBe(pin);
         expect(run('verify', result.selection!.sequence)).toBe(true);
         vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(21, 30, 80, 60));
+        expect(run('verify', result.selection!.sequence)).toBe(false);
+        vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 80, 60));
+        expect(run('verify', result.selection!.sequence)).toBe(true);
+        window.dispatchEvent(new Event('scroll'));
+        expect(shadow.querySelector('.annotation-pin')).toBe(pin);
         expect(run('verify', result.selection!.sequence)).toBe(false);
     });
 

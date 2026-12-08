@@ -139,10 +139,21 @@ describe('browser comment delivery', () => {
             );
             const turn = engine.turns[1]!;
             const blocks = await promptImages(turn.prompt, turn.files ?? [], true);
-            expect(blocks.filter(block => block.type === 'image').map(block => block.data)).toEqual([
-                bytes[0]!.toString('base64'),
-                bytes[1]!.toString('base64'),
-            ]);
+            if (captures) {
+                expect(blocks.filter(block => block.type === 'image')).toHaveLength(1);
+                const mapping = blocks
+                    .filter(block => block.type === 'text')
+                    .map(block => block.text)
+                    .join('\n');
+                for (const file of turn.files!.filter(file => file.annotation)) expect(mapping).toContain(file.path);
+                expect(mapping).toContain('Mark 1:');
+                expect(mapping).toContain('Mark 2:');
+            } else {
+                expect(blocks.filter(block => block.type === 'image').map(block => block.data)).toEqual([
+                    bytes[0]!.toString('base64'),
+                    bytes[1]!.toString('base64'),
+                ]);
+            }
             await expect(promptImages(turn.prompt, turn.files ?? [], false)).rejects.toThrow(
                 'cannot receive browser comment images'
             );

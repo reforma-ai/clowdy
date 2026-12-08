@@ -969,6 +969,45 @@ app.whenReady().then(async () => {
         const regions = (await command('poll')).selection;
         assert.equal(regions.target.kind, 'regions');
         assert.equal(regions.target.rects.length, 1);
+        const { readAnnotationEvidence, equivalentAnnotationEvidence, groupedAnnotationPng } = require(
+            path.join(directory, 'evidence.cjs')
+        );
+        const evidenceOf = selection => readAnnotationEvidence(Buffer.from(selection.image.split(',')[1], 'base64'));
+        const elementEvidence = evidenceOf(element);
+        const regionEvidence = evidenceOf(regions);
+        assert.ok(elementEvidence, 'real Electron PNG retains bounded clean evidence');
+        assert.ok(regionEvidence);
+        assert.equal(
+            equivalentAnnotationEvidence(elementEvidence, regionEvidence),
+            true,
+            'historical selections on unchanged page retain equal selected pixels without guest marks'
+        );
+        const merged = groupedAnnotationPng([
+            { evidence: elementEvidence, number: 1 },
+            { evidence: regionEvidence, number: 2 },
+        ]);
+        assert.equal(nativeImage.createFromBuffer(merged).isEmpty(), false);
+        await command('dismiss');
+        drag(25, 110, 110, 155);
+        const groupedText = (await command('poll')).selection;
+        assert.equal(groupedText.target.kind, 'text');
+        const textEvidence = evidenceOf(groupedText);
+        assert.ok(textEvidence);
+        assert.equal(equivalentAnnotationEvidence(elementEvidence, textEvidence), true);
+        assert.equal(equivalentAnnotationEvidence(regionEvidence, textEvidence), true);
+        assert.equal(
+            nativeImage
+                .createFromBuffer(
+                    groupedAnnotationPng([
+                        { evidence: elementEvidence, number: 1 },
+                        { evidence: textEvidence, number: 2 },
+                        { evidence: regionEvidence, number: 3 },
+                    ])
+                )
+                .isEmpty(),
+            false
+        );
+        console.log('Verified real historical element/text/region evidence equivalence and fresh grouped PNG');
         assert.notEqual(region.annotationId, regions.annotationId);
         const regionSaved = {
             ...saved,
@@ -997,6 +1036,7 @@ app.whenReady().then(async () => {
         drag(25, 110, 110, 155);
         const text = (await command('poll')).selection;
         assert.equal(text.target.kind, 'text');
+        assert.ok(evidenceOf(text), 'text capture retains clean historical evidence');
         assert(text.target.rects.length > 1);
         assert(text.target.text.length > 10);
         assert.equal(await contents.executeJavaScript('getSelection().toString()'), text.target.text);
@@ -1137,7 +1177,7 @@ app.whenReady().then(async () => {
             'Verified native capture, element/text/single-region selection, switch isolation, Space and stale marker invalidation in hidden Electron'
         );
         if (process.env.CLOWDY_ANNOTATION_CHECK_CAPTURE_FILE)
-            writeFileSync(process.env.CLOWDY_ANNOTATION_CHECK_CAPTURE_FILE, JSON.stringify([element, text]), {
+            writeFileSync(process.env.CLOWDY_ANNOTATION_CHECK_CAPTURE_FILE, JSON.stringify([element, groupedText]), {
                 mode: 0o600,
             });
         await checkTrustedSurface();

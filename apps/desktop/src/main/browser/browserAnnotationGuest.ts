@@ -6,6 +6,9 @@ type Viewport = BrowserAnnotation['viewport'];
 export type AnnotationGuestMarker = { id: string; target: Target; sequence?: number };
 export type AnnotationGuestSelection = {
     sequence: number;
+    scrollX: number;
+    scrollY: number;
+    layoutEpoch: number;
     target: Target;
     viewport: Viewport;
     pin: { x: number; y: number; viewport: Viewport };
@@ -67,12 +70,18 @@ type Controller = {
     bind(input: AnnotationGuestBind): boolean;
     dismiss(point?: AnnotationGuestPoint): void;
     editor(): void;
+    evidence(hidden: boolean): Promise<void>;
 };
 
 // This complete function is serialized into the isolated world; no app API is made available to the guest.
 function guestController(): Controller {
     let running = false;
     let suspended = false;
+    let evidenceHidden = false;
+    // Observe document layout changes even while annotation mode is off. These listeners never alter the page.
+    let layoutEpoch = 0;
+    window.addEventListener('scroll', () => layoutEpoch++, true);
+    window.addEventListener('resize', () => layoutEpoch++);
     let regionEpoch = 0;
     let sequence = 0;
     let root: HTMLElement | undefined;
@@ -341,7 +350,7 @@ function guestController(): Controller {
     }
     function paint() {
         if (!overlay || !root) return;
-        root.style.display = suspended ? 'none' : 'block';
+        root.style.display = suspended || evidenceHidden ? 'none' : 'block';
         if (draftPin && (suspended || current?.anchor !== draftPin.anchor || gesture)) {
             draftPin.node.remove();
             draftPin = undefined;
@@ -456,7 +465,7 @@ function guestController(): Controller {
         if (hasOwnedSelection()) {
             selectionSheet ??= new CSSStyleSheet();
             selectionSheet.replaceSync(
-                `::selection { background-color: ${accent}55 !important; color: inherit !important; }`
+                `::selection { background-color: ${evidenceHidden ? 'transparent' : `${accent}55`} !important; color: inherit !important; }`
             );
             if (!document.adoptedStyleSheets.includes(selectionSheet))
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, selectionSheet];
@@ -712,7 +721,7 @@ function guestController(): Controller {
         }
         const pin = pinPosition(anchor);
         if (!pin) return;
-        const selection = { sequence: ++sequence, viewport: snapshot(), target, pin };
+        const selection = { sequence: ++sequence, viewport: snapshot(), scrollX, scrollY, layoutEpoch, target, pin };
         selections.set(sequence, anchor);
         if (selections.size > 64) selections.delete(selections.keys().next().value!);
         current = { selection, anchor, scrollX, scrollY, pinFromText: !!start.text };
@@ -992,6 +1001,7 @@ function guestController(): Controller {
         pinDrag = undefined;
         if (!running) return;
         running = false;
+        evidenceHidden = false;
         window.removeEventListener('pointercancel', reset, true);
         for (const event of ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart'])
             window.removeEventListener(event, stopActivating, true);
@@ -1061,6 +1071,12 @@ function guestController(): Controller {
             clearOwnedSelection();
             updateHover(true);
         },
+        async evidence(hidden) {
+            evidenceHidden = hidden;
+            if (root) root.style.display = hidden || suspended ? 'none' : 'block';
+            syncOwnedSelection();
+            await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        },
         poll() {
             const result = pending;
             pending = {};
@@ -1091,7 +1107,8 @@ function guestController(): Controller {
                 !current ||
                 seq !== current.selection.sequence ||
                 current.scrollX !== scrollX ||
-                current.scrollY !== scrollY
+                current.scrollY !== scrollY ||
+                current.selection.layoutEpoch !== layoutEpoch
             )
                 return false;
             const vp = snapshot();
@@ -1108,6 +1125,7 @@ const KEY = '__clowdyAnnotationGuestV1';
 /** Only fixed actions with JSON data are evaluated in the isolated guest world. */
 export function annotationGuestScript(
     action:
+        | 'evidence'
         | 'install'
         | 'poll'
         | 'stop'
@@ -1137,6 +1155,8 @@ export function annotationGuestScript(
             return `(${reference} ??= (${guestController.toString()})()).start(${JSON.stringify(data)})`;
         case 'stop':
             return `${reference}?.stop()`;
+        case 'evidence':
+            return `${reference}?.evidence(${JSON.stringify(data)})`;
         case 'poll':
             return `${reference}?.poll()`;
         case 'markers':

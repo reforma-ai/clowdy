@@ -30,6 +30,14 @@ try {
         external: ['electron'],
     });
     if (!bundle.success) throw new AggregateError(bundle.logs, 'Annotation fixture could not be built');
+    const evidenceBundle = await Bun.build({
+        entrypoints: [path.resolve(import.meta.dir, '../../../packages/protocol/src/browserAnnotationEvidence.ts')],
+        outdir: directory,
+        naming: 'evidence.cjs',
+        target: 'node',
+        format: 'cjs',
+    });
+    if (!evidenceBundle.success) throw new AggregateError(evidenceBundle.logs, 'Evidence fixture could not be built');
     const overlayBundle = await Bun.build({
         entrypoints: [path.resolve(import.meta.dir, '../src/main/askOverlay.ts')],
         outdir: directory,

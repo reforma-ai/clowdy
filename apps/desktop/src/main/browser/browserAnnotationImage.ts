@@ -1,7 +1,9 @@
 import { MAX_BROWSER_COMMENT_IMAGE_BYTES } from '@clowdy/protocol';
+import { attachAnnotationEvidence } from '@clowdy/protocol/browserAnnotationEvidence';
 import { nativeImage } from 'electron';
 
 import type { BrowserAnnotation } from '@clowdy/protocol';
+import type { AnnotationEvidence } from '@clowdy/protocol/browserAnnotationEvidence';
 import type { NativeImage, WebContents } from 'electron';
 
 type Viewport = BrowserAnnotation['viewport'];
@@ -58,7 +60,6 @@ export function markAnnotationImage(
         pixels[index + 3] = 255;
     }
     for (const rect of rects) {
-        if (target.kind === 'text') continue;
         for (let x = rect.x; x < rect.x + rect.width; x++) {
             for (let offset = 0; offset < Math.min(3, rect.height); offset++) {
                 paint(x, rect.y + offset, offset !== 0);
@@ -120,13 +121,24 @@ export async function captureAnnotationImage(
     target: BrowserAnnotation['target'],
     check: () => void,
     label?: number,
-    color = '#6d6af8'
+    color = '#6d6af8',
+    evidence?: Omit<AnnotationEvidence, 'pixels' | 'width' | 'height'>
 ): Promise<Buffer> {
     check();
     const image = await contents.capturePage();
     check();
     const marked = markAnnotationImage(image, viewport, target, label, color);
     const png = marked.toPNG();
-    if (png.length <= MAX_BROWSER_COMMENT_IMAGE_BYTES) return png;
+    if (png.length <= MAX_BROWSER_COMMENT_IMAGE_BYTES) {
+        if (!evidence) return png;
+        const pixels = image.toBitmap({ scaleFactor: 1 });
+        // Electron uses BGRA; the portable envelope uses RGBA.
+        for (let i = 0; i < pixels.length; i += 4) {
+            const blue = pixels[i]!;
+            pixels[i] = pixels[i + 2]!;
+            pixels[i + 2] = blue;
+        }
+        return attachAnnotationEvidence(png, { ...evidence, ...image.getSize(1), pixels });
+    }
     throw new Error('The marked screenshot is too large; try a smaller viewport');
 }

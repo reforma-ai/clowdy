@@ -592,14 +592,36 @@ export class BrowserAnnotationController {
 
         if ((await this.#run(session, annotationGuestScript('verify', sequence))) !== true)
             throw new Error('Selection changed before capture');
-        const image = await captureAnnotationImage(
-            session.contents,
-            viewport,
-            selected,
-            checkDocument,
-            Math.min(8, session.markers.size + 1),
-            session.accent
-        );
+        const zoom = session.contents.getZoomFactor();
+        await this.#run(session, annotationGuestScript('evidence', true));
+        let image: Buffer;
+        try {
+            image = await captureAnnotationImage(
+                session.contents,
+                viewport,
+                selected,
+                checkDocument,
+                Math.min(8, session.markers.size + 1),
+                session.accent,
+                typeof selection.scrollX === 'number' &&
+                    typeof selection.scrollY === 'number' &&
+                    typeof selection.layoutEpoch === 'number'
+                    ? {
+                          version: 1,
+                          page,
+                          viewport,
+                          target: selected,
+                          scrollX: selection.scrollX,
+                          scrollY: selection.scrollY,
+                          layoutEpoch: selection.layoutEpoch,
+                          zoom,
+                      }
+                    : undefined
+            );
+        } finally {
+            await this.#run(session, annotationGuestScript('evidence', false));
+        }
+        if (session.contents.getZoomFactor() !== zoom) throw new Error('Page changed during capture');
         if ((await this.#run(session, annotationGuestScript('verify', sequence))) !== true)
             throw new Error('Selection changed during capture');
         checkDocument();
