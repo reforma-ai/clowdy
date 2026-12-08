@@ -1,0 +1,171 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+
+let dispose = () => {};
+afterEach(() => {
+    dispose();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+    document.body.innerHTML = '';
+});
+it('requires explicit desktop consent and renders account data as text', async () => {
+    window.history.replaceState(null, '', '/?desktop=request&state=proof');
+    const writes: { path: string; body: unknown; csrf: string | null }[] = [];
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init.method === 'POST')
+            writes.push({
+                path,
+                body: JSON.parse(init.body as string),
+                csrf: new Headers(init.headers).get('x-clowdy-csrf'),
+            });
+        return Response.json(
+            path === '/auth/session'
+                ? { backendId: 'backend', userId: '<img src=x onerror=alert(1)>', csrf: 'rotated', expiresAt: 1 }
+                : path === '/auth/sessions' || path === '/auth/credentials'
+                  ? []
+                  : { ok: true }
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => {
+        act(() => root.unmount());
+    };
+    await act(async () => {
+        root.render(<App />);
+    });
+    expect({
+        writes,
+        injectedImages: host.querySelectorAll('img').length,
+        text: host.textContent?.includes('<img src=x onerror=alert(1)>'),
+    }).toEqual({ writes: [], injectedImages: 0, text: true });
+    const consent = Array.from(host.querySelectorAll('button')).find(
+        button => button.textContent === 'Authorize desktop'
+    );
+    expect(consent).toBeDefined();
+    // No code typed: nothing is sent.
+    expect(consent?.disabled).toBe(true);
+    expect(window.location.href).not.toContain('code');
+    await typeCode(host, 'abcd-2345');
+    await act(async () => {
+        consent?.click();
+    });
+    expect(writes).toEqual([
+        {
+            path: '/auth/desktop/authorize',
+            body: { id: 'request', state: 'proof', consent: true, code: 'abcd-2345' },
+            csrf: 'rotated',
+        },
+    ]);
+});
+
+async function typeCode(host: HTMLElement, value: string) {
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Verification code"]')!;
+    expect(input).not.toBeNull();
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+}
+
+it('compiles the login pattern the way Chrome does, with the v flag', async () => {
+    const { LOGIN_PATTERN } = await import('./App');
+    // A variable flag: the compile target predates `v`, the runtime under test has it.
+    const v: string = 'v';
+    const login = new RegExp(`^(?:${LOGIN_PATTERN})$`, v);
+    expect(['alice', 'a.b_c-d', 'A9'].every(value => login.test(value))).toBe(true);
+    expect(['a b', 'a/b', 'ä'].some(value => login.test(value))).toBe(false);
+    // The old, unescaped pattern is what Chrome refused.
+    const unescaped: string = '[a-zA-Z0-9._-]+';
+    expect(() => new RegExp(`^(?:${unescaped})$`, v)).toThrow();
+});
+
+it('says a wrong code is wrong and keeps the browser signed in', async () => {
+    window.history.replaceState(null, '', '/?desktop=request&state=proof');
+    window.localStorage.setItem('clowdy-session-proof', 'kept-proof');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (path: string) =>
+        path === '/auth/desktop/authorize'
+            ? Response.json({ error: 'conflict' }, { status: 409 })
+            : Response.json(
+                  path === '/auth/session'
+                      ? { backendId: 'backend', userId: 'account', csrf: 'c', expiresAt: 1 }
+                      : path === '/auth/sessions' || path === '/auth/credentials'
+                        ? []
+                        : { ok: true }
+              )
+    );
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => {
+        act(() => root.unmount());
+    };
+    await act(async () => {
+        root.render(<App />);
+    });
+    await typeCode(host, 'WRNG-CODE');
+    await act(async () => {
+        Array.from(host.querySelectorAll('button'))
+            .find(button => button.textContent === 'Authorize desktop')
+            ?.click();
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+        'Wrong code or expired request. Check the code in Clowdy'
+    );
+    expect(host.textContent).toContain('Authorize Clowdy desktop?');
+    expect(window.localStorage.getItem('clowdy-session-proof')).toBe('kept-proof');
+});
+
+it.each([
+    ['Sign out', '/auth/logout'],
+    ['Revoke browser-session', '/auth/revoke'],
+    ['Revoke desktop-credential', '/auth/credential-revoke'],
+    ['Confirm revoke all access', '/auth/revoke-all'],
+])('performs the requested access operation: %s', async (label, path) => {
+    window.history.replaceState(null, '', '/');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const writes: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (init.method === 'POST') writes.push(url);
+        return Response.json(
+            url === '/auth/session'
+                ? { backendId: 'backend', userId: 'account', csrf: 'proof', expiresAt: 1 }
+                : url === '/auth/sessions'
+                  ? [{ id: 'browser-session', expiresAt: 1 }]
+                  : url === '/auth/credentials'
+                    ? [{ id: 'desktop-credential', expiresAt: null }]
+                    : { ok: true }
+        );
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => {
+        act(() => root.unmount());
+    };
+    await act(async () => {
+        root.render(<App />);
+    });
+    const press = async (name: string) => {
+        const button = Array.from(host.querySelectorAll('button')).find(
+            element => (element.getAttribute('aria-label') ?? element.textContent) === name
+        );
+        expect(button).toBeDefined();
+        await act(async () => {
+            button?.click();
+        });
+    };
+    if (path === '/auth/revoke-all') {
+        await press('Revoke all access');
+        expect(writes).toEqual([]);
+    }
+    await press(label);
+    expect(writes).toEqual([path]);
+});

@@ -59,7 +59,19 @@ export type BackendAuditAction =
     | 'user.disabled'
     | 'user.enabled'
     | 'credential.reset'
-    | 'backend.upgraded';
+    | 'backend.upgraded'
+    | 'account.link-issued'
+    | 'account.revoked'
+    | 'account.password-set'
+    | 'account.login-denied'
+    | 'session.expired'
+    | 'session.created'
+    | 'session.revoked'
+    | 'credential.revoked'
+    | 'desktop.started'
+    | 'desktop.authorized'
+    | 'desktop.cancelled'
+    | 'desktop.completed';
 /** An administrative change, kept for audit. Never carries credentials. */
 export interface BackendAuditEvent {
     seq: number;
@@ -546,6 +558,7 @@ export interface BackendTaskRoutes {
 
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */
 export interface BackendRoutes {
+    'POST /v1/users/:id/setup': { response: { token: string } };
     'GET /v1/identity': { response: BackendIdentity };
     /**
      * Administrator: every account. With `teamId`: an administrator of the Organization sees its active members; another member sees
@@ -570,6 +583,11 @@ export interface BackendRoutes {
         body: BackendMembershipInput | { teamId: BackendTeamId; userId: BackendUserId; role: null };
         response: { ok: true };
     };
+    /**
+     * A member (client) credential revokes itself: a desktop signing out, or dropping a credential it replaced or refused.
+     * Another credential of the same member is untouched; administrator and worker credentials are refused (403).
+     */
+    'POST /v1/session/revoke': { response: { ok: true } };
     /** Administrator: every change, or one Organization's with `teamId`. An Organization administrator: that Organization's. */
     'GET /v1/audit': {
         query: { teamId?: BackendTeamId; after?: number; limit?: number };
@@ -618,4 +636,61 @@ export interface BackendRoutes {
     'GET /v1/machines/:id/requests/:requestId': { response: BackendMachineRequest };
     /** Worker credential; upgrades to the WebSocket that carries `BackendWorkerMessage` and `BackendServerMessage`. */
     'GET /v1/worker/connect': { response: never };
+}
+
+/** Browser cookies are accepted only at /auth, together with the `x-clowdy-proof` header from login; /v1 retains native bearer authentication. */
+export interface BackendBrowserSession {
+    backendId: BackendId;
+    userId: BackendUserId;
+    csrf: string;
+    expiresAt: number;
+}
+export interface BackendDesktopAuthorization {
+    id: string;
+    pollSecret: string;
+    state: string;
+    /**
+     * `XXXX-XXXX` from 32 unambiguous symbols. The desktop shows it, and the person types it on the consent page; it never
+     * goes into a URL. Five wrong codes drop the transaction.
+     */
+    verificationCode: string;
+    backendId: BackendId;
+    expiresAt: number;
+}
+export type BackendDesktopPoll =
+    | { status: 'pending' | 'cancelled' }
+    | {
+          status: 'complete';
+          backendId: BackendId;
+          state: string;
+          credential: BackendCredential;
+          expiresAt: number;
+      };
+
+export interface BackendAuthRoutes {
+    'POST /auth/login': {
+        body: { login: string; password: string };
+        response: BackendBrowserSession & { proof: string };
+    };
+    'POST /auth/setup': { body: { token: string; login: string; password: string }; response: { ok: true } };
+    'GET /auth/session': { response: BackendBrowserSession };
+    'POST /auth/logout': { response: { ok: true } };
+    'GET /auth/sessions': { response: { id: string; expiresAt: number }[] };
+    'POST /auth/revoke': { body: { id: string }; response: { ok: true } };
+    'POST /auth/revoke-all': { response: { ok: true } };
+    'GET /auth/credentials': { response: { id: string; expiresAt: number | null }[] };
+    'POST /auth/credential-revoke': { body: { id: string }; response: { ok: true } };
+    'POST /auth/desktop/start': { body: { state: string }; response: BackendDesktopAuthorization };
+    'POST /auth/desktop/authorize': {
+        body: { id: string; state: string; consent: true; code: string };
+        response: { ok: true };
+    };
+    'POST /auth/desktop/poll': {
+        body: { id: string; pollSecret: string; state: string };
+        response: BackendDesktopPoll;
+    };
+    'POST /auth/desktop/cancel': {
+        body: { id: string; pollSecret: string; state: string };
+        response: BackendDesktopPoll;
+    };
 }

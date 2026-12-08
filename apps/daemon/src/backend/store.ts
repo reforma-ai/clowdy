@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { BackendAccess, spaceAccessSql } from './access';
+import { AUTH_SCHEMA } from './authSchema';
 import { CHAT_SCHEMA } from './chatSchema';
 import { MACHINE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
@@ -23,10 +24,10 @@ import type {
 } from '@clowdy/protocol';
 
 /** Raised when a table changes. v9 is upgraded in place after a backup; anything else older, or newer, is refused. */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
-export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict';
+export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
 export class BackendError extends Error {
     constructor(
         public readonly code: BackendErrorCode,
@@ -84,9 +85,9 @@ function upgradeFromV9(db: Database, directory: string): string | undefined {
                 Date.now(),
                 JSON.stringify({ kind: 'system' }),
                 'backend.upgraded',
-                JSON.stringify({ from: 9, to: SCHEMA_VERSION, backup: basename(backup) }),
+                JSON.stringify({ from: 9, to: 10, backup: basename(backup) }),
             ]);
-            db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+            db.exec(`PRAGMA user_version=10`);
             return true;
         })
         .immediate();
@@ -113,14 +114,41 @@ export class BackendStore {
         const version = (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
         const existing = this.db.query("SELECT 1 FROM sqlite_master WHERE name='identity'").get();
         if (existing && version === 9) this.upgradeBackup = upgradeFromV9(this.db, directory);
-        else if (existing && version > SCHEMA_VERSION)
+        if (existing && (version === 9 || version === 10)) {
+            const backup = join(directory, `backend.v10-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    const current = (this.db.query('PRAGMA user_version').get() as { user_version: number })
+                        .user_version;
+                    if (current === 10) {
+                        this.db.exec(AUTH_SCHEMA);
+                        this.db.exec(
+                            "INSERT INTO credential_lifecycle SELECT hash, lower(hex(randomblob(16))), json_extract(principal,'$.userId'), NULL FROM credentials WHERE json_extract(principal,'$.kind')='client'"
+                        );
+                        this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                            Date.now(),
+                            JSON.stringify({ kind: 'system' }),
+                            'backend.upgraded',
+                            JSON.stringify({ from: 10, to: 11, backup: basename(backup) }),
+                        ]);
+                        this.db.exec('PRAGMA user_version=11');
+                    }
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        } else if (existing && version > SCHEMA_VERSION)
             throw new Error('The backend database was made by a newer version; run that version or restore its backup');
         else if (existing && version !== SCHEMA_VERSION)
             throw new Error(
                 'The backend database was made by an earlier version; start the backend on an empty directory'
             );
         this.db.exec(CORE_SCHEMA);
-        if (!existing) this.db.exec(V10_TABLES);
+        if (!existing) {
+            this.db.exec(V10_TABLES);
+            this.db.exec(AUTH_SCHEMA);
+        }
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);
         this.db.exec(CHAT_SCHEMA);
@@ -157,6 +185,12 @@ export class BackendStore {
     issue(principal: BackendPrincipal): BackendCredential {
         const token = randomBytes(32).toString('base64url');
         this.db.run('INSERT INTO credentials VALUES (?,?)', [digest(token), JSON.stringify(principal)]);
+        if (principal.kind === 'client')
+            this.db.run('INSERT INTO credential_lifecycle VALUES (?,?,?,NULL)', [
+                digest(token),
+                id(),
+                principal.userId,
+            ]);
         return { token, principal };
     }
     /** A disabled account's member credentials stop working at once; enabling the account restores them. */
@@ -165,6 +199,10 @@ export class BackendStore {
             principal: string;
         } | null;
         if (!row) throw new BackendError('unauthorized');
+        const lifetime = this.db
+            .query('SELECT expiresAt FROM credential_lifecycle WHERE hash=?')
+            .get(digest(token)) as { expiresAt: number | null } | null;
+        if (lifetime?.expiresAt && lifetime.expiresAt <= Date.now()) throw new BackendError('unauthorized');
         const principal = JSON.parse(row.principal) as BackendPrincipal;
         if (principal.kind === 'client' && !this.isActiveUser(principal.userId)) throw new BackendError('unauthorized');
         // A machine acts for its owner, so a disabled owner's worker credential stops too (and works again on enabling).

@@ -2,6 +2,7 @@ import {
     BACKEND_CHANNELS,
     type BackendRemoteInput,
     type BackendRequest,
+    type BackendSignInInput,
     type BackendsBridge,
 } from '../../shared/backends';
 import { BackendInputError } from './service';
@@ -51,6 +52,24 @@ function parseRequest(value: unknown): BackendRequest {
         path: input.path,
         ...(input.body !== undefined && { body: input.body }),
     };
+}
+
+function parseSignIn(value: unknown): BackendSignInInput {
+    const input = value as Record<string, unknown> | null;
+
+    if (typeof input !== 'object' || input === null) throw new BackendInputError('Enter the backend details');
+
+    if (input.connectionId !== undefined) return { connectionId: parseId(input.connectionId) };
+
+    if (
+        !isText(input.name, 200) ||
+        !isText(input.url, 2048) ||
+        !(input.ca === undefined || input.ca === null || isText(input.ca, 64 * 1024))
+    ) {
+        throw new BackendInputError('Enter the backend details');
+    }
+
+    return { name: input.name, url: input.url, ...(typeof input.ca === 'string' && { ca: input.ca }) };
 }
 
 function parseId(value: unknown): string {
@@ -105,5 +124,25 @@ export function registerBackendsIpc(
         assertTrusted(event);
 
         return service.request(parseRequest(request));
+    });
+    ipcMain.handle(BACKEND_CHANNELS.signIn, (event, input: unknown) => {
+        assertTrusted(event);
+
+        return service.signIn(parseSignIn(input));
+    });
+    ipcMain.handle(BACKEND_CHANNELS.cancelSignIn, event => {
+        assertTrusted(event);
+
+        return service.cancelSignIn();
+    });
+    ipcMain.handle(BACKEND_CHANNELS.pendingSignIn, event => {
+        assertTrusted(event);
+
+        return service.pendingSignIn();
+    });
+    ipcMain.handle(BACKEND_CHANNELS.signOut, (event, id: unknown) => {
+        assertTrusted(event);
+
+        return service.signOut(parseId(id));
     });
 }

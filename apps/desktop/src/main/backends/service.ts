@@ -4,6 +4,7 @@ import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { type BackendTarget, callBackend } from './client';
 import { newBackendConnectionId } from './ids';
 import { BACKEND_TOKEN, type BackendSecrets } from './secrets';
+import { DesktopSignIn, isCancelled, revokeOwnCredential, type SignedIn } from './signIn';
 import { type ConnectionStore, type StoredConnection } from './store';
 
 import type {
@@ -13,6 +14,8 @@ import type {
     BackendRemoteInput,
     BackendRequest,
     BackendResponse,
+    BackendSignInInput,
+    BackendSignInPending,
     BackendsBridge,
 } from '../../shared/backends';
 import type { BackendCall } from './client';
@@ -24,6 +27,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_CA = 64 * 1024;
 const LOCAL_NAME = 'This computer';
 const REVOCATION_PENDING_DETAIL = 'This computer is disconnected here but still enrolled on the backend';
+const SIGNED_OUT_DETAIL = 'Sign in to use this backend';
 
 export class BackendInputError extends Error {}
 
@@ -86,6 +90,31 @@ export function checkBackendUrl(value: unknown): string {
     return url.origin;
 }
 
+/** The PEM of a certificate authority to pin, or null for none. */
+function checkCa(value: unknown): string | null {
+    if (value === undefined || value === null) return null;
+
+    const pem = typeof value === 'string' ? value.trim() : '';
+
+    if (
+        typeof value !== 'string' ||
+        pem.length > MAX_CA ||
+        (pem !== '' && !pem.includes('-----BEGIN CERTIFICATE-----'))
+    ) {
+        throw new BackendInputError('The certificate authority is not a PEM certificate');
+    }
+
+    return pem || null;
+}
+
+function checkName(value: unknown): string {
+    const name = typeof value === 'string' ? value.trim() : '';
+
+    if (name.length < 1 || name.length > 80) throw new BackendInputError('Name the backend with 1 to 80 characters');
+
+    return name;
+}
+
 interface Entry {
     status: BackendConnectionStatus;
     detail?: string;
@@ -101,7 +130,18 @@ export interface BackendServiceDeps {
     /** This computer's daemon API (its worker memberships), or undefined while no daemon runs. Used to leave a backend. */
     daemon?: () => Promise<DaemonCall | undefined>;
     call?: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
+    /** Opens a backend's sign-in page in the system browser. */
+    openBrowser?: (url: string) => Promise<void>;
+    /** Pauses between sign-in polls; tests make it immediate. */
+    wait?: (ms: number, signal: AbortSignal) => Promise<void>;
     log?: (message: string) => void;
+}
+
+interface SignInAttempt {
+    flow: DesktopSignIn;
+    /** The connection it signs in again, if any. */
+    connectionId?: string;
+    finished: Promise<BackendConnection>;
 }
 
 /**
@@ -119,6 +159,14 @@ export class BackendService implements BackendsBridge {
     readonly #entries = new Map<string, Entry>();
     readonly #tokens = new Map<string, string>();
     readonly #checks = new Map<string, Promise<void>>();
+    readonly #openBrowser: NonNullable<BackendServiceDeps['openBrowser']>;
+    readonly #wait: BackendServiceDeps['wait'];
+    #signIn: SignInAttempt | undefined;
+    /** What the page may show of the waiting sign-in: its code, never its poll secret or state. */
+    #pending: BackendSignInPending | null = null;
+    readonly #signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
+    /** Saving a signed-in credential and signing out run one at a time. */
+    #credentialQueue: Promise<unknown> = Promise.resolve();
     #local: Entry & { url: string; token: string | null } = {
         status: 'starting',
         backendId: null,
@@ -134,6 +182,8 @@ export class BackendService implements BackendsBridge {
         startLocal,
         daemon = async () => undefined,
         call = callBackend,
+        openBrowser = () => Promise.reject(new Error("Couldn't open the browser")),
+        wait,
         log = () => undefined,
     }: BackendServiceDeps) {
         this.#store = store;
@@ -141,6 +191,8 @@ export class BackendService implements BackendsBridge {
         this.#startLocal = startLocal;
         this.#call = call;
         this.#daemon = daemon;
+        this.#openBrowser = openBrowser;
+        this.#wait = wait;
         this.#log = log;
     }
 
@@ -164,31 +216,13 @@ export class BackendService implements BackendsBridge {
     async addRemote(input: BackendRemoteInput): Promise<BackendConnection> {
         if (typeof input !== 'object' || input === null) throw new BackendInputError('Enter the backend details');
 
-        const name = typeof input.name === 'string' ? input.name.trim() : '';
-
-        if (name.length < 1 || name.length > 80)
-            throw new BackendInputError('Name the backend with 1 to 80 characters');
-
+        const name = checkName(input.name);
         const url = checkBackendUrl(input.url);
         const token = typeof input.token === 'string' ? input.token.trim() : '';
 
         if (!BACKEND_TOKEN.test(token)) throw new BackendInputError('Enter the member credential');
 
-        let ca: string | null = null;
-
-        if (input.ca !== undefined && input.ca !== null) {
-            const pem = typeof input.ca === 'string' ? input.ca.trim() : '';
-
-            if (
-                pem.length > MAX_CA ||
-                (pem !== '' && !pem.includes('-----BEGIN CERTIFICATE-----')) ||
-                typeof input.ca !== 'string'
-            ) {
-                throw new BackendInputError('The certificate authority is not a PEM certificate');
-            }
-
-            ca = pem || null;
-        }
+        const ca = checkCa(input.ca);
 
         const target: BackendTarget = { url, token, ca };
         const identity = await this.#identity(target);
@@ -230,12 +264,7 @@ export class BackendService implements BackendsBridge {
 
     async rename(id: string, name: string): Promise<BackendConnection> {
         const stored = this.#remote(id);
-        const trimmed = typeof name === 'string' ? name.trim() : '';
-
-        if (trimmed.length < 1 || trimmed.length > 80)
-            throw new BackendInputError('Name the backend with 1 to 80 characters');
-
-        const next = { ...stored, name: trimmed };
+        const next = { ...stored, name: checkName(name) };
 
         await this.#store.save(next);
         this.#emit();
@@ -246,6 +275,11 @@ export class BackendService implements BackendsBridge {
     async remove(id: string): Promise<void> {
         if (id === LOCAL_BACKEND_CONNECTION_ID)
             throw new BackendInputError('The backend of this computer cannot be removed');
+
+        this.#remote(id);
+
+        // A sign-in that completes first saves its credential, which the removal below then forgets with the connection.
+        if (this.#signIn?.connectionId === id) await this.cancelSignIn();
 
         const stored = this.#remote(id);
 
@@ -318,6 +352,257 @@ export class BackendService implements BackendsBridge {
         this.#observe(connectionId, response);
 
         return response as BackendResponse<T>;
+    }
+
+    // ---- browser sign-in
+
+    async signIn(input: BackendSignInInput): Promise<BackendConnection> {
+        if (typeof input !== 'object' || input === null) throw new BackendInputError('Enter the backend details');
+
+        let target: { url: string; ca: string | null; name: string; existing?: StoredConnection };
+
+        if ('connectionId' in input) {
+            if (input.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
+                throw new BackendInputError('The backend of this computer needs no sign-in');
+            }
+
+            const existing = this.#remote(input.connectionId);
+
+            target = { url: existing.url, ca: existing.ca, name: existing.name, existing };
+        } else {
+            target = { name: checkName(input.name), url: checkBackendUrl(input.url), ca: checkCa(input.ca) };
+        }
+
+        // One sign-in at a time: a new one (a reload of the page, say) replaces the one waiting.
+        // Two starts at once each wait here: the loop keeps a second one from slipping in beside the first.
+        while (this.#signIn) await this.cancelSignIn();
+
+        const { existing } = target;
+        const flow = new DesktopSignIn({
+            url: target.url,
+            ca: target.ca,
+            call: this.#call,
+            open: this.#openBrowser,
+            onPending: ({ verificationCode, expiresAt }) => {
+                if (this.#signIn?.flow !== flow) return;
+
+                this.#setPending({ connectionId: existing?.id ?? null, url: target.url, verificationCode, expiresAt });
+            },
+            ...(this.#wait && { wait: this.#wait }),
+            checkBackend: backendId => {
+                if (existing && backendId !== existing.backendId) {
+                    throw new BackendInputError('This address now answers as another backend');
+                }
+
+                if (backendId === this.#local.backendId)
+                    throw new BackendInputError("That is this computer's own backend");
+            },
+        });
+        const attempt: SignInAttempt = {
+            flow,
+            ...(existing && { connectionId: existing.id }),
+            finished: flow.done.then(signed => this.#exclusive(() => this.#saveSignedIn(signed, target))),
+        };
+
+        this.#signIn = attempt;
+        attempt.finished
+            .catch(error => {
+                if (!isCancelled(error))
+                    this.#log(`Browser sign-in failed: ${error instanceof Error ? error.message : error}`);
+            })
+            .finally(() => {
+                if (this.#signIn !== attempt) return;
+
+                this.#signIn = undefined;
+                this.#setPending(null);
+            });
+
+        return attempt.finished;
+    }
+
+    async cancelSignIn(): Promise<boolean> {
+        const attempt = this.#signIn;
+
+        if (!attempt) return false;
+
+        const cancelled = await attempt.flow.cancel();
+
+        // A completed sign-in is still saving: wait for it, so the caller sees the saved connection when cancel says false.
+        await attempt.finished.catch(() => undefined);
+
+        if (this.#signIn === attempt) {
+            this.#signIn = undefined;
+            this.#setPending(null);
+        }
+
+        return cancelled;
+    }
+
+    pendingSignIn(): Promise<BackendSignInPending | null> {
+        return Promise.resolve(this.#pending && { ...this.#pending });
+    }
+
+    onSignInChange(listener: (pending: BackendSignInPending | null) => void): () => void {
+        this.#signInListeners.add(listener);
+
+        return () => void this.#signInListeners.delete(listener);
+    }
+
+    #setPending(pending: BackendSignInPending | null): void {
+        if (pending === null && this.#pending === null) return;
+
+        this.#pending = pending;
+
+        for (const listener of this.#signInListeners) {
+            try {
+                listener(pending && { ...pending });
+            } catch (error) {
+                this.#log(`A sign-in listener failed: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        }
+    }
+
+    async signOut(id: string): Promise<BackendConnection> {
+        if (id === LOCAL_BACKEND_CONNECTION_ID)
+            throw new BackendInputError('The backend of this computer needs no sign-in');
+
+        this.#remote(id);
+
+        if (this.#signIn?.connectionId === id) await this.cancelSignIn();
+
+        return this.#exclusive(async () => {
+            const stored = this.#remote(id);
+            let token = this.#tokens.get(id);
+
+            if (!token) {
+                try {
+                    token = await this.#secrets.get(id);
+                } catch {
+                    // A credential this computer can no longer unlock cannot be sent to revoke it: only forget it here.
+                    this.#log(
+                        'Signing out forgets a credential that could not be unlocked; it stays valid until it expires'
+                    );
+                }
+            }
+
+            if (token) {
+                const outcome = await revokeOwnCredential(this.#call, { url: stored.url, ca: stored.ca, token });
+
+                // Offline or refused: keep the credential, so Sign out can be tried again when the backend answers.
+                if (outcome === 'failed') {
+                    throw new BackendInputError("Couldn't sign out on the backend. Try again when it answers");
+                }
+            }
+
+            await this.#secrets.remove(id);
+            this.#tokens.delete(id);
+            this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
+            this.#emit();
+
+            return this.#connection(stored);
+        });
+    }
+
+    #exclusive<T>(operation: () => Promise<T>): Promise<T> {
+        const result = this.#credentialQueue.then(operation);
+
+        this.#credentialQueue = result.catch(() => undefined);
+
+        return result;
+    }
+
+    /**
+     * Saves the credential of a completed sign-in. Signing in again keeps the connection and may switch it to the member who
+     * approved; a new sign-in for a backend and member already listed replaces that connection's credential.
+     */
+    async #saveSignedIn(
+        signed: SignedIn,
+        target: { url: string; ca: string | null; name: string; existing?: StoredConnection }
+    ): Promise<BackendConnection> {
+        const credentialTarget: BackendTarget = { url: target.url, token: signed.token, ca: target.ca };
+        // Until the new credential is saved, any failure revokes it on the backend rather than leaving it valid and unknown.
+        const refuse = async (error: unknown): Promise<never> => {
+            await this.#revokeQuietly(credentialTarget, 'a refused sign-in credential');
+
+            throw error;
+        };
+        const identity = await this.#identity(credentialTarget).catch(refuse);
+        const userId = (identity.principal as { userId: string }).userId;
+
+        if (identity.backendId !== signed.backendId || userId !== signed.userId) {
+            return refuse(new BackendInputError('The backend answered with a credential for another sign-in'));
+        }
+
+        const current = target.existing && this.#store.get(target.existing.id);
+
+        if (target.existing && !current) {
+            return refuse(new BackendInputError('That connection was removed while signing in'));
+        }
+
+        const twin = this.#store
+            .list()
+            .find(c => c.backendId === signed.backendId && c.userId === userId && c.id !== current?.id);
+
+        if (current && twin) {
+            return refuse(new BackendInputError('Another connection to this backend already uses that member'));
+        }
+
+        const base = current ?? twin;
+        const userName = await this.#userName(credentialTarget, userId);
+        const stored: StoredConnection = base
+            ? { ...base, userId, userName }
+            : {
+                  id: newBackendConnectionId(candidate => this.#store.get(candidate) !== undefined),
+                  name: target.name,
+                  url: target.url,
+                  ca: target.ca,
+                  backendId: signed.backendId,
+                  userId,
+                  userName,
+              };
+        // The credential this one replaces, revoked only once the new one is saved. One that cannot be unlocked cannot be sent.
+        const previous = base
+            ? (this.#tokens.get(base.id) ?? (await this.#secrets.get(base.id).catch(() => undefined)))
+            : undefined;
+
+        // A locked keychain: the old credential stays as it was and the sign-in can be tried again once it is unlocked.
+        await this.#secrets.save(stored.id, signed.token).catch(refuse);
+
+        try {
+            await this.#store.save(stored);
+        } catch (error) {
+            // Put the credential file back as it was: the old credential, or none for a new connection.
+            const restored = previous ? this.#secrets.save(stored.id, previous) : this.#secrets.remove(stored.id);
+
+            await restored.catch(cause =>
+                this.#log(`Restoring a credential failed: ${cause instanceof Error ? cause.message : String(cause)}`)
+            );
+            if (!previous) this.#tokens.delete(stored.id);
+
+            return refuse(error);
+        }
+
+        this.#tokens.set(stored.id, signed.token);
+        this.#entries.set(stored.id, {
+            status: 'connected',
+            backendId: signed.backendId,
+            user: { id: userId, name: userName },
+        });
+        this.#emit();
+
+        if (previous && previous !== signed.token) {
+            await this.#revokeQuietly({ url: stored.url, ca: stored.ca, token: previous }, 'the replaced credential');
+        }
+
+        return this.#connection(stored);
+    }
+
+    /** Best effort: the credential revokes itself. Logs when the backend could not confirm; the credential then expires. */
+    async #revokeQuietly(target: BackendTarget, what: string): Promise<void> {
+        const outcome = await revokeOwnCredential(this.#call, target);
+
+        if (outcome === 'failed')
+            this.#log(`The backend did not confirm revoking ${what}; it stays valid until it expires`);
     }
 
     // ---- state
@@ -450,10 +735,10 @@ export class BackendService implements BackendsBridge {
             }
 
             if (!token) {
-                this.#set(id, { status: 'unauthorized', detail: 'The credential is missing' });
+                this.#set(id, { status: 'signedOut', detail: SIGNED_OUT_DETAIL });
 
                 return {
-                    failure: { ok: false, status: 401, error: 'unauthorized', message: 'The credential is missing' },
+                    failure: { ok: false, status: 401, error: 'unauthorized', message: SIGNED_OUT_DETAIL },
                 };
             }
 

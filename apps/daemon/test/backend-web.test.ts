@@ -58,6 +58,9 @@ test('the backend serves its web pages to a browser without credentials and with
     expect(policy).toContain("script-src 'self'");
     expect(policy).toContain("frame-ancestors 'none'");
     expect(policy).toContain(`'sha256-${createHash('sha256').update(LAYERS).digest('base64')}'`);
+    // The shared Button injects this exact rule at runtime; all other inline styles remain denied.
+    expect(policy).toContain("'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o='");
+    expect(policy).not.toContain("'unsafe-inline'");
     expect(await page.text()).toBe(INDEX);
     expect((await get('/index.html')).status).toBe(200);
 

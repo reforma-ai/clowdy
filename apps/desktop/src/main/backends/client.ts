@@ -9,14 +9,15 @@ export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 export interface BackendTarget {
     url: string;
-    token: string;
+    /** The bearer; absent for the desktop authorization routes, which carry their own proof in the body. */
+    token?: string;
     /** PEM of the certificate authority to trust, for a self-signed backend. */
     ca?: string | null;
 }
 
 export interface BackendCall {
     method: BackendMethod;
-    /** Starts with `/v1/`, may carry a query. */
+    /** Starts with `/v1/` (may carry a query), or is one of the native `/auth/desktop/*` routes. */
     path: string;
     body?: unknown;
     timeoutMs?: number;
@@ -77,7 +78,7 @@ export function callBackend(
                 method,
                 agent: false,
                 headers: {
-                    authorization: `Bearer ${token}`,
+                    ...(token !== undefined && { authorization: `Bearer ${token}` }),
                     'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
                     accept: 'application/json',
                     ...(payload !== undefined && {

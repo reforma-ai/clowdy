@@ -32,6 +32,8 @@ export function connectionStatus(connection: BackendConnection): ConnectionStatu
             return { label: 'Credential refused', tone: 'danger', detail: connection.detail };
         case 'unavailable':
             return { label: 'Not available in this build', tone: 'neutral', detail: connection.detail };
+        case 'signedOut':
+            return { label: 'Signed out', tone: 'neutral' };
     }
 }
 

@@ -43,11 +43,14 @@ function inlineStyleHashes(html: string): string[] {
     );
 }
 
+// React Aria usePress injects this fixed touch-action rule; permit its exact bytes, never arbitrary inline styles.
+const PRESS_STYLE_HASH = "'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o='";
+
 function contentPolicy(styleHashes: string[]): string {
     return [
         "default-src 'none'",
         "script-src 'self'",
-        `style-src 'self' ${styleHashes.join(' ')}`.trim(),
+        `style-src 'self' ${[...styleHashes, PRESS_STYLE_HASH].join(' ')}`.trim(),
         "font-src 'self'",
         "img-src 'self'",
         "connect-src 'self'",

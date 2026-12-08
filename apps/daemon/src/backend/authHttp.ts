@@ -1,0 +1,140 @@
+import { randomBytes } from 'node:crypto';
+
+import { BackendAuth } from './auth';
+import { BackendError, digest } from './store';
+
+/** Dedicated browser boundary; never forwards cookies or Origins into the native API. */
+export class BackendAuthHttp {
+    constructor(readonly auth: BackendAuth) {}
+    async respond(request: Request): Promise<Response> {
+        const url = new URL(request.url);
+        const origin = url.origin;
+        const native = /^\/auth\/desktop\/(start|poll|cancel)$/.test(url.pathname);
+        if (request.headers.get('host') !== url.host) throw new BackendError('forbidden');
+        if (native) {
+            if (request.headers.has('origin') || request.headers.get('x-clowdy-backend-protocol') !== '1')
+                throw new BackendError('forbidden');
+        } else {
+            const supplied = request.headers.get('origin');
+            if (
+                supplied
+                    ? supplied !== origin
+                    : request.method !== 'GET' || request.headers.get('sec-fetch-site') !== 'same-origin'
+            )
+                throw new BackendError('forbidden');
+            if (request.headers.get('sec-fetch-site') === 'cross-site') throw new BackendError('forbidden');
+        }
+        const name = `clowdy_${digest(this.auth.store.backendId + origin).slice(0, 24)}`;
+        // A sibling can toss a second cookie of the same name: try each, the proof decides.
+        const cookies = (request.headers.get('cookie') ?? '')
+            .split(';')
+            .map(s => s.trim())
+            .filter(s => s.startsWith(`${name}=`))
+            .slice(0, 4)
+            .map(s => s.slice(name.length + 1));
+        const proof = request.headers.get('x-clowdy-proof') ?? '';
+        const headers = new Headers({
+            'cache-control': 'no-store',
+            'referrer-policy': 'no-referrer',
+            'x-content-type-options': 'nosniff',
+        });
+        const setCookie = (value: string, age: number) =>
+            headers.set(
+                'set-cookie',
+                `${name}=${value}; Path=/auth/; HttpOnly; SameSite=Strict; Max-Age=${age}${url.protocol === 'https:' ? '; Secure' : ''}`
+            );
+        const reply = (body: unknown) => Response.json(body, { headers });
+        let body: Record<string, unknown> = {};
+        if (request.method === 'POST') {
+            if (request.headers.get('content-type') !== 'application/json') throw new BackendError('invalid');
+            const reader = request.body?.getReader();
+            const chunks: Uint8Array[] = [];
+            let bytes = 0;
+            if (reader)
+                for (;;) {
+                    const next = await reader.read();
+                    if (next.done) break;
+                    bytes += next.value.byteLength;
+                    if (bytes > 4096) {
+                        await reader.cancel();
+                        throw new BackendError('invalid');
+                    }
+                    chunks.push(next.value);
+                }
+            try {
+                body = JSON.parse(Buffer.concat(chunks).toString());
+            } catch {
+                throw new BackendError('invalid');
+            }
+            if (!body || Array.isArray(body) || typeof body !== 'object') throw new BackendError('invalid');
+        } else if (request.method !== 'GET') throw new BackendError('not_found');
+        const string = (key: string) => {
+            const value = body[key];
+            if (typeof value !== 'string' || value.length > 1024) throw new BackendError('invalid');
+            return value;
+        };
+        const path = url.pathname;
+        if (request.method === 'POST') {
+            if (path === '/auth/desktop/start') return reply(this.auth.start(string('state')));
+            if (path === '/auth/desktop/poll' || path === '/auth/desktop/cancel')
+                return reply(
+                    this.auth.poll(string('id'), string('pollSecret'), string('state'), path.endsWith('/cancel'))
+                );
+            if (path === '/auth/setup') {
+                await this.auth.setup(string('token'), string('login'), string('password'));
+                return reply({ ok: true });
+            }
+            if (path === '/auth/login') {
+                const session = await this.auth.login(string('login'), string('password'), origin);
+                setCookie(session.token, 604800);
+                return reply({
+                    backendId: this.auth.store.backendId,
+                    userId: session.userId,
+                    csrf: session.csrf,
+                    proof: session.proof,
+                    expiresAt: session.expiresAt,
+                });
+            }
+        }
+        const session = this.sessionOf(cookies, proof, origin);
+        if (request.method === 'GET') {
+            if (path === '/auth/session') {
+                const csrf = randomBytes(32).toString('base64url');
+                this.auth.store.db.run('UPDATE browser_sessions SET csrf=? WHERE id=?', [digest(csrf), session.id]);
+                return reply({
+                    backendId: this.auth.store.backendId,
+                    userId: session.userId,
+                    csrf,
+                    expiresAt: session.expiresAt,
+                });
+            }
+            if (path === '/auth/sessions') return reply(this.auth.sessions(session.userId));
+            if (path === '/auth/credentials') return reply(this.auth.credentials(session.userId));
+        } else {
+            if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
+                throw new BackendError('forbidden');
+            if (path === '/auth/logout') {
+                this.auth.revoke(session.userId, session.id);
+                setCookie('', 0);
+            } else if (path === '/auth/revoke') this.auth.revoke(session.userId, string('id'));
+            else if (path === '/auth/revoke-all') {
+                this.auth.revokeAll(session.userId);
+                setCookie('', 0);
+            } else if (path === '/auth/credential-revoke') this.auth.revokeCredential(session.userId, string('id'));
+            else if (path === '/auth/desktop/authorize')
+                this.auth.authorize(session.userId, string('id'), string('state'), body.consent === true, body.code);
+            else throw new BackendError('not_found');
+            return reply({ ok: true });
+        }
+        throw new BackendError('not_found');
+    }
+    private sessionOf(cookies: string[], proof: string, origin: string) {
+        for (const cookie of cookies)
+            try {
+                return this.auth.session(cookie, proof, origin);
+            } catch {
+                // Try the next candidate.
+            }
+        throw new BackendError('unauthorized');
+    }
+}

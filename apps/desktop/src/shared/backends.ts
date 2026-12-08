@@ -19,8 +19,15 @@ export type BackendConnectionKind = 'local' | 'remote';
  * - `unreachable`: no answer, a TLS failure or a refused connection; `detail` says which
  * - `unauthorized`: the backend refused the credential, or it is not a member (client) credential
  * - `unavailable`: the local backend cannot run in this build (`detail` says why); nothing was started
+ * - `signedOut`: a remote connection with no saved credential, after Sign out; Sign in brings one back
  */
-export type BackendConnectionStatus = 'starting' | 'connected' | 'unreachable' | 'unauthorized' | 'unavailable';
+export type BackendConnectionStatus =
+    | 'starting'
+    | 'connected'
+    | 'unreachable'
+    | 'unauthorized'
+    | 'unavailable'
+    | 'signedOut';
 
 export interface BackendConnection {
     /** Desktop-local id of the connection (`local` for the local one). Never a backend's own id. */
@@ -54,6 +61,28 @@ export interface BackendRemoteInput {
     token: string;
     /** PEM text of the certificate authority to pin, for a self-signed backend. */
     ca?: string;
+}
+
+/**
+ * Signing in with the browser: main starts a desktop authorization on the backend, opens its web page in the system browser
+ * with only the transaction id and a random state, and polls until the person approves there. The credential never reaches
+ * the page. Either a new backend (`name`, `url`, optional `ca`) or a saved remote connection (`connectionId`) to sign in again.
+ */
+export type BackendSignInInput = { name: string; url: string; ca?: string } | { connectionId: string };
+
+/**
+ * The sign-in waiting for the browser, as the page may show it: the code the person types on the backend's consent page, and
+ * which backend asked. Never the poll secret, the state or a credential.
+ */
+export interface BackendSignInPending {
+    /** The saved connection it signs in again; null for a new backend. */
+    connectionId: string | null;
+    /** The backend's origin. */
+    url: string;
+    /** `XXXX-XXXX`. */
+    verificationCode: string;
+    /** When the desktop stops waiting, by this computer's clock. */
+    expiresAt: number;
 }
 
 export type BackendMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -101,6 +130,30 @@ export interface BackendsBridge {
     /** Checks the connection again; for the local one, starts the backend when it is not running. */
     retry: (id: string) => Promise<BackendConnection>;
     request: <T = unknown>(request: BackendRequest) => Promise<BackendResponse<T>>;
+    /**
+     * Signs in with the browser and saves the credential (`BackendSignInInput`). Resolves with the connection once the person
+     * approved in the browser; rejects when it is cancelled, expires (five minutes), or the backend's answer does not match the
+     * sign-in this app started. One sign-in at a time: starting another cancels the one waiting.
+     */
+    signIn: (input: BackendSignInInput) => Promise<BackendConnection>;
+    /**
+     * Cancels the sign-in that is waiting. Resolves true when it was cancelled; false when none was waiting or the browser had
+     * already approved it, in which case the sign-in finishes and saves its credential.
+     */
+    cancelSignIn: () => Promise<boolean>;
+    /** The sign-in waiting for the browser, or null. */
+    pendingSignIn: () => Promise<BackendSignInPending | null>;
+    /** The waiting sign-in changed (its code arrived, or it ended). Returns a function that stops listening. */
+    onSignInChange: (listener: (pending: BackendSignInPending | null) => void) => () => void;
+    /**
+     * Signs a remote connection out: first revokes its credential on the backend (`POST /v1/session/revoke` with that
+     * credential), then forgets it on this computer, and the connection stays listed as `signedOut`. A backend that answers
+     * 401 no longer knows the credential, which counts as revoked. A backend that cannot be reached, or refuses otherwise,
+     * rejects the call and keeps the credential, so Sign out can be tried again. A credential that can no longer be unlocked
+     * here cannot be sent, so it is only forgotten. This computer's machine enrollment is not touched. Rejects for the local
+     * connection.
+     */
+    signOut: (id: string) => Promise<BackendConnection>;
     /** The list or a status changed. Returns a function that stops listening. */
     onChange: (listener: (connections: BackendConnection[]) => void) => () => void;
 }
@@ -113,6 +166,12 @@ export const BACKEND_CHANNELS = {
     remove: 'desktop:backends-remove',
     retry: 'desktop:backends-retry',
     request: 'desktop:backends-request',
+    signIn: 'desktop:backends-sign-in',
+    cancelSignIn: 'desktop:backends-cancel-sign-in',
+    signOut: 'desktop:backends-sign-out',
+    pendingSignIn: 'desktop:backends-pending-sign-in',
+    /** Main to renderer: the `BackendSignInPending | null` changed. */
+    signInChanged: 'desktop:backends-sign-in-changed',
     /** Main to renderer: the `BackendConnection[]` changed. */
     changed: 'desktop:backends-changed',
 } as const;
