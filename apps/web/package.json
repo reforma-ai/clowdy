@@ -11,7 +11,8 @@
         "lint": "biome check",
         "lint:fix": "biome check --write",
         "typecheck": "tsc --noEmit",
-        "clean": "rm -rf node_modules/{*,.*} .turbo dist 2>/dev/null || true"
+        "clean": "rm -rf node_modules/{*,.*} .turbo dist 2>/dev/null || true",
+        "test": "vitest run"
     },
     "dependencies": {
         "@clowdy/components": "workspace:*",

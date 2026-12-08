@@ -2,6 +2,8 @@ import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { isLoopbackHost } from '../http/guard';
+import { BackendAuth } from './auth';
+import { BackendAuthHttp } from './authHttp';
 import { BackendChats } from './chats';
 import { BackendGitHub } from './github';
 import { EphemeralGitChannel } from './githubChannel';
@@ -17,7 +19,14 @@ import type { TeamGitHubIssuer } from './github';
 import type { BackendExecution } from './tasks';
 import type { BackendWeb } from './web';
 
-const STATUS = { unauthorized: 401, forbidden: 403, invalid: 400, not_found: 404, conflict: 409 } as const;
+const STATUS = {
+    unauthorized: 401,
+    forbidden: 403,
+    invalid: 400,
+    not_found: 404,
+    conflict: 409,
+    rate_limited: 429,
+} as const;
 
 type Body = Record<string, unknown>;
 type Route = (context: {
@@ -162,6 +171,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
         throw new Error('A backend on every address needs the host names it is reached by');
+    const auth = new BackendAuth(store);
+    const browserAuth = new BackendAuthHttp(auth);
     const hosts = new Set(
         [...allowedHosts, ...(LOOPBACK.has(hostname) ? [] : [hostname])].map(host => host.toLowerCase())
     );
@@ -788,6 +799,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const page = web.respond(request.method, new URL(request.url).pathname);
                     if (page) return page;
                 }
+                if (web && new URL(request.url).pathname.startsWith('/auth/')) {
+                    if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
+                    return await browserAuth.respond(request);
+                }
                 if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
                     throw new BackendError('forbidden');
                 if (request.headers.get('x-clowdy-backend-protocol') !== String(BACKEND_PROTOCOL_VERSION))
@@ -802,6 +817,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                 if (!token) throw new BackendError('unauthorized');
                 const actor = store.authenticate(token);
+                const setup = /^\/v1\/users\/([^/]+)\/setup$/.exec(url.pathname);
+                if (setup && request.method === 'POST')
+                    return Response.json({ token: auth.setupLink(actor, decodeURIComponent(setup[1]!)) });
                 if (url.pathname === '/v1/worker/connect') {
                     if (request.method !== 'GET' || actor.kind !== 'worker') throw new BackendError('forbidden');
                     if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
