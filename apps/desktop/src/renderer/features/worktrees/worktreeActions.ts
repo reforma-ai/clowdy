@@ -18,11 +18,12 @@ export interface WorktreeTarget {
     reload?: () => Promise<void>;
     preview?: WorktreeInfo;
     previewLabel?: string;
+    deferRefresh?: boolean;
 }
 
 /** The worktree as git has it now (`fresh`: not what the daemon kept for the lists), for a removal to act on. */
 export async function readWorktree({ root, projectId, folderId, path, workspaceId }: WorktreeTarget) {
-    const folders = await root.transport.getProjectWorktrees(projectId, { fresh: true });
+    const folders = await root.transport.getProjectWorktrees(projectId, { fresh: true, folderId, path, workspaceId });
     const rows = folders.find(group => group.folderId === folderId)?.worktrees ?? [];
     const worktree = workspaceId
         ? rows.find(row => row.workspaceId === workspaceId)
@@ -161,10 +162,13 @@ export function chatPreviewChanged(shown: readonly Chat[], current: readonly Cha
 
 export async function refreshWorktreeTarget(target: Omit<WorktreeTarget, 'path'>, affected: readonly Chat[] = []) {
     const { root, projectId, folderId, reload } = target;
-    refreshFolderGit(projectId, folderId);
-    if (reload) await reload();
-    else if (!root.ui.forProject(projectId).groupByWorktree)
-        await root.transport.getProjectWorktrees(projectId).catch(() => undefined);
+    // Bulk cleanup refreshes lists once after all removals; selection cleanup still runs below.
+    if (!target.deferRefresh) {
+        refreshFolderGit(projectId, folderId);
+        if (reload) await reload();
+        else if (!root.ui.forProject(projectId).groupByWorktree)
+            await root.transport.getProjectWorktrees(projectId).catch(() => undefined);
+    }
     // Read actual chat state after even a partial failure. Only clear the selection if it still
     // points to a chat that went away; never select a different project or override a new draft.
     if (!affected.length) return;

@@ -509,6 +509,43 @@ describe('chat.delete with removeWorkspace', () => {
         expect(existsSync(path)).toBe(false);
     });
 
+    test('finishes a partial Git removal when the original directory can still be deleted', async () => {
+        if (process.platform === 'win32') return;
+
+        const { repo, start, remove, exists } = await setup();
+        const chat = await start();
+        const { path, branch } = chat.workspace!;
+        const admin = git(path, 'rev-parse', '--absolute-git-dir');
+        const bin = tempDir('partial-worktree-removal');
+        const realGit = Bun.which('git');
+        const previousPath = process.env.PATH;
+        const wrapper = join(bin, 'git');
+        writeFileSync(
+            wrapper,
+            [
+                '#!/bin/sh',
+                'if [ "$3" = worktree ] && [ "$4" = remove ]; then',
+                `  rm -rf '${admin}'`,
+                '  echo "fatal: Directory not empty" >&2',
+                '  exit 1',
+                'fi',
+                `exec '${realGit}' "$@"`,
+            ].join('\n')
+        );
+        chmodSync(wrapper, 0o755);
+
+        try {
+            process.env.PATH = `${bin}:${previousPath}`;
+            expect((await remove(chat)).ok).toBe(true);
+        } finally {
+            process.env.PATH = previousPath;
+        }
+
+        expect(existsSync(path)).toBe(false);
+        expect(exists(chat.id)).toBe(false);
+        expect(git(repo, 'branch', '--list', branch!)).toBe('');
+    });
+
     test("keeps the chat and the branch when git cannot remove the tree, and the chat's next turn says the folder is no worktree instead of starting in it", async () => {
         if (process.platform === 'win32' || process.getuid?.() === 0) {
             return;

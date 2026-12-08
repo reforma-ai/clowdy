@@ -1,7 +1,0 @@
-@reference '@clowdy/styles/rulesets';
-
-/* After the last word, so a wrapped consequence keeps the spinner on its last line. */
-.tail {
-    margin-inline-start: var(--spacing-sm);
-    vertical-align: middle;
-}

@@ -1,4 +1,4 @@
-import { rmdir } from 'node:fs/promises';
+import { lstat, rm, rmdir } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
@@ -40,6 +40,7 @@ import {
 } from './workspaces';
 import { otherWorkspaceChatUse } from './worktreeOwnership';
 
+import type { Stats } from 'node:fs';
 import type { Chat, ChatWorkspaceRemoval, Project, ProjectFolder } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
@@ -385,16 +386,42 @@ function markRemoving(store: Store, workspaceId: string, on: boolean): void {
 }
 
 /**
- * Says what `git worktree remove` failed with and what it left. Git deletes its own record of the worktree before it deletes the files, so a failure part way (a file an
+ * Finishes partial removal when possible; otherwise says what Git failed with and what it left. Git deletes its own record of the worktree before it deletes the files, so a failure part way (a file an
  * editor or a virus scanner holds open, say) leaves the folder with a `.git` file that points nowhere and no worktree in `git worktree list`. A row that chats still use is then
  * marked not `ready`, so the chat's next turn runs `Prepare workspace`, which refuses a folder that is no worktree and says so, instead of the agent starting in a dead tree; once the
  * folder is deleted by hand the turn makes the worktree again from the branch. The chat stays. A row that no chat uses (a removal by path) has nothing left to be a record of, and goes.
  */
-async function failedRemoval(store: Store, verdict: Removable, reason: string): Promise<never> {
+async function failedRemoval(store: Store, verdict: Removable, reason: string, original?: Stats): Promise<void> {
     const { record, folder, path } = verdict;
     const listed = await gitRead(folder, ['worktree', 'list', '--porcelain']);
     const forgotten =
         listed.ok && !parseWorktrees(listed.stdout).some(entry => !entry.bare && samePlace(entry.path, path));
+
+    if (forgotten && original?.isDirectory()) {
+        // Only finish deleting the same directory Git was authorized to remove.
+        // Never remove a replacement, a symlink, or a newly registered nested worktree.
+        const remaining = await lstat(verdict.listedPath).catch(() => undefined);
+        const nested = parseWorktrees(listed.stdout).some(entry =>
+            isBelow(placeOf(verdict.listedPath), placeOf(entry.path), { allowSelf: true })
+        );
+
+        if (remaining?.isDirectory() && remaining.dev === original.dev && remaining.ino === original.ino && !nested) {
+            try {
+                await rm(verdict.listedPath, { recursive: true, force: true, maxRetries: 3 });
+                return;
+            } catch {
+                // Preserve the branch and chats when even the fallback cannot finish.
+            }
+        }
+    }
+
+    if (forgotten) {
+        try {
+            await lstat(verdict.listedPath);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        }
+    }
 
     if (forgotten && (await isOnDisk(path))) {
         if (record) {
@@ -441,6 +468,8 @@ async function removeWorktreeAndBranch(
 ): Promise<void> {
     const step = { log: () => undefined };
 
+    const original = await lstat(verdict.listedPath).catch(() => undefined);
+
     try {
         // `core.longpaths` as the checkout has it: a deep `node_modules` made by the setup is still removable on Windows.
         await mustGit(
@@ -459,10 +488,10 @@ async function removeWorktreeAndBranch(
         );
     } catch (error) {
         if (error instanceof WorkspaceError) {
-            await failedRemoval(store, verdict, error.message);
+            await failedRemoval(store, verdict, error.message, original);
+        } else {
+            throw error;
         }
-
-        throw error;
     }
 
     afterTree?.();
