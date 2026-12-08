@@ -12,7 +12,7 @@ import type {
     BrowserAnnotationPosition,
     BrowserAnnotationResult,
 } from '../../shared/browserAnnotation';
-import type { AnnotationGuestPoint } from './browserAnnotationGuest';
+import type { AnnotationGuestPoint, AnnotationGuestPointer } from './browserAnnotationGuest';
 
 const WORLD_ID = 771;
 type Session = {
@@ -34,6 +34,8 @@ type Session = {
     markerHover?: NonNullable<BrowserAnnotationResult['markerHover']>;
     hoverEpoch?: number;
     pendingId?: string;
+    editingId?: string;
+    modalPointerDown?: boolean;
     editor?: boolean;
     capturing?: boolean;
     outsidePending?: boolean;
@@ -163,7 +165,14 @@ export class BrowserAnnotationController {
         this.#publish(session, { markerHover: marker ?? null });
     }
 
-    #queue(session: Session, code: string, onSettled?: () => void, committed = false, hoverEpoch?: number): void {
+    #queue(
+        session: Session,
+        code: string,
+        onSettled?: () => void,
+        committed = false,
+        hoverEpoch?: number,
+        onResult?: (value: unknown) => void
+    ): void {
         this.#tail = this.#tail
             .catch(() => undefined)
             .then(async () => {
@@ -174,6 +183,7 @@ export class BrowserAnnotationController {
                     return;
                 }
                 const result = await this.#run(session, code);
+                onResult?.(result);
                 if (hoverEpoch !== undefined && hoverEpoch === (session.hoverEpoch ?? 0))
                     this.#setMarkerHover(session, result);
                 if (committed) {
@@ -219,14 +229,63 @@ export class BrowserAnnotationController {
         }
         if (session.swallowUp && input.type === 'mouseUp') {
             session.swallowUp = false;
+            session.modalPointerDown = false;
             return true;
         }
         if (session.editor) {
-            if (input.type === 'mouseDown') {
-                session.swallowUp = true;
-                if (session.capturing) session.outsidePending = true;
-                else this.#publish(session, { outsideClick: true });
+            if (session.capturing) {
+                if (input.type === 'mouseDown') {
+                    session.swallowUp = true;
+                    session.outsidePending = true;
+                }
+                return true;
             }
+            const phase =
+                input.type === 'mouseDown'
+                    ? 'down'
+                    : input.type === 'mouseUp'
+                      ? 'up'
+                      : input.type === 'mouseMove'
+                        ? 'move'
+                        : null;
+            const scale = contents.getZoomFactor() * fit;
+            if (
+                !phase ||
+                !Number.isFinite(scale) ||
+                scale <= 0 ||
+                !Number.isFinite(input.x) ||
+                !Number.isFinite(input.y)
+            )
+                return true;
+            if (phase === 'move' && session.moveQueued) return true;
+            if (phase === 'move') session.moveQueued = true;
+            if (phase === 'down') session.modalPointerDown = true;
+            if (phase === 'up') session.modalPointerDown = false;
+            const data: AnnotationGuestPointer & { id?: string } = {
+                phase,
+                x: input.x / scale,
+                y: input.y / scale,
+                visualScale: 1 / scale,
+                button: input.button === 'right' ? 2 : input.button === 'middle' ? 1 : 0,
+                id: session.editingId,
+            };
+            this.#queue(
+                session,
+                annotationGuestScript('dragPin', data),
+                phase === 'move'
+                    ? () => {
+                          session.moveQueued = false;
+                      }
+                    : undefined,
+                false,
+                undefined,
+                value => {
+                    if (phase === 'down' && value !== true && session.editor) {
+                        if (session.modalPointerDown) session.swallowUp = true;
+                        this.#publish(session, { outsideClick: true });
+                    }
+                }
+            );
             return true;
         }
         this.#syncTheme(session);
@@ -448,6 +507,7 @@ export class BrowserAnnotationController {
                 if (command.type === 'dismiss') {
                     session.editor = false;
                     session.pendingId = undefined;
+                    session.editingId = undefined;
                     await this.#run(session, annotationGuestScript('dismiss', session.pointerPosition?.()));
                 }
                 if (command.type === 'markers') {
@@ -497,6 +557,7 @@ export class BrowserAnnotationController {
                 : {}),
         };
         session.editor = !!response.markerId || !!selection;
+        session.editingId = response.markerId;
         if (!selection || typeof selection.sequence !== 'number' || !Number.isSafeInteger(selection.sequence))
             return response;
         const sequence = selection.sequence;

@@ -495,6 +495,19 @@ async function checkRealComposer() {
         click(80, 40);
         await wait(visibleEditor);
         const warmEditor = child();
+        const movedId = lastSelection.annotationId;
+        contents.sendInputEvent({ type: 'mouseDown', button: 'left', x: 90, y: 30, clickCount: 1 });
+        contents.sendInputEvent({ type: 'mouseMove', x: 60, y: 50, modifiers: ['leftbuttondown'] });
+        contents.sendInputEvent({ type: 'mouseUp', button: 'left', x: 60, y: 50, clickCount: 1 });
+        await wait(async () => {
+            const result = await controller.command(
+                { type: 'position', tabId: 'fixture-tab', owner: 'fixture-chat', annotationId: movedId },
+                target
+            );
+            return result.position?.x === 50 && result.position?.y === 60;
+        });
+        assert.equal(child(), warmEditor, 'dragging the pin keeps the composer open');
+
         click(550, 300);
         await wait(async () => !child());
         assert.equal(await contents.executeJavaScript('window.clicks||0'), 0);
