@@ -15,6 +15,21 @@ describe('parseDaemonInfo', () => {
         expect(parseDaemonInfo(JSON.stringify({ ...info, extra: 1 }))).toEqual(info);
     });
 
+    test('keeps only non-secret direct listener metadata', () => {
+        expect(
+            parseDaemonInfo(
+                JSON.stringify({ ...info, directAddress: { host: '192.168.0.2', port: 49152, token: 'private' } })
+            )
+        ).toEqual({ ...info, directAddress: { host: '192.168.0.2', port: 49152 } });
+        expect(parseDaemonInfo(JSON.stringify({ ...info, directAddress: null }))).toEqual({
+            ...info,
+            directAddress: null,
+        });
+        expect(parseDaemonInfo(JSON.stringify({ ...info, directAddress: { host: 'invalid', port: 49152 } }))).toEqual(
+            info
+        );
+    });
+
     test.each([
         ['empty text', ''],
         ['broken JSON', '{"pid": 1'],

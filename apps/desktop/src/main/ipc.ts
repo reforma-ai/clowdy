@@ -97,6 +97,7 @@ export interface IpcActions {
     setThemeSource: (theme: Theme) => void;
     /** Where the daemon is, or `undefined` when none answers. */
     getDaemon: () => Promise<DesktopBridge['daemon']>;
+    localDirectAddress?: NonNullable<DesktopBridge['localDirectAddress']>;
     /** The page rendered: an OTA bundle on its first launch stays. */
     ready: () => Promise<void>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
@@ -127,6 +128,7 @@ export function registerIpc(
     {
         setThemeSource,
         getDaemon,
+        localDirectAddress,
         ready,
         restartToUpdate,
         getUpdateStatus,
@@ -140,6 +142,10 @@ export function registerIpc(
         backends,
     }: IpcActions
 ): void {
+    ipcMain.handle(IPC_CHANNELS.localDirectAddress, event => {
+        assertTrustedSender(event, trustedOrigin);
+        return localDirectAddress?.();
+    });
     ipcMain.handle(IPC_CHANNELS.systemAccessStatus, event => {
         assertTrustedSender(event, trustedOrigin);
         if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');

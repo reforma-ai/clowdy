@@ -212,6 +212,7 @@ const desktop: DesktopBridge = {
     saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,
     backends,
+    localDirectAddress: () => ipcRenderer.invoke(IPC_CHANNELS.localDirectAddress),
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
             if (

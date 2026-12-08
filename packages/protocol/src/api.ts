@@ -436,6 +436,8 @@ export interface DaemonInfo {
     token: string;
     protocol: number;
     startedAt: number;
+    /** Address of an already configured direct listener, without credentials; null when it is disabled. */
+    directAddress?: { host: string; port: number } | null;
 }
 
 export interface TaskDetail {

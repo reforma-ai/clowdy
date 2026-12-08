@@ -1,4 +1,5 @@
 import { request } from 'node:http';
+import { isIP } from 'node:net';
 import { type DaemonInfo, type Health, ROUTES } from '@clowdy/protocol';
 
 const MAX_HEALTH_BYTES = 4096;
@@ -39,7 +40,19 @@ export function parseDaemonInfo(text: string): DaemonInfo | undefined {
         return undefined;
     }
 
-    return { pid, port, token, protocol, startedAt };
+    const direct = raw.directAddress;
+    const address =
+        direct && typeof direct === 'object' && !Array.isArray(direct)
+            ? (direct as Record<string, unknown>)
+            : undefined;
+    const directAddress =
+        direct === null
+            ? null
+            : address && typeof address.host === 'string' && isIP(address.host) && isPort(address.port)
+              ? { host: address.host, port: address.port }
+              : undefined;
+
+    return { pid, port, token, protocol, startedAt, ...(directAddress !== undefined && { directAddress }) };
 }
 
 /** An answer of `GET /v1/health`, or `undefined` when something else answered. */

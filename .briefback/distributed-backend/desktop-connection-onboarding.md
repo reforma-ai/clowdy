@@ -1,23 +1,39 @@
 # Desktop machine connection onboarding
 
+**Task:** CLO-662
+
+## Product decision
+
+Use an API key for MVP authentication. Individual client accounts and pairing invitations can wait. Remote access is opt-in and local operation remains private by default. Rotating a key must invalidate the previous credential without changing the local daemon credential or deleting any data.
+
 ## Product flow
 
-Open the machine card's Settings dialog on the computer running Clowdy. Add a Connection section below Access.
+The local machine's Settings dialog has a Connection section below Access. It reports whether remote access is off, enabled, or unknown. For an existing listener, it shows the address and port with copy actions. The intended setup adds key management and a protected connection before the user can enable incoming access from this dialog.
 
-- Connection status: Off, Available, or Unavailable.
-- When available, display the verified host name or private network address and port, with copy actions.
-- Pairing is initiated explicitly by the user on the computer hosting Clowdy. Show a short-lived pairing invitation with its expiry; do not display the daemon's existing bearer token.
-- On the second computer, Add machine opens Direct first. Show the address and pairing fields with realistic examples. Explain that both computers need a trusted network, such as Tailscale.
-- The hosting computer must be able to see and revoke its linked clients. Revocation must not remove tasks, worktrees, or other stored data.
+Add machine opens Direct first. Use the existing terminology and private-network guidance. Keep identity, transport protection, and permissions separate from the collaboration backend's membership.
 
-The ordinary local installation stays offline-capable without exposing any incoming listener. A machine connected to a collaboration backend has its own identity and access rules. Do not equate backend membership with permission to control the desktop.
+## Stage 1 — Credential isolation (CLO-663)
 
-## Current implementation
+- [x] Separate credentials for the existing direct and loopback listeners when a dedicated direct key is configured.
+- [x] Reject the other listener's credential across HTTP and socket authentication.
+- [x] Check rotation in an isolated fixture.
+- [ ] Protected transport and desktop credential lifecycle.
 
-The Add machine form supports the existing Linux SSH and configured direct-daemon workflows. Its direct connection expects a fixed address, port and existing full-access daemon credential; the desktop setup dialog does not configure this listener. A normal desktop installation therefore cannot be connected by entering its IP alone.
+The existing configured direct listener retains its previous behavior when no dedicated key is supplied. No new listener or remote operation is enabled by this change. The direct transport still has the daemon's existing broad privileges and relies on an operator-managed trusted network.
 
-Do not show a generated address, placeholder credential, or enabled state as though it were a working configuration. Never copy the existing full-access local credential into renderer state. The Connection section can be introduced when a separately reviewed authenticated onboarding contract exists.
+## Stage 2 — Machine settings (CLO-664)
 
-## Acceptance
+- [x] Read the local daemon's reported direct address, without passing credentials through the new bridge.
+- [x] Show status and copyable host and port only for an existing listener.
+- [ ] Desktop activation and key management.
+- [ ] Visual acceptance in a running desktop fixture.
 
-Verify using two disposable desktop installations, with no real project or provider credentials. Check that the default state offers no incoming access, that pairing requires explicit consent, that unapproved clients cannot access data, and that revocation takes effect. Verify the actual UI on macOS and Windows. The current design does not implement or verify the live connection.
+## Stage 3 — Acceptance (CLO-665)
+
+- [ ] Two isolated desktop instances, including denied and revoked access, restart and disconnect.
+- [ ] macOS and Windows checks.
+- [ ] Finish desktop documentation after the actual connection setup is available.
+
+## Checks
+
+The credential isolation and metadata changes passed 18 daemon tests and 74 desktop tests, both package typechecks, and scoped Biome. The tests use disposable fixtures; they do not establish that two installed desktops can connect. No running installation was changed or restarted.

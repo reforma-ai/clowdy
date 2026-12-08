@@ -106,6 +106,7 @@ beforeEach(() => {
 afterEach(async () => {
     for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     act(() => root.unmount());
     stop?.();
     container.remove();
@@ -176,6 +177,20 @@ describe('Machines page', () => {
         await press(buttonNamed(group('Studio Mac'), 'Settings for Studio Mac'));
         await settle();
         expect(buttonNamed(document.body, 'Unpair Studio Mac')).toBeUndefined();
+    });
+
+    it('shows copyable connection details for an already configured local listener', async () => {
+        vi.stubGlobal('desktop', { localDirectAddress: async () => ({ host: '192.168.0.2', port: 49152 }) });
+        await draw([LOCAL], [MINE], {
+            memberships: [{ backendId: LOCAL.backendId!, url: 'u', machineId: MINE.id, pinnedCa: false }],
+            links: [],
+        });
+        await press(buttonNamed(group('Studio Mac'), 'Settings for Studio Mac'));
+        await settle();
+        expect(text(document.body)).toContain('192.168.0.2');
+        expect(text(document.body)).toContain('49152');
+        expect(buttonNamed(document.body, 'Copy host')).toBeDefined();
+        expect(buttonNamed(document.body, 'Copy port')).toBeDefined();
     });
 
     it('asks before it unpairs, then removes the machine on the backend', async () => {

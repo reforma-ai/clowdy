@@ -822,6 +822,7 @@ function start(): void {
 
                 return info && daemonAddress(info);
             },
+            localDirectAddress: async () => (await attachDaemon(context))?.directAddress,
             ready: () => ota.ready(),
             restartToUpdate: () => ota.restart(),
             getUpdateStatus: () => ({ ...updateStatus }),

@@ -466,6 +466,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             token: config.token,
             protocol: PROTOCOL_VERSION,
             startedAt,
+            directAddress: config.direct ? { host: config.direct.host, port: config.direct.port } : null,
         };
         removeInfo = writeDaemonInfo(config.dataDir, info);
         // The runs seen at rest since the daemon started: a run that comes to rest has changed its tree as an agent does, outside any request (`treeReadsAfterRest`).

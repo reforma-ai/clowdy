@@ -48,6 +48,7 @@ export const IPC_CHANNELS = {
     saveMarkdown: 'desktop:save-markdown',
     /** Synchronous (`sendSync`): the preload needs the answer before the page's scripts run. */
     getDaemon: 'desktop:get-daemon',
+    localDirectAddress: 'desktop:local-direct-address',
     /** Main to renderer: the daemon was replaced and listens elsewhere now. */
     daemonChanged: 'desktop:daemon-changed',
     legacyWatchOpen: 'desktop:legacy-watch-open',
@@ -336,6 +337,8 @@ export interface DesktopBridge {
     onNotificationFailure?: (listener: (notification?: DesktopNotification) => void) => () => void;
     /** Where the daemon listens and the token it wants. Set when the page loads and a daemon answers; unset otherwise (reload to look again). */
     daemon?: { url: string; token: string };
+    /** The existing direct listener on this computer, or null when disabled. Undefined when unknown. */
+    localDirectAddress?: () => Promise<{ host: string; port: number } | null | undefined>;
     /** Called with the new address when the daemon is replaced while the window is open (a development run restarts it after its sources change). Returns a function that stops listening. */
     onDaemonChange: (listener: (daemon: { url: string; token: string }) => void) => () => void;
     /** Remote environments: a Clowdy daemon on a Linux host, reached through SSH. Absent where the app cannot connect to one. */
