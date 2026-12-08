@@ -126,18 +126,20 @@ The independent package smoke can proceed first. The identity and Space access f
 **Tasks:** `CLO-678`.
 **Depends on:** Stage 1 and the confirmed sign-in decision. Implement the account and session foundation before invitation acceptance; desktop sign-in uses that foundation without depending on invitation UI.
 
-- [ ] Complete
-  - [ ] Implement the confirmed invitation-only sign-in and recovery model with explicit initial administrator provisioning and account setup for existing token-only users.
-  - [ ] Implement browser sessions with a dedicated authenticated browser boundary, confidential credential storage, logout, expiry, individual session revocation, revoke-all and backend isolation. Resolve browser session scope for multiple backends on loopback hosts; include CSRF protection where applicable. Keep the session model and API architecture in one reviewed contract. Existing account credentials must respect disabled accounts and revocation. Record session lifecycle events. Do not broaden existing native or worker API exposure to browser origins.
-  - [ ] Preserve user-provided content as text, use a restrictive CSP, test origin/host isolation and denial of cross-backend or unauthorized administrative requests.
-  - [ ] Desktop launches the selected backend's sign-in in the system browser and returns to the app after the user completes sign-in. Bind the result to the intended backend, keep account credentials in existing protected storage and handle cancel/expiry cleanly.
-  - [ ] Preserve automatic solo local startup without user-visible sign-in, existing native authorization and independent machine enrollment. No production signup or hosted identity integration yet.
+- [x] Complete
+  - [x] Implement the confirmed invitation-only sign-in and recovery model with explicit initial administrator provisioning and account setup for existing token-only users.
+  - [x] Implement browser sessions with a dedicated authenticated browser boundary, confidential credential storage, logout, expiry, individual session revocation, revoke-all and backend isolation. Resolve browser session scope for multiple backends on loopback hosts; include CSRF protection where applicable. Keep the session model and API architecture in one reviewed contract. Existing account credentials must respect disabled accounts and revocation. Record session lifecycle events. Do not broaden existing native or worker API exposure to browser origins.
+  - [x] Preserve user-provided content as text, use a restrictive CSP, test origin/host isolation and denial of cross-backend or unauthorized administrative requests.
+  - [x] Desktop launches the selected backend's sign-in in the system browser and returns to the app after the user completes sign-in. Bind the result to the intended backend, keep account credentials in existing protected storage and handle cancel/expiry cleanly.
+  - [x] Preserve automatic solo local startup without user-visible sign-in, existing native authorization and independent machine enrollment. No production signup or hosted identity integration yet.
 
 **Read / files:** `apps/daemon/src/backend/{server,store,main,admin}.ts`, `apps/desktop/src/main/backends/`, `apps/desktop/src/shared/backends.ts`, native external-link handling and protocol types. Add dedicated browser-auth code under the backend feature; keep Electron integration in main.
 
 **Done when:** A disposable provisioned human can sign in to a backend through the browser, connect the desktop and sign out; invitation acceptance follows in Stage 3. Unauthenticated or other-backend sessions cannot read or change private data.
 **Verify:** Focused browser-session and desktop sign-in lifecycle, denial and cancellation fixtures. Keep test accounts and credentials disposable.
-**Commits:** None yet.
+**Commits:** `df73fef62` account/session/schema-11 foundation, `eb3fd1e58` CSP fix, `69a46ef09` desktop consent and credential lifecycle, `22f93a168` server guide and browser acceptance. Integrated at `217b1a12b`.
+
+**Checks:** Independent backend/browser and desktop review passed after fixes. At `69a46ef09`, 64 focused backend/package tests, 12 web tests, 247 desktop tests, 92 disposable real-Chrome lifecycle checks and affected types/lint passed. Actual v10 source verified v10→v11 preservation, earlier-binary refusal and compatible backup recovery. Integrated candidate `217b1a12b` (macOS): the same 64 backend, 12 web and 247 desktop tests passed (exit 0); daemon and web typechecks passed. See `auth-contract.md`, `desktop-auth-review.md` and `browser-lifecycle-checks.md` for details. Real Electron protected storage, authenticated TLS, Windows, packaged schema-11 upgrade and OS-process migration races are not verified; carry the lifecycle checks into Stage 8.
 
 ## Stage 3 — People and invitations
 
@@ -229,7 +231,7 @@ The independent package smoke can proceed first. The identity and Space access f
 
 - [ ] Complete
   - [ ] Disposable packaged Linux backend serves the admin web and sign-in independently of the desktop. Initialize an administrator, sign in, configure an Organization, invite another person, create a shared Space, adjust policy, add a Marketing AI member and assign a task in the desktop. Remove membership and verify access is denied.
-  - [ ] Verify browser and desktop sign-in/logout, account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the agreed populated database upgrade and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
+  - [ ] Verify browser and real Electron desktop sign-in/logout and protected credential storage, including authenticated TLS; account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the populated packaged schema-9/10-to-11 upgrades and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
   - [ ] Visually review organization and Space pages, authentication and native Manage links. Verify packaged service assets and record platform coverage separately.
   - [ ] Document a short self-hosted setup flow in the existing server guide. Distinguish initial provisioning, web administration and desktop sign-in. Record verified and unsupported behavior.
 
