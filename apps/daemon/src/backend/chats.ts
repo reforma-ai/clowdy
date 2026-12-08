@@ -606,8 +606,16 @@ export class BackendChats {
                 if (item?.kind === 'question') {
                     if (body.decision !== undefined) throw invalid('A question takes an answer');
                     const answer = messageText(body.answer);
-                    // A retry of the same response returns it even though the question is answered by now.
-                    return this.route(row, actor, userId, commandId, 'respond', { itemId, answer }, `answer:${answer}`);
+                    // A retry of the same response returns it even though the question is answered by now; the item is part of what it repeats.
+                    return this.route(
+                        row,
+                        actor,
+                        userId,
+                        commandId,
+                        'respond',
+                        { itemId, answer },
+                        `${itemId} answer:${answer}`
+                    );
                 }
                 if (item?.kind === 'approval') {
                     const decision = body.decision;
@@ -636,7 +644,7 @@ export class BackendChats {
                         commandId,
                         'respond',
                         { itemId, decision },
-                        `decision:${decision}`
+                        `${itemId} decision:${decision}`
                     );
                 }
                 throw new BackendError('not_found', 'Question or request not found');

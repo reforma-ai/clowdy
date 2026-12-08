@@ -782,6 +782,10 @@ test('collaborators answer questions and decide approvals of a routed run; nothi
     // The owner may allow for the rest of the run; a teammate restricted off the machine can no longer respond.
     await f.api(f.alice.token, 'POST', path('messages'), { commandId: 'm2', text: 'run pwd' });
     const second = await find('approval', row => (row.item?.body as { state?: string }).state === 'open');
+    // A command ID answers one item: reusing it for another item is a conflict, not a silent echo of the first.
+    expect((await respond(f.bob.credential.token, 'a1', { itemId: second.itemId, decision: 'reject' })).status).toBe(
+        409
+    );
     await f.api(f.alice.token, 'PATCH', `machines/${f.machineA.id}`, { allowedUserIds: [f.aliceUser.id] });
     expect(
         (await respond(f.bob.credential.token, 'b9', { itemId: second.itemId, decision: 'allow_once' })).status
