@@ -60,7 +60,9 @@ export interface LocalBackendContext {
     dataDir: string;
     /** Absent when this app has no daemon runtime (a bare run): the local backend is unavailable, one already running is still found. */
     runtime?: LocalBackendRuntime;
-    /** The bundle version this app would launch the backend from; absent for a run from the sources, which never replaces one on version grounds. */
+    /** Replace a verified local backend on the initial launch from source. */
+    restartOnStartup?: boolean;
+    /** The bundle version this app would launch the backend from; absent for a run from the sources. */
     version?: string;
 }
 
@@ -240,7 +242,10 @@ export async function ensureLocalBackend(context: LocalBackendContext): Promise<
     // Nothing to replace it with: the old one keeps serving.
     const canLaunch = entry !== undefined && host.exists(entry);
 
-    if (running && (!canLaunch || !isStaleBackend(running.endpoint.version, context.version))) {
+    if (
+        running &&
+        (!canLaunch || (!context.restartOnStartup && !isStaleBackend(running.endpoint.version, context.version)))
+    ) {
         return { kind: 'running', ...running, launched: false };
     }
 

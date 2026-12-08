@@ -32,7 +32,7 @@ export function AddEnvironmentButton() {
  * Settings > Environments: where Clowdy runs. This computer is always the first, and the remote servers the person added follow, each with its connection's state and the next step
  * when it is not up. The window works on one at a time; connecting or disconnecting reloads it on the other daemon. In a build without the remote bridge the page says so.
  */
-export function EnvironmentsPage() {
+export function EnvironmentsPage({ hideLocal = false }: { hideLocal?: boolean }) {
     const { bridge, state, readFailed, environments } = remoteEnvironments;
 
     if (!bridge) {
@@ -58,17 +58,16 @@ export function EnvironmentsPage() {
         );
     }
 
+    if (hideLocal && environments.length === 0) return null;
+
     // What changes the active environment reloads the window and shuts Settings; the note it writes first brings this page back once.
     const reopening = reopeningSettings(bridge);
 
     return (
         <>
-            <SettingsLayout.Section
-                title="Direct connections"
-                description="Switch between this computer and remote servers"
-            >
+            <SettingsLayout.Section title="Remote servers">
                 <div className={styles.list}>
-                    <LocalCard isActive={state.activeId === null} />
+                    {!hideLocal && <LocalCard isActive={state.activeId === null} />}
                     {environments.map(environment => (
                         <EnvironmentCard
                             key={environment.id}
