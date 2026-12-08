@@ -12,6 +12,7 @@ import { ProjectState } from '../../stores/ProjectState';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
 import { connectionName } from './backendsView';
+import { SharedHistory } from './SharedHistory';
 import { BackendTaskSource } from './taskSource';
 
 import type { BackendSettingsDocument, BackendSpace } from '@clowdy/protocol';
@@ -122,7 +123,7 @@ export function SharedSpaces({ transport, initial }: { transport: Transport; ini
     return (
         <DialogLayout
             title="Shared spaces"
-            description="Manage tasks without a local folder. Chats and machine operations are not available here"
+            description="Manage tasks and read chat history without a local folder"
             className={styles.form}
         >
             {loading && <Text>Loading…</Text>}
@@ -289,6 +290,7 @@ export const SharedBoard = observer(function SharedBoard({
                 </>
             )}
             {error && <Text>{error}</Text>}
+            <SharedHistory choice={choice} />
             <Preferences choice={choice} />
         </div>
     );
