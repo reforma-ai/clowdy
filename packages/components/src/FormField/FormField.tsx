@@ -115,10 +115,14 @@ function FormFieldDescription({ className, children }: FormFieldDescriptionProps
     );
 }
 
+function hasErrorContent(children: ReactNode): boolean {
+    return children != null && typeof children !== 'boolean' && children !== '';
+}
+
 function FormFieldError({ className, children }: FormFieldErrorProps) {
     const { errorId } = useFormFieldContext('FormField.Error');
 
-    if (children == null || children === false || children === '') {
+    if (!hasErrorContent(children)) {
         return null;
     }
 
@@ -155,8 +159,8 @@ function splitSlots(children: ReactNode) {
             return;
         }
 
-        if (isValidElement(child) && child.type === FormFieldError) {
-            error = child;
+        if (isValidElement<FormFieldErrorProps>(child) && child.type === FormFieldError) {
+            if (hasErrorContent(child.props.children)) error = child;
 
             return;
         }
