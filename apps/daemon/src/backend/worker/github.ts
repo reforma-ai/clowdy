@@ -1,0 +1,124 @@
+import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { requireChat } from '../../domain/chats';
+import { resolvePlace } from '../../domain/places';
+import { requireProject } from '../../domain/projects';
+import { GitHubGitTransport } from '../../github/gitTransport';
+import { inheritedEnv } from '../../process/env';
+import { runProgram } from '../../process/run';
+import { WorkspaceProvisioner } from '../../workspace-provisioning';
+import { runTeamGit } from '../githubOperations';
+import { BackendError } from '../store';
+
+import type { Services } from '../../commands';
+import type { EphemeralGitScope } from '../githubChannel';
+import type { WorkerStore } from './store';
+
+/** Socket authority is checked by BackendWorker; paths come exclusively from owner mappings and linked local chats. */
+export function workerGitResolver(
+    services: Services,
+    worker: WorkerStore,
+    credentialDirectory: string,
+    execute = runTeamGit,
+    managedRoot = join(credentialDirectory, 'managed')
+) {
+    return async (scope: EphemeralGitScope) => {
+        const mapped = () => {
+            const pinned = scope as EphemeralGitScope & { chatId: string; folderId: string };
+            if (scope.operation === 'clone')
+                throw new BackendError('forbidden', 'Team clone provisioning is unavailable');
+            const membership = worker.membership(scope.backendId);
+            const link = worker.chatLink(scope.backendId, pinned.chatId);
+            const projectId = worker.projectOf(scope.backendId, scope.spaceId);
+            if (!membership || membership.machineId !== scope.machineId || !link || link.projectId !== projectId)
+                throw new BackendError('forbidden');
+            const project = requireProject(services.store, projectId!);
+            const chat = requireChat(services.store, link.localChatId);
+            if (chat.projectId !== project.id || !chat.folderId) throw new BackendError('forbidden');
+            const root = worker
+                .folderLinks(scope.backendId, scope.spaceId)
+                .find(item => item.folderId === pinned.folderId);
+            const localFolder = project.folders.find(item => item.id === chat.folderId);
+            if (!root || !localFolder || realpathSync(root.rootPath) !== realpathSync(localFolder.path))
+                throw new BackendError('forbidden');
+            const place = resolvePlace(services.store, project, localFolder.id, chat.workspace?.id);
+            return { cwd: place.path };
+        };
+        if (scope.operation === 'clone') {
+            const pinned = scope as EphemeralGitScope & { chatId: string; folderId: string };
+            const membership = worker.membership(scope.backendId);
+            if (!membership || membership.machineId !== scope.machineId || !pinned.chatId || !pinned.folderId)
+                throw new BackendError('forbidden');
+            return async (token: string, signal: AbortSignal) => {
+                if (worker.membership(scope.backendId)?.machineId !== scope.machineId)
+                    throw new BackendError('forbidden');
+                const prepared = await new WorkspaceProvisioner(
+                    managedRoot,
+                    worker.folderLinks(scope.backendId, scope.spaceId),
+                    async (cwd, url, destination) => {
+                        if (url !== `https://github.com/${scope.repository}.git`) throw new BackendError('forbidden');
+                        await execute({
+                            repository: scope.repository,
+                            operation: 'clone',
+                            token,
+                            mapping: { cwd, cloneDestination: destination },
+                            credentialDirectory,
+                            signal,
+                        });
+                    }
+                ).prepare({
+                    backendId: scope.backendId,
+                    spaceId: scope.spaceId,
+                    folders: [{ id: pinned.folderId, git: { url: `https://github.com/${scope.repository}.git` } }],
+                    workspace: { mode: 'root' },
+                });
+                if (worker.membership(scope.backendId)?.machineId !== scope.machineId)
+                    throw new BackendError('forbidden');
+                const denied = async (): Promise<never> => {
+                    throw new BackendError('forbidden');
+                };
+                const check = new GitHubGitTransport({
+                    directory: credentialDirectory,
+                    tokens: { withAccountToken: denied, withRepositoryToken: denied, checkRepository: denied },
+                });
+                const route = await check.route({ cwd: prepared[0].rootPath, remote: 'origin' }, inheritedEnv(), false);
+                if (!route || `${route.owner}/${route.name}`.toLowerCase() !== scope.repository.toLowerCase())
+                    throw new BackendError('forbidden');
+                signal.throwIfAborted();
+                worker.mapFolder(scope.backendId, scope.spaceId, pinned.folderId, prepared[0].rootPath);
+            };
+        }
+        const initial = mapped();
+        return async (token: string, signal: AbortSignal) => {
+            const mapping = mapped();
+            if (mapping.cwd !== initial.cwd) throw new BackendError('forbidden');
+            let pushBranch: string | undefined;
+            if (scope.operation === 'push') {
+                const result = await runProgram(
+                    'git',
+                    ['-c', 'core.hooksPath=', 'symbolic-ref', '--quiet', '--short', 'HEAD'],
+                    {
+                        cwd: mapping.cwd,
+                        env: inheritedEnv(),
+                        timeoutMs: 10_000,
+                        maxChars: 1024,
+                        signal,
+                        untilGone: true,
+                    }
+                );
+                if (result.code !== 0 || result.error) throw new BackendError('forbidden');
+                pushBranch = result.stdout.trim();
+            }
+            if (mapped().cwd !== mapping.cwd) throw new BackendError('forbidden');
+            await execute({
+                repository: scope.repository,
+                operation: scope.operation,
+                token,
+                mapping: { ...mapping, pushBranch },
+                credentialDirectory,
+                signal,
+            });
+        };
+    };
+}

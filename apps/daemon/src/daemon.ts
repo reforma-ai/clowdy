@@ -5,6 +5,7 @@ import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChats } from './backend/worker/chats';
+import { workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
@@ -491,6 +492,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 version: pkg.version,
                 ...options.backendWorker,
                 ops: { ...defaultWorkerOps, ...chats.ops },
+                githubResolve: workerGitResolver(
+                    services,
+                    workerStore,
+                    join(config.dataDir, 'team-github-credentials')
+                ),
             });
             chats.deliver = row => worker.transcript(row);
             backendChats = chats;

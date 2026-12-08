@@ -1,5 +1,6 @@
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
+import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { isLoopbackHost } from '../http/guard';
 import { BackendChats } from './chats';
 import { BackendGitHub } from './github';
@@ -181,7 +182,24 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             /^\/v1\/spaces\/([^/]+)\/github\/execute$/,
             async ({ actor, params: [spaceId], body }) => {
                 if (!githubIssuer || actor.kind !== 'client') throw new BackendError('forbidden');
-                const { pullRequest, ...selection } = body;
+                const { pullRequest, chatId, folderId, ...selection } = body;
+                if (typeof chatId !== 'string' || typeof folderId !== 'string') throw new BackendError('invalid');
+                const validateTarget = () => {
+                    const { chat } = chats.get(actor, spaceId, chatId);
+                    if (
+                        chat.machineId !== selection.machineId ||
+                        chat.folderId !== folderId ||
+                        (selection.operation !== 'clone' && chat.state !== 'ready') ||
+                        chat.state === 'failed'
+                    )
+                        throw new BackendError('forbidden');
+                    const folder = chats.folders(actor, spaceId).find(folder => folder.id === folderId);
+                    const remote = folder?.git?.url;
+                    const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
+                    if (!repository || `${repository.owner}/${repository.name}`.toLowerCase() !== selection.repository)
+                        throw new BackendError('forbidden');
+                };
+                validateTarget();
                 const lease = github.authorize(actor, spaceId, selection);
                 const worker = { backendId: store.backendId, kind: 'worker' as const, machineId: lease.machineId };
                 if (lease.operation === 'create_pull_request') {
@@ -195,12 +213,15 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         )
                     )
                         throw new BackendError('invalid');
+                    validateTarget();
                     await createTeamPullRequest(
                         github,
                         githubIssuer,
                         worker,
                         lease.authorization,
-                        pullRequest as { title: string; body: string; head: string; base: string }
+                        pullRequest as { title: string; body: string; head: string; base: string },
+                        undefined,
+                        validateTarget
                     );
                 } else {
                     if (pullRequest !== undefined) throw new BackendError('invalid');
@@ -209,6 +230,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         throw new BackendError('conflict', 'The machine is offline');
                     const channel = socket.data.git;
                     await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
+                        validateTarget();
                         if (context.operation === 'create_pull_request' || hub.sockets.get(lease.machineId) !== socket)
                             throw new BackendError('forbidden');
                         return channel.execute(
@@ -216,6 +238,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 backendId: store.backendId,
                                 machineId: lease.machineId,
                                 spaceId,
+                                chatId,
+                                folderId,
                                 actorUserId: actor.userId,
                                 repository: context.repository,
                                 operation: context.operation,

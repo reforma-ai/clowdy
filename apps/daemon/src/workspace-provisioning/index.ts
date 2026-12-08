@@ -86,7 +86,8 @@ export class WorkspaceProvisioner {
     private root: string;
     constructor(
         managedRoot: string,
-        private readonly links: readonly FolderLink[] = []
+        private readonly links: readonly FolderLink[] = [],
+        private readonly clone?: (cwd: string, url: string, destination: string) => Promise<void>
     ) {
         if (!isAbsolute(managedRoot)) throw new ProvisionError('invalid', 'Managed root must be absolute');
         this.root = resolve(managedRoot);
@@ -176,7 +177,8 @@ export class WorkspaceProvisioner {
             } else {
                 // Git owns only this fresh destination; no existing checkout is ever cleaned or reset.
                 try {
-                    await this.git(container, ['clone', '--', folder.git.url, rootPath]);
+                    if (this.clone) await this.clone(container, folder.git.url, rootPath);
+                    else await this.git(container, ['clone', '--', folder.git.url, rootPath]);
                 } catch (error) {
                     await rm(rootPath, { recursive: true, force: true });
                     throw error;

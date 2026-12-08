@@ -107,7 +107,8 @@ export function createTeamPullRequest(
     worker: BackendPrincipal,
     authorization: string,
     input: { title: string; body: string; head: string; base: string },
-    request?: typeof fetch
+    request?: typeof fetch,
+    current?: () => void
 ): Promise<void> {
     if (
         !input ||
@@ -121,6 +122,7 @@ export function createTeamPullRequest(
     )
         throw new BackendError('invalid');
     return github.execute(worker, authorization, issuer, async (token, context) => {
+        current?.();
         if (context.operation !== 'create_pull_request') throw new BackendError('forbidden');
         const api = new GitHubApi({ tokens: tokensFor(context.repository, token), ...(request && { fetch: request }) });
         const [owner, name] = context.repository.split('/');

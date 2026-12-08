@@ -8,6 +8,8 @@ const scope: EphemeralGitScope = {
     backendId: 'backend',
     machineId: 'machine',
     spaceId: 'space',
+    chatId: 'chat',
+    folderId: 'folder',
     actorUserId: 'member',
     repository: 'org/repo',
     operation: 'push',
@@ -134,6 +136,8 @@ test('real authenticated worker socket executes without durable credential envel
     const { BackendGitHub } = await import('../src/backend/github');
     const { BackendMachines } = await import('../src/backend/machines');
     const { startBackend } = await import('../src/backend/server');
+    const { BackendChats } = await import('../src/backend/chats');
+    const { BackendTasks } = await import('../src/backend/tasks');
     const { WorkerStore } = await import('../src/backend/worker/store');
     const { BackendWorker } = await import('../src/backend/worker/worker');
     const { pairWithBackend } = await import('../src/backend/worker/pair');
@@ -173,6 +177,30 @@ test('real authenticated worker socket executes without durable credential envel
             code: machines.createPairing(b.client.principal).code,
         });
         machines.setSpaceGrant(b.client.principal, paired.machine.id, space.id, true);
+        const chats = new BackendChats(store, machines, new BackendTasks(store));
+        const folder = chats.createFolder(b.client.principal, space.id, {
+            name: 'Repo',
+            gitUrl: 'https://github.com/org/repo.git',
+        });
+        store.db.run(
+            'INSERT INTO chats (id,spaceId,machineId,visibility,creatorUserId,title,folderId,workspace,state,error,runStatus,seq,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [
+                'chat',
+                space.id,
+                paired.machine.id,
+                'private',
+                b.user.id,
+                'Chat',
+                folder.id,
+                JSON.stringify({ mode: 'root' }),
+                'ready',
+                null,
+                null,
+                0,
+                Date.now(),
+                Date.now(),
+            ]
+        );
         const github = new BackendGitHub(store);
         github.bindInstallation(b.admin.principal, 1, b.team.id);
         github.put(b.client.principal, space.id, {
@@ -182,6 +210,35 @@ test('real authenticated worker socket executes without durable credential envel
             operations: ['push'],
             revision: 0,
         });
+        const operation = {
+            identity: 'team',
+            repository: 'org/repo',
+            machineId: paired.machine.id,
+            operation: 'push',
+            chatId: 'chat',
+            folderId: folder.id,
+        };
+        const invoke = (token: string, selection: unknown) =>
+            fetch(`http://127.0.0.1:${server.port}/v1/spaces/${space.id}/github/execute`, {
+                method: 'POST',
+                headers: {
+                    authorization: `Bearer ${token}`,
+                    'x-clowdy-backend-protocol': '1',
+                    'content-type': 'application/json',
+                },
+                body: JSON.stringify(selection),
+            });
+        for (const patch of [
+            { machineId: 'other-machine' },
+            { repository: 'org/other' },
+            { folderId: 'other-folder' },
+        ]) {
+            expect((await invoke(b.client.token, { ...operation, ...patch })).status).toBe(403);
+        }
+        const colleague = store.createUser(b.admin.principal, 'Other member');
+        store.setMembership(b.admin.principal, b.team.id, colleague.user.id, 'member');
+        expect((await invoke(colleague.credential.token, operation)).status).toBe(404);
+        expect(revoked).toBe(0);
         worker.start();
         const deadline = Date.now() + 2000;
         while (!worker.connected(store.backendId)) {
@@ -200,6 +257,8 @@ test('real authenticated worker socket executes without durable credential envel
                 repository: 'org/repo',
                 machineId: paired.machine.id,
                 operation: 'push',
+                chatId: 'chat',
+                folderId: folder.id,
             }),
         });
         expect(response.status).toBe(200);

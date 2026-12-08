@@ -6,6 +6,8 @@ export interface EphemeralGitScope {
     backendId: string;
     machineId: string;
     spaceId: string;
+    chatId: string;
+    folderId: string;
     actorUserId: string;
     repository: string;
     operation: 'clone' | 'fetch' | 'push';
@@ -30,7 +32,9 @@ const text = (value: unknown) =>
     typeof value === 'string' && value.length > 0 && value.length <= 200 && /^[\x21-\x7e]+$/.test(value);
 function validScope(input: EphemeralGitScope): boolean {
     return (
-        [input.backendId, input.machineId, input.spaceId, input.actorUserId].every(text) &&
+        [input.backendId, input.machineId, input.spaceId, input.chatId, input.folderId, input.actorUserId].every(
+            text
+        ) &&
         typeof input.repository === 'string' &&
         /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(input.repository) &&
         !['.', '..'].includes(input.repository.split('/')[1]) &&
@@ -138,6 +142,8 @@ export class EphemeralGitReceiver {
                         'backendId',
                         'machineId',
                         'spaceId',
+                        'chatId',
+                        'folderId',
                         'actorUserId',
                         'repository',
                         'operation',
@@ -151,8 +157,17 @@ export class EphemeralGitReceiver {
         this.seen.add(input.id);
         let ok = false;
         try {
-            const { backendId, machineId, spaceId, actorUserId, repository, operation } = input;
-            const run = await this.resolve({ backendId, machineId, spaceId, actorUserId, repository, operation });
+            const { backendId, machineId, spaceId, chatId, folderId, actorUserId, repository, operation } = input;
+            const run = await this.resolve({
+                backendId,
+                machineId,
+                spaceId,
+                chatId,
+                folderId,
+                actorUserId,
+                repository,
+                operation,
+            });
             this.stop.signal.throwIfAborted();
             await run(input.token, this.stop.signal);
             ok = true;
