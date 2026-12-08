@@ -54,7 +54,7 @@ describe('launch settings', () => {
         expect(backendEntry('/bundle/daemon/main.js')).toBe('/bundle/daemon/backend.js');
     });
 
-    test('the environment pins the data folder and drops Electron and network settings', () => {
+    test('the environment pins the data folder and drops Electron, network and web page settings', () => {
         const env = backendEnvironment(
             {
                 PATH: '/bin',
@@ -63,6 +63,7 @@ describe('launch settings', () => {
                 CLOWDY_BACKEND_TLS_CERT: '/c',
                 CLOWDY_BACKEND_TLS_KEY: '/k',
                 CLOWDY_BACKEND_ALLOWED_HOSTS: 'x',
+                CLOWDY_BACKEND_WEB_DIR: '/web',
             },
             '/data/backend'
         );

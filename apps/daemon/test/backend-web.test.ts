@@ -1,0 +1,99 @@
+import { afterEach, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { startBackend } from '../src/backend/server';
+import { BackendStore } from '../src/backend/store';
+import { loadBackendWeb } from '../src/backend/web';
+
+const LAYERS = '@layer reset,base;';
+const INDEX = `<!doctype html><html><head><style>${LAYERS}</style><script type="module" src="/assets/index-a1.js"></script></head><body></body></html>`;
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+    for (const close of cleanup.splice(0).reverse()) close();
+});
+
+function temporary(prefix: string): string {
+    const directory = mkdtempSync(join(tmpdir(), prefix));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    return directory;
+}
+
+function pages(): string {
+    const folder = temporary('clowdy-web-');
+    mkdirSync(join(folder, 'assets'));
+    writeFileSync(join(folder, 'index.html'), INDEX);
+    writeFileSync(join(folder, 'assets/index-a1.js'), 'console.log(1);');
+    writeFileSync(join(folder, 'assets/style-b2.css'), 'body{}');
+    writeFileSync(join(folder, 'assets/notes.txt'), 'not a page type');
+    writeFileSync(join(folder, '.env'), 'SECRET=1');
+    const outside = temporary('clowdy-web-outside-');
+    writeFileSync(join(outside, 'secret.js'), 'secret');
+    symlinkSync(join(outside, 'secret.js'), join(folder, 'assets/linked.js'));
+    return folder;
+}
+
+function backend(web: ReturnType<typeof loadBackendWeb>) {
+    const store = new BackendStore(temporary('clowdy-backend-'));
+    cleanup.push(() => store.close());
+    const bootstrap = store.bootstrap()!;
+    const server = startBackend(store, { web });
+    cleanup.push(() => server.stop(true));
+    const get = (path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${server.port}${path}`, init);
+    return { bootstrap, get };
+}
+
+test('the backend serves its web pages to a browser without credentials and with a strict policy', async () => {
+    const { get } = backend(loadBackendWeb(pages()));
+    const page = await get('/');
+    expect(page.status).toBe(200);
+    expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(page.headers.get('cache-control')).toBe('no-cache');
+    expect(page.headers.get('x-content-type-options')).toBe('nosniff');
+    const policy = page.headers.get('content-security-policy') ?? '';
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).toContain(`'sha256-${createHash('sha256').update(LAYERS).digest('base64')}'`);
+    expect(await page.text()).toBe(INDEX);
+    expect((await get('/index.html')).status).toBe(200);
+
+    // A module script carries an Origin even from its own page.
+    const script = await get('/assets/index-a1.js', { headers: { origin: 'http://127.0.0.1' } });
+    expect(script.status).toBe(200);
+    expect(script.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+    expect(script.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(await script.text()).toBe('console.log(1);');
+
+    const head = await get('/assets/style-b2.css', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe('6');
+});
+
+test('only the files of a build are pages; everything else meets the API guards unchanged', async () => {
+    const { bootstrap, get } = backend(loadBackendWeb(pages()));
+    for (const path of ['/assets/notes.txt', '/.env', '/assets/linked.js', '/assets/../index.html.bak', '/missing'])
+        expect((await get(path)).status).toBe(426);
+    expect((await get('/', { method: 'POST' })).status).toBe(426);
+    // The API still refuses a browser: an Origin is forbidden on every API route, with or without a credential.
+    const api = await get('/v1/memberships', {
+        headers: {
+            origin: 'http://127.0.0.1',
+            authorization: `Bearer ${bootstrap.client.token}`,
+            'x-clowdy-backend-protocol': '1',
+        },
+    });
+    expect(api.status).toBe(403);
+    // A request addressed to a host the backend is not reached by gets no page either.
+    expect((await get('/', { headers: { host: 'attacker.example' } })).status).toBe(403);
+});
+
+test('a backend without a web folder serves no page', async () => {
+    expect(loadBackendWeb(temporary('clowdy-web-empty-'))).toBeUndefined();
+    const { get } = backend(undefined);
+    expect((await get('/')).status).toBe(426);
+    expect((await get('/', { headers: { origin: 'http://127.0.0.1' } })).status).toBe(403);
+});

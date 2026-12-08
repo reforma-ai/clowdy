@@ -177,11 +177,12 @@ export function backendEnvironment(env: NodeJS.ProcessEnv, dataDir: string): Rec
     }
 
     result.CLOWDY_BACKEND_DATA_DIR = dataDir;
-    // The backend of this app serves this computer only.
+    // The backend of this app serves this computer only, and no web pages (they ship with the server package).
     delete result.CLOWDY_BACKEND_HOST;
     delete result.CLOWDY_BACKEND_TLS_CERT;
     delete result.CLOWDY_BACKEND_TLS_KEY;
     delete result.CLOWDY_BACKEND_ALLOWED_HOSTS;
+    delete result.CLOWDY_BACKEND_WEB_DIR;
 
     return result;
 }

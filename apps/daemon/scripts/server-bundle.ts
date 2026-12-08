@@ -12,6 +12,7 @@
  *   daemon/                               `main.js`, `mcp-stdio.js`, `clowdy.js` (`scripts/bundle.ts`), reporting `version` as `Health.version`;
  *                                         and the roles' entries: `backend.js` (the collaboration backend), `backend-admin.js` (its
  *                                         administrative CLI) and `machine.js` (pairing this host's daemon with backends)
+ *   web/                                  the backend's web pages (`apps/web`), which `backend.js` serves (`src/backend/web.ts`)
  *   system-skills/                        the system skills plugin
  *   rg                                    ripgrep, a static build
  *   lib/ctl.js                            the helper the control script runs with that Bun (`server/ctl.ts`)
@@ -44,6 +45,7 @@ import {
 const daemonRoot = path.resolve(import.meta.dir, '..');
 const repoRoot = path.resolve(daemonRoot, '../..');
 const desktopRoot = path.join(repoRoot, 'apps/desktop');
+const webRoot = path.join(repoRoot, 'apps/web');
 
 export interface ServerPackage {
     tarball: string;
@@ -102,6 +104,11 @@ async function bundleRoles(outdir: string): Promise<void> {
     }
 }
 
+/** The backend's web pages, built by `apps/web`'s own Vite config into `outdir`. */
+async function buildWeb(outdir: string): Promise<void> {
+    await $`bun run build --outDir ${outdir} --emptyOutDir`.cwd(webRoot).quiet();
+}
+
 /** Lays out the package in `folder`. */
 async function layOut(folder: string, version: string, target: ServerTarget): Promise<void> {
     const runtime = await fetchRuntime(target);
@@ -127,6 +134,7 @@ async function layOut(folder: string, version: string, target: ServerTarget): Pr
 
     await bundleDaemon(path.join(folder, 'daemon'), version);
     await bundleRoles(path.join(folder, 'daemon'));
+    await buildWeb(path.join(folder, 'web'));
 
     // The plugin is its manifest and its skills; the package's scripts and configs stay behind.
     await cp(path.join(systemSkills, '.claude-plugin'), path.join(folder, 'system-skills/.claude-plugin'), {

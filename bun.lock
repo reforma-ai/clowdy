@@ -92,6 +92,19 @@
         "node-api-headers": "1.9.0",
       },
     },
+    "apps/web": {
+      "name": "@clowdy/web",
+      "version": "0.0.0",
+      "dependencies": {
+        "@clowdy/components": "workspace:*",
+        "@clowdy/styles": "workspace:*",
+        "react": "^19.2.8",
+        "react-dom": "^19.2.8",
+      },
+      "devDependencies": {
+        "@clowdy/config-typescript": "workspace:*",
+      },
+    },
     "packages/components": {
       "name": "@clowdy/components",
       "version": "0.0.0",
@@ -353,6 +366,8 @@
     "@clowdy/styles": ["@clowdy/styles@workspace:packages/styles"],
 
     "@clowdy/system-skills": ["@clowdy/system-skills@workspace:packages/system-skills"],
+
+    "@clowdy/web": ["@clowdy/web@workspace:apps/web"],
 
     "@codemirror/autocomplete": ["@codemirror/autocomplete@6.20.4", "", { "dependencies": { "@codemirror/language": "^6.0.0", "@codemirror/state": "^6.0.0", "@codemirror/view": "^6.17.0", "@lezer/common": "^1.0.0" } }, "sha512-yF8RhOf2SXlg00+qtupzLhrglcas61boqaONiNcbPIebHCpJocpqTBA6dyrtUrQO47hqyTdeob/3XnYilT7TaQ=="],
 

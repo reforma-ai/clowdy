@@ -165,6 +165,21 @@ For a legacy shared credential, run `clowdy-server token-rotate`, then `clowdy-s
 
 If restart fails, check `clowdy-server logs`: the IP must be assigned to this host and the port must be free. Disable direct access and restart to restore loopback-only operation. With `clowdy-server run`, stop and restart the foreground process instead. The daemon refuses incomplete settings, wildcard addresses, invalid ports and missing or malformed tokens. Direct health requires the token too.
 
+## Web pages
+
+The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/` and the files under `/assets/`. In this release there is one static page that says the backend serves web pages. It has no sign-in, reads no data, sets no cookies and calls no API. The desktop app's local backend and a backend run from the sources have no `web/` folder and serve no page; `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points a backend at another build of `apps/web`.
+
+Only those files answer, and only to `GET` and `HEAD` from an allowed host. Every other request meets the API's checks as before, so the API still refuses any request from a browser (one with an `Origin`). The pages come with a content security policy that allows only the backend's own files, `no-referrer`, `nosniff` and no framing.
+
+To open the page:
+
+- **Through SSH**, with the backend on loopback (the default): `ssh -N -L 127.0.0.1:8080:127.0.0.1:<CLOWDY_BACKEND_PORT> me@host` on your computer, then open `http://127.0.0.1:8080/`. The traffic is plain HTTP only inside the tunnel. No certificate is involved.
+- **Directly over TLS**, with `CLOWDY_BACKEND_HOST`, the certificate and `CLOWDY_BACKEND_ALLOWED_HOSTS` set as in Roles: open `https://<name>:<port>/`, where `<name>` is the host's address or a name in `CLOWDY_BACKEND_ALLOWED_HOSTS`. Any other name gets 403. The name must resolve on the browser's computer and on the host, and the certificate's subject alternative names must hold it.
+
+The browser must trust the certificate. Use one from an authority it already trusts (`tailscale cert` gives one for a `ts.net` name), or add your own authority or self-signed certificate to the trust store of the computer that runs the browser: on macOS, Keychain Access with **Always Trust**; on Windows, Trusted Root Certification Authorities; on Linux, the system store or the browser's own (Firefox keeps a store of its own everywhere). Do not click through a certificate warning: later pages will carry a sign-in.
+
+At the commit that added the pages, the package was built for linux-arm64, installed with the backend role in a Docker Ubuntu 24.04 host (`test-host/host.sh`), upgraded once, and opened in a separate headless Google Chrome on macOS with a new profile. Through an SSH tunnel to the loopback backend, and over TLS by hostname with a disposable self-signed certificate, the page rendered with the design system's styles and Onest font in light and dark, with no console error, no content policy violation, no cookie and no storage. Without trusting the certificate, Chrome refused the page (`ERR_CERT_AUTHORITY_INVALID`) and curl exited 60. Through the same listener, the API answered 403 to a request with an `Origin`, 401 to one without a credential, and an unknown host name got 403. Not run: x64, other distributions, a Tailscale or public authority certificate, a trust store set up by hand, Safari, Firefox, Windows and Linux browsers.
+
 ## Where things are
 
 | Path | What |
@@ -203,7 +218,7 @@ The files of the package:
 | `unit.ts` | The systemd unit as text, with the escaping systemd needs |
 | `test-host/` | A Docker host with systemd and sshd for trying all of this, see `test-host/host.sh` |
 
-The package's `daemon/` folder also holds the roles' entries: `backend.js`, `backend-admin.js` and `machine.js` (`scripts/server-bundle.ts`).
+The package's `daemon/` folder also holds the roles' entries: `backend.js`, `backend-admin.js` and `machine.js` (`scripts/server-bundle.ts`). Its `web/` folder holds the backend's web pages, built by `apps/web`'s Vite config (see Web pages).
 
 Tests: `bun test server` in `apps/daemon`. `test-host/host.sh` gives a Docker host on which the whole cycle of both roles has been run (install, pairing, backend restart, backups, upgrade, a release whose backend does not start, rollback, role changes, purge): Ubuntu 24.04 on arm64 only. x64 hosts and other distributions have not been run with the backend role.
 
