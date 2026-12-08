@@ -3,6 +3,8 @@ import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
+import { closeWorkerStore, workerStoreFor } from './backend/client';
+import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
 import { openDatabase } from './db/connection';
@@ -362,6 +364,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Made once startup has got that far; a startup that fails before has none to close.
         let server: ReturnType<typeof startServer> | undefined;
         let directServer: ReturnType<typeof startServer> | undefined;
+        let backendWorker: BackendWorker | undefined;
         let removeInfo: (() => void) | undefined;
         let unsubscribePower: (() => void) | undefined;
         let stopping: Promise<void> | undefined;
@@ -410,6 +413,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.models.stop();
                 services.fs.stop();
                 skills.stop();
+                backendWorker?.stop();
+                closeWorkerStore(config.dataDir);
                 store.db.close();
                 removeInfo?.();
                 releaseLock();
@@ -470,6 +475,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         if (options.archiveRetention !== false) archiveRetention.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
+        // The machine role: one outgoing connection to each backend this machine is paired with.
+        if (machinePlatform()) {
+            backendWorker = new BackendWorker(workerStoreFor(config.dataDir), { version: pkg.version });
+            backendWorker.start();
+        }
 
         return { info, services, stop };
     } catch (error) {

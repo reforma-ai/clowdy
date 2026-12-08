@@ -1,10 +1,12 @@
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { isLoopbackHost } from '../http/guard';
+import { BackendMachines } from './machines';
 import { BackendError, type BackendStore } from './store';
 import { BackendTasks } from './tasks';
 
-import type { BackendPrincipal } from '@clowdy/protocol';
+import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
+import type { ServerWebSocket } from 'bun';
 import type { BackendExecution } from './tasks';
 
 const STATUS = { unauthorized: 401, forbidden: 403, invalid: 400, not_found: 404, conflict: 409 } as const;
@@ -27,9 +29,118 @@ function header(request: Request, name: string): string | undefined {
     return value;
 }
 
-/** Loopback only until an authenticated TLS deployment is provided explicitly. */
-export function startBackend(store: BackendStore, port = 0) {
+export interface BackendServeOptions {
+    port?: number;
+    /** `127.0.0.1` unless set. Any other address needs `tls`. */
+    hostname?: string;
+    /** PEM certificate chain and key: required to listen beyond loopback. */
+    tls?: { cert: string; key: string };
+    /** Host names (no port) that requests may be addressed to besides loopback names; the hostname is one of them. */
+    allowedHosts?: string[];
+}
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
+interface WorkerSocketData {
+    machineId: string;
+    ready: boolean;
+}
+
+/** Keeps the live connection of each machine and puts its requests on it. */
+class WorkerHub {
+    readonly sockets = new Map<string, ServerWebSocket<WorkerSocketData>>();
+    constructor(private readonly machines: BackendMachines) {}
+
+    online = (machineId: string) => this.sockets.get(machineId)?.data.ready === true;
+
+    send(socket: ServerWebSocket<WorkerSocketData>, message: BackendServerMessage): boolean {
+        // 0: dropped because the connection is closing; -1 (queued) and a byte count both mean it is on its way.
+        return socket.send(JSON.stringify(message)) !== 0;
+    }
+
+    flush(machineId: string): void {
+        const socket = this.sockets.get(machineId);
+        if (!socket?.data.ready) return;
+        for (const envelope of this.machines.outgoing(machineId)) {
+            if (!this.send(socket, envelope)) return;
+            this.machines.delivered(machineId, envelope.id);
+        }
+    }
+
+    open(socket: ServerWebSocket<WorkerSocketData>): void {
+        // One connection per machine: a newer one replaces the older, which may be a half-open leftover.
+        this.sockets.get(socket.data.machineId)?.close(4000, 'Replaced by a newer connection');
+        this.sockets.set(socket.data.machineId, socket);
+    }
+
+    close(socket: ServerWebSocket<WorkerSocketData>): void {
+        if (this.sockets.get(socket.data.machineId) === socket) this.sockets.delete(socket.data.machineId);
+    }
+
+    disconnect(machineId: string): void {
+        this.sockets.get(machineId)?.close(4001, 'The machine was removed');
+        this.sockets.delete(machineId);
+    }
+
+    message(socket: ServerWebSocket<WorkerSocketData>, backendId: string, raw: string | Buffer): void {
+        const { machineId } = socket.data;
+        if (this.sockets.get(machineId) !== socket) return;
+        let message: BackendWorkerMessage;
+        try {
+            message = JSON.parse(String(raw));
+        } catch {
+            socket.close(4002, 'Invalid message');
+            return;
+        }
+        if (!message || typeof message !== 'object' || typeof message.type !== 'string') {
+            socket.close(4002, 'Invalid message');
+            return;
+        }
+        if (message.type === 'hello') {
+            this.machines.hello(machineId, message);
+            socket.data.ready = true;
+            this.send(socket, { type: 'welcome', backendId, machineId });
+            this.flush(machineId);
+            return;
+        }
+        if (!socket.data.ready || typeof (message as { id?: unknown }).id !== 'string') {
+            socket.close(4002, 'Invalid message');
+            return;
+        }
+        this.machines.seen(machineId);
+        if (message.type === 'ack') this.machines.ack(machineId, message.id, message.state, message.reason);
+        else if (message.type === 'result') {
+            this.machines.result(machineId, message);
+            this.send(socket, { type: 'result-ack', id: message.id });
+        }
+    }
+}
+
+/**
+ * Loopback over plain HTTP by default. Listening on another address needs TLS: worker and client credentials then travel
+ * encrypted, and requests must name an allowed host.
+ */
+export function startBackend(store: BackendStore, options: BackendServeOptions | number = {}) {
+    const {
+        port = 0,
+        hostname = '127.0.0.1',
+        tls,
+        allowedHosts = [],
+    } = typeof options === 'number' ? { port: options } : options;
+    if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
+    if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
+        throw new Error('A backend on every address needs the host names it is reached by');
+    const hosts = new Set(
+        [...allowedHosts, ...(LOOPBACK.has(hostname) ? [] : [hostname])].map(host => host.toLowerCase())
+    );
+    const hostAllowed = (host: string | null) => {
+        if (isLoopbackHost(host)) return true;
+        if (!host) return false;
+        const name = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.replace(/:\d+$/, '');
+        return hosts.has(name.toLowerCase());
+    };
     const tasks = new BackendTasks(store);
+    const machines = new BackendMachines(store);
+    const hub = new WorkerHub(machines);
     const routes: [method: string, pattern: RegExp, route: Route][] = [
         [
             'GET',
@@ -51,20 +162,53 @@ export function startBackend(store: BackendStore, port = 0) {
                 return { ok: true };
             },
         ],
+        ['POST', /^\/v1\/pairings$/, ({ actor, body }) => machines.createPairing(actor, body.ownerUserId)],
+        ['GET', /^\/v1\/machines$/, ({ actor }) => machines.list(actor, hub.online)],
         [
-            'POST',
-            /^\/v1\/machines$/,
-            ({ actor, body }) => store.createMachine(actor, body.name as string, body.ownerUserId as string),
+            'GET',
+            /^\/v1\/machines\/([^/]+)$/,
+            ({ actor, params: [machine] }) => machines.get(actor, machine, hub.online(machine)),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/machines\/([^/]+)$/,
+            ({ actor, params: [machine], body }) => {
+                const view = machines.update(actor, machine, body, hub.online(machine));
+                // Requests of users who lost the machine fail now rather than at the next delivery.
+                hub.flush(machine);
+                return view;
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/machines\/([^/]+)$/,
+            ({ actor, params: [machine] }) => {
+                machines.revoke(actor, machine);
+                hub.disconnect(machine);
+                return { ok: true };
+            },
         ],
         [
             'POST',
-            /^\/v1\/machine-grants$/,
-            ({ actor, body }) => {
-                if (typeof body.machineId !== 'string' || typeof body.spaceId !== 'string')
-                    throw new BackendError('invalid');
-                store.setMachineGrant(actor, body.machineId, body.spaceId, body.granted as boolean);
+            /^\/v1\/machines\/([^/]+)\/spaces$/,
+            ({ actor, params: [machine], body }) => {
+                machines.setSpaceGrant(actor, machine, body.spaceId, body.granted);
                 return { ok: true };
             },
+        ],
+        [
+            'POST',
+            /^\/v1\/machines\/([^/]+)\/requests$/,
+            ({ actor, params: [machine], body }) => {
+                const request = machines.createRequest(actor, machine, body);
+                hub.flush(machine);
+                return machines.getRequest(actor, machine, request.id);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/machines\/([^/]+)\/requests\/([^/]+)$/,
+            ({ actor, params: [machine, request] }) => machines.getRequest(actor, machine, request),
         ],
         ['GET', /^\/v1\/spaces$/, ({ actor }) => tasks.spaces(actor)],
         [
@@ -128,35 +272,63 @@ export function startBackend(store: BackendStore, port = 0) {
         ],
     ];
 
-    return Bun.serve({
-        hostname: '127.0.0.1',
+    const readBody = async (request: Request): Promise<Body> => {
+        const text = await request.text();
+        if (!text) return {};
+        let body: unknown;
+        try {
+            body = JSON.parse(text);
+        } catch {
+            throw new BackendError('invalid');
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BackendError('invalid');
+        return body as Body;
+    };
+
+    const server = Bun.serve<WorkerSocketData>({
+        hostname,
         port,
+        ...(tls && { tls }),
         maxRequestBodySize: 256 * 1024,
-        async fetch(request) {
+        websocket: {
+            maxPayloadLength: 1024 * 1024,
+            idleTimeout: 60,
+            sendPings: true,
+            open: socket => hub.open(socket),
+            close: socket => hub.close(socket),
+            message: (socket, raw) => {
+                try {
+                    hub.message(socket, store.backendId, raw);
+                } catch (error) {
+                    socket.close(4002, error instanceof BackendError ? error.code : 'Invalid message');
+                }
+            },
+        },
+        async fetch(request, server) {
             try {
-                if (!isLoopbackHost(request.headers.get('host')) || request.headers.has('origin'))
+                if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
                     throw new BackendError('forbidden');
                 if (request.headers.get('x-clowdy-backend-protocol') !== String(BACKEND_PROTOCOL_VERSION))
                     return Response.json({ error: 'protocol_mismatch' }, { status: 426 });
+                const url = new URL(request.url);
+                // The only route without a bearer: the one-time code is the credential.
+                if (request.method === 'POST' && url.pathname === '/v1/pair') {
+                    const paired = machines.pair(await readBody(request));
+                    hub.disconnect(paired.machine.id);
+                    return Response.json(paired);
+                }
                 const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                 if (!token) throw new BackendError('unauthorized');
                 const actor = store.authenticate(token);
-                const url = new URL(request.url);
+                if (url.pathname === '/v1/worker/connect') {
+                    if (request.method !== 'GET' || actor.kind !== 'worker') throw new BackendError('forbidden');
+                    if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
+                    throw new BackendError('invalid', 'Expected a WebSocket upgrade');
+                }
                 for (const [method, pattern, route] of routes) {
                     const match = pattern.exec(url.pathname);
                     if (!match || method !== request.method) continue;
-                    let body: Body = {};
-                    if (method === 'POST' || method === 'PATCH') {
-                        const text = await request.text();
-                        if (text) {
-                            try {
-                                body = JSON.parse(text);
-                            } catch {
-                                throw new BackendError('invalid');
-                            }
-                        }
-                        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BackendError('invalid');
-                    }
+                    const body = method === 'POST' || method === 'PATCH' ? await readBody(request) : {};
                     let params: string[];
                     try {
                         params = match.slice(1).map(decodeURIComponent);
@@ -181,4 +353,5 @@ export function startBackend(store: BackendStore, port = 0) {
             }
         },
     });
+    return Object.assign(server, { workers: hub });
 }

@@ -134,15 +134,13 @@ function guarded<Name extends TaskHandlerName>(name: Name): Handlers[Name] {
     const handler = handlers[name] as (...args: unknown[]) => unknown;
     return ((services: Parameters<Handlers[Name]>[0], command: Record<string, unknown>) => {
         const { store, config } = services;
-        if (config.backendLinksFile) {
-            const projectId =
-                (typeof command.projectId === 'string' && command.projectId) ||
-                (typeof command.taskId === 'string' && getTask(store.db, command.taskId)?.projectId) ||
-                (typeof command.labelId === 'string' && getLabel(store.db, command.labelId)?.projectId) ||
-                undefined;
-            if (projectId && backendLinkOf(config.backendLinksFile, projectId))
-                throw invalid("This space's tasks live on its collaboration backend");
-        }
+        const projectId =
+            (typeof command.projectId === 'string' && command.projectId) ||
+            (typeof command.taskId === 'string' && getTask(store.db, command.taskId)?.projectId) ||
+            (typeof command.labelId === 'string' && getLabel(store.db, command.labelId)?.projectId) ||
+            undefined;
+        if (projectId && backendLinkOf(config.dataDir, projectId))
+            throw invalid("This space's tasks live on its collaboration backend");
         return handler(services, command);
     }) as unknown as Handlers[Name];
 }

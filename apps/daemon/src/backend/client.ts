@@ -1,44 +1,50 @@
-import { readFileSync } from 'node:fs';
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { CommandError } from '../errors';
+import { WorkerStore } from './worker/store';
 
 import type { ErrorCode } from '@clowdy/protocol';
 
-/**
- * A daemon project whose tasks live on a collaboration backend Space, read from the worker-local links file
- * (`CLOWDY_BACKEND_LINKS`). Stage 3 replaces the file with the machine's persistent backend memberships.
- */
+/** A daemon project whose tasks live on a collaboration backend Space, reached with this machine's membership there. */
 export interface BackendTaskLink {
     projectId: string;
-    /** `http://127.0.0.1:<port>`: the backend is loopback-only until authenticated remote transport exists. */
+    /** `https://…`, or `http://` to a backend on this machine. */
     url: string;
-    /** The machine's worker credential. */
+    /** The machine's worker credential on that backend. */
     token: string;
     spaceId: string;
+    /** PEM to trust for a backend with its own certificate. */
+    ca?: string | null;
 }
 
-function isLink(value: unknown): value is BackendTaskLink {
-    if (!value || typeof value !== 'object') return false;
-    const link = value as Record<string, unknown>;
-    return (
-        ['projectId', 'url', 'token', 'spaceId'].every(key => typeof link[key] === 'string' && link[key]) &&
-        /^http:\/\/127\.0\.0\.1:\d+$/.test(link.url as string)
-    );
-}
+const stores = new Map<string, WorkerStore>();
 
-/** The link of `projectId`, or none. A links file that cannot be read or parsed fails loudly: tasks must not fall back to the local store. */
-export function backendLinkOf(file: string | undefined, projectId: string): BackendTaskLink | undefined {
-    if (!file) return undefined;
-    let links: unknown;
-    try {
-        links = JSON.parse(readFileSync(file, 'utf8'));
-    } catch {
-        throw new CommandError('unavailable', 'The backend links file cannot be read');
+/** The worker store of a data folder, opened once per process; `closeWorkerStore` lets it go when the daemon stops. */
+export function workerStoreFor(dataDir: string): WorkerStore {
+    let store = stores.get(dataDir);
+    if (!store) {
+        store = new WorkerStore(dataDir);
+        stores.set(dataDir, store);
     }
-    if (!Array.isArray(links) || !links.every(isLink))
-        throw new CommandError('invalid', 'The backend links file must list { projectId, url, token, spaceId }');
-    return links.find(link => link.projectId === projectId);
+    return store;
+}
+
+export function closeWorkerStore(dataDir: string): void {
+    stores.get(dataDir)?.close();
+    stores.delete(dataDir);
+}
+
+/** The backend link of `projectId`, or none. A store that cannot be read fails loudly: tasks must not fall back to the local store. */
+export function backendLinkOf(dataDir: string, projectId: string): BackendTaskLink | undefined {
+    let link: ReturnType<WorkerStore['linkOf']>;
+    try {
+        link = workerStoreFor(dataDir).linkOf(projectId);
+    } catch {
+        throw new CommandError('unavailable', "The machine's backend memberships cannot be read");
+    }
+    if (!link) return undefined;
+    const { url, token, ca } = link.membership;
+    return { projectId, spaceId: link.spaceId, url, token, ca };
 }
 
 const CODES: Record<string, ErrorCode> = {
@@ -74,6 +80,7 @@ export class BackendTaskClient {
                 },
                 body: body === undefined ? undefined : JSON.stringify(body),
                 signal: AbortSignal.timeout(15_000),
+                ...(this.link.ca && { tls: { ca: this.link.ca } }),
             });
         } catch {
             // A timeout can come after the backend committed: say so, the caller reads the task again before retrying.

@@ -44,7 +44,7 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
 
 function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel): ToolDefinition[] {
     // A project linked to a collaboration backend Space has its canonical tasks there: the same tool names call the backend.
-    const link = backendLinkOf(deps.config.backendLinksFile, run.projectId);
+    const link = backendLinkOf(deps.config.dataDir, run.projectId);
     const tasks = link
         ? backendTaskTools(new BackendTaskClient(link, { chatId: run.chatId, runId: run.id }), run)
         : orchestratorTaskTools(deps, run);

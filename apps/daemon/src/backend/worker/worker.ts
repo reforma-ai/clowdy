@@ -1,0 +1,232 @@
+import { arch } from 'node:os';
+import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+
+import { defaultWorkerOps, refusal } from './ops';
+
+import type {
+    BackendMachineOp,
+    BackendMachinePlatform,
+    BackendRequestEnvelope,
+    BackendServerMessage,
+    BackendWorkerMessage,
+} from '@clowdy/protocol';
+import type { WorkerOps } from './ops';
+import type { WorkerMembership, WorkerStore } from './store';
+
+/** The machine type of this process, or none on an operating system Clowdy does not run on. */
+export function machinePlatform(platform: NodeJS.Platform = process.platform): BackendMachinePlatform | null {
+    return platform === 'win32' ? 'windows' : platform === 'darwin' || platform === 'linux' ? platform : null;
+}
+
+export interface BackendWorkerOptions {
+    ops?: WorkerOps;
+    version?: string;
+    /** How often memberships are read again, so a pairing made by the CLI is picked up. */
+    rescanMs?: number;
+    /** First reconnect delay; it doubles up to `maxBackoffMs`. */
+    backoffMs?: number;
+    maxBackoffMs?: number;
+}
+
+/** One outgoing connection to one backend, opened again after every loss. */
+class BackendConnection {
+    private socket: WebSocket | null = null;
+    private timer: ReturnType<typeof setTimeout> | null = null;
+    private delay: number;
+    private stopped = false;
+    connected = false;
+
+    constructor(
+        private readonly store: WorkerStore,
+        public membership: WorkerMembership,
+        private readonly worker: BackendWorker
+    ) {
+        this.delay = worker.options.backoffMs;
+        this.open();
+    }
+
+    private open(): void {
+        if (this.stopped) return;
+        const { url, token, ca } = this.membership;
+        const socket = new WebSocket(`${url.replace(/^http/, 'ws')}/v1/worker/connect`, {
+            headers: {
+                authorization: `Bearer ${token}`,
+                'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+            },
+            ...(ca && { tls: { ca } }),
+        } as unknown as string[]);
+        this.socket = socket;
+        socket.onopen = () => {
+            this.send({
+                type: 'hello',
+                platform: this.worker.platform,
+                arch: arch(),
+                capabilities: {
+                    version: this.worker.options.version,
+                    ops: Object.keys(this.worker.ops) as BackendMachineOp[],
+                },
+            });
+        };
+        socket.onmessage = event => {
+            try {
+                this.receive(JSON.parse(String(event.data)) as BackendServerMessage);
+            } catch {
+                socket.close(4002, 'Invalid message');
+            }
+        };
+        socket.onclose = () => {
+            if (this.socket !== socket) return;
+            this.socket = null;
+            this.connected = false;
+            if (this.stopped) return;
+            this.timer = setTimeout(() => this.open(), this.delay);
+            this.delay = Math.min(this.delay * 2, this.worker.options.maxBackoffMs);
+        };
+    }
+
+    private send(message: BackendWorkerMessage): void {
+        if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+    }
+
+    sendResult(result: Extract<BackendWorkerMessage, { type: 'result' }>): void {
+        if (this.connected) this.send(result);
+    }
+
+    private receive(message: BackendServerMessage): void {
+        const { backendId, machineId } = this.membership;
+        if (message.type === 'welcome') {
+            if (message.backendId !== backendId || message.machineId !== machineId) {
+                // Another backend answers at this address: nothing goes to it.
+                this.socket?.close(4003, 'Unexpected backend');
+                return;
+            }
+            this.connected = true;
+            this.delay = this.worker.options.backoffMs;
+            for (const result of this.store.outbox(backendId)) this.send(result);
+            return;
+        }
+        if (!this.connected) return;
+        if (message.type === 'result-ack') this.store.resultAcked(backendId, message.id);
+        else if (message.type === 'request') this.request(message);
+    }
+
+    private request(envelope: BackendRequestEnvelope): void {
+        const { backendId, machineId } = this.membership;
+        // A redelivered request is answered from its receipt; it never runs twice.
+        const known = this.store.receipt(backendId, envelope.id);
+        if (known) {
+            this.send({ type: 'ack', id: envelope.id, state: 'accepted' });
+            if (known.result) this.send(known.result);
+            return;
+        }
+        const refused =
+            envelope.scope?.backendId !== backendId || envelope.scope?.machineId !== machineId
+                ? 'The request names another machine'
+                : refusal(envelope, this.worker.ops);
+        if (refused) {
+            this.send({ type: 'ack', id: envelope.id, state: 'rejected', reason: refused });
+            return;
+        }
+        const { fresh } = this.store.accept(backendId, envelope);
+        this.send({ type: 'ack', id: envelope.id, state: 'accepted' });
+        if (!fresh) return;
+        const op = this.worker.ops[envelope.op] as NonNullable<WorkerOps[BackendMachineOp]>;
+        Promise.resolve()
+            .then(() => op(envelope.payload, { actor: envelope.actor, scope: envelope.scope }))
+            .then(
+                result => ({ type: 'result', id: envelope.id, ok: true, result: result ?? null }) as const,
+                error =>
+                    ({
+                        type: 'result',
+                        id: envelope.id,
+                        ok: false,
+                        error: error instanceof Error ? error.message : 'The operation failed',
+                    }) as const
+            )
+            .then(result => {
+                this.worker.finish(backendId, machineId, result);
+            });
+    }
+
+    stop(): void {
+        this.stopped = true;
+        if (this.timer) clearTimeout(this.timer);
+        this.socket?.close(1000, 'Worker stopping');
+        this.socket = null;
+        this.connected = false;
+    }
+}
+
+/**
+ * Keeps one connection to each backend this machine is paired with. The worker always dials out, so a machine behind NAT or
+ * a firewall needs no open port; a backend on the same machine is reached over loopback with the same protocol.
+ */
+export class BackendWorker {
+    readonly ops: WorkerOps;
+    readonly options: Required<Omit<BackendWorkerOptions, 'ops'>>;
+    readonly platform: BackendMachinePlatform;
+    private readonly connections = new Map<string, BackendConnection>();
+    private rescan: ReturnType<typeof setInterval> | null = null;
+    private active = false;
+
+    constructor(
+        private readonly store: WorkerStore,
+        options: BackendWorkerOptions = {}
+    ) {
+        const platform = machinePlatform();
+        if (!platform) throw new Error('This operating system cannot be a Clowdy machine');
+        this.platform = platform;
+        this.ops = options.ops ?? defaultWorkerOps;
+        this.options = {
+            version: options.version ?? '0.0.0',
+            rescanMs: options.rescanMs ?? 2000,
+            backoffMs: options.backoffMs ?? 500,
+            maxBackoffMs: options.maxBackoffMs ?? 30_000,
+        };
+    }
+
+    start(): void {
+        if (this.active) return;
+        this.active = true;
+        this.store.failInterrupted();
+        this.sync();
+        this.rescan = setInterval(() => this.sync(), this.options.rescanMs);
+    }
+
+    /** Opens connections for new memberships, reopens changed ones and closes those that were removed. */
+    sync(): void {
+        const memberships = new Map(this.store.memberships().map(membership => [membership.backendId, membership]));
+        for (const [backendId, connection] of this.connections) {
+            const current = memberships.get(backendId);
+            if (
+                current &&
+                current.token === connection.membership.token &&
+                current.url === connection.membership.url &&
+                current.ca === connection.membership.ca
+            )
+                continue;
+            connection.stop();
+            this.connections.delete(backendId);
+        }
+        for (const [backendId, membership] of memberships)
+            if (!this.connections.has(backendId))
+                this.connections.set(backendId, new BackendConnection(this.store, membership, this));
+    }
+
+    finish(backendId: string, machineId: string, result: Extract<BackendWorkerMessage, { type: 'result' }>): void {
+        if (!this.active || this.store.membership(backendId)?.machineId !== machineId) return;
+        this.store.finish(backendId, result);
+        this.connections.get(backendId)?.sendResult(result);
+    }
+
+    connected(backendId: string): boolean {
+        return this.connections.get(backendId)?.connected === true;
+    }
+
+    stop(): void {
+        this.active = false;
+        if (this.rescan) clearInterval(this.rescan);
+        for (const connection of this.connections.values()) connection.stop();
+        this.connections.clear();
+    }
+}

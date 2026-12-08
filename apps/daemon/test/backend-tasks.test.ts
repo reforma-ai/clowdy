@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
-import { BackendTaskClient } from '../src/backend/client';
+import { BackendTaskClient, workerStoreFor } from '../src/backend/client';
+import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { installShim } from '../src/cli/shim';
@@ -61,8 +62,16 @@ async function fixture() {
     store.setMembership(admin.principal, evesTeam.id, eve.user.id, 'admin');
     const space = store.createSpace(alice.principal, team.id, 'Clowdy');
     const other = store.createSpace(alice.principal, personal.id, 'Private');
-    const machine = store.createMachine(admin.principal, 'Laptop', aliceUser.id);
-    return { store, admin, url, call, alice, aliceUser, bob, eve, team, space, other, machine };
+    const machines = new BackendMachines(store);
+    const pairing = machines.createPairing(admin.principal, aliceUser.id);
+    const machine = machines.pair({
+        code: pairing.code,
+        machineKey: 'laptop-key',
+        name: 'Laptop',
+        platform: 'linux',
+        arch: 'x64',
+    });
+    return { store, machines, admin, url, call, alice, aliceUser, bob, eve, team, space, other, machine };
 }
 
 const run = (chatId: string, runId = `run_${chatId}`) => ({ id: runId, chatId, projectId: 'prj_local' }) as Run;
@@ -145,7 +154,7 @@ test('graph rules hold on the backend: no cycles, no self parent, depth limit', 
 });
 
 test('a granted worker reads and writes the same rows through the agent task tools, with machine-qualified locations', async () => {
-    const { call, alice, bob, space, machine, admin, store, url } = await fixture();
+    const { call, alice, bob, space, machine, admin, store, url, machines } = await fixture();
     const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
     const tools = backendTaskTools(
         new BackendTaskClient(link, { chatId: 'cht_1', runId: 'run_1' }),
@@ -153,7 +162,7 @@ test('a granted worker reads and writes the same rows through the agent task too
     );
     // Without a grant the machine has no access to the Space.
     await expect(tool(tools, 'task_list').execute({}, signal)).rejects.toThrow('refused');
-    store.setMachineGrant(admin.principal, machine.machine.id, space.id, true);
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
 
     const created = (await tool(tools, 'task_create').execute({ title: 'From agent', assignee: 'Bob' }, signal)) as {
         task: { key: string; assignee: { id: string } };
@@ -194,13 +203,13 @@ test('a granted worker reads and writes the same rows through the agent task too
     // The worker cannot do administrative or client-only work, and revocation takes effect at once.
     expect((await call(machine.credential.token, 'GET', 'spaces')).status).toBe(403);
     expect((await call(machine.credential.token, 'POST', 'users', { name: 'X' })).status).toBe(403);
-    store.setMachineGrant(admin.principal, machine.machine.id, space.id, false);
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, false);
     await expect(tool(tools, 'task_get').execute({ taskId: created.task.key }, signal)).rejects.toThrow();
 });
 
 test('claims are atomic under contention and carry an explicit pending, accepted or failed state', async () => {
-    const { call, alice, space, machine, admin, store } = await fixture();
-    store.setMachineGrant(admin.principal, machine.machine.id, space.id, true);
+    const { call, alice, space, machine, admin, store, machines } = await fixture();
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
     const task = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Contended' }))
         .body as BackendTask;
     const claim = (chat: string) =>
@@ -245,8 +254,8 @@ test('claims are atomic under contention and carry an explicit pending, accepted
 });
 
 test('malformed paths and execution headers are 400s, and a revoked machine does not keep tasks claimed', async () => {
-    const { call, alice, space, machine, admin, store } = await fixture();
-    store.setMachineGrant(admin.principal, machine.machine.id, space.id, true);
+    const { call, alice, space, machine, admin, store, machines } = await fixture();
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
     expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/%E0%A4%A`)).status).toBe(400);
     const task = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Held' })).body as BackendTask;
     const claim = (chat: string) =>
@@ -255,8 +264,8 @@ test('malformed paths and execution headers are 400s, and a revoked machine does
         });
     expect((await claim('x'.repeat(201))).status).toBe(400);
     expect((await claim('cht_1')).status).toBe(200);
-    store.setMachineGrant(admin.principal, machine.machine.id, space.id, false);
-    store.setMachineGrant(admin.principal, machine.machine.id, space.id, true);
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, false);
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
     // The revoked machine's claim is released, so another chat can take the task.
     const detail = (await call(alice.token, 'GET', `spaces/${space.id}/tasks/${task.key}`)).body as BackendTaskDetail;
     expect(detail.task.claim).toBeNull();
@@ -281,8 +290,8 @@ test('concurrent assignment with an expected revision lets exactly one writer wi
 });
 
 test('the real clowdy CLI drives the backend task tools through the tool bridge', async () => {
-    const { call, alice, space, machine, admin, store, url } = await fixture();
-    store.setMachineGrant(admin.principal, machine.machine.id, space.id, true);
+    const { call, alice, space, machine, admin, store, url, machines } = await fixture();
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
     const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
     const bridge = new ToolBridge();
     cleanup.push(() => bridge.stop());
@@ -323,12 +332,11 @@ test('the real clowdy CLI drives the backend task tools through the tool bridge'
 test('the execution daemon refuses local task commands for a project linked to a backend', async () => {
     const harness: Harness = await startHarness();
     cleanup.push(() => harness.stop());
-    const file = join(tempDir(), 'links.json');
-    writeFileSync(
-        file,
-        JSON.stringify([{ projectId: harness.personal.id, url: 'http://127.0.0.1:9', token: 't', spaceId: 's' }])
-    );
-    const services = { ...harness.daemon.services, config: { ...harness.config, backendLinksFile: file } } as Services;
+    // The daemon's own worker store: a membership and a link, as the worker CLI writes them.
+    const worker = workerStoreFor(harness.config.dataDir);
+    worker.saveMembership({ backendId: 'b', url: 'http://127.0.0.1:9', machineId: 'm', token: 't', ca: null });
+    worker.link(harness.personal.id, 'b', 's');
+    const services = harness.daemon.services as Services;
     expect(() =>
         taskHandlers['task.create'](services, {
             type: 'task.create',
@@ -337,7 +345,7 @@ test('the execution daemon refuses local task commands for a project linked to a
         } as never)
     ).toThrow("This space's tasks live on its collaboration backend");
     // An unlinked project keeps its local tasks.
-    writeFileSync(file, '[]');
+    worker.unlink(harness.personal.id);
     expect(
         taskHandlers['task.create'](services, {
             type: 'task.create',

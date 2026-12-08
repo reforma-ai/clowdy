@@ -3,11 +3,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { MACHINE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
 
 import type {
     BackendCredential,
-    BackendMachine,
     BackendMembership,
     BackendPrincipal,
     BackendSpace,
@@ -15,8 +15,10 @@ import type {
     BackendUser,
 } from '@clowdy/protocol';
 
+/** Raised when a table changes; an older database is refused rather than migrated. */
+const SCHEMA_VERSION = 3;
 const id = () => crypto.randomUUID();
-const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict';
 export class BackendError extends Error {
     constructor(
@@ -34,7 +36,7 @@ export interface BackendBootstrap {
     team: BackendTeam;
 }
 
-const nameOf = (name: string) => {
+export const nameOf = (name: string) => {
     if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new BackendError('invalid');
     return name.trim();
 };
@@ -47,17 +49,25 @@ export class BackendStore {
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         chmodSync(directory, 0o700);
         this.db = new Database(join(directory, 'backend.sqlite'), { create: true });
-        this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+        this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+        // No migration of earlier layouts: a database from before the current schema is refused, not converted.
+        const version = (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
+        const existing = this.db.query("SELECT 1 FROM sqlite_master WHERE name='identity'").get();
+        if (existing && version !== SCHEMA_VERSION)
+            throw new Error(
+                'The backend database was made by an earlier version; start the backend on an empty directory'
+            );
+        this.db.exec(`
             CREATE TABLE IF NOT EXISTS identity (id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), PRIMARY KEY(teamId,userId));
             CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, name TEXT NOT NULL, ownerUserId TEXT NOT NULL REFERENCES users(id));
-            CREATE TABLE IF NOT EXISTS machine_grants (machineId TEXT NOT NULL REFERENCES machines(id), spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(machineId, spaceId));
         `);
+        this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);
+        this.db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
         this.backendId = this.db
             .transaction(() => {
                 const existing = this.db.query('SELECT id FROM identity').get() as { id: string } | null;
@@ -84,7 +94,7 @@ export class BackendStore {
             })
             .immediate();
     }
-    private issue(principal: BackendPrincipal): BackendCredential {
+    issue(principal: BackendPrincipal): BackendCredential {
         const token = randomBytes(32).toString('base64url');
         this.db.run('INSERT INTO credentials VALUES (?,?)', [digest(token), JSON.stringify(principal)]);
         return { token, principal };
@@ -135,6 +145,15 @@ export class BackendStore {
                         'UPDATE task_spaces SET revision=revision+1 WHERE spaceId IN (SELECT id FROM spaces WHERE teamId=?)',
                         [teamId]
                     );
+                    // The user's machines stop being shared with the team, and the user loses the team's machines.
+                    this.db.run('UPDATE machines SET teamId=NULL, restricted=0 WHERE ownerUserId=? AND teamId=?', [
+                        userId,
+                        teamId,
+                    ]);
+                    this.db.run(
+                        'DELETE FROM machine_users WHERE userId=? AND machineId IN (SELECT id FROM machines WHERE teamId=?)',
+                        [userId, teamId]
+                    );
                 })
                 .immediate();
         else {
@@ -144,6 +163,9 @@ export class BackendStore {
                 [teamId, userId, role]
             );
         }
+    }
+    isMember(teamId: string, userId: string): boolean {
+        return !!this.db.query('SELECT 1 FROM memberships WHERE teamId=? AND userId=?').get(teamId, userId);
     }
     assertTeam(actor: BackendPrincipal, teamId: string): void {
         if (
@@ -173,49 +195,11 @@ export class BackendStore {
         this.assertAdmin(actor);
         return this.db.query('SELECT * FROM memberships WHERE teamId=?').all(teamId) as BackendMembership[];
     }
-    /** Stage 3 replaces this with worker-initiated pairing; until then the local administrator issues the credential. */
-    createMachine(
-        actor: BackendPrincipal,
-        name: string,
-        ownerUserId: string
-    ): { machine: BackendMachine; credential: BackendCredential } {
-        this.assertAdmin(actor);
-        return this.db.transaction(() => {
-            if (typeof ownerUserId !== 'string' || !this.db.query('SELECT 1 FROM users WHERE id=?').get(ownerUserId))
-                throw new BackendError('not_found');
-            const machine = { id: id(), name: nameOf(name), ownerUserId };
-            this.db.run('INSERT INTO machines VALUES (?,?,?)', [machine.id, machine.name, ownerUserId]);
-            return {
-                machine,
-                credential: this.issue({ backendId: this.backendId, kind: 'worker', machineId: machine.id }),
-            };
-        })();
-    }
-    setMachineGrant(actor: BackendPrincipal, machineId: string, spaceId: string, granted: boolean): void {
-        this.assertAdmin(actor);
-        if (
-            typeof granted !== 'boolean' ||
-            !this.db.query('SELECT 1 FROM machines WHERE id=?').get(machineId) ||
-            !this.db.query('SELECT 1 FROM spaces WHERE id=?').get(spaceId)
-        )
-            throw new BackendError(typeof granted !== 'boolean' ? 'invalid' : 'not_found');
-        if (granted) this.db.run('INSERT OR IGNORE INTO machine_grants VALUES (?,?)', [machineId, spaceId]);
-        else
-            this.db
-                .transaction(() => {
-                    this.db.run('DELETE FROM machine_grants WHERE machineId=? AND spaceId=?', [machineId, spaceId]);
-                    // A revoked machine can no longer settle its claims, so they are released here instead of blocking the tasks.
-                    this.db.run(
-                        `UPDATE task_claims SET state='released', reason='Machine access revoked', updatedAt=? WHERE machineId=?
-                    AND state IN ('pending','accepted') AND taskId IN (SELECT id FROM tasks WHERE spaceId=?)`,
-                        [Date.now(), machineId, spaceId]
-                    );
-                    this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [spaceId]);
-                })
-                .immediate();
-    }
     /** The Space a client member or a granted worker may use; a worker acts for its owner, who must still be a member. */
-    spaceFor(actor: BackendPrincipal, spaceId: string): { space: BackendSpace; machine?: BackendMachine } {
+    spaceFor(
+        actor: BackendPrincipal,
+        spaceId: string
+    ): { space: BackendSpace; machine?: { id: string; ownerUserId: string } } {
         const space = this.db.query('SELECT * FROM spaces WHERE id=?').get(spaceId) as BackendSpace | null;
         if (!space) throw new BackendError('not_found');
         if (actor.backendId !== this.backendId) throw new BackendError('forbidden');
@@ -226,12 +210,12 @@ export class BackendStore {
         if (actor.kind !== 'worker') throw new BackendError('forbidden');
         const machine = this.db
             .query(
-                `SELECT machines.* FROM machines
+                `SELECT machines.id, machines.ownerUserId FROM machines
                 JOIN machine_grants ON machine_grants.machineId=machines.id AND machine_grants.spaceId=?
                 JOIN memberships ON memberships.userId=machines.ownerUserId AND memberships.teamId=?
-                WHERE machines.id=?`
+                WHERE machines.id=? AND machines.revokedAt IS NULL`
             )
-            .get(spaceId, space.teamId, actor.machineId) as BackendMachine | null;
+            .get(spaceId, space.teamId, actor.machineId) as { id: string; ownerUserId: string } | null;
         if (!machine) throw new BackendError('forbidden');
         return { space, machine };
     }

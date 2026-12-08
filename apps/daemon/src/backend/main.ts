@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { acquireLock } from '../instance';
@@ -33,11 +33,28 @@ try {
     });
     const port = Number(process.env.CLOWDY_BACKEND_PORT ?? 0);
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid backend port');
-    server = startBackend(store, port);
-    writeFileSync(endpoint, JSON.stringify({ backendId: store.backendId, port: server.port, pid: process.pid }), {
+    // Beyond loopback only with TLS: CLOWDY_BACKEND_HOST, CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY (PEM files), and
+    // CLOWDY_BACKEND_ALLOWED_HOSTS (comma-separated names the backend is reached by, such as a Tailscale name).
+    const hostname = process.env.CLOWDY_BACKEND_HOST?.trim() || '127.0.0.1';
+    const cert = process.env.CLOWDY_BACKEND_TLS_CERT;
+    const key = process.env.CLOWDY_BACKEND_TLS_KEY;
+    if (!cert !== !key) throw new Error('CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY go together');
+    const allowedHosts = (process.env.CLOWDY_BACKEND_ALLOWED_HOSTS ?? '')
+        .split(',')
+        .map(host => host.trim())
+        .filter(Boolean);
+    server = startBackend(store, {
+        port,
+        hostname,
+        ...(cert && key && { tls: { cert: readFileSync(cert, 'utf8'), key: readFileSync(key, 'utf8') } }),
+        allowedHosts,
+    });
+    const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;
+    const url = `${cert ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${server.port}`;
+    writeFileSync(endpoint, JSON.stringify({ backendId: store.backendId, port: server.port, url, pid: process.pid }), {
         mode: 0o600,
     });
-    console.log(JSON.stringify({ backendId: store.backendId, port: server.port }));
+    console.log(JSON.stringify({ backendId: store.backendId, port: server.port, url }));
 } catch (error) {
     server?.stop(true);
     store?.close();

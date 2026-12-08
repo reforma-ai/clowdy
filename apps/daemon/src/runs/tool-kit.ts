@@ -26,7 +26,7 @@ export interface ToolDeps {
         | 'workflowRunTimeoutMs'
         | 'workflowCallTimeoutMs'
         | 'systemSkillsDir'
-        | 'backendLinksFile'
+        | 'dataDir'
     >;
     directQuestionDefault?: boolean;
     pauseQuestion?: (
