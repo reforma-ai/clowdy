@@ -729,13 +729,13 @@ async function checkRealComposer() {
         assert(await footerBelowField(), 'editing always needs a separate footer');
         assert(
             await child().webContents.executeJavaScript(`(() => {
-                const remove = document.querySelector('[aria-label="Delete comment"]');
+                const remove = document.querySelector('[aria-label="Remove comment"]');
                 const cancel = [...document.querySelectorAll('button')].find(button => button.textContent === 'Cancel');
                 const save = document.querySelector('[aria-label="Save comment"]');
                 return remove.getBoundingClientRect().right < cancel.getBoundingClientRect().left &&
                     cancel.getBoundingClientRect().right < save.getBoundingClientRect().left;
             })()`),
-            'editing footer must order Delete, Cancel, Save'
+            'editing footer must order Remove, Cancel, Save'
         );
         darkTheme = true;
         await run('document.documentElement.classList.add("dark")');

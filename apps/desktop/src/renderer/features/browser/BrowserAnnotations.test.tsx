@@ -643,7 +643,7 @@ describe('browser comment ownership', () => {
                 await settle(200);
             });
             expect(div.querySelector('textarea')?.value).toBe('Edited');
-            await press('Delete comment');
+            await press('Remove comment');
             expect(state.annotations).toEqual([]);
             expect(docMentions(draftOf(owner))).toEqual([]);
             expect(replace).toHaveBeenCalledTimes(2);
@@ -741,7 +741,7 @@ describe('browser comment card', () => {
                 [...div.querySelectorAll('button')].map(
                     button => button.getAttribute('aria-label') ?? button.textContent
                 )
-            ).toEqual(['Delete comment', 'Cancel', 'Save comment']);
+            ).toEqual(['Remove comment', 'Cancel', 'Save comment']);
             await act(() => div.querySelectorAll('button')[1]!.click());
             expect(onAction).toHaveBeenCalledExactlyOnceWith({ type: 'cancel' });
         } finally {

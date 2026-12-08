@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { Textarea } from '@clowdy/components/Textarea';
-import { Trash } from '@clowdy/icons/14';
 import { Comment, SendBold } from '@clowdy/icons/16';
 import { MAX_BROWSER_COMMENT_CHARS } from '@clowdy/protocol';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -113,21 +112,21 @@ export function AnnotationComposerCard({
                         <div className={styles.actions}>
                             {model.editing && (
                                 <Button
-                                    size="xs"
+                                    size="sm"
                                     color="secondary"
                                     variant="filling"
-                                    iconOnly
+                                    rounded
                                     className={styles.delete}
-                                    aria-label="Delete comment"
+                                    aria-label="Remove comment"
                                     isDisabled={model.pending}
                                     onPress={() => onAction({ type: 'delete' })}
                                 >
-                                    <Trash aria-hidden />
+                                    Remove
                                 </Button>
                             )}
                             {model.editing && (
                                 <Button
-                                    size="xs"
+                                    size="sm"
                                     rounded
                                     color="secondary"
                                     variant="filled"
@@ -138,7 +137,7 @@ export function AnnotationComposerCard({
                                 </Button>
                             )}
                             <Button
-                                size={model.editing ? 'xs' : 'sm'}
+                                size="sm"
                                 rounded
                                 variant="filled"
                                 color="accent"
