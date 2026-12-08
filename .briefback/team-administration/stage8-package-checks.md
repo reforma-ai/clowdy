@@ -101,3 +101,143 @@ flows. Windows, Safari, Firefox, x64 and other Linux distributions were not test
 No full repository suite, real user data, running app, external host or real account
 credentials were used. Independent Opus visual changes and their affected-flow
 recheck belong to the parent coordination.
+
+## Final integrated candidate after Opus review
+
+Continuation tested `da46e99021434d2d7911fb11e4e71b2259a9370b`: merge of
+`ce4a12da9` into this branch, preserving the preceding evidence and onboarding
+changes. No further production source changes. The previous sections describe the
+interim candidate; the observations below supersede their corresponding gaps.
+
+### Final package and browser
+
+`bun apps/daemon/scripts/server-bundle.ts /tmp/clo674-final-build 8.0.1 linux-arm64`
+exited 0. SHA-256:
+`3e2ceae669fe3418ebffab1f6c8465a9e472de7866dc0bed3b45363a3c84765e`.
+Copied to `clo674-package`, unpacked and ran
+`/tmp/clowdy-server-8.0.1-linux-arm64/install.sh --update-only` through `host.sh ssh`:
+exit 0, healthy systemd backend on 8.0.1 with its existing synthetic data.
+The second TLS backend was also stopped by its recorded fixture PID and restarted
+using the new package entry, preserving its synthetic data and disposable CA.
+
+`bun /tmp/clo674-evidence/final-check.ts` and
+`bun /tmp/clo674-evidence/final-tls-check.ts` each exited 0 with fresh account names.
+They repeated the prior administration/setup/recovery/invitation/access/lifecycle
+sequence against the final package, HTTP and explicitly CA-verified HTTPS.
+
+`node /tmp/clowdy-stage4-browser/clo674-final.mjs` exited 0: actual Chrome password
+login, typing the real pending Electron verification code, explicit Authorize
+desktop consent, completion page, and the final account page's This browser
+session indicator. Screenshot: `/tmp/clo674-evidence/final-account.png`.
+The old browser script initially timed out on the heading Organization, which
+Opus intentionally replaced; no product defect was inferred from that stale locator.
+
+`node /tmp/clowdy-stage4-browser/clo674-admin-final.mjs` exited 0. An independent
+administrator session opened the exact Space route, selected Marketing, changed
+its name to Marketing final and saved through the final browser editor. Capture:
+`/tmp/clo674-evidence/final-admin-profile.png`.
+
+### Actual Electron task UI against packaged backend
+
+Built `/tmp/clo674-evidence/native-ui.ts` with
+`bun build ... --target node --external electron --outfile /tmp/clo674-evidence/native-ui.mjs`
+(exit 0). Ran this checkout's actual Electron 45 binary with
+`--remote-debugging-port=53680 /tmp/clo674-evidence/native-ui.mjs`, cwd
+`apps/desktop`, isolated temporary user data. Final process exit 0.
+Vite ran from `apps/desktop` at port 53679; it was never started from the repo root.
+
+The real main-process BackendService signed in a different ordinary member using
+the Chrome consent above and real safeStorage. The hidden BrowserWindow loaded the
+actual renderer with `?fixtures=static`. Only the daemon/usage data remained static;
+the shared backend bridge was replaced by a small fixture preload/IPC wrapper
+calling the real BackendService for requests, connections and Manage actions. It
+used the actual final package's HTTP API, member credential, Spaces and task data.
+This wrapper is disclosed: it is not the installed app's complete production IPC
+registration/preload startup, and browser opening was captured instead of sent to
+the OS browser. Production IPC paths are separately covered by the focused tests.
+
+A synthetic task was created through the member's native API. After selecting its
+real shared Space, the driver pressed the ordinary Tasks navigation button, opened
+Final native assignment, pressed Change assignee and selected Marketing. A fresh
+backend board read and the task store both showed the stable AI profile ID
+`ai_d243a0aa-72c7-4fc6-8ef8-69a3001f07bc`. No execution was requested. The browser
+administrator then renamed the profile; native polling refreshed both the assigned
+label and the reopened picker to Marketing final without resetting the assignment.
+Captures: `final-native-assigned.png` and `final-native-refreshed.png` in the evidence
+folder. The first exploratory driver incorrectly searched for Assignee rather
+than Change assignee and set panel state without pressing Tasks; correcting those
+harness interactions exposed the normal controls, with no application fix.
+
+Opened native Space Settings and pressed the actual Manage Space and Manage
+Organization buttons. Through the fixture IPC wrapper, real BackendService checked
+the registered backend/account/access and produced exactly:
+
+- `/?organization=436eb8fc-dba0-4a9d-8a6d-871d0e2a1c77&page=space&space=661e669f-3c42-49f8-a013-4ebc3a58aad2`
+- `/?organization=436eb8fc-dba0-4a9d-8a6d-871d0e2a1c77&page=overview`
+
+Both used the saved origin `http://127.0.0.1:53674` and no credential in the URL.
+Capture: `final-native-manage.png`. The wrapper's done operation signed out through
+real BackendService and asserted the encrypted secret file was removed.
+
+Repeated `/tmp/clo674-evidence/native.mjs` in real Electron against the final TLS
+package with `bun /tmp/clo674-evidence/approve.ts` supplying CA-verified consent:
+both exited 0. Protected storage, exact Manage route and sign-out passed again.
+
+### Recovery, private chat and focused checks
+
+Independent packaged recovery passed on a separate disposable host. The current
+installer recovered a deliberately failed schema12→13 startup with expected exit 4,
+kept the upgraded database and restored healthy compatible data. Successful upgrade
+exited 0; incompatible ordinary rollback refused with exit 1; explicit backup restore
+exited 0, preserving an account written only after upgrading in the saved schema13
+copy. Full commands and limits: `stage8-recovery-checks.md`. This is actual package
+recovery, not merely the earlier generic installer source fixtures.
+
+`bun test apps/daemon/test/backend-chats.test.ts --timeout 20000 -t 'private chats stay private'`
+exited 0: 1 test, 13 assertions. It uses normal supported HTTP chat routes, real
+disposable fake-engine worker daemons and pairing, verifying private chat detail,
+items, messages and listing isolation plus denied forged execution. It runs current
+source rather than the Linux package; no direct database insertion creates the chat.
+This is the precise private-chat coverage, not an additional packaged chat claim.
+
+Final scoped commands, all exit 0:
+
+- `bun run --cwd apps/web test`: 34 tests in seven files
+- `bun test apps/daemon/test/backend-auth.test.ts apps/daemon/test/backend-browser-admin.test.ts --timeout 20000`: 15 tests, 131 assertions
+- `bun run --cwd apps/desktop test -- src/main/backends/service.test.ts src/main/backends/ipc.test.ts src/main/backends/signIn.test.ts src/main/backends/administration.test.ts src/renderer/features/backends/SharedPreferences.test.tsx src/renderer/features/backends/BackendsPage.test.tsx src/renderer/features/backends/sharedSpaceDirectory.test.ts`: 103 tests, seven files
+- `bun run --cwd apps/desktop typecheck`, `bun run --cwd apps/web typecheck`, `bun run --cwd apps/daemon typecheck`
+- `bunx biome check` over authHttp, backend auth/access tests, all web source, the five changed desktop administration components and protocol backend contract: 32 files, no findings
+
+Earlier unaffected schema evidence was reused, not rerun. No full repository suite.
+
+### Final artifacts, cleanup and coverage limits
+
+Sanitized fixture sources and recovery scripts:
+`/Users/bionic/Clowdy/verification/CLO-674/functional-da46e9902.tar.gz`, SHA-256
+`a4d7293fb8387f26d80476362b109b3e5be31129a7eead71bfea7565f6013c50`.
+Runtime JSON with synthetic credentials, CA private keys and databases is excluded.
+Final logs and screenshots remain under `/tmp/clo674-evidence`; recovery logs and
+scripts are identified in the recovery record. Drivers are development fixtures
+with absolute paths, not a supported product automation CLI.
+
+Both `clo674-package` and the reviewer's `clo674-recovery` were removed with
+`host.sh down`, exit 0, stopping all their services and foreground backend processes.
+Both native Electron processes exited 0. The owned Vite PID was terminated; tunnels
+ended when their container disappeared. A subsequent kill reported missing tunnel
+PIDs (exit 2), and process/container inventory confirmed no owned fixture remains.
+Other running containers and the user's running app were untouched.
+
+Remaining limits: Windows, x64, Safari/Firefox and other Linux distributions;
+actual OS browser delivery; adding a CA to the browser's OS trust store; complete
+installed desktop shell/preload wiring; a packaged-worker private-chat run. Browser
+consent was real Chrome over tunneled HTTP; authenticated TLS and protected storage
+were real native/HTTP client checks with explicit CA trust. The whole-interface
+visual review is the separate Opus record. Parent owns final acceptance and task
+closure; these bounds must remain visible when deciding it.
+
+Independent final evidence review found no factual corrections. It checked the
+available logs, scripts, recovery exit codes and archive/package hashes, without
+recreating removed hosts. Reproducibility limit: the archived native UI driver
+contains initial connection/navigation only; assignment, refresh and Manage were
+subsequent interactive CDP commands recorded above and in captures. The archive
+therefore is not a single-command replay of that entire native flow.
