@@ -45,7 +45,7 @@ A host runs one or both roles, each as its own systemd user service with its own
 | Role | Service | What it does | Data | Settings |
 | --- | --- | --- | --- | --- |
 | `daemon` (the default) | `clowdy-daemon.service` | Runs agents, terminals and worktrees. It is also the execution machine: it connects out to every backend it is paired with | `~/.local/share/clowdy/daemon` | `~/.config/clowdy/server.env` |
-| `backend` | `clowdy-backend.service` | Holds users, teams, Spaces, tasks and machine pairings for a team (`src/backend/README.md`). Runs no agents and needs no provider | `~/.local/share/clowdy/backend` | `~/.config/clowdy/backend.env` |
+| `backend` | `clowdy-backend.service` | Holds accounts, Organizations, Spaces, tasks and machine pairings (`src/backend/README.md`). Runs no agents and needs no provider | `~/.local/share/clowdy/backend` | `~/.config/clowdy/backend.env` |
 
 ```sh
 ./clowdy-server-<version>-linux-<arch>/install.sh --roles daemon,backend   # both on one host
@@ -56,20 +56,22 @@ clowdy-server roles set daemon,backend    # start the roles added, stop and disa
 
 `install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
 
-The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. A backend database from an earlier schema is refused at start, never migrated (see Upgrade below), and nothing moves between a daemon's database and a backend's.
+The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. A backend database of schema 9 is upgraded to schema 10 at its first start on a newer release, other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
 
 The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
 
 Administration and pairing, on the host:
 
 ```sh
-clowdy-server backend admin users                     # also user-create, team-create, member-set, machines, machine-grant, ...
+clowdy-server backend admin users                     # also user-create, user-disable, user-enable, credential-reset, audit
+clowdy-server backend admin org-create <name> <admin-user-id>   # an Organization with its first administrator
+clowdy-server backend admin member-set <org-id> <user-id> member <space-id>,<space-id>   # Selected Spaces; `all` for every Space
 clowdy-server backend admin pairing-create <user-id>  # a one-time code, 10 minutes
 clowdy-server machine pair <backend-url> <code> 'build host' [--ca cert.pem]
 clowdy-server machine memberships
 ```
 
-`backend admin` signs in with the administrator credential from the backend's own folder (and `CLOWDY_BACKEND_CA` from `backend.env` for a self-signed certificate); it never opens the database. `machine` pairs this host's daemon with a backend, on this host or another one; the running daemon connects within seconds.
+`backend admin` with no command lists them all. `team-create` is an older name of `org-create` and also needs the first administrator. It signs in with the administrator credential from the backend's own folder (and `CLOWDY_BACKEND_CA` from `backend.env` for a self-signed certificate); it never opens the database. `machine` pairs this host's daemon with a backend, on this host or another one; the running daemon connects within seconds.
 
 ## Commands
 
@@ -82,7 +84,7 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server logs [-f] [-n <lines>]` | The daemon's output, from `journalctl --user -u clowdy-daemon`. |
 | `clowdy-server run` | The daemon in the foreground, with the environment the unit gives it. Refuses while the service runs. |
 | `clowdy-server upgrade <tarball> [--force]` | Install a newer package beside this one and switch to it. See below. |
-| `clowdy-server rollback [--restore-backup] [--force]` | Switch to the previous release. |
+| `clowdy-server rollback [--restore-backup] [--force]` | Switch to the previous release, putting back the pre-upgrade databases with `--restore-backup`. |
 | `clowdy-server backup [<file>]` | A consistent copy of the database (`VACUUM INTO`), while the daemon runs. |
 | `clowdy-server uninstall [--purge]` | Remove the services and the releases. |
 | `clowdy-server roles`, `roles set <list> [--force]` | The roles of this host; start the roles added and stop those left out. |
@@ -91,7 +93,7 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server machine pair\|memberships\|leave\|link\|unlink` | This daemon's pairings with backends, and project links to Spaces. |
 | `clowdy-server --version`, `help` | The version of this package; the command list. |
 
-Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back, 5 the old version did not start either.
+Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
 
 ## Upgrade and roll back
 
@@ -108,9 +110,37 @@ If a `.sha256` file sits beside the tarball, it is checked first. Then:
 5. The daemon has 30 seconds to answer as the new version. If it does not, `current` goes back, the old release restarts, and the command exits 4. If the old release cannot start either, the copy from step 3 is put back and it is tried once more (exit 5 if that fails too).
 6. The previous release and the two newest pre-upgrade backups are kept. Backups you made with `backup` are never deleted.
 
-The steps above are the daemon's. With the backend role, `upgrade` also copies `backend.sqlite` to `<backend data>/backups/pre-upgrade-*.db` before the switch, restarts the backend if it was running, and waits for a new backend process to answer. If it does not, the old release is put back as in step 5 and the command exits 4. A release whose backend schema differs refuses the existing database rather than migrating it, so such an upgrade always rolls back: moving to it means a new, empty backend data folder, and the old one stays as it is. The same refusal stops a `rollback` to a release of an older backend schema, which then exits 1 with the backend down. The backend's database is therefore never changed by an upgrade; its pre-upgrade copy is for recovery by hand, and `rollback --restore-backup` restores the daemon's database only. A host without the daemon role skips the daemon's checks and copy.
+The steps above are the daemon's. A host without the daemon role skips its checks and copy.
 
-`clowdy-server rollback` switches to the previous release and restarts. A newer release may have migrated the database in a way the older one cannot read; `rollback --restore-backup` puts back the copy taken before the last upgrade (what is in the database now is saved first as `before-rollback-*.db`), and loses the changes made since the upgrade. A plain `rollback` keeps the record of that copy, so when the release it went back to cannot open the database, running `rollback --restore-backup` next puts the copy back under that release without switching again.
+### The backend database
+
+The backend's schema is `PRAGMA user_version` of `backend.sqlite`. Release by release:
+
+| Database | What a backend does with it at start |
+| --- | --- |
+| Its own schema | Opens it |
+| Schema 9, on a release of schema 10 | Writes a copy of it beside the database (`backend.v9-<time>-<id>.sqlite`, 0600), then upgrades it in one transaction: every account, Organization, Space, task and pairing stays, and existing members keep access to all Spaces. A failure leaves the schema 9 database as it was |
+| Any other schema, older or newer | Refuses it and does not start. A schema 9 release refuses a schema 10 database, so an older release cannot widen what Selected Spaces allow |
+
+With the backend role, `upgrade` (and `install` over another version) does this with the backend:
+
+1. A package older than the installed one is refused before anything changes, because the newer release may have upgraded the database and an older one cannot open it. Go back with `rollback` instead. `--force` tries the older package anyway: when its backend refuses the database, the upgrade goes back as in step 5 and the database is not touched.
+2. When the backend service runs (or restarts after a crash), it is stopped, and its database is copied to `<backend data>/backups/pre-upgrade-<time>-from-<old>.db`. The copy is taken while nothing writes, so it is exactly the database the new release opens. `state` records the copy, the release it was taken under, and its schema version. A copy that fails starts the backend again on the old release and changes nothing. A backend that runs outside the service (`backend run`) is copied while it writes, and keeps running the old release until you restart it.
+3. After the daemon, the backend starts on the new release, which upgrades a schema 9 database as above, and has 30 seconds to answer.
+4. If the daemon fails first, the backend starts again on the old release, with its database untouched.
+5. If the backend does not answer, it is stopped and `current` goes back. When the new release had changed the database's schema, the database as it left it is copied to `backups/failed-upgrade-<time>-to-<new>.db` and the pre-upgrade copy goes in its place: anything written on the new release is in that copy only. A database that cannot be copied aside, or a backend that does not stop, is never replaced: the backend is not started again on the old release and the command exits 5. Otherwise the old backend starts and the command exits 4.
+
+A backend that was not running is left stopped, and its database is upgraded at its next start. Nothing checks that start, so a `--force` downgrade with the backend stopped says so, and `rollback` is the way back if the backend then refuses the database. A version that is not numeric (`1.2.3-dev.1`) cannot be compared, so it is never refused as older.
+
+`rollback` with the backend role reads the schema version of the database first. When the newer release upgraded it since the copy, the release before cannot open it, so a plain `rollback` is refused and changes nothing. `rollback --restore-backup` then stops the backend, copies the database to `backups/before-rollback-<time>-from-<current>.db`, puts the pre-upgrade copy back, switches release and starts the backend again. What was written since the upgrade is lost from the database and kept only in that before-rollback copy. It refuses while a backend runs outside the service, and changes nothing when the backend does not stop or the copy cannot be taken. A backend database whose schema did not move is not put back, so it keeps what was written since; on a host with both roles `--restore-backup` then puts back only the daemon's database.
+
+Upgrading a schema 9 host: run the new package's `install.sh` (or `install --update-only` of the unpacked package), not the `clowdy-server upgrade` of the release installed now. The installed release's `upgrade` predates this recovery: it copies the backend while it runs and, if the new backend fails after the schema change, goes back without putting the copy back, which leaves the backend down until you restore the copy by hand (stop it, keep `backend.sqlite`, put the copy in its place, remove `backend.sqlite-wal` and `-shm`, start it).
+
+The pre-upgrade copies older than the two newest are pruned at each upgrade, except the ones `state` records for `rollback --restore-backup`. Copies made with `backup` or `backend backup`, `before-rollback-*` and `failed-upgrade-*` copies, and the backend's own `backend.v9-*.sqlite` are never deleted: remove them yourself once they are no longer needed.
+
+### Rolling back
+
+`clowdy-server rollback` switches to the previous release and restarts. A newer release may have migrated the daemon's database in a way the older one cannot read; `rollback --restore-backup` puts back the copy taken before the last upgrade (what is in the database now is saved first as `before-rollback-*.db`), and loses the changes made since the upgrade. A plain `rollback` keeps the record of that copy, so when the release it went back to cannot open the database, running `rollback --restore-backup` next puts the copy back under that release without switching again.
 
 `install --fresh-only` refuses an existing installation or retained data. `install --update-only` requires an existing installation, compares numeric versions under the installer lock, refuses an unknown or newer installed version, and leaves an equal version unchanged. Ordinary reinstall of the same version is also a no-op.
 
@@ -190,11 +220,11 @@ At the commit that added the pages, the package was built for linux-arm64, insta
 | --- | --- |
 | `~/.local/share/clowdy/server/releases/<version>/` | One unpacked package each |
 | `~/.local/share/clowdy/server/current` | The release the service runs |
-| `~/.local/share/clowdy/server/state` | The previous release, and the last upgrade's database copy with the release it was taken under, for `rollback` |
+| `~/.local/share/clowdy/server/state` | The previous release, and the last upgrade's database copies with the release each was taken under and the backend's schema version, for `rollback` |
 | `~/.local/share/clowdy/server/.lock` | The lock of the commands above |
 | `~/.local/share/clowdy/server/roles` | The roles of this host |
 | `~/.local/share/clowdy/daemon/` | The daemon's data: `clowdy.db`, `daemon.json` (port and token, 0600), `backend-worker.sqlite` (pairings, 0600), `backups/` |
-| `~/.local/share/clowdy/backend/` | The backend's data: `backend.sqlite`, `endpoint.json`, `local-credentials.json` (0600), `backups/` |
+| `~/.local/share/clowdy/backend/` | The backend's data: `backend.sqlite`, `endpoint.json`, `local-credentials.json` (0600), `backups/`, and `backend.v9-*.sqlite` when it upgraded a schema 9 database |
 | `~/.config/systemd/user/clowdy-daemon.service`, `clowdy-backend.service` | The units |
 | `~/.config/clowdy/server.env`, `backend.env` | Your settings, one file per role |
 
@@ -224,7 +254,7 @@ The files of the package:
 
 The package's `daemon/` folder also holds the roles' entries: `backend.js`, `backend-admin.js` and `machine.js` (`scripts/server-bundle.ts`). Its `web/` folder holds the backend's web pages, built by `apps/web`'s Vite config (see Web pages).
 
-Tests: `bun test server` in `apps/daemon`. `test-host/host.sh` gives a Docker host on which the whole cycle of both roles has been run (install, pairing, backend restart, backups, upgrade, a release whose backend does not start, rollback, role changes, purge): Ubuntu 24.04 on arm64 only. x64 hosts and other distributions have not been run with the backend role.
+Tests: `bun test server` in `apps/daemon`. `test-host/backend-upgrade.sh` runs the backend's schema 9 to 10 upgrade on such a host with packages it names, on synthetic data: a failed upgrade, the upgrade, downgrades, a refused `rollback` and `rollback --restore-backup`. It passed with the backend role alone and with both roles, on Ubuntu 24.04 arm64, with 1.0.0 built from `bb4bfabe0` and 2.0.0 and 2.0.1 from `b82d98465`; the packages had no web assets. `test-host/host.sh` gives a Docker host on which the whole cycle of both roles has been run (install, pairing, backend restart, backups, upgrade, a release whose backend does not start, rollback, role changes, purge): Ubuntu 24.04 on arm64 only. x64 hosts and other distributions have not been run with the backend role.
 
 ## Integrated thin-client smoke test
 
