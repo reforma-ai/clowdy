@@ -593,6 +593,11 @@ export class BackendChats {
         return this.db
             .transaction(() => {
                 this.requireUsable(chatId);
+                // A successful edit replaces its original item, so validate retries against the stored command first.
+                const retried = this.db
+                    .query('SELECT 1 FROM chat_commands WHERE chatId=? AND actorUserId=? AND id=?')
+                    .get(chatId, userId, commandId);
+                if (retried) return this.route(row, actor, userId, commandId, 'edit', { itemId, text }, text);
                 const item = this.db
                     .query('SELECT body, actorUserId FROM chat_items WHERE chatId=? AND itemId=?')
                     .get(chatId, itemId) as { body: string | null; actorUserId: string | null } | null;
@@ -606,14 +611,15 @@ export class BackendChats {
                 const others = this.db
                     .query(
                         `SELECT 1 FROM chat_items WHERE chatId=? AND runId=? AND itemSeq>? AND body IS NOT NULL
-                        AND json_extract(body,'$.body.kind')='user' AND (actorUserId IS NULL OR actorUserId!=?) LIMIT 1`
+                        AND json_extract(body,'$.body.kind')='user' AND json_extract(body,'$.body.from') IS NULL
+                        AND (actorUserId IS NULL OR actorUserId!=?) LIMIT 1`
                     )
                     .get(chatId, runId, itemSeq, userId);
                 const waiting = this.db
                     .query(
                         `SELECT 1 FROM chat_commands JOIN machine_requests ON machine_requests.machineId=?
                             AND machine_requests.requesterUserId=chat_commands.actorUserId AND machine_requests.id=chat_commands.requestId
-                        WHERE chat_commands.chatId=? AND chat_commands.kind='send' AND chat_commands.actorUserId!=?
+                        WHERE chat_commands.chatId=? AND chat_commands.kind IN ('send','edit') AND chat_commands.actorUserId!=?
                         AND machine_requests.state IN ('pending','delivered','accepted') LIMIT 1`
                     )
                     .get(row.machineId, chatId, userId);
@@ -652,11 +658,14 @@ export class BackendChats {
                     )
                     .get(userId, commandId, spaceId) as ChatRow | null;
                 const text = `${chatId}:${itemId}`;
-                if (prior)
+                if (prior) {
+                    if (body.visibility !== undefined && prior.visibility !== visibility)
+                        throw new BackendError('conflict', 'The command ID was used for another chat');
                     return {
                         chat: this.chat(prior),
                         command: this.route(prior, actor, userId, commandId, 'fork', {}, text, false),
                     };
+                }
                 this.requireUsable(chatId);
                 const item = this.db
                     .query('SELECT body FROM chat_items WHERE chatId=? AND itemId=?')
@@ -766,14 +775,22 @@ export class BackendChats {
         const fork = this.db.query("SELECT text FROM chat_commands WHERE chatId=? AND kind='fork'").get(chatId) as {
             text: string | null;
         } | null;
-        const sourceChatId = fork?.text?.slice(0, fork.text.indexOf(':'));
-        if (!sourceChatId) return null;
-        const copied = this.db
+        const cut = fork?.text?.indexOf(':') ?? -1;
+        if (!fork?.text || cut < 1) return null;
+        // Only what the fork copied: the run of the fork point, up to it.
+        const point = this.db
+            .query('SELECT runId, itemSeq FROM chat_items WHERE chatId=? AND itemId=?')
+            .get(fork.text.slice(0, cut), fork.text.slice(cut + 1)) as { runId: string; itemSeq: number } | null;
+        if (!point || itemSeq > point.itemSeq) return null;
+        const copies = this.db
             .query(
-                `SELECT actorUserId FROM chat_items WHERE chatId=? AND itemSeq=? AND actorUserId IS NOT NULL
-                AND json_extract(body,'$.body.kind')='user' AND json_extract(body,'$.body.text')=? LIMIT 1`
+                `SELECT DISTINCT actorUserId FROM chat_items WHERE chatId=? AND runId=? AND itemSeq=? AND body IS NOT NULL
+                AND json_extract(body,'$.body.kind')='user' AND json_extract(body,'$.body.from') IS NULL
+                AND json_extract(body,'$.body.text')=?`
             )
-            .get(sourceChatId, itemSeq, text) as { actorUserId: string } | null;
+            .all(fork.text.slice(0, cut), point.runId, itemSeq, text) as { actorUserId: string | null }[];
+        // One sender or none: an ambiguous copy is attributed to nobody.
+        const copied = copies.length === 1 && copies[0]?.actorUserId ? copies[0] : null;
         return copied?.actorUserId ?? null;
     }
 

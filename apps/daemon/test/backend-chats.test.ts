@@ -3,9 +3,12 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { BackendChats } from '../src/backend/chats';
 import { workerStoreFor } from '../src/backend/client';
+import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
+import { BackendTasks } from '../src/backend/tasks';
 import { WorkerChats } from '../src/backend/worker/chats';
 import { pairWithBackend } from '../src/backend/worker/pair';
 import { runsOfChat } from '../src/db/chats';
@@ -602,6 +605,10 @@ test('steer, small attachments, edits, forks and withdrawals use the daemon comm
     }, 'edit applied');
     expect(rewritten.fresh.actorUserId).toBe(f.aliceUser.id);
     expect(rewritten.rows.some(row => row.item?.body.kind === 'user' && row.item.body.text === 'see file')).toBe(false);
+    const retryEdit = (text: string) =>
+        f.api(f.alice.token, 'POST', path('edits'), { commandId: 'e1', itemId: first.itemId, text });
+    expect((await retryEdit('rewritten start')).status).toBe(200);
+    expect((await retryEdit('another rewrite')).status).toBe(409);
 
     // Bob forks at the newest answer: a chat of his on the same machine.
     const answer = await until(async () => {
@@ -872,6 +879,45 @@ test('shared history is safe: retries must match, an edit never drops a teammate
     await until(async () => (await f.chatOf(f.alice.token, forkId)).chat.state === 'ready', 'fork ready');
     expect((await userRow('hello from alice', forkId)).actorUserId).toBe(f.aliceUser.id);
     expect((await userRow('from bob', forkId)).actorUserId).toBe(f.bob.user.id);
+
+    // A fork retry that asks for another visibility is another chat, not the first one.
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', path('forks'), {
+                commandId: 'k1',
+                itemId: answer?.itemId,
+                visibility: 'private',
+            })
+        ).status
+    ).toBe(409);
+    expect(
+        (await f.api(f.alice.token, 'POST', path('forks'), { commandId: 'k1', itemId: answer?.itemId })).status
+    ).toBe(200);
+
+    // Only what the fork copied inherits a sender: a message past the fork point, even one that repeats a source message
+    // at the same position, belongs to nobody the backend can name.
+    const chats = new BackendChats(f.store, new BackendMachines(f.store), new BackendTasks(f.store));
+    const machineId = f.machineA.id;
+    const point = f.store.db
+        .query('SELECT runId, itemSeq FROM chat_items WHERE chatId=? AND itemId=?')
+        .get(chatId, answer?.itemId as string) as { runId: string; itemSeq: number };
+    const userItem = (id: string, runId: string, seq: number) => ({
+        id,
+        runId,
+        seq,
+        createdAt: 1,
+        body: { kind: 'user' as const, text: 'late words' },
+    });
+    const late = point.itemSeq + 50;
+    chats.ingest(machineId, chatId, {
+        kind: 'item',
+        item: userItem('late-src', point.runId, late) as never,
+        actorUserId: f.bob.user.id,
+    });
+    chats.ingest(machineId, forkId, { kind: 'item', item: userItem('late-fork', 'run-fork', late) as never });
+    expect(
+        f.store.db.query('SELECT actorUserId FROM chat_items WHERE chatId=? AND itemId=?').get(forkId, 'late-fork')
+    ).toEqual({ actorUserId: null });
 
     // A private chat forks only into a private chat.
     const secret = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
