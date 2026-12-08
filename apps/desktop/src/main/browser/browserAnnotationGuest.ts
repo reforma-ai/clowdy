@@ -716,6 +716,12 @@ function guestController(): Controller {
     function stopActivating(e: Event) {
         if (running && !suspended && e.isTrusted && !ownTarget(e)) suppress(e);
     }
+    // Space belongs to the comments while they run, held or not: the site neither scrolls nor types with it.
+    // Main only watches the key, because Chromium drops the release of a press main handles.
+    function keepSpace(e: KeyboardEvent) {
+        if (running && e.isTrusted && (e.code === 'Space' || e.key === ' ') && !e.metaKey && !e.ctrlKey && !e.altKey)
+            suppress(e);
+    }
     function space(held: boolean, point?: AnnotationGuestPoint | null) {
         if (point !== undefined) {
             lastPointer = point ? { x: point.x, y: point.y } : undefined;
@@ -920,6 +926,7 @@ function guestController(): Controller {
         window.addEventListener('pointercancel', reset, true);
         for (const event of ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart'])
             window.addEventListener(event, stopActivating, true);
+        for (const event of ['keydown', 'keypress', 'keyup'] as const) window.addEventListener(event, keepSpace, true);
         window.addEventListener('blur', blur);
         window.addEventListener('mouseout', mouseOut, true);
         document.addEventListener('mouseleave', leave);
@@ -946,6 +953,8 @@ function guestController(): Controller {
         window.removeEventListener('pointercancel', reset, true);
         for (const event of ['mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart'])
             window.removeEventListener(event, stopActivating, true);
+        for (const event of ['keydown', 'keypress', 'keyup'] as const)
+            window.removeEventListener(event, keepSpace, true);
         window.removeEventListener('blur', blur);
         window.removeEventListener('mouseout', mouseOut, true);
         document.removeEventListener('mouseleave', leave);

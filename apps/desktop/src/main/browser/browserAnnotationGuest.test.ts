@@ -86,6 +86,30 @@ describe('annotation guest isolated program', () => {
         expect(run('verify', result.selection!.sequence)).toBe(false);
     });
 
+    it('keeps trusted Space from the site while comments run, and only then', () => {
+        const press = (type: string, init: KeyboardEventInit, trusted = true) => {
+            const event = new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+            if (trusted) Object.defineProperty(event, 'isTrusted', { value: true });
+            const seen = vi.fn();
+            element.addEventListener(type, seen);
+            element.dispatchEvent(event);
+            element.removeEventListener(type, seen);
+            return { prevented: event.defaultPrevented, reached: seen.mock.calls.length > 0 };
+        };
+        const kept = { prevented: true, reached: false };
+        const passed = { prevented: false, reached: true };
+        for (const type of ['keydown', 'keypress', 'keyup'])
+            expect(press(type, { code: 'Space', key: ' ' })).toEqual(kept);
+        run('space', true);
+        expect(press('keydown', { code: 'Space', key: ' ', repeat: true })).toEqual(kept);
+        run('space', false);
+        expect(press('keydown', { code: 'Space', key: ' ' }, false)).toEqual(passed);
+        expect(press('keydown', { code: 'Space', key: ' ', metaKey: true })).toEqual(passed);
+        expect(press('keydown', { code: 'KeyA', key: 'a' })).toEqual(passed);
+        run('stop');
+        expect(press('keydown', { code: 'Space', key: ' ' })).toEqual(passed);
+    });
+
     it('hides the flying cursor on Space and restores it without another mouse move', () => {
         point('move', 35, 40);
         const cursor = shadow.querySelector<HTMLElement>('.annotation-cursor')!;
