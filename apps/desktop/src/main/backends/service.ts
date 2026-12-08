@@ -1,6 +1,7 @@
 import { BACKEND_PROTOCOL_VERSION, type BackendIdentity, type BackendUser } from '@clowdy/protocol';
 
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
+import { administrationAvailable } from './administration';
 import { type BackendTarget, callBackend } from './client';
 import { newBackendConnectionId } from './ids';
 import { BACKEND_TOKEN, type BackendSecrets } from './secrets';
@@ -618,6 +619,8 @@ export class BackendService implements BackendsBridge {
             throw new BackendInputError('This address now answers as another backend');
         if (identity.principal.kind !== 'client' || identity.principal.userId !== connection.user?.id)
             throw new BackendInputError('The backend answered as another account');
+        if (!(await administrationAvailable(resolved.target)))
+            throw new BackendInputError('This backend does not provide web administration');
         const url = new URL(checkBackendUrl(resolved.target.url));
         url.pathname = '/';
         url.search = '';

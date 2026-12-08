@@ -29,6 +29,7 @@ interface Fake {
     seen: { method?: string; url?: string; auth?: string; protocol?: string; body: string }[];
     /** Overrides the answer to the next requests: status and body. */
     answer: { status: number; body: unknown } | undefined;
+    webStatus?: number;
     stop(): Promise<void>;
 }
 
@@ -52,6 +53,11 @@ async function fakeBackend(backendId = 'remote-backend'): Promise<Fake> {
             response.writeHead(status, { 'content-type': 'application/json' });
             response.end(JSON.stringify(value));
         };
+
+        if (request.method === 'HEAD' && request.url === '/') {
+            response.writeHead(fake.webStatus ?? 200, { 'content-type': 'text/html; charset=utf-8' });
+            return response.end();
+        }
 
         if (fake.answer) return send(fake.answer.status, fake.answer.body);
 
@@ -646,5 +652,28 @@ test('connected local backend keeps administration in native settings', async ()
     const { instance, opened } = await service(local);
     await instance.start();
     await expect(instance.openAdministration('local')).rejects.toThrow('native settings');
+    expect(opened).toEqual([]);
+});
+
+test.each([404, 403, 302, 503])(
+    'administration does not open a browser when the registered web root returns %s',
+    async status => {
+        const fake = await backend();
+        const { instance, opened } = await service();
+        const connection = await instance.addRemote({ name: 'Same', url: fake.url, token: CLIENT });
+        fake.webStatus = status;
+        await expect(instance.openAdministration(connection.id)).rejects.toThrow('does not provide web administration');
+        expect(opened).toEqual([]);
+        expect(fake.seen.at(-1)).toMatchObject({ method: 'HEAD', url: '/', auth: undefined });
+    }
+);
+
+test('offline registered backend does not open a browser', async () => {
+    const fake = await backend();
+    const { instance, opened } = await service();
+    const connection = await instance.addRemote({ name: 'Same', url: fake.url, token: CLIENT });
+    await fake.stop();
+    fakes.splice(fakes.indexOf(fake), 1);
+    await expect(instance.openAdministration(connection.id)).rejects.toThrow();
     expect(opened).toEqual([]);
 });
