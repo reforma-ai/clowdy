@@ -235,7 +235,7 @@ The files of the package:
 
 The package's `daemon/` folder also holds the roles' entries: `backend.js`, `backend-admin.js` and `machine.js` (`scripts/server-bundle.ts`).
 
-Tests: `bun test server` in `apps/daemon`. `test-host/host.sh` gives a Docker host on which the whole cycle of both roles has been run (install, pairing, backend restart, backups, upgrade, a release whose backend does not start, rollback, role changes, purge): Ubuntu 24.04 on arm64 only. x64 hosts and other distributions have not been run with the backend role.
+Tests: `bun test server` in `apps/daemon`. `test-host/backend-upgrade.sh` runs the backend's schema 9 to 10 upgrade on such a host with packages it names, on synthetic data: a failed upgrade, the upgrade, downgrades, a refused `rollback` and `rollback --restore-backup`. It passed with the backend role alone and with both roles, on Ubuntu 24.04 arm64, with 1.0.0 built from `bb4bfabe0` and 2.0.0 and 2.0.1 from `b82d98465`; the packages had no web assets. `test-host/host.sh` gives a Docker host on which the whole cycle of both roles has been run (install, pairing, backend restart, backups, upgrade, a release whose backend does not start, rollback, role changes, purge): Ubuntu 24.04 on arm64 only. x64 hosts and other distributions have not been run with the backend role.
 
 ## Integrated thin-client smoke test
 
