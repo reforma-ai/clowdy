@@ -537,7 +537,7 @@ test('steer, small attachments, edits, forks and withdrawals use the daemon comm
     await until(async () => engine.turns.length === 1, 'first turn');
 
     // A steer reaches the running turn.
-    const steer = await f.api(f.bob.credential.token, 'POST', path('messages'), {
+    const steer = await f.api(f.alice.token, 'POST', path('messages'), {
         commandId: 's1',
         text: 'steer this way',
         mode: 'steer',
@@ -806,4 +806,94 @@ test('collaborators answer questions and decide approvals of a routed run; nothi
     expect((await respond(f.alice.token, 'o1', { itemId: second.itemId, decision: 'allow_always' })).status).toBe(200);
     await until(async () => asking.decisions.length === 2, 'owner decision reached the agent');
     expect(asking.decisions[1]).toBe('allow_always');
+}, 90_000);
+
+test('shared history is safe: retries must match, an edit never drops a teammate, forks keep senders and privacy', async () => {
+    const engine = forkingEngine(latch());
+    const f = await fixture(engine);
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'c1',
+        machineId: f.machineA.id,
+        text: 'hello from alice',
+    });
+    const chatId = created.body.chat.id as string;
+    const path = (rest: string) => `spaces/${f.space.id}/chats/${chatId}/${rest}`;
+    const userRow = (text: string, id = chatId, token = f.alice.token) =>
+        until(async () => {
+            const rows = (await f.itemsOf(token, id)).items;
+            return rows.find(row => row.item?.body.kind === 'user' && row.item.body.text === text);
+        }, `message ${text}`);
+    const first = await userRow('hello from alice');
+    await until(async () => (await f.chatOf(f.alice.token, chatId)).chat.runStatus === 'succeeded', 'first turn done');
+
+    // A retry under the same command ID must be the same message: mode and files included.
+    const file = (data: string) => [{ name: 'a.txt', data: Buffer.from(data).toString('base64') }];
+    const sent = await f.api(f.bob.credential.token, 'POST', path('messages'), {
+        commandId: 'r1',
+        text: 'from bob',
+        attachments: file('one'),
+    });
+    expect(sent.status).toBe(200);
+    const retry = (fields: Record<string, unknown>) =>
+        f.api(f.bob.credential.token, 'POST', path('messages'), { commandId: 'r1', text: 'from bob', ...fields });
+    expect((await retry({ attachments: file('one') })).status).toBe(200);
+    const otherFile = await retry({ attachments: file('two') });
+    expect(otherFile.status).toBe(409);
+    expect(JSON.stringify(otherFile.body)).not.toContain(Buffer.from('two').toString('base64'));
+    expect((await retry({ attachments: file('one'), mode: 'steer' })).status).toBe(409);
+    expect((await retry({})).status).toBe(409);
+    await userRow('from bob');
+    await until(
+        async () =>
+            (await f.chatOf(f.alice.token, chatId)).chat.runStatus === 'succeeded' &&
+            (await f.chatOf(f.alice.token, chatId)).commands.every(command => command.state === 'completed'),
+        'bob turn done'
+    );
+
+    // Alice may not rewrite from her first message: it would remove Bob's later one.
+    const edit = await f.api(f.alice.token, 'POST', path('edits'), {
+        commandId: 'e1',
+        itemId: first.itemId,
+        text: 'rewritten',
+    });
+    expect(edit.status).toBe(409);
+    expect(edit.body.message).toContain('fork');
+
+    // A fork keeps who said what.
+    const answer = await until(async () => {
+        const rows = (await f.itemsOf(f.alice.token, chatId)).items.filter(
+            row => row.item?.body.kind === 'assistant' && row.item.canFork
+        );
+        return rows.length >= 2 && rows.at(-1);
+    }, 'latest answer');
+    const forked = await f.api(f.alice.token, 'POST', path('forks'), { commandId: 'k1', itemId: answer?.itemId });
+    expect(forked.status).toBe(200);
+    const forkId = forked.body.chat.id as string;
+    await until(async () => (await f.chatOf(f.alice.token, forkId)).chat.state === 'ready', 'fork ready');
+    expect((await userRow('hello from alice', forkId)).actorUserId).toBe(f.aliceUser.id);
+    expect((await userRow('from bob', forkId)).actorUserId).toBe(f.bob.user.id);
+
+    // A private chat forks only into a private chat.
+    const secret = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'p1',
+        machineId: f.machineA.id,
+        visibility: 'private',
+        text: 'private plan',
+    });
+    const secretId = secret.body.chat.id as string;
+    const secretAnswer = await until(async () => {
+        const rows = (await f.itemsOf(f.alice.token, secretId)).items;
+        return rows.find(row => row.item?.body.kind === 'assistant' && row.item.canFork);
+    }, 'private answer');
+    const leak = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats/${secretId}/forks`, {
+        commandId: 'k2',
+        itemId: secretAnswer.itemId,
+        visibility: 'team',
+    });
+    expect(leak.status).toBe(403);
+    const kept = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats/${secretId}/forks`, {
+        commandId: 'k3',
+        itemId: secretAnswer.itemId,
+    });
+    expect(kept.body.chat.visibility).toBe('private');
 }, 90_000);
