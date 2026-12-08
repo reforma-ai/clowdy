@@ -2,6 +2,7 @@ export * from './agents';
 export * from './api';
 export * from './archiveRetention';
 export * from './backend';
+export * from './backendGithub';
 export * from './backendSettings';
 export * from './backendWorker';
 export * from './browser';

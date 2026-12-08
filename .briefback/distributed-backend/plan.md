@@ -190,7 +190,8 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** Client can read permitted history while execution machine is offline; Two allowed users can continue the same team chat on its original machine without duplicate turns; A private chat stays private; sharing history does not grant file/terminal/credential access; Restart and network loss preserve ordering, recover the acknowledged transcript and avoid duplicate ACP execution.
 **Verify:** Run/queue and stream tests; two-client fake-provider end-to-end disconnect/restart simulation; live ACP smoke.
-**Commits:** None yet.
+**Changes:** Backend `BackendChats` (`apps/daemon/src/backend/chats.ts`, `chatSchema.ts`) owns portable Space folders, chats pinned to one machine (`private`/`team`), routed create/send/cancel commands with the acting user (machine requests of `chat.*` ops only the chat routes make; idempotent by `commandId`), task start/link with a claim bound to the exact chat and machine (closed or held tasks refused; settled with the creation), and a durable per-chat transcript (`items?after=`, tombstones). Worker `WorkerChats` (`backend/worker/chats.ts`) provisions every Space folder (root mode, serialized per Space), links a local project, runs chats through the daemon's own `chat.create`/`chat.send`/`run.cancel` and ACP queue, and reports items, truncations and run status through a durable acknowledged outbox. Worker claims now must name a backend chat of the Space on that machine. Stage 6 resolved settings give the worktree branch prefix. Contract: `apps/daemon/src/backend/README.md` → Chats. Gaps: live ACP smoke through the backend, attachments/edit/fork/steer of routed chats, push of transcript changes, archive retention from resolved settings, desktop (Stage 7); a routed chat reuses a local project the owner already linked to the Space; a command pending past its hour expires while later ones run.
+**Commits:** `1699e93de` — chat routing, transcript and task start; `212095e8a` — review fixes (agent claim/release of its own routed task); follow-up commit — create-retry conflict and creation-only claim settlement. Checked: backend chat/tasks/machines/settings/provisioning tests 43 pass, daemon and protocol typecheck, Biome clean. In Review.
 
 ## Stage 6 — Scope settings and identity across clients and machines
 
@@ -219,7 +220,7 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** Change member preferences once and observe them on two machines; Team/Space policy cannot be overridden by unprivileged members; Machine-specific paths, tokens and installed models remain local.
 **Verify:** Settings precedence and isolation tests; two worker clients with different models and paths.
-**Commits:** None yet.
+**Commits:** `aa35bb457` — scoped settings API and worker resolution; parent checked 8 tests / 29 assertions exit 0. Actual execution and desktop integration remain Stages 5/7; Review.
 
 ## Stage 7 — Deliver one desktop across backends and machines
 
@@ -278,7 +279,9 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** Authorized team member clones/pushes/creates PR without configuring GitHub separately on every host; User can select personal account for Changes when authorized; Denied repository, revoked grant and another member continuing chat cannot use prior user's credentials.
 **Verify:** Scoped credential tests and live granted/denied GitHub test repositories; reuse CLO-635 evidence, not assume its live checks passed.
-**Commits:** None yet.
+**Backend slice:** Grant configuration and one-use worker authorization service implemented independently of Stage 7; see [service contract and remaining wiring](github-service.md). Stage acceptance stays open: worker Git/PR routing, Changes selection and live GitHub review are not delivered by this slice. Follow-up `eb1ebb8b` adds concrete installation issuer, trusted key configuration, admin HTTP/CLI binding provisioning and typed machine execution hook. Independent review fixed expiry race; 26 focused GitHub/settings tests (216 assertions), daemon typecheck, scoped Biome and whitespace checks passed. No live GitHub calls or full suite.
+
+**Commits:** `64f89837` — backend installation binding, repository grants, scoped worker authorization and trusted execution hook. Independently reviewed; 14 GitHub/settings tests and 97 native Git/PR tests passed, daemon/protocol typechecks and scoped Biome passed. See service handoff for execution and UI gaps.
 
 ## Stage 9 — Package and verify the integrated architecture
 

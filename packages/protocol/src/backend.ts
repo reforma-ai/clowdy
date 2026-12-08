@@ -1,3 +1,5 @@
+import type { StreamItem } from './domain';
+
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
 export type BackendId = string;
@@ -91,9 +93,18 @@ export interface BackendPairing {
  * `user` operations are open to every user allowed on the machine; `owner` operations only to its owner, as they may use the
  * owner's personal credentials or files.
  */
-export const BACKEND_MACHINE_OPS: Readonly<Record<'machine.ping', { access: 'user' | 'owner' }>> = {
+export const BACKEND_MACHINE_OPS: Readonly<
+    Record<'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel', { access: 'user' | 'owner' | 'chat' }>
+> = {
     /** Round trip through the worker; the worker answers with its time and the acting user. */
     'machine.ping': { access: 'user' },
+    /**
+     * `chat` operations are made only by the backend's chat routes, which build the payload from canonical records (folders,
+     * task text) after the chat's own access checks; `POST /v1/machines/:id/requests` refuses them.
+     */
+    'chat.create': { access: 'chat' },
+    'chat.send': { access: 'chat' },
+    'chat.cancel': { access: 'chat' },
 };
 export type BackendMachineOp = keyof typeof BACKEND_MACHINE_OPS;
 
@@ -137,12 +148,121 @@ export type BackendWorkerMessage =
     | { type: 'ack'; id: string; state: 'accepted' | 'rejected'; reason?: string }
     /** Sent until the backend answers `result-ack`; the worker keeps it in its outbox until then. */
     | { type: 'result'; id: string; ok: true; result: unknown }
-    | { type: 'result'; id: string; ok: false; error: string };
+    | { type: 'result'; id: string; ok: false; error: string }
+    /** One transcript entry of a chat pinned to this machine, from the worker's durable outbox; sent until `transcript-ack`. */
+    | { type: 'transcript'; seq: number; chatId: string; entry: BackendTranscriptEntry };
 /** Backend → worker. */
 export type BackendServerMessage =
     | { type: 'welcome'; backendId: BackendId; machineId: BackendMachineId }
     | BackendRequestEnvelope
-    | { type: 'result-ack'; id: string };
+    | { type: 'result-ack'; id: string }
+    | { type: 'transcript-ack'; seq: number };
+
+/**
+ * What a worker reports of a chat it executes. Applying an entry twice changes nothing: items are upserts by id, a truncation
+ * removes the same items again, a status is a value.
+ */
+export type BackendTranscriptEntry =
+    /** `actorUserId`: the user whose routed message this `user` item is. */
+    | { kind: 'item'; item: StreamItem; actorUserId?: BackendUserId }
+    /** An edit rewrote the run's stream from `fromSeq` on. */
+    | { kind: 'truncate'; runId: string; fromSeq: number }
+    /** The status of the chat's orchestrator run (`Run['status']`). */
+    | { kind: 'status'; runStatus: string };
+
+/** A portable folder of a Space: a Git repository by URL, or a plain folder each machine must map explicitly. */
+export interface BackendFolder {
+    id: BackendFolderId;
+    spaceId: BackendSpaceId;
+    name: string;
+    git: { url: string } | null;
+}
+/** `root`: the folder's checkout on the machine. `worktree`: a new worktree of a Git folder, made by the chat's first turn. */
+export type BackendChatWorkspace = { mode: 'root' } | { mode: 'worktree'; base?: string };
+/**
+ * A chat of a Space, pinned to the machine that executes it. `private`: its creator only; `team`: every member of the Space's
+ * team reads it, and those allowed on its machine continue it. Reading never grants anything on the machine.
+ */
+export interface BackendChat {
+    id: string;
+    spaceId: BackendSpaceId;
+    machineId: BackendMachineId;
+    visibility: 'private' | 'team';
+    creatorUserId: BackendUserId;
+    title: string;
+    folderId: BackendFolderId | null;
+    workspace: BackendChatWorkspace;
+    /** `pending` until the machine made it, `failed` with `error` when it could not. */
+    state: 'pending' | 'ready' | 'failed';
+    error?: string;
+    /** Tasks the chat works on (`start`) or was linked to. */
+    taskIds: string[];
+    /** Status of the orchestrator run as last reported by the machine; null before the first turn. */
+    runStatus: string | null;
+    /** The newest transcript sequence: a client reads `items?after=` from the last one it applied. */
+    seq: number;
+    createdAt: number;
+    updatedAt: number;
+}
+/** A routed user action on a chat, with who did it; its state is that of its machine request. */
+export interface BackendChatCommand {
+    id: string;
+    chatId: string;
+    kind: 'create' | 'send' | 'cancel';
+    actorUserId: BackendUserId;
+    text?: string;
+    state: BackendMachineRequest['state'];
+    error?: string;
+    createdAt: number;
+}
+/** One transcript row: the item as the machine last reported it, or a tombstone (`item: null`) after an edit removed it. */
+export interface BackendChatItem {
+    seq: number;
+    itemId: string;
+    item: StreamItem | null;
+    actorUserId: BackendUserId | null;
+}
+export interface BackendChatRoutes {
+    'GET /v1/spaces/:space/folders': { response: BackendFolder[] };
+    /** A member of the Space's team. `gitUrl` makes a Git folder; without it every machine must map the folder. */
+    'POST /v1/spaces/:space/folders': { body: { name: string; gitUrl?: string }; response: BackendFolder };
+    /** Chats the caller may read. */
+    'GET /v1/spaces/:space/chats': { response: BackendChat[] };
+    /**
+     * Creates the chat pinned to `machineId` and routes its creation (and first message) to the machine. `commandId` is the
+     * idempotency key. `taskId` starts the task: a pending claim bound to this machine and chat, refused for a closed task or one
+     * another execution holds; accepted when the machine made the chat, failed otherwise. Without `text` a task start sends the
+     * task as the first message.
+     */
+    'POST /v1/spaces/:space/chats': {
+        body: {
+            commandId: string;
+            machineId: BackendMachineId;
+            visibility?: 'private' | 'team';
+            title?: string;
+            folderId?: BackendFolderId;
+            workspace?: BackendChatWorkspace;
+            taskId?: string;
+            text?: string;
+        };
+        response: { chat: BackendChat; command: BackendChatCommand };
+    };
+    'GET /v1/spaces/:space/chats/:chat': { response: { chat: BackendChat; commands: BackendChatCommand[] } };
+    /** Transcript rows changed after `after` (0 by default), in sequence order. Readable while the machine is offline. */
+    'GET /v1/spaces/:space/chats/:chat/items': {
+        query: { after?: string };
+        response: { seq: number; items: BackendChatItem[] };
+    };
+    /** A reader allowed on the chat's machine. Idempotent by `commandId`; sends are delivered in the order they were accepted. */
+    'POST /v1/spaces/:space/chats/:chat/messages': {
+        body: { commandId: string; text: string };
+        response: BackendChatCommand;
+    };
+    /** Stops the chat's running turn; the same access as a message. */
+    'POST /v1/spaces/:space/chats/:chat/cancel': { body: { commandId: string }; response: BackendChatCommand };
+    /** Links a task of the Space to the chat, without claiming it. */
+    'POST /v1/spaces/:space/chats/:chat/tasks': { body: { taskId: string }; response: BackendChat };
+}
 
 /** Who wrote a task row: a member through a client, or an agent run on a granted machine. */
 export type BackendActor =

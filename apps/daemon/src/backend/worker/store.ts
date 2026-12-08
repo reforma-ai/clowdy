@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { BackendId, BackendMachineId, BackendRequestEnvelope, BackendWorkerMessage } from '@clowdy/protocol';
+import type { FolderLink } from '../../workspace-provisioning';
 
 /** One backend this machine is paired with. `token` is its worker credential there. */
 export interface WorkerMembership {
@@ -23,6 +24,21 @@ export interface WorkerReceipt {
     /** The result message; sent until the backend acknowledges it, and again if the request is ever delivered again. */
     result: Extract<BackendWorkerMessage, { type: 'result' }> | null;
     resultAcked: boolean;
+}
+
+/** A backend chat this machine executes, and the local chat that runs it. */
+export interface WorkerChatLink {
+    backendId: BackendId;
+    chatId: string;
+    localChatId: string;
+    projectId: string;
+}
+export interface TranscriptRow {
+    seq: number;
+    backendId: BackendId;
+    chatId: string;
+    key: string | null;
+    entry: string;
 }
 
 const FILE = 'backend-worker.sqlite';
@@ -53,6 +69,14 @@ export class WorkerStore {
             CREATE TABLE IF NOT EXISTS receipts (backendId TEXT NOT NULL, id TEXT NOT NULL, op TEXT NOT NULL,
                 state TEXT NOT NULL CHECK(state IN ('accepted','completed','failed')), result TEXT, resultAcked INTEGER NOT NULL DEFAULT 0,
                 createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(backendId, id));
+            CREATE TABLE IF NOT EXISTS folder_links (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
+                folderId TEXT NOT NULL, rootPath TEXT NOT NULL, PRIMARY KEY(backendId, spaceId, folderId));
+            CREATE TABLE IF NOT EXISTS chat_links (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, chatId TEXT NOT NULL,
+                localChatId TEXT NOT NULL UNIQUE, projectId TEXT NOT NULL, PRIMARY KEY(backendId, chatId));
+            CREATE TABLE IF NOT EXISTS transcript_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, backendId TEXT NOT NULL, chatId TEXT NOT NULL,
+                key TEXT, entry TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS transcript_outbox_key ON transcript_outbox(backendId, chatId, key);
+            CREATE TABLE IF NOT EXISTS pending_authors (seq INTEGER PRIMARY KEY AUTOINCREMENT, localChatId TEXT NOT NULL, userId TEXT NOT NULL, text TEXT NOT NULL);
         `);
         // Made once, kept for good: the same worker pairing again is the same machine to a backend.
         this.db.run('INSERT OR IGNORE INTO machine VALUES (1, ?)', [crypto.randomUUID()]);
@@ -86,6 +110,9 @@ export class WorkerStore {
 
     removeMembership(backendId: string): void {
         this.db.transaction(() => {
+            this.db.run('DELETE FROM transcript_outbox WHERE backendId=?', [backendId]);
+            this.db.run('DELETE FROM folder_links WHERE backendId=?', [backendId]);
+            this.db.run('DELETE FROM chat_links WHERE backendId=?', [backendId]);
             this.db.run('DELETE FROM project_links WHERE backendId=?', [backendId]);
             this.db.run('DELETE FROM receipts WHERE backendId=?', [backendId]);
             this.db.run('DELETE FROM memberships WHERE backendId=?', [backendId]);
@@ -121,6 +148,111 @@ export class WorkerStore {
         } | null;
         const membership = row && this.membership(row.backendId);
         return row && membership ? { projectId, spaceId: row.spaceId, membership } : undefined;
+    }
+
+    /** The local project of a backend Space, if one is linked. */
+    projectOf(backendId: string, spaceId: string): string | undefined {
+        return (
+            this.db
+                .query('SELECT projectId FROM project_links WHERE backendId=? AND spaceId=? ORDER BY projectId LIMIT 1')
+                .get(backendId, spaceId) as { projectId: string } | null
+        )?.projectId;
+    }
+
+    /** Owner configuration: an existing checkout on this machine stands for a Space folder (never taken from a request). */
+    mapFolder(backendId: string, spaceId: string, folderId: string, rootPath: string): void {
+        if (!this.membership(backendId)) throw new Error('This machine is not paired with that backend');
+        this.db.run(
+            'INSERT INTO folder_links VALUES (?,?,?,?) ON CONFLICT(backendId, spaceId, folderId) DO UPDATE SET rootPath=excluded.rootPath',
+            [backendId, spaceId, folderId, rootPath]
+        );
+    }
+
+    folderLinks(backendId: string, spaceId: string): FolderLink[] {
+        return this.db
+            .query('SELECT * FROM folder_links WHERE backendId=? AND spaceId=?')
+            .all(backendId, spaceId) as FolderLink[];
+    }
+
+    linkChat(link: WorkerChatLink): void {
+        this.db.run('INSERT OR IGNORE INTO chat_links VALUES (?,?,?,?)', [
+            link.backendId,
+            link.chatId,
+            link.localChatId,
+            link.projectId,
+        ]);
+    }
+
+    chatLink(backendId: string, chatId: string): WorkerChatLink | undefined {
+        return (
+            (this.db
+                .query('SELECT * FROM chat_links WHERE backendId=? AND chatId=?')
+                .get(backendId, chatId) as WorkerChatLink | null) ?? undefined
+        );
+    }
+
+    /** The backend chat a local chat executes, if it is a routed one. */
+    chatOfLocal(localChatId: string): WorkerChatLink | undefined {
+        return (
+            (this.db.query('SELECT * FROM chat_links WHERE localChatId=?').get(localChatId) as WorkerChatLink | null) ??
+            undefined
+        );
+    }
+
+    chatLinks(): WorkerChatLink[] {
+        return this.db.query('SELECT * FROM chat_links').all() as WorkerChatLink[];
+    }
+
+    /**
+     * Queues a transcript entry. An unsent change of the same item (or status) is replaced by a newer row, so the backend gets
+     * the latest version and an acknowledgment of the older row never drops the newer one.
+     */
+    enqueueTranscript(backendId: string, chatId: string, key: string | null, entry: unknown): TranscriptRow {
+        return this.db
+            .transaction(() => {
+                if (key) {
+                    const older = this.db
+                        .query('DELETE FROM transcript_outbox WHERE backendId=? AND chatId=? AND key=? RETURNING entry')
+                        .get(backendId, chatId, key) as { entry: string } | null;
+                    // The sender of a message is known once, at its first version: a newer version keeps it.
+                    const actorUserId = older && (JSON.parse(older.entry) as { actorUserId?: string }).actorUserId;
+                    if (actorUserId && !(entry as { actorUserId?: string }).actorUserId)
+                        entry = { ...(entry as object), actorUserId };
+                }
+                return this.db
+                    .query('INSERT INTO transcript_outbox (backendId, chatId, key, entry) VALUES (?,?,?,?) RETURNING *')
+                    .get(backendId, chatId, key, JSON.stringify(entry)) as TranscriptRow;
+            })
+            .immediate();
+    }
+
+    transcriptOutbox(backendId: string): TranscriptRow[] {
+        return this.db
+            .query('SELECT * FROM transcript_outbox WHERE backendId=? ORDER BY seq')
+            .all(backendId) as TranscriptRow[];
+    }
+
+    transcriptAcked(backendId: string, seq: number): void {
+        this.db.run('DELETE FROM transcript_outbox WHERE backendId=? AND seq=?', [backendId, seq]);
+    }
+
+    /** Who sent a routed message, until its item appears in the chat's stream. */
+    expectAuthor(localChatId: string, userId: string, text: string): void {
+        this.db.run('INSERT INTO pending_authors (localChatId, userId, text) VALUES (?,?,?)', [
+            localChatId,
+            userId,
+            text,
+        ]);
+    }
+
+    /** The oldest routed sender of this text in the chat, taken once. */
+    takeAuthor(localChatId: string, text: string): string | undefined {
+        const row = this.db
+            .query('SELECT seq, userId FROM pending_authors WHERE localChatId=? AND text=? ORDER BY seq LIMIT 1')
+            .get(localChatId, text) as { seq: number; userId: string } | null;
+        if (!row) return undefined;
+        this.db.run('DELETE FROM pending_authors WHERE seq=?', [row.seq]);
+        return row.userId;
     }
 
     private receiptOf(row: Record<string, unknown> | null): WorkerReceipt | null {
