@@ -35,7 +35,7 @@ export function ComposerSendSlot({
     const hasMessage = useHasWords(docBox, docKey, pageDoc) || hasOther;
 
     return (
-        <Unavailable label={label ?? 'Send'} hint={hasMessage ? blockedHint : undefined}>
+        <Unavailable label={label ?? 'Send'} hint={hasMessage && !send.isPending ? blockedHint : undefined}>
             <ComposerSend
                 {...send}
                 label={label}

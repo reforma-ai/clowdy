@@ -46,23 +46,9 @@ export function ComposerSend({
     onSend,
     onStop,
 }: ComposerSendProps) {
-    if (running && !canSend) {
-        return (
-            <Button
-                color="primary"
-                size="sm"
-                iconOnly
-                rounded
-                isPending={isStopping}
-                aria-label="Stop"
-                tooltip="Stop"
-                onPress={onStop}
-            >
-                <Spinner size="unset" className={styles.stopRing} aria-hidden />
-                <StopBold />
-            </Button>
-        );
-    }
+    const stop = running && !canSend && !isPending;
+    const pending = isPending || (stop && isStopping);
+    const name = stop ? 'Stop' : label;
 
     return (
         <Button
@@ -70,13 +56,15 @@ export function ComposerSend({
             size="sm"
             iconOnly
             rounded
-            isDisabled={!canSend || blocked}
-            isPending={isPending}
-            aria-label={label}
-            tooltip={tooltipHint ?? tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter')}
-            onPress={onSend}
+            isDisabled={!stop && !pending && (!canSend || blocked)}
+            isPending={pending}
+            spinnerPlacement="none"
+            aria-label={name}
+            tooltip={stop ? name : (tooltipHint ?? tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter'))}
+            onPress={stop ? onStop : onSend}
         >
-            <SendBold />
+            {(pending || stop) && <Spinner size="unset" className={styles.stopRing} aria-hidden />}
+            {stop ? <StopBold /> : !pending && <SendBold />}
         </Button>
     );
 }
