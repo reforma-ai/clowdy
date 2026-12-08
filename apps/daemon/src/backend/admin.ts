@@ -35,9 +35,18 @@ switch (command) {
         path = '/v1/memberships';
         body = { teamId: args[0], userId: args[1], role: null };
         break;
+    case 'machine-create':
+        path = '/v1/machines';
+        body = { name: args[0], ownerUserId: args[1] };
+        break;
+    case 'machine-grant':
+    case 'machine-revoke':
+        path = '/v1/machine-grants';
+        body = { machineId: args[0], spaceId: args[1], granted: command === 'machine-grant' };
+        break;
     default:
         throw new Error(
-            'Expected users, teams, memberships <team>, user-create <name>, team-create <name>, member-set <team> <user> <admin|member>, member-remove <team> <user>'
+            'Expected users, teams, memberships <team>, user-create <name>, team-create <name>, member-set <team> <user> <admin|member>, member-remove <team> <user>, machine-create <name> <owner user>, machine-grant <machine> <space>, machine-revoke <machine> <space>'
         );
 }
 const response = await fetch(`http://127.0.0.1:${port}${path}`, {

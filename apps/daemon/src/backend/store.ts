@@ -3,8 +3,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { TASK_SCHEMA } from './taskSchema';
+
 import type {
     BackendCredential,
+    BackendMachine,
     BackendMembership,
     BackendPrincipal,
     BackendSpace,
@@ -14,9 +17,14 @@ import type {
 
 const id = () => crypto.randomUUID();
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict';
 export class BackendError extends Error {
-    constructor(public readonly code: 'unauthorized' | 'forbidden' | 'invalid' | 'not_found') {
-        super(code);
+    constructor(
+        public readonly code: BackendErrorCode,
+        /** Safe to show to the caller; never contains credentials. */
+        public readonly detail?: string
+    ) {
+        super(detail ?? code);
     }
 }
 export interface BackendBootstrap {
@@ -46,7 +54,10 @@ export class BackendStore {
             CREATE TABLE IF NOT EXISTS memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), PRIMARY KEY(teamId,userId));
             CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, name TEXT NOT NULL, ownerUserId TEXT NOT NULL REFERENCES users(id));
+            CREATE TABLE IF NOT EXISTS machine_grants (machineId TEXT NOT NULL REFERENCES machines(id), spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(machineId, spaceId));
         `);
+        this.db.exec(TASK_SCHEMA);
         this.backendId = this.db
             .transaction(() => {
                 const existing = this.db.query('SELECT id FROM identity').get() as { id: string } | null;
@@ -109,7 +120,23 @@ export class BackendStore {
             !this.db.query('SELECT id FROM teams WHERE id=?').get(teamId)
         )
             throw new BackendError('not_found');
-        if (role === null) this.db.run('DELETE FROM memberships WHERE teamId=? AND userId=?', [teamId, userId]);
+        if (role === null)
+            this.db
+                .transaction(() => {
+                    this.db.run('DELETE FROM memberships WHERE teamId=? AND userId=?', [teamId, userId]);
+                    // The user's machines lose the team's Spaces with the membership: their live claims would block the tasks for good.
+                    this.db.run(
+                        `UPDATE task_claims SET state='released', reason='Machine access revoked', updatedAt=? WHERE state IN ('pending','accepted')
+                    AND machineId IN (SELECT id FROM machines WHERE ownerUserId=?)
+                    AND taskId IN (SELECT tasks.id FROM tasks JOIN spaces ON spaces.id=tasks.spaceId WHERE spaces.teamId=?)`,
+                        [Date.now(), userId, teamId]
+                    );
+                    this.db.run(
+                        'UPDATE task_spaces SET revision=revision+1 WHERE spaceId IN (SELECT id FROM spaces WHERE teamId=?)',
+                        [teamId]
+                    );
+                })
+                .immediate();
         else {
             if (role !== 'admin' && role !== 'member') throw new BackendError('invalid');
             this.db.run(
@@ -145,6 +172,77 @@ export class BackendStore {
     memberships(actor: BackendPrincipal, teamId: string): BackendMembership[] {
         this.assertAdmin(actor);
         return this.db.query('SELECT * FROM memberships WHERE teamId=?').all(teamId) as BackendMembership[];
+    }
+    /** Stage 3 replaces this with worker-initiated pairing; until then the local administrator issues the credential. */
+    createMachine(
+        actor: BackendPrincipal,
+        name: string,
+        ownerUserId: string
+    ): { machine: BackendMachine; credential: BackendCredential } {
+        this.assertAdmin(actor);
+        return this.db.transaction(() => {
+            if (typeof ownerUserId !== 'string' || !this.db.query('SELECT 1 FROM users WHERE id=?').get(ownerUserId))
+                throw new BackendError('not_found');
+            const machine = { id: id(), name: nameOf(name), ownerUserId };
+            this.db.run('INSERT INTO machines VALUES (?,?,?)', [machine.id, machine.name, ownerUserId]);
+            return {
+                machine,
+                credential: this.issue({ backendId: this.backendId, kind: 'worker', machineId: machine.id }),
+            };
+        })();
+    }
+    setMachineGrant(actor: BackendPrincipal, machineId: string, spaceId: string, granted: boolean): void {
+        this.assertAdmin(actor);
+        if (
+            typeof granted !== 'boolean' ||
+            !this.db.query('SELECT 1 FROM machines WHERE id=?').get(machineId) ||
+            !this.db.query('SELECT 1 FROM spaces WHERE id=?').get(spaceId)
+        )
+            throw new BackendError(typeof granted !== 'boolean' ? 'invalid' : 'not_found');
+        if (granted) this.db.run('INSERT OR IGNORE INTO machine_grants VALUES (?,?)', [machineId, spaceId]);
+        else
+            this.db
+                .transaction(() => {
+                    this.db.run('DELETE FROM machine_grants WHERE machineId=? AND spaceId=?', [machineId, spaceId]);
+                    // A revoked machine can no longer settle its claims, so they are released here instead of blocking the tasks.
+                    this.db.run(
+                        `UPDATE task_claims SET state='released', reason='Machine access revoked', updatedAt=? WHERE machineId=?
+                    AND state IN ('pending','accepted') AND taskId IN (SELECT id FROM tasks WHERE spaceId=?)`,
+                        [Date.now(), machineId, spaceId]
+                    );
+                    this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [spaceId]);
+                })
+                .immediate();
+    }
+    /** The Space a client member or a granted worker may use; a worker acts for its owner, who must still be a member. */
+    spaceFor(actor: BackendPrincipal, spaceId: string): { space: BackendSpace; machine?: BackendMachine } {
+        const space = this.db.query('SELECT * FROM spaces WHERE id=?').get(spaceId) as BackendSpace | null;
+        if (!space) throw new BackendError('not_found');
+        if (actor.backendId !== this.backendId) throw new BackendError('forbidden');
+        if (actor.kind === 'client') {
+            this.assertTeam(actor, space.teamId);
+            return { space };
+        }
+        if (actor.kind !== 'worker') throw new BackendError('forbidden');
+        const machine = this.db
+            .query(
+                `SELECT machines.* FROM machines
+                JOIN machine_grants ON machine_grants.machineId=machines.id AND machine_grants.spaceId=?
+                JOIN memberships ON memberships.userId=machines.ownerUserId AND memberships.teamId=?
+                WHERE machines.id=?`
+            )
+            .get(spaceId, space.teamId, actor.machineId) as BackendMachine | null;
+        if (!machine) throw new BackendError('forbidden');
+        return { space, machine };
+    }
+    /** Spaces of the client's current teams. */
+    spaces(actor: BackendPrincipal): BackendSpace[] {
+        if (actor.backendId !== this.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
+        return this.db
+            .query(
+                'SELECT spaces.* FROM spaces JOIN memberships ON memberships.teamId=spaces.teamId WHERE memberships.userId=? ORDER BY spaces.id'
+            )
+            .all(actor.userId) as BackendSpace[];
     }
     createSpace(actor: BackendPrincipal, teamId: string, name: string): BackendSpace {
         this.assertTeam(actor, teamId);

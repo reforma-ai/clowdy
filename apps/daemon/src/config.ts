@@ -14,6 +14,11 @@ export interface Config {
     workspacesDir: string;
     /** 0 picks a random free port. */
     port: number;
+    /**
+     * `CLOWDY_BACKEND_LINKS`: an absolute path to a private JSON list of `{ projectId, url, token, spaceId }`. A linked project's tasks
+     * live on that collaboration backend Space; its agent task tools call the backend and local task commands are refused.
+     */
+    backendLinksFile?: string;
     token: string;
     direct?: { host: string; port: number };
     /** Origins besides `app://clowdy` that may call the API from a browser page, for development tools: a Vite dev server, say. */
@@ -198,6 +203,7 @@ export function loadConfig(
     return {
         direct,
         dataDir: daemonDataDir({ platform, home: homedir(), env }),
+        ...(backendLinksFile(env) && { backendLinksFile: backendLinksFile(env) }),
         projectsDir: env.CLOWDY_PROJECTS_DIR || join(homedir(), 'Clowdy', 'projects'),
         personalDir: env.CLOWDY_PERSONAL_DIR || join(homedir(), 'Clowdy', 'Personal'),
         workspacesDir: env.CLOWDY_WORKSPACES_DIR || join(homedir(), 'Clowdy', 'workspaces'),
@@ -296,4 +302,10 @@ export function loadConfig(
             ? env.CLOWDY_USER_SKILLS_DIRS.split(delimiter).filter(Boolean)
             : [join(homedir(), '.claude', 'skills'), join(homedir(), '.agents', 'skills')],
     };
+}
+
+function backendLinksFile(env: Env): string | undefined {
+    const file = env.CLOWDY_BACKEND_LINKS?.trim();
+    if (file && !isAbsolute(file)) throw new ConfigError('CLOWDY_BACKEND_LINKS must be an absolute path');
+    return file || undefined;
 }
