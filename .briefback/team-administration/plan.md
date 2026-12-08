@@ -230,7 +230,9 @@ The independent package smoke can proceed first. The identity and Space access f
 
 **Done when:** The user can tell which settings belong to the current machine/application and open the correct backend/Space admin. A solo local installation needs no additional setup, and switching backends does not overwrite other settings.
 **Verify:** Desktop settings/bridge tests, hidden Electron navigation review for same-named Spaces and unavailable backend.
-**Commits:** None yet.
+**Commits (partial; Electron visual acceptance open):** `627e6a198` registered administration navigation; `8b224e5ca` web availability verification; integrated at `89bf04acb`.
+
+**Checks:** Independently reviewed. Integrated candidate `89bf04acb`: seven focused desktop suites, 103 tests and desktop typecheck passed (exit 0). Hidden Electron Backends Settings rendered, but the shared Space Settings fixture fails before rendering with React lazy initializer error. Both Vite and built fixture reproduced it. See `stage7-desktop-checks.md`. Need to distinguish fixture versus product defect, resolve it and verify the actual shared Space navigation. OS browser delivery, TLS and Windows remain unverified.
 
 ## Stage 8 — Integrated acceptance and self-hosted onboarding guide
 
