@@ -24,8 +24,8 @@ import type {
     BackendUser,
 } from '@clowdy/protocol';
 
-/** Raised when a table changes. v9 is upgraded in place after a backup; anything else older, or newer, is refused. */
-export const SCHEMA_VERSION = 12;
+/** Versioned upgrades from v9 onward preserve private recoverable copies; unknown versions are refused. */
+export const SCHEMA_VERSION = 13;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -56,7 +56,7 @@ const CORE_SCHEMA = `
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, disabledAt INTEGER);
     CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected')), PRIMARY KEY(teamId,userId));
-    CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL, archivedAt INTEGER);
     CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
 `;
 /** Tables v10 added; the v9 upgrade creates them without IF NOT EXISTS, so a clash fails the upgrade instead of mixing layouts. */
@@ -141,7 +141,7 @@ export class BackendStore {
             this.upgradeBackup ??= backup;
         } else if (existing && version > SCHEMA_VERSION)
             throw new Error('The backend database was made by a newer version; run that version or restore its backup');
-        else if (existing && version !== SCHEMA_VERSION && version !== 11)
+        else if (existing && version !== SCHEMA_VERSION && version !== 11 && version !== 12)
             throw new Error(
                 'The backend database was made by an earlier version; start the backend on an empty directory'
             );
@@ -161,6 +161,26 @@ export class BackendStore {
                         JSON.stringify({ from: 11, to: 12, backup: basename(backup) }),
                     ]);
                     this.db.exec('PRAGMA user_version=12');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 12) {
+            const backup = join(directory, `backend.v12-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 12)
+                        return;
+                    this.db.exec('ALTER TABLE spaces ADD COLUMN archivedAt INTEGER');
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 12, to: 13, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=13');
                 })
                 .immediate();
             this.upgradeBackup ??= backup;
@@ -592,7 +612,7 @@ export class BackendStore {
         spaceId: string
     ): { space: BackendSpace; machine?: { id: string; ownerUserId: string } } {
         const space = this.db
-            .query('SELECT id, teamId, name FROM spaces WHERE id=?')
+            .query('SELECT id, teamId, name, archivedAt FROM spaces WHERE id=?')
             .get(spaceId) as BackendSpace | null;
         if (!space) throw new BackendError('not_found');
         if (actor.backendId !== this.backendId) throw new BackendError('forbidden');
@@ -612,17 +632,62 @@ export class BackendStore {
         return { space, machine };
     }
     /** The Spaces the client reaches, in every Organization. */
-    spaces(actor: BackendPrincipal): BackendSpace[] {
+    spaces(actor: BackendPrincipal, includeArchived = false): BackendSpace[] {
         if (actor.backendId !== this.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
-        return this.access.spacesOf(actor.userId);
+        return this.access.spacesOf(actor.userId).filter(space => includeArchived || !space.archivedAt);
     }
     /** Organization administrators make shared Spaces; members with All Spaces reach them at once. */
     createSpace(actor: BackendPrincipal, teamId: string, name: string): BackendSpace {
-        if (actor.backendId !== this.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
-        this.assertTeamAdmin(actor, teamId);
-        const space = { id: id(), teamId, name: nameOf(name) };
-        this.db.run('INSERT INTO spaces VALUES (?,?,?)', [space.id, teamId, space.name]);
-        return space;
+        return this.db
+            .transaction(() => {
+                if (actor.backendId !== this.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
+                this.assertTeamAdmin(actor, teamId);
+                const space = { id: id(), teamId, name: nameOf(name), archivedAt: null };
+                this.db.run('INSERT INTO spaces (id,teamId,name) VALUES (?,?,?)', [space.id, teamId, space.name]);
+                this.audit(actor, 'space.created', teamId, null, { spaceId: space.id });
+                return space;
+            })
+            .immediate();
+    }
+
+    /** Archive freezes new work, retaining records and validated tails of work already dispatched. */
+    assertSpaceWritable(spaceId: string): void {
+        const row = this.db.query('SELECT archivedAt FROM spaces WHERE id=?').get(spaceId) as {
+            archivedAt: number | null;
+        } | null;
+        if (!row) throw new BackendError('not_found');
+        if (row.archivedAt !== null) throw new BackendError('conflict', 'Restore this Space before making changes');
+    }
+    updateSpace(
+        actor: BackendPrincipal,
+        teamId: string,
+        spaceId: string,
+        changes: Record<string, unknown>
+    ): BackendSpace {
+        return this.db
+            .transaction(() => {
+                this.assertTeamAdmin(actor, teamId);
+                const space = this.space(actor, spaceId);
+                if (space.teamId !== teamId) throw new BackendError('forbidden');
+                if (
+                    Object.keys(changes).some(key => !['name', 'archived'].includes(key)) ||
+                    !Object.keys(changes).length
+                )
+                    throw new BackendError('invalid');
+                if (changes.archived !== undefined && typeof changes.archived !== 'boolean')
+                    throw new BackendError('invalid');
+                const name = changes.name === undefined ? space.name : nameOf(changes.name as string);
+                const archivedAt =
+                    changes.archived === undefined
+                        ? (space.archivedAt ?? null)
+                        : changes.archived
+                          ? (space.archivedAt ?? Date.now())
+                          : null;
+                this.db.run('UPDATE spaces SET name=?, archivedAt=? WHERE id=?', [name, archivedAt, spaceId]);
+                this.audit(actor, 'space.updated', teamId, null, { spaceId, name, archivedAt });
+                return this.space(actor, spaceId);
+            })
+            .immediate();
     }
     space(actor: BackendPrincipal, spaceId: string): BackendSpace {
         if (actor.kind !== 'client') throw new BackendError('forbidden');

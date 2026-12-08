@@ -12,19 +12,32 @@ import { useEffect, useRef, useState } from 'react';
 import { AuthError, auth, type Session } from '../auth';
 import styles from './Administration.module.css';
 
-import type { BackendSettings, BackendSettingsDocument } from '@clowdy/protocol';
+import type { BackendResolvedSettings, BackendSettings, BackendSettingsDocument } from '@clowdy/protocol';
 
 export function Policy({
     teamId,
+    spaceId,
+    personal = false,
+    archived = false,
     admin,
     session,
     unavailable,
 }: {
-    teamId: string;
+    teamId?: string;
+    spaceId?: string;
+    personal?: boolean;
+    archived?: boolean;
     admin: boolean;
     session: Session;
     unavailable: () => void;
 }) {
+    const endpoint = personal ? 'preferences' : spaceId ? 'space-settings' : 'policy';
+    const query = personal
+        ? ''
+        : spaceId
+          ? `?spaceId=${encodeURIComponent(spaceId)}`
+          : `?teamId=${encodeURIComponent(teamId ?? '')}`;
+    const [effective, setEffective] = useState<BackendResolvedSettings>();
     const [document, setDocument] = useState<BackendSettingsDocument>();
     const [values, setValues] = useState<BackendSettings>({});
     const [pending, setPending] = useState(false);
@@ -35,20 +48,26 @@ export function Policy({
     const lock = useRef(false);
     useEffect(() => {
         const generation = ++epoch.current;
-        void auth<BackendSettingsDocument>(`policy?teamId=${encodeURIComponent(teamId)}`)
+        void auth<BackendSettingsDocument | BackendResolvedSettings>(`${endpoint}${query}`)
             .then(result => {
                 if (generation === epoch.current) {
-                    setDocument(result);
-                    setValues(result.values);
+                    if ('space' in result) {
+                        setEffective(result);
+                        setDocument(result.space);
+                        setValues(result.space.values);
+                    } else {
+                        setDocument(result);
+                        setValues(result.values);
+                    }
                 }
             })
             .catch(() => {
-                if (generation === epoch.current) setError('Organization policy unavailable');
+                if (generation === epoch.current) setError('Settings unavailable');
             });
         return () => {
             ++epoch.current;
         };
-    }, [teamId]);
+    }, [endpoint, query]);
     function change<K extends keyof BackendSettings>(key: K, value: BackendSettings[K]) {
         setSaved(false);
         setConfirmation(false);
@@ -60,7 +79,7 @@ export function Policy({
         });
     }
     async function save() {
-        if (!document || lock.current || !admin || !backendSettingsSchema.safeParse(values).success) return;
+        if (!document || lock.current || !admin || archived || !backendSettingsSchema.safeParse(values).success) return;
         if (
             values.archiveRetention !== document.values.archiveRetention &&
             values.archiveRetention !== 'never' &&
@@ -75,11 +94,13 @@ export function Policy({
         setError('');
         try {
             const result = await auth<BackendSettingsDocument>(
-                'policy',
-                { teamId, values, revision: document.revision },
+                endpoint,
+                { ...(personal ? {} : spaceId ? { spaceId } : { teamId }), values, revision: document.revision },
                 session.csrf
             );
+            const resolved = spaceId ? await auth<BackendResolvedSettings>(`${endpoint}${query}`) : undefined;
             if (generation === epoch.current) {
+                if (resolved) setEffective(resolved);
                 setDocument(result);
                 setValues(result.values);
                 setSaved(true);
@@ -100,7 +121,7 @@ export function Policy({
             if (generation === epoch.current) setPending(false);
         }
     }
-    const disabled = !admin || pending;
+    const disabled = !admin || archived || pending;
     const delegation = values.delegation;
     return (
         <Box gap="xl">
@@ -113,11 +134,36 @@ export function Policy({
             {!document && !error && <Text role="status">Loading policy…</Text>}
             {document && (
                 <SettingsLayout.Page description="Organization policy takes precedence over Space and account preferences">
+                    {archived && <Text>Restore this Space before changing its settings</Text>}
+                    {effective && (
+                        <Box gap="xs">
+                            <Text variant="heading-5">Effective settings</Text>
+                            {(Object.keys(effective.values) as (keyof BackendSettings)[]).map(key => (
+                                <Text key={key} variant="sm">
+                                    {settingNames[key]}: {settingValue(key, effective.values[key])} (
+                                    {effective.sources[key] === 'team'
+                                        ? 'Organization policy'
+                                        : effective.sources[key] === 'space'
+                                          ? 'Space override'
+                                          : effective.sources[key] === 'user'
+                                            ? 'Account preference'
+                                            : 'Default'}
+                                    )
+                                </Text>
+                            ))}
+                        </Box>
+                    )}
                     <SettingsLayout.Section
-                        title="Organization policy"
+                        title={
+                            personal
+                                ? 'Personal backend preferences'
+                                : spaceId
+                                  ? 'Space overrides'
+                                  : 'Organization policy'
+                        }
                         description={
                             admin
-                                ? 'Use Default to clear an Organization override'
+                                ? 'Use Default to clear an override'
                                 : 'Read only — Organization admins manage this policy'
                         }
                     >
@@ -126,7 +172,11 @@ export function Policy({
                                 title="Branch prefix"
                                 description={
                                     branchPrefixProblem(values.branchPrefix ?? '') ??
-                                    'Default: Space or account preference'
+                                    (personal
+                                        ? 'Default: clowdy'
+                                        : spaceId
+                                          ? 'Default: account preference'
+                                          : 'Default: Space or account preference')
                                 }
                                 controlWidth="14rem"
                             >
@@ -195,7 +245,7 @@ export function Policy({
                                 <Choice
                                     disabled={disabled}
                                     selected={delegation ? 'override' : 'default'}
-                                    items={[{ id: 'override', name: 'Organization override' }]}
+                                    items={[{ id: 'override', name: 'Override' }]}
                                     change={key => change('delegation', key === 'default' ? undefined : {})}
                                 />
                             </SettingsLayout.Row>
@@ -240,7 +290,7 @@ export function Policy({
                             )}
                         </SettingsLayout.Card>
                     </SettingsLayout.Section>
-                    {admin && (
+                    {admin && !archived && (
                         <Box gap="md">
                             {confirmation && (
                                 <Text role="alert">
@@ -251,14 +301,15 @@ export function Policy({
                             <div className={styles.actions}>
                                 <Button
                                     color={confirmation ? 'danger' : 'primary'}
+                                    isPending={pending}
                                     isDisabled={pending || !backendSettingsSchema.safeParse(values).success}
                                     onPress={() => void save()}
                                 >
-                                    {confirmation ? 'Confirm retention and save' : 'Save policy'}
+                                    {confirmation ? 'Confirm retention and save' : 'Save settings'}
                                 </Button>
                                 {confirmation && <Button onPress={() => setConfirmation(false)}>Cancel</Button>}
                             </div>
-                            {saved && <Text role="status">Policy saved</Text>}
+                            {saved && <Text role="status">Settings saved</Text>}
                         </Box>
                     )}
                 </SettingsLayout.Page>
@@ -287,4 +338,18 @@ function Choice({
             {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
         </Select>
     );
+}
+
+const settingNames = {
+    branchPrefix: 'Branch prefix',
+    pullRequestAttribution: 'Pull request attribution',
+    archiveRetention: 'Delete archived chats',
+    delegation: 'Delegation',
+};
+function settingValue(key: keyof BackendSettings, value: BackendSettings[keyof BackendSettings]) {
+    if (key === 'pullRequestAttribution') return value ? 'On' : 'Off';
+    if (key === 'archiveRetention') return value === 'never' ? 'Never' : `${value} days`;
+    if (typeof value === 'object')
+        return `Workflows ${value.clowdyWorkflows === false ? 'off' : 'on'}, reduce usage at ${value.reduceUsageAt ?? 80}%, stop at ${value.stopUsageAt ?? 100}%`;
+    return String(value ?? 'Default');
 }

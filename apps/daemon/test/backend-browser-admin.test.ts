@@ -99,3 +99,81 @@ test('browser policy uses existing Settings storage revision and current adminis
     expect((await request('/auth/policy', memberHeaders, { ...body, revision: 1 })).status).toBe(403);
     expect((await request('/auth/members?teamId=' + local.team.id, memberHeaders)).status).toBe(403);
 });
+
+test('Space lifecycle preserves history and scoped settings while blocking new work and foreign administration', async () => {
+    const { store, local, request, login } = await fixture();
+    const admin = await login(local.user.id, 'administrator');
+    const member = store.createUser(local.admin.principal, 'Member');
+    store.setMembership(local.admin.principal, local.team.id, member.user.id, { role: 'member' });
+    const memberHeaders = await login(member.user.id, 'ordinary');
+    const other = store.createTeam(local.admin.principal, 'Other', member.user.id);
+    const created = await request('/auth/spaces', admin, { teamId: local.team.id, name: 'Same name' });
+    expect(created.status).toBe(200);
+    const space = await created.json();
+    const { BackendTasks } = await import('../src/backend/tasks');
+    const tasks = new BackendTasks(store);
+    const task = tasks.create(local.client.principal, space.id, { title: 'Retained history' });
+    expect((await request('/auth/spaces', memberHeaders, { teamId: local.team.id, name: 'Denied' })).status).toBe(403);
+    expect(
+        (await request('/auth/spaces/update', admin, { teamId: other.id, spaceId: space.id, name: 'Wrong' })).status
+    ).toBe(403);
+    expect(
+        (
+            await request('/auth/space-settings', admin, {
+                spaceId: space.id,
+                values: { branchPrefix: 'space' },
+                revision: 0,
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (await request('/auth/preferences', admin, { values: { branchPrefix: 'personal' }, revision: 0 })).status
+    ).toBe(200);
+    const resolved = await (await request('/auth/space-settings?spaceId=' + space.id, admin)).json();
+    expect(resolved).toMatchObject({
+        values: { branchPrefix: 'space' },
+        sources: { branchPrefix: 'space' },
+        user: { values: { branchPrefix: 'personal' } },
+    });
+    expect(
+        (
+            await request('/auth/spaces/update', admin, {
+                teamId: local.team.id,
+                spaceId: space.id,
+                name: 'Renamed',
+                archived: true,
+            })
+        ).status
+    ).toBe(200);
+    expect(store.spaces(local.client.principal)).toEqual([]);
+    expect((await (await request('/auth/directory', admin)).json()).spaces).toEqual([
+        expect.objectContaining({
+            id: space.id,
+            name: 'Renamed',
+            teamId: local.team.id,
+            archivedAt: expect.any(Number),
+        }),
+    ]);
+    expect(tasks.board(local.client.principal, space.id).tasks.map(row => row.id)).toEqual([task.id]);
+    expect(() => tasks.create(local.client.principal, space.id, { title: 'Denied' })).toThrow();
+    expect((await request('/auth/space-settings', admin, { spaceId: space.id, values: {}, revision: 1 })).status).toBe(
+        409
+    );
+    expect(
+        (
+            await request('/auth/spaces/update', memberHeaders, {
+                teamId: local.team.id,
+                spaceId: space.id,
+                archived: false,
+            })
+        ).status
+    ).toBe(403);
+    expect(
+        (await request('/auth/spaces/update', admin, { teamId: local.team.id, spaceId: space.id, archived: false }))
+            .status
+    ).toBe(200);
+    expect(store.spaces(local.client.principal)).toEqual([
+        expect.objectContaining({ id: space.id, teamId: local.team.id, archivedAt: null }),
+    ]);
+    expect(tasks.create(local.client.principal, space.id, { title: 'Allowed again' }).key).toMatch(/-2$/);
+});

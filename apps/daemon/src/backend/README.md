@@ -20,7 +20,7 @@ Use a dedicated directory, separate from `CLOWDY_DATA_DIR`. The process generate
 
 By default the backend binds to `127.0.0.1` over plain HTTP. Native API requests reject browser Origins, and the backend accepts only loopback and configured Host names. Static web pages (`web.ts`): when a `web/` folder sits beside `backend.js` (the Linux server package) or `CLOWDY_BACKEND_WEB_DIR` names one, the exact paths of its files answer `GET` and `HEAD` from an allowed host without a credential or the protocol header, whatever the Origin, with a strict content security policy. The dedicated browser authentication service uses `/auth/*`; native `/v1/*` requests retain their existing protocol and Origin guards (`../../server/README.md`, Web pages). No universal password, provider runtime or execution filesystem access is present.
 
-The schema version is `PRAGMA user_version` (12). At startup, v9, v10 and v11 upgrade through each subsequent schema to v12. Each step takes a private, compatible backup beside the database (`backend.v9-<time>-<suffix>.sqlite`, `backend.v10-<time>-<suffix>.sqlite` or `backend.v11-<time>-<suffix>.sqlite`) and runs in a transaction. An unsupported schema is refused. Recovery requires a compatible backup, a stopped backend and preservation of the current database first; changes made after the backup are not in the restored database. See the server README for package recovery.
+The schema version is `PRAGMA user_version` (13). At startup, v9 through v12 upgrade through each subsequent schema to v13. Each step takes a private, compatible backup beside the database (`backend.v9-<time>-<suffix>.sqlite`, `backend.v10-<time>-<suffix>.sqlite`, `backend.v11-<time>-<suffix>.sqlite` or `backend.v12-<time>-<suffix>.sqlite`) and runs in a transaction. An unsupported schema is refused. Recovery requires a compatible backup, a stopped backend and preservation of the current database first; changes made after the backup are not in the restored database. See the server README for package recovery.
 
 Every native API request requires `Authorization: Bearer TOKEN` and `x-clowdy-backend-protocol: 1`. See `BackendRoutes` in `packages/protocol/src/backend.ts`. Worker principals confer no client or administrative authority.
 
@@ -162,3 +162,7 @@ Invitation issuance, acceptance, revocation and observed expiry are audited with
 scope, never tokens; expired records transition when an administrator lists or revokes invitations.
 Schema 12 adds only the invitation table and indexes, with a private recoverable v11 backup
 before transactional migration. Older binaries refuse schema 12. No execution operation is added.
+
+## Shared Space lifecycle (v13)
+
+Organization administrators create, rename, archive and restore their shared Spaces. An archived Space is omitted from the native Space directory but retains its stable ID, authorized history, settings and profiles. The browser administration directory includes permitted archived Spaces. Archive prevents new shared edits and dispatch; validated completion, claim settlement and cancellation of already-dispatched work remain available. Restore re-enables work without recreating records. Browser routes reuse the existing revisioned Organization, Space and personal settings documents. Schema 13 adds the archive timestamp.

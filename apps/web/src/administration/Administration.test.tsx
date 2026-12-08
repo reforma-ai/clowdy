@@ -60,3 +60,21 @@ it('an account mismatch hides the directory and requests account revalidation', 
         leaked: host.textContent?.includes('Other account') || host.textContent?.includes('Authorized Space'),
     }).toEqual({ changed: 1, leaked: false });
 });
+
+it('does not open a Space from another Organization through a direct link', async () => {
+    window.history.replaceState(null, '', '/?organization=org&page=space&space=other-space');
+    const reads: string[] = [];
+    vi.stubGlobal('fetch', async (path: string) => {
+        reads.push(path);
+        return Response.json({
+            ...directory,
+            organizations: [...directory.organizations, { id: 'other-org', name: 'Organization', role: 'admin' }],
+            spaces: [...directory.spaces, { id: 'other-space', teamId: 'other-org', name: 'Authorized Space' }],
+        });
+    });
+    const host = await render();
+    expect({ reads, editors: host.querySelectorAll('input').length }).toEqual({
+        reads: ['/auth/directory'],
+        editors: 0,
+    });
+});
