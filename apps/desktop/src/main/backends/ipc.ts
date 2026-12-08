@@ -1,0 +1,104 @@
+import {
+    BACKEND_CHANNELS,
+    type BackendRemoteInput,
+    type BackendRequest,
+    type BackendsBridge,
+} from '../../shared/backends';
+import { BackendInputError } from './service';
+
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+
+const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
+
+function parseRemoteInput(value: unknown): BackendRemoteInput {
+    const input = value as Record<string, unknown> | null;
+
+    if (
+        typeof input !== 'object' ||
+        input === null ||
+        !isText(input.name, 200) ||
+        !isText(input.url, 2048) ||
+        !isText(input.token, 512) ||
+        !(input.ca === undefined || input.ca === null || isText(input.ca, 64 * 1024))
+    ) {
+        throw new BackendInputError('Enter the backend details');
+    }
+
+    return {
+        name: input.name,
+        url: input.url,
+        token: input.token,
+        ...(typeof input.ca === 'string' && { ca: input.ca }),
+    };
+}
+
+function parseRequest(value: unknown): BackendRequest {
+    const input = value as Record<string, unknown> | null;
+
+    if (
+        typeof input !== 'object' ||
+        input === null ||
+        !isText(input.connectionId, 100) ||
+        !isText(input.method, 10) ||
+        !isText(input.path, 2048)
+    ) {
+        throw new BackendInputError('The request is not valid');
+    }
+
+    return {
+        connectionId: input.connectionId,
+        method: input.method as BackendRequest['method'],
+        path: input.path,
+        ...(input.body !== undefined && { body: input.body }),
+    };
+}
+
+function parseId(value: unknown): string {
+    if (!isText(value, 100)) throw new BackendInputError('The connection is not valid');
+
+    return value;
+}
+
+/**
+ * The page's side of the collaboration backends. Every call is from the app's own page only (`assertTrusted` throws for any
+ * other sender), and each payload is checked here before the service sees it: the page names a connection by its id and
+ * never carries an address or a credential after the one it adds.
+ */
+export function registerBackendsIpc(
+    ipcMain: Pick<IpcMain, 'handle'>,
+    assertTrusted: (event: IpcMainInvokeEvent) => void,
+    service: BackendsBridge
+): void {
+    ipcMain.handle(BACKEND_CHANNELS.list, event => {
+        assertTrusted(event);
+
+        return service.list();
+    });
+    ipcMain.handle(BACKEND_CHANNELS.addRemote, (event, input: unknown) => {
+        assertTrusted(event);
+
+        return service.addRemote(parseRemoteInput(input));
+    });
+    ipcMain.handle(BACKEND_CHANNELS.rename, (event, id: unknown, name: unknown) => {
+        assertTrusted(event);
+
+        if (!isText(name, 200)) throw new BackendInputError('Name the backend with 1 to 80 characters');
+
+        return service.rename(parseId(id), name);
+    });
+    ipcMain.handle(BACKEND_CHANNELS.remove, (event, id: unknown) => {
+        assertTrusted(event);
+
+        return service.remove(parseId(id));
+    });
+    ipcMain.handle(BACKEND_CHANNELS.retry, (event, id: unknown) => {
+        assertTrusted(event);
+
+        return service.retry(parseId(id));
+    });
+    ipcMain.handle(BACKEND_CHANNELS.request, (event, request: unknown) => {
+        assertTrusted(event);
+
+        return service.request(parseRequest(request));
+    });
+}

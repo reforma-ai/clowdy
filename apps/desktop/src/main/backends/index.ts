@@ -1,0 +1,101 @@
+import { hostname } from 'node:os';
+import path from 'node:path';
+
+import { type DaemonContext, type DaemonRuntime, findRunning } from '../daemon';
+import { callBackend } from './client';
+import {
+    currentBackendContext,
+    daemonCaller,
+    ensureLocalBackend,
+    ensureLocalWorkerPairing,
+    type LocalBackendResult,
+} from './localBackend';
+import { BackendSecrets } from './secrets';
+import { BackendService } from './service';
+import { ConnectionStore } from './store';
+
+import type { SecureStorage } from '../remote/directSecrets';
+
+export { BackendService } from './service';
+
+export interface BackendsOptions {
+    /** `<userData>/backends`: `connections.json` and the encrypted credentials. */
+    dir: string;
+    /** The daemon's runtime; the local backend starts from the entry beside its own. Absent: no local backend can start. */
+    runtime?: DaemonRuntime;
+    /** The daemon of this computer, to make it a machine of the local backend. */
+    daemon: DaemonContext;
+    /** True while the window works on a remote environment: this computer's daemon is not the one shown, so it is not paired. */
+    remoteActive: () => boolean;
+    storage: SecureStorage;
+    log?: (message: string) => void;
+}
+
+/**
+ * The backends of this app: the saved remote connections and the local backend, which `start` brings up in the background.
+ * Once it answers, this computer's daemon is paired with it as a machine (the daemon's worker keeps the credential).
+ */
+export async function createBackendService({
+    dir,
+    runtime,
+    daemon,
+    remoteActive,
+    storage,
+    log = () => undefined,
+}: BackendsOptions): Promise<BackendService> {
+    const store = new ConnectionStore(dir, log);
+
+    await store.load();
+
+    const context = currentBackendContext(runtime && { bun: runtime.bun, daemonEntry: runtime.entry });
+    // One pairing at a time: two at once each spend a code, and the backend drops the credential of the first while the
+    // daemon may keep that one.
+    let pairing: Promise<void> = Promise.resolve();
+    const startLocal = async (): Promise<LocalBackendResult> => {
+        const result = await ensureLocalBackend(context);
+
+        if (result.kind === 'running') {
+            log(`The local backend ${result.launched ? 'started' : 'is running'} at ${result.endpoint.url}`);
+            pairing = pairing.then(() => pairThisComputer(result)).catch(() => undefined);
+        } else {
+            log(`No local backend: ${result.detail}`);
+        }
+
+        return result;
+    };
+    const pairThisComputer = async (result: Extract<LocalBackendResult, { kind: 'running' }>): Promise<void> => {
+        if (remoteActive()) {
+            log('This computer is not paired with the local backend while a remote environment is active');
+
+            return;
+        }
+
+        const running = await findRunning(daemon).catch(() => undefined);
+
+        if (!running) {
+            log('This computer is not paired with the local backend: no daemon is running');
+
+            return;
+        }
+
+        const outcome = await ensureLocalWorkerPairing({
+            endpoint: result.endpoint,
+            backend: call => callBackend({ url: result.endpoint.url, token: result.credentials.token }, call),
+            daemon: daemonCaller(running.info),
+            name: hostname(),
+        });
+
+        log(
+            outcome.kind === 'failed'
+                ? `Pairing this computer failed: ${outcome.detail}`
+                : `This computer's pairing: ${outcome.kind}`
+        );
+    };
+
+    return new BackendService({
+        store,
+        secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
+        startLocal,
+        log,
+    });
+}

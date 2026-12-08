@@ -30,6 +30,8 @@ export async function pairWithBackend(
             arch: process.arch,
         }),
         signal: AbortSignal.timeout(15_000),
+        // A redirect would carry the code and the machine key to an address nobody checked.
+        redirect: 'manual',
         ...(input.ca && { tls: { ca: input.ca } }),
     });
     const body = (await response.json().catch(() => ({}))) as {
