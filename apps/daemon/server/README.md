@@ -199,6 +199,27 @@ The package's `daemon/` folder also holds the roles' entries: `backend.js`, `bac
 
 Tests: `bun test server` in `apps/daemon`. `test-host/host.sh` gives a Docker host on which the whole cycle of both roles has been run (install, pairing, backend restart, backups, upgrade, a release whose backend does not start, rollback, role changes, purge): Ubuntu 24.04 on arm64 only. x64 hosts and other distributions have not been run with the backend role.
 
+## Integrated thin-client smoke test
+
+`test-host/thin-client.ts` uses only the authenticated backend HTTPS API. Run it in a disposable fixture, never against an existing user or team:
+
+1. Build the Linux arm64 server package and install it in two Ubuntu 24.04 Docker hosts using `test-host/host.sh`. Install `daemon,backend` on A and `daemon` on B. Give the backend a fixed port and a disposable TLS certificate with the Docker IP and test hostname in its SANs. Configure the allowed hosts and resolve the hostname from both hosts and the client. Use that certificate as the CA when pairing.
+2. With `backend admin user-create`, make three fixture users (Alice, Bob and Eve) and a team with Alice as a team admin and Bob as a member; leave Eve outside. Pair A by hostname as Alice's personal machine and B by IP as Bob's, with neither shared yet. Both machines must be online. On A, set `CLOWDY_ENGINE=fake` and `CLOWDY_FAKE_SPEED=0` in `server.env`, restart the daemon, and create a bare Git repository with one commit at `/home/clowdy/origin.git`.
+3. On a third container with Bun but no running daemon, copy the harness and the certificate into a private folder. Create a mode-0600 `state.json` with the HTTPS `url`, path to the CA (`ca`), `teamId`, and the member bearer tokens (`alice`, `bob`, `eve`). The harness adds fixture IDs to this file; do not publish it.
+4. Run the three phases in order:
+
+   ```sh
+   bun thin-client.ts setup state.json
+   # On A only: clowdy-server stop (leave the backend running)
+   bun thin-client.ts offline state.json
+   # On A only: clowdy-server start
+   bun thin-client.ts reconnect state.json
+   ```
+
+The setup creates a Space, grants A, starts a task on A, and continues its team chat as Bob. The fake engine uses an explicit bound-task prompt because its general orchestration fixture currently fails on the obsolete `sort` argument to `task_list`. The harness waits for completed turns and checks Bob's message author, denial of access to an outsider and ungranted machine, offline reads of the actual task and transcript, the pending message, and its single delivery after A returns.
+
+At integrated revision `a68e715d8`, all three phases passed in Docker on Ubuntu 24.04 arm64. The packaged roles also passed dual-role installation, switching to backend-only and back, backup, backend restart and worker reconnect. The TLS fixture returned HTTP 200 for the authenticated identity endpoint by direct Docker IP and hostname, HTTP 401 without a credential, and refused the untrusted certificate (curl exit 60). The second worker paired and connected over HTTPS across containers by hostname and by direct IP. Pairing without the fixture CA failed with a self-signed certificate error; the same code worked with the CA. The integrated smoke did not rerun upgrade/rollback or purge, and does not establish Tailscale, x64, macOS, Windows, real-provider or packaged-desktop behavior.
+
 ## macOS and Windows
 
 There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network (Stage 7 of `.briefback/distributed-backend/plan.md`; not merged at the time of writing). A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
