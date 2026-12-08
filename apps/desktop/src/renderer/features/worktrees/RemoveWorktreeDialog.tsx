@@ -264,7 +264,7 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     title: `Removing worktree ${label}`,
                     total: 1,
                     initialValue: null,
-                    format: () => worktree.path,
+                    format: () => `Removing worktree ${label}`,
                 });
                 void removeWorktree(target, read, choice)
                     .then(() =>
