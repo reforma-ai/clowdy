@@ -48,6 +48,7 @@ export interface ShellCommandsRoot
         | 'showsProjectScreen'
         | 'ui'
     > {
+    navigationProjects?: RootStore['navigationProjects'];
     history: Pick<NavHistory, 'back' | 'forward' | 'canGoBack' | 'canGoForward' | 'canSwitchChat' | 'switchChat'>;
 }
 
@@ -87,7 +88,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Agents',
             keys: '$mod+n',
             inInputs: true,
-            when: () => root.selectedProjectId !== null,
+            when: () => root.selectedProjectId !== null && !root.selectedProject?.backendOnly,
             handler: () => {
                 if (!root.selectedProjectId) return;
 
@@ -101,7 +102,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'Agents',
             keys: SIDE_CHATS_KEYS,
             inInputs: true,
-            when: () => root.showsProjectScreen,
+            when: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
             handler: () => {
                 if (!root.selectedProjectId) return;
                 const store = sideChatsOf(root.selectedProjectId);
@@ -119,7 +120,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             keys: SIDE_PANEL_KEYS,
             inInputs: true,
             // Only where the panel and its rail are: a window that shows no project has none, and the key then reaches the page.
-            when: () => root.showsProjectScreen,
+            when: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanel();
             },
@@ -134,6 +135,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             // And not on a tab that is full already (Tasks).
             when: () =>
                 root.showsProjectScreen &&
+                !root.selectedProject?.backendOnly &&
                 root.selectedProjectUi?.sidePanelOpen === true &&
                 !root.selectedProjectUi.sidePanelTabIsFull &&
                 root.selectedProjectUi.sidePanelTab !== 'info',
@@ -146,7 +148,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             keys: TERMINAL_KEYS,
             // From a text field too, and from the terminal itself, which hands the key on (`isAppShortcut`).
             inInputs: true,
-            when: () => root.showsProjectScreen,
+            when: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanelTab('terminal');
             },
@@ -158,7 +160,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             group: 'General',
             keys: sidePanelTabKeys(tab),
             inInputs: true,
-            when: () => root.showsProjectScreen,
+            when: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
             handler: () => {
                 if (root.selectedProjectId) root.ui.forProject(root.selectedProjectId).toggleSidePanelTab(tab);
             },
@@ -172,11 +174,15 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             inInputs: true,
             inOverlays: true,
             focus: () => projectKeysMayRun(root.ui.settingsOpen),
-            when: () => root.phase === 'ready' && projectAtSlot(root.projects, slot) !== undefined,
+            when: () =>
+                root.phase === 'ready' && projectAtSlot(root.navigationProjects ?? root.projects, slot) !== undefined,
             handler: () => {
-                const project = projectAtSlot(root.projects, slot);
+                const project = projectAtSlot(root.navigationProjects ?? root.projects, slot);
 
-                if (project) openProject(root, project);
+                if (project) {
+                    if (root.projects.some(local => local.id === project.id)) openProject(root, project);
+                    else root.selectProject(project.id);
+                }
             },
         })),
         {

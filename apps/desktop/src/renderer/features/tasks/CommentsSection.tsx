@@ -86,7 +86,7 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
     };
 
     const send = async (body: string) => {
-        const result = await sendCommand(root, { type: 'task.comment.add', taskId, body });
+        const result = await sendCommand(root, { type: 'task.comment.add', taskId, body }, project);
 
         if (result.ok) setSentId(createdCommentId(result.data));
 
@@ -94,10 +94,10 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
     };
 
     const edit = async (comment: TaskComment, body: string) =>
-        (await sendCommand(root, { type: 'task.comment.edit', taskId, commentId: comment.id, body })).ok;
+        (await sendCommand(root, { type: 'task.comment.edit', taskId, commentId: comment.id, body }, project)).ok;
 
     const remove = async (comment: TaskComment) =>
-        void (await sendCommand(root, { type: 'task.comment.delete', taskId, commentId: comment.id }));
+        void (await sendCommand(root, { type: 'task.comment.delete', taskId, commentId: comment.id }, project));
 
     return (
         <Section title="Comments" count={state.status === 'ready' ? state.total : undefined}>

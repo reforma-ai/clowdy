@@ -7,7 +7,7 @@ import styles from './Backends.module.css';
 import { backends } from './backendsStore';
 
 import type { BackendChat, BackendChatItem } from '@clowdy/protocol';
-import type { SharedSpace } from './SharedSpaces';
+import type { SharedSpace } from './sharedSpaceDirectory';
 
 export function SharedHistory({ choice }: { choice: SharedSpace }) {
     const [chats, setChats] = useState<BackendChat[]>([]);

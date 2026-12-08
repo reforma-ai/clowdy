@@ -78,6 +78,7 @@ export class ProjectState implements TaskHost {
      * runs stay). Absent for a project of this computer only, which is read and written through the daemon.
      */
     source: BackendTaskSource | undefined;
+    backendOnly = false;
     /** What the backend knows of each task on the board that `Task` has no field for: revision, assignee, claim. Empty without a source. */
     backendExtras = new Map<TaskId, BackendTaskExtras>();
     status: LoadStatus = 'loading';
@@ -154,6 +155,10 @@ export class ProjectState implements TaskHost {
      * Resolves to whether the snapshot arrived; a failure is also recorded in `status` and `error`.
      */
     async load(): Promise<boolean> {
+        if (this.backendOnly) {
+            await this.source?.refresh();
+            return !!this.source?.loaded;
+        }
         const loadId = ++this.#loadId;
 
         if (this.status !== 'ready') this.status = 'loading';
@@ -434,6 +439,22 @@ export class ProjectState implements TaskHost {
      * Takes the tasks from a backend Space (or back from the daemon with `undefined`). The daemon's tasks leave the board at once and the backend's arrive with its
      * first read; going back reads the snapshot again.
      */
+    /** Evicts all collaboration data held by a Space whose membership was lost. */
+    forgetBackendData(): void {
+        this.source?.dispose();
+        this.tasks.clear();
+        this.backendExtras.clear();
+        this.archivedKnown.clear();
+        this.#taskIdsByKey.clear();
+        this.#unresolvedKeys.clear();
+        this.#reading.clear();
+        this.commentsRevisions.clear();
+        this.commentsReload++;
+        this.archiveRevision++;
+        this.statuses = [];
+        this.labels = [];
+    }
+
     useSource(source: BackendTaskSource | undefined): void {
         this.source?.dispose();
         this.source = source;

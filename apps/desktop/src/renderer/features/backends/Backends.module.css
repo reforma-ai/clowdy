@@ -46,7 +46,7 @@
 }
 
 .code {
-    @ruleset typography-text-code;
+    @ruleset typography-text-code-sm;
 
     letter-spacing: 0.08em;
 }

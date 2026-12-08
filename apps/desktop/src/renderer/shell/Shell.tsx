@@ -13,10 +13,12 @@ import { RemoteBanner } from '../features/remote';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
+import { Screen as TasksScreen } from '../features/tasks/Screen';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { useRootStore } from '../stores';
 import { FindBar } from './FindBar';
 import { NoProject } from './NoProject';
+import { ProjectSelect } from './ProjectSelect';
 import styles from './Shell.module.css';
 import { SyncBanner } from './SyncBanner';
 import { shellCommands } from './shellCommands';
@@ -34,6 +36,12 @@ export function Shell() {
     const panel = useSidePanel();
 
     useWindowFitsHalf();
+    useEffect(() => {
+        const timer = setInterval(() => {
+            if (document.visibilityState === 'visible') void root.refreshSharedSpaces();
+        }, 3000);
+        return () => clearInterval(timer);
+    }, [root]);
     useEffect(() => installDispatcher(hotkeys), []);
     useEffect(() => {
         root.setSpaceSwitch(spaceSwitch);
@@ -42,7 +50,10 @@ export function Shell() {
     useCommands('app', shellCommands(root));
     useCommands(
         'app',
-        quickSearchCommands({ available: () => root.showsProjectScreen, open: tab => openQuickSearch(root, tab) })
+        quickSearchCommands({
+            available: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            open: tab => openQuickSearch(root, tab),
+        })
     );
 
     return (
@@ -102,6 +113,22 @@ function Outlet() {
 
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
 
+    if (project.backendOnly)
+        return (
+            <div className={styles.sharedSpace}>
+                {spaceSwitcher.mode === 'rail' && (
+                    <div className={styles.sharedSpaceTitle}>
+                        <Text variant="heading-4">{project.project.name}</Text>
+                    </div>
+                )}
+                {spaceSwitcher.mode !== 'rail' && (
+                    <div className={styles.sharedSpaceTitle}>
+                        <ProjectSelect />
+                    </div>
+                )}
+                <TasksScreen key={project.id} />
+            </div>
+        );
     return <ProjectScreen />;
 }
 

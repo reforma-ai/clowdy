@@ -83,3 +83,15 @@
     justify-content: center;
     gap: var(--spacing-md);
 }
+
+.sharedSpace {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.sharedSpaceTitle {
+    display: flex;
+    padding: var(--spacing-sm);
+}

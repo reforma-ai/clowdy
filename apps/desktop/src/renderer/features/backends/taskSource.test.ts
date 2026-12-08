@@ -562,7 +562,7 @@ describe('BackendTaskSource writes', () => {
         for (const capability of ['archive', 'delete', 'commentEdit', 'labelAdmin', 'chatTasks'] as const)
             expect(source.supports(capability)).toBe(true);
 
-        for (const capability of ['start', 'location', 'external', 'referenceEdit'] as const) {
+        for (const capability of ['start', 'location', 'external'] as const) {
             expect(source.supports(capability)).toBe(false);
             expect(source.whyNot(capability)).toBeTruthy();
             expect(source.whyNot(capability)).not.toMatch(/\.$/);

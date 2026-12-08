@@ -101,6 +101,7 @@ export function Screen() {
 
     // The panel's task is the board's, or an archived one (read from the daemon when the window does not know it, a task that is archived or deleted meanwhile follows the events).
     const unavailable = source?.unavailable;
+    const waiting = !!source && !source.loaded && !unavailable;
     const selected = ui.taskId ? project.tasks.get(ui.taskId) : undefined;
     const { reading: opened, retry: retryOpened } = useTaskById(selected ? null : ui.taskId);
 
@@ -182,6 +183,7 @@ export function Screen() {
 
     // A press passes its event to the handler, so the parent is a parameter of its own function.
     const createIn = (parentId?: TaskId) => {
+        if (waiting || unavailable) return;
         openCreateTask({ root, project, ui, parentId }, { onClose: () => setTimeout(refocusIfLost) });
     };
     // "+ Task" and `C` make a task where the screen is: a sub-task of the task it is inside, a task of the roots at the roots.
@@ -226,7 +228,7 @@ export function Screen() {
                 source
                     ? (source.whyNot('start') ?? null)
                     : startBlockedReason(runsByTask(project.runTaskLinks.values(), project.runs).get(taskId), labelOf),
-            supports: capability => source?.supports(capability) ?? true,
+            supports: capability => !waiting && !unavailable && (source?.supports(capability) ?? true),
             send: inputs => sendWithUndo(root, project, inputs),
             // Only this project's changes: the stack is the window's, an entry belongs to the project it was made in.
             undo: { canUndo: () => undoStack.canUndo(project.id), undoLatest: () => undoStack.undoLatest(project.id) },
@@ -260,7 +262,8 @@ export function Screen() {
             },
             openChat: chatId => void openChat(root, project, ui, chatId),
             chatsOf: taskId => project.chatsOfTask(taskId),
-            docPathOf: async taskId => newestDocPath((await root.transport.getTaskDetail(taskId)).artifacts),
+            docPathOf: async taskId =>
+                source ? null : newestDocPath((await root.transport.getTaskDetail(taskId)).artifacts),
             copy: copyWithToast,
             notify: (message, tone = 'info') =>
                 void (tone === 'error' ? toast.error({ message }) : toast.info({ message })),
@@ -353,7 +356,7 @@ export function Screen() {
                     showSubtasks={ui.tasksSubtasks}
                     onSubtasksChange={show => ui.setTasksSubtasks(show)}
                     inTask={scope !== undefined}
-                    createHint={isFull ? DEPTH_LIMIT_HINT : unavailable}
+                    createHint={isFull ? DEPTH_LIMIT_HINT : (unavailable ?? (waiting ? 'Loading tasks' : undefined))}
                     onCreate={createTask}
                     filter={filter}
                     onFilterChange={setFilter}
@@ -366,12 +369,15 @@ export function Screen() {
                     isArchive={isArchive}
                     onArchiveChange={showArchive}
                     canArchive={source?.supports('archive') ?? true}
+                    canClose={!project.backendOnly}
                 />
 
-                {unavailable !== undefined && <TasksUnavailable reason={unavailable} />}
+                {(waiting || unavailable !== undefined) && (
+                    <TasksUnavailable reason={unavailable ?? 'Loading tasks…'} />
+                )}
 
                 {/* Keyed by the project: the screen stays mounted when the person switches between two projects that both show their archive, and the list of one must not stand under the other. */}
-                {isArchive && (
+                {!waiting && !unavailable && isArchive && (
                     <ArchiveView
                         key={project.id}
                         statuses={project.statuses}
@@ -380,7 +386,7 @@ export function Screen() {
                     />
                 )}
 
-                {!isArchive && scope && (
+                {!waiting && !unavailable && !isArchive && scope && (
                     <ScopeHeader
                         task={scope}
                         status={project.statuses.find(status => status.id === scope.statusId)}
@@ -391,7 +397,9 @@ export function Screen() {
                     />
                 )}
 
-                {!isArchive &&
+                {!waiting &&
+                    !unavailable &&
+                    !isArchive &&
                     (content.tasks.length === 0 ? (
                         <ScopeEmpty
                             isScope={scope !== undefined}
@@ -437,7 +445,7 @@ export function Screen() {
                     ))}
             </div>
 
-            {selected && (
+            {!waiting && !unavailable && selected && (
                 <DetailPanel
                     key={selected.id}
                     task={selected}
@@ -454,17 +462,19 @@ export function Screen() {
                 />
             )}
 
-            {opened.status === 'ready' && opened.task.archivedAt !== undefined && (
+            {!waiting && !unavailable && opened.status === 'ready' && opened.task.archivedAt !== undefined && (
                 <ArchivedPanel key={opened.task.id} task={opened.task} />
             )}
 
-            {(opened.status === 'loading' || opened.status === 'failed') && (
+            {!waiting && !unavailable && (opened.status === 'loading' || opened.status === 'failed') && (
                 <OpeningTask reading={opened} onRetry={retryOpened} onClose={() => nav.openTask(null)} />
             )}
 
-            {picker && <PickerPopover anchor={picker.anchor} {...picker.request} onClose={() => setPicker(null)} />}
+            {!waiting && !unavailable && picker && (
+                <PickerPopover anchor={picker.anchor} {...picker.request} onClose={() => setPicker(null)} />
+            )}
 
-            {taskMenu.menu}
+            {!waiting && !unavailable && taskMenu.menu}
         </div>
     );
 }

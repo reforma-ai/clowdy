@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { overrideTransport } from '../../daemon/testing';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { keyOf } from '../backends/sharedSpaceDirectory';
 import {
     buttonNamed,
     click,
@@ -199,5 +200,39 @@ describe('A link that arrives after the window started', () => {
         expect(project().source).toBeUndefined();
 
         stop();
+    });
+});
+
+describe('Tasks screen of a backend-only Space', () => {
+    it('opens the ordinary board, edits on the selected backend and leaves no stale board after revocation', async () => {
+        await mountLinked(false);
+        await page.store.refreshSharedSpaces();
+        const choice = page.store.sharedSpaces.find(item => item.connection.id === 'team')!;
+        await draw(() => page.store.selectProject(keyOf(choice)));
+        await project().source!.refresh();
+        await draw();
+        expect(project().backendOnly).toBe(true);
+        expect(project().project.folders).toEqual([]);
+        expect(drawn()).toEqual(expect.arrayContaining(['task_1', 'task_2']));
+        await draw(() => ui().openTask('task_1'));
+        const start = buttonNamed('Start in new chat')!;
+        expect(start.hasAttribute('disabled') || start.getAttribute('aria-disabled') === 'true').toBe(true);
+        expect(buttonNamed('Add label')).toBeDefined();
+        const captured = project();
+        const result = await page.store.commandForProject(captured, {
+            type: 'task.update',
+            taskId: 'task_1',
+            title: 'Updated on shared board',
+        });
+        expect(result.ok).toBe(true);
+        await draw();
+        expect(page.container.textContent).toContain('Updated on shared board');
+        backends.connections = backends.connections.filter(connection => connection.id !== 'team');
+        await page.store.refreshSharedSpaces();
+        await draw();
+        expect(project().id).not.toBe(captured.id);
+        expect(captured.tasks.size).toBe(0);
+        expect(page.container.textContent).not.toContain('Updated on shared board');
+        expect(sent).toEqual([]);
     });
 });

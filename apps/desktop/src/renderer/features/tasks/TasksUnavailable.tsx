@@ -12,7 +12,6 @@ export function TasksUnavailable({ reason }: TasksUnavailableProps) {
     return (
         <div className={styles.banner} role="status">
             <Text>{reason}</Text>
-            <Text color="secondary">Tasks stay as they were and cannot be changed until it answers</Text>
         </div>
     );
 }

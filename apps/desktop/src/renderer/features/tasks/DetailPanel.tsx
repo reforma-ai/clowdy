@@ -107,7 +107,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     };
 
     const remove = async () => {
-        const result = await sendCommand(root, { type: 'task.delete', taskId: task.id });
+        const result = await sendCommand(root, { type: 'task.delete', taskId: task.id }, project);
 
         if (result.ok) nav.openTask(null);
     };
@@ -208,10 +208,12 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     onCreate={onCreateSubtask}
                 />
 
-                <TaskChats
-                    rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
-                    onOpen={chatId => void openChat(root, project, ui, chatId)}
-                />
+                {!project.backendOnly && (
+                    <TaskChats
+                        rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
+                        onOpen={chatId => void openChat(root, project, ui, chatId)}
+                    />
+                )}
 
                 <Section title="Dependencies" count={task.dependsOn.length}>
                     <DependencyList
@@ -234,6 +236,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     references={references}
                     folders={source ? project.referenceFolders : project.project.folders}
                     isReadOnly={source ? !source.supports('referenceEdit') : false}
+                    canOpen={!source}
                     onOpen={reference => void nav.openReference(reference)}
                     onAdd={addReference}
                     onRemove={reference => void update({ references: withoutReference(references, reference) })}
@@ -253,7 +256,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
             </div>
 
             <div className={styles.foot}>
-                {blocked && <Text color="secondary">{blocked}</Text>}
+                {blocked && !project.backendOnly && <Text color="secondary">{blocked}</Text>}
                 <div className={styles.actions}>
                     {/* The keys act on the cursor task, which is this one while the panel follows the cursor. A task that cannot start has no hint (the command is off). */}
                     <Button

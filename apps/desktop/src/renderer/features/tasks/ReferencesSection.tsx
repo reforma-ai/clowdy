@@ -1,5 +1,8 @@
 import { Button } from '@clowdy/components/Button';
 import { FileIcon } from '@clowdy/components/FileIcon';
+import { Input } from '@clowdy/components/Input';
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { Close, Plus } from '@clowdy/icons/14';
 import { folderNames, MAX_TASK_REFERENCES } from '@clowdy/protocol';
 import { useRef, useState } from 'react';
@@ -23,6 +26,7 @@ export interface ReferencesSectionProps {
     onRemove: (reference: TaskReference) => void;
     /** The list is only read: a task that is archived has no Add and no Remove. */
     isReadOnly?: boolean;
+    canOpen?: boolean;
 }
 
 /**
@@ -36,11 +40,28 @@ export function ReferencesSection({
     onAdd,
     onRemove,
     isReadOnly = false,
+    canOpen = true,
 }: ReferencesSectionProps) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [anchor, setAnchor] = useState<Element | null>(null);
     const names = folderNames(folders);
     const isFull = references.length >= MAX_TASK_REFERENCES;
+    const [folderId, setFolderId] = useState<string>();
+    const [path, setPath] = useState('');
+    const chosenFolder = folders.find(folder => folder.id === folderId) ?? folders[0];
+    const trimmed = path.trim();
+    const validPath =
+        trimmed !== '' &&
+        !trimmed.startsWith('/') &&
+        !trimmed.includes('\\') &&
+        !trimmed.includes(':') &&
+        !trimmed.split('/').some(part => part === '..' || part === '.');
+    const addPortable = () => {
+        if (!chosenFolder || !validPath) return;
+        onAdd({ folderId: chosenFolder.id, path: trimmed });
+        setPath('');
+        setAnchor(null);
+    };
 
     return (
         <Section title="References" count={references.length}>
@@ -68,10 +89,14 @@ export function ReferencesSection({
 
                         return (
                             <div key={`${reference.folderId}:${reference.path}`} className={styles.row}>
-                                {index === -1 ? (
+                                {index === -1 || !canOpen ? (
                                     <span
                                         className={`${styles.open} ${styles.gone}`}
-                                        title="Its folder is no longer in the space"
+                                        title={
+                                            index === -1
+                                                ? 'Its folder is no longer in the space'
+                                                : 'File unavailable on this computer'
+                                        }
                                     >
                                         {content}
                                     </span>
@@ -110,7 +135,7 @@ export function ReferencesSection({
                         variant="bordered"
                         size="sm"
                         aria-label="Add file or folder"
-                        isDisabled={isFull}
+                        isDisabled={isFull || (!canOpen && folders.length === 0)}
                         disabledReason={`A task holds at most ${MAX_TASK_REFERENCES} files and folders`}
                         onPress={() => setAnchor(trigger.current)}
                     >
@@ -120,7 +145,29 @@ export function ReferencesSection({
                 </div>
             )}
 
-            {anchor && (
+            {anchor && !canOpen && (
+                <div className={styles.list}>
+                    <Select
+                        aria-label="Folder"
+                        selectedKey={chosenFolder?.id}
+                        items={folders.map((folder, index) => ({ id: folder.id, label: names[index] }))}
+                        onSelectionChange={(key: unknown) => setFolderId(String(key))}
+                    >
+                        {item => <ListBoxItem id={item.id} text={item.label} />}
+                    </Select>
+                    <Input
+                        type="text"
+                        aria-label="Relative path"
+                        placeholder="Relative path"
+                        value={path}
+                        onChange={setPath}
+                    />
+                    <Button size="sm" isDisabled={!chosenFolder || !validPath} onPress={addPortable}>
+                        Add reference
+                    </Button>
+                </div>
+            )}
+            {anchor && canOpen && (
                 <ReferencePicker anchor={anchor} taken={references} onPick={onAdd} onClose={() => setAnchor(null)} />
             )}
         </Section>

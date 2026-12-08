@@ -55,6 +55,7 @@ const SUPPORTED: ReadonlySet<TaskCapability> = new Set([
     'commentEdit',
     'labelAdmin',
     'chatTasks',
+    'referenceEdit',
 ]);
 
 /** Why a capability is off, as a single phrase. */
@@ -79,6 +80,8 @@ export interface TaskTarget {
     backendId: string;
     spaceId: string;
     uiProjectId: string;
+    connectionId?: string;
+    userId?: string;
 }
 
 /** What the source needs of the place its tasks are shown in (`ProjectState`). */
@@ -156,7 +159,13 @@ export class BackendTaskSource {
     }
 
     get connection() {
-        return this.backends.connectionOfBackend(this.target.backendId);
+        const connection = this.backends.connectionOfBackend(this.target.backendId);
+        if (
+            this.target.connectionId &&
+            (connection?.id !== this.target.connectionId || connection?.user?.id !== this.target.userId)
+        )
+            return undefined;
+        return connection;
     }
 
     /** Why the backend cannot be reached now, in words for the person; `undefined` while it answers. */
@@ -204,20 +213,34 @@ export class BackendTaskSource {
         this.#stopReaction = undefined;
         this.#stopPolling();
         this.host = undefined;
+        this.loaded = false;
+        this.failure = 'Space unavailable';
+        this.assignees = [];
+        this.folderNames.clear();
+        this.machineNames.clear();
+        this.commentAuthors.clear();
     }
 
     async #request<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+        if (this.#disposed) throw new BackendRequestError('Space unavailable', 0);
         const reason = this.unreachable;
         const connection = this.connection;
 
         if (reason !== undefined || !connection) throw new BackendRequestError(reason ?? 'Backend unavailable', 0);
 
-        return this.backends.request<T>(
+        const result = await this.backends.request<T>(
             connection.id,
             method,
             `/v1/spaces/${encodeURIComponent(this.target.spaceId)}${path}`,
             body
         );
+        if (
+            this.#disposed ||
+            this.connection?.id !== connection.id ||
+            this.connection?.user?.id !== connection.user?.id
+        )
+            throw new BackendRequestError('Space unavailable', 0);
+        return result;
     }
 
     /** Reads the whole board and hands it to the host. Reads that overlap are one: the latest answer wins. */
@@ -268,6 +291,12 @@ export class BackendTaskSource {
                 : Promise.reject(new Error('No connection')),
         ]);
 
+        if (
+            this.#disposed ||
+            this.connection?.id !== connection?.id ||
+            this.connection?.user?.id !== connection?.user?.id
+        )
+            return;
         runInAction(() => {
             if (folders.status === 'fulfilled') {
                 this.folderNames.clear();
@@ -451,7 +480,7 @@ export class BackendTaskSource {
 
     /** `ownConflict`: a 409 says what the backend says (a claim holds the task), not that the task moved on. */
     async #write(requestId: string, run: () => Promise<CommandResult>, ownConflict = false): Promise<CommandResult> {
-        const reason = this.unavailable;
+        const reason = this.unavailable ?? (this.target.connectionId && !this.loaded ? 'Tasks unavailable' : undefined);
 
         if (reason !== undefined) return refusal(requestId, 'unavailable', reason);
 

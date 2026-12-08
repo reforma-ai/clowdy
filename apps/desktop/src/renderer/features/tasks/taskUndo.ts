@@ -174,7 +174,7 @@ async function restore(
     if (fresh.length === 0) return false;
 
     const inputs: TaskUpdate[] = fresh.map(({ taskId, before }) => ({ type: 'task.update', taskId, ...before }));
-    const results = await sendEach(root, inputs);
+    const results = await sendEach(root, inputs, project);
     const restored = results.filter(result => result.ok).length;
 
     if (stale.length === 0 && restored === inputs.length) showUndone(label);
@@ -329,7 +329,7 @@ export async function sendWithUndo(
     const pending = inputs.map(input =>
         input.type === 'task.update' ? changeOf(input, project.tasks.get(input.taskId)) : null
     );
-    const results = await sendEach(root, inputs);
+    const results = await sendEach(root, inputs, project);
     const changes = pending.flatMap((change, index) => (change && results[index]?.ok ? [change] : []));
 
     if (changes.length > 0) record(root, project, stack, changes);

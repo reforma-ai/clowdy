@@ -28,12 +28,17 @@ interface Archived {
  * to the status it had, but only when this restore brought it back: a task that someone restored since keeps what it holds now. Resolves to whether anything was restored;
  * a refusal (a parent that is archived since) is the daemon's own toast.
  */
-async function unarchive(root: RootStore, done: readonly Archived[], label: string): Promise<boolean> {
+async function unarchive(
+    root: RootStore,
+    project: ProjectState,
+    done: readonly Archived[],
+    label: string
+): Promise<boolean> {
     let isWhole = true;
     let isRestored = false;
 
     for (const { task, canceled } of [...done].reverse()) {
-        const [result] = await sendEach(root, [{ type: 'task.unarchive', taskId: task.id }]);
+        const [result] = await sendEach(root, [{ type: 'task.unarchive', taskId: task.id }], project);
 
         if (!result?.ok) {
             isWhole = false;
@@ -44,7 +49,7 @@ async function unarchive(root: RootStore, done: readonly Archived[], label: stri
         const reopen: CommandInput[] = canceled
             .filter(entry => restored.includes(entry.taskId))
             .map(entry => ({ type: 'task.update', taskId: entry.taskId, statusId: entry.statusId }));
-        const reopened = await sendEach(root, reopen);
+        const reopened = await sendEach(root, reopen, project);
 
         isRestored ||= restored.length > 0;
         isWhole &&= reopened.every(reopening => reopening.ok);
@@ -82,7 +87,8 @@ export async function archiveWithUndo(
     });
     const results = await sendEach(
         root,
-        items.map(({ taskId, cancel }): CommandInput => ({ type: 'task.archive', taskId, ...(cancel && { cancel }) }))
+        items.map(({ taskId, cancel }): CommandInput => ({ type: 'task.archive', taskId, ...(cancel && { cancel }) })),
+        project
     );
     const taken = items.flatMap((_, index): Archived[] => {
         const { task, previous } = before[index];
@@ -101,7 +107,7 @@ export async function archiveWithUndo(
             taken.some(({ canceled }) => canceled.length > 0)
         );
 
-        recordUndo(stack, project.id, label, () => unarchive(root, taken, label));
+        recordUndo(stack, project.id, label, () => unarchive(root, project, taken, label));
     }
 
     return results;
@@ -166,7 +172,7 @@ export async function restoreTask(
     task: Pick<Task, 'id' | 'key'>,
     stack: UndoStack = undoStack
 ): Promise<boolean> {
-    const [result] = await sendEach(root, [{ type: 'task.unarchive', taskId: task.id }]);
+    const [result] = await sendEach(root, [{ type: 'task.unarchive', taskId: task.id }], project);
 
     if (!result?.ok) return false;
 
@@ -175,7 +181,7 @@ export async function restoreTask(
     const label = `Restored ${task.key}`;
 
     recordUndo(stack, project.id, label, async () => {
-        const [archived] = await sendEach(root, [{ type: 'task.archive', taskId: task.id }]);
+        const [archived] = await sendEach(root, [{ type: 'task.archive', taskId: task.id }], project);
 
         if (archived?.ok) showUndone(label);
 

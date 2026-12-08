@@ -1,4 +1,4 @@
-import { mainFolder, NO_PROJECT_ICON } from '@clowdy/protocol';
+import { NO_PROJECT_ICON } from '@clowdy/protocol';
 import { makeAutoObservable, runInAction } from 'mobx';
 
 import type { Project, ProjectId } from '@clowdy/protocol';
@@ -36,7 +36,7 @@ export class ProjectIconsStore {
      * A project with a picture of its own and the personal space do not.
      */
     wantsFound(project: Project): boolean {
-        return !project.personal && !uploaded(project);
+        return project.folders.length > 0 && !project.personal && !uploaded(project);
     }
 
     /**
@@ -89,7 +89,7 @@ export class ProjectIconsStore {
     foundIcon(project: Project): string | null | undefined {
         const found = this.found.get(project.id);
 
-        return found?.folder === mainFolder(project).path ? found.url : undefined;
+        return found && found.folder === project.folders[0]?.path ? found.url : undefined;
     }
 
     /**

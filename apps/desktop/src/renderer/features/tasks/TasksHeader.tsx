@@ -49,6 +49,7 @@ export interface TasksHeaderProps {
     onArchiveChange: (isArchive: boolean) => void;
     /** The project has an archive to show: a Space whose backend cannot archive has none. On when absent. */
     canArchive?: boolean;
+    canClose?: boolean;
 }
 
 /**
@@ -76,6 +77,7 @@ export function TasksHeader({
     isArchive,
     onArchiveChange,
     canArchive = true,
+    canClose = true,
 }: TasksHeaderProps) {
     // One key switches the view, so both items carry its hint. A hint on the other item alone would move between them on every switch and rebuild the button that was just pressed.
     const switchView = commandTooltip('Switch view', 'tasks.view.toggle');
@@ -211,7 +213,7 @@ export function TasksHeader({
                         {inTask ? 'Sub-task' : 'Task'}
                     </Button>
                 )}
-                <ClosePanelButton />
+                {canClose && <ClosePanelButton />}
             </div>
         </header>
     );

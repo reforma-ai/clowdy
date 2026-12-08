@@ -72,7 +72,11 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister
     const label = editing === null ? undefined : project.labelById.get(editing);
 
     const create = async (name: string) => {
-        const result = await root.command({ type: 'task.label.create', projectId: project.id, name });
+        const result = await root.commandForProject(project, {
+            type: 'task.label.create',
+            projectId: project.id,
+            name,
+        });
 
         if (!result.ok) return setError(result.error.message);
 
