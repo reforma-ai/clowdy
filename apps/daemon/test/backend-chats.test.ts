@@ -417,6 +417,18 @@ test('starting a task binds its claim to the exact chat and machine, and refuses
         );
     expect((await board())?.claim).toMatchObject({ state: 'pending', chatId, machineId: f.machineA.id });
     await until(async () => (await board())?.claim?.state === 'accepted', 'claim accepted');
+    // The agent of that chat claiming the task again gets the chat's own claim back, not a conflict.
+    const token = workerStoreFor(f.a.config.dataDir).membership(f.store.backendId)?.token as string;
+    const again = await fetch(`${f.url}/v1/spaces/${f.space.id}/tasks/${task.key}/claims`, {
+        method: 'POST',
+        headers: {
+            authorization: `Bearer ${token}`,
+            'x-clowdy-backend-protocol': '1',
+            'x-clowdy-chat': chatId,
+            'x-clowdy-run': 'run_1',
+        },
+    });
+    expect(again.status).toBe(200);
     await until(async () => f.gate.isStarted(`Work on task ${task.key}: Ship it`), 'task turn');
     f.gate.release(task.key);
     // The task is held by that execution: a second start is refused.

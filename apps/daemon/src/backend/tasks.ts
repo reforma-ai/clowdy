@@ -575,7 +575,12 @@ export class BackendTasks {
             .query("SELECT * FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
             .get(row.id) as ClaimRow | null;
         if (live) {
-            if (live.machineId === machineId && live.chatId === chatId && live.runId === (runId ?? null))
+            // A claim made with the chat (no run yet) is the chat's own: its agent claiming again gets it back.
+            if (
+                live.machineId === machineId &&
+                live.chatId === chatId &&
+                (live.runId === null || live.runId === (runId ?? null))
+            )
                 return this.claimOf(live, spaceId);
             throw new BackendError('conflict', `Task is already claimed by chat ${live.chatId}`);
         }
