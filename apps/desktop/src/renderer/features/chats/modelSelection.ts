@@ -251,7 +251,7 @@ export function startingChoice(
     return choiceForModel(engine, model, undefined, remembered);
 }
 
-/** The provider a new chat starts on: the one its project asks for if it can be used, else the one last picked if it still can, else the first that can. */
+/** The provider a new chat starts on: the preferred provider if it can be used, else the one last picked if it still can, else the first that can. */
 export function startingEngine(
     usable: readonly string[],
     remembered: RememberedChoice,

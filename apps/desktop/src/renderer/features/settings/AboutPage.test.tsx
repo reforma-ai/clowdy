@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { AboutPage } from './AboutPage';
-import { named, nameOf } from './accessibleName';
+import { nameOf } from './accessibleName';
 
 import type { DesktopBridge, UpdateStatus } from '../../../shared/bridge';
 
@@ -84,28 +84,12 @@ describe('AboutPage', () => {
         expect(sections()).toEqual(['Clowdy', 'Updates', 'Local', 'Maintenance', 'Credits']);
     });
 
-    it('offers when archived chats are deleted in Maintenance, 30 days while nothing was chosen, in a line with no period after it', async () => {
-        const archive = () => named<HTMLElement>(container, 'button', 'Delete archived chats')!;
-        const line = 'Archived chats and their files are deleted for good, but worktrees and branches stay';
-
+    it('leaves archived-chat retention to Chat settings', async () => {
         await draw();
-        await vi.waitFor(() => expect(archive().textContent).toContain('After 30 days'));
-        expect(
-            [...container.querySelectorAll('section')].find(item => nameOf(item) === 'Maintenance')?.contains(archive())
-        ).toBe(true);
-        expect(container.textContent).toContain(line);
-        expect(container.textContent).not.toContain(`${line}.`);
-
-        await act(async () => {
-            await store.transport.setArchiveRetention(7);
-        });
-        act(() => reactRoot.unmount());
-        reactRoot = createRoot(container);
-        await draw();
-        await vi.waitFor(() => expect(archive().textContent).toContain('After 7 days'));
+        expect(container.textContent).not.toContain('Delete archived chats');
     });
 
-    it('shows the size of the database in Maintenance after the archived chats, with the button that compacts it off while the fixture has agents at work', async () => {
+    it('shows the size of the database in Maintenance, with the button that compacts it off while the fixture has agents at work', async () => {
         await draw();
 
         const maintenance = [...container.querySelectorAll('section')].find(item => nameOf(item) === 'Maintenance')!;
@@ -113,10 +97,6 @@ describe('AboutPage', () => {
             [...maintenance.querySelectorAll('button')].find(item => item.textContent === 'Compact database');
 
         await vi.waitFor(() => expect(maintenance.textContent).toContain('Takes 3.5 GB on disk, 2.1 GB of it unused'));
-        // The archive row comes first; the database is the second row of the same card.
-        expect(maintenance.textContent?.indexOf('Delete archived chats')).toBeLessThan(
-            maintenance.textContent?.indexOf('Compact database') ?? -1
-        );
         // The fixture has runs at work, as the daemon counts them: compacting waits.
         expect(maintenance.textContent).toContain('Compacting waits until the agents have finished');
         expect(compact()?.disabled).toBe(true);

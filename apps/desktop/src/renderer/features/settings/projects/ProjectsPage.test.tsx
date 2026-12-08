@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
-import { LAST_USED, NO_PROJECT_ICON } from '@clowdy/protocol';
+import { NO_PROJECT_ICON } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -108,23 +108,6 @@ const memoryStorage = () => {
         getItem: (key: string) => data[key] ?? null,
         setItem: (key: string, value: string) => void (data[key] = value),
     };
-};
-
-const select = (group: string) => labelled<HTMLElement>(container, 'button', group)!;
-const press = (target: HTMLElement) =>
-    act(async () => {
-        const pointer = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
-        target.dispatchEvent(new PointerEvent('pointerdown', pointer));
-        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-        target.dispatchEvent(new PointerEvent('pointerup', pointer));
-        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-        target.click();
-    });
-const option = (label: string) =>
-    [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === label)!;
-const choose = async (group: string, label: string) => {
-    await press(select(group));
-    await press(option(label));
 };
 
 async function flush() {
@@ -428,83 +411,13 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).not.toContain('Tidy up worktrees');
     });
 
-    it('deletes archived chats older than 30 days from this space, and leaves a newer one', async () => {
-        const data = createFixtureData();
-        const old = data.chats.find(chat => chat.id === 'c-2')!;
-        const young = data.chats.find(chat => chat.id === 'c-4')!;
-        const sent: unknown[] = [];
-
-        old.archivedAt = Date.now() - 40 * 24 * 60 * 60 * 1000;
-        young.archivedAt = Date.now() - 24 * 60 * 60 * 1000;
-        await open(
-            FIXTURE_PROJECT_ID,
-            (base: Transport) => ({
-                command: async input => {
-                    sent.push(input);
-
-                    return base.command(input);
-                },
-            }),
-            data
-        );
-        await vi.waitFor(() => expect(container.textContent).toContain('1 archived chat is older than 30 days'));
-
-        await click(named('Delete chats'));
-        expect(lastConfirm().title).toBe('Delete 1 archived chat?');
-        await act(async () => {
-            await lastConfirm().onConfirm?.();
-        });
-
-        expect(sent).toEqual([{ type: 'chat.delete', chatId: 'c-2' }]);
-        await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
-        expect(toasts.progress.mock.results.at(-1)!.value.update).toHaveBeenLastCalledWith(1);
-    });
-
-    it('continues a partially failed deletion after leaving the page', async () => {
+    it('leaves archived-chat cleanup to the global setting', async () => {
         const data = createFixtureData();
         const old = data.chats.find(chat => chat.id === 'c-2')!;
         old.archivedAt = Date.now() - 40 * 24 * 60 * 60 * 1000;
-        data.chats.push({ ...old, id: 'c-extra' as typeof old.id, title: 'Extra' });
-        let finish!: () => void;
-        const pending = new Promise<void>(resolve => {
-            finish = resolve;
-        });
-        await open(
-            FIXTURE_PROJECT_ID,
-            base => ({
-                command: async input => {
-                    if (input.type === 'chat.delete' && input.chatId === 'c-2') {
-                        await pending;
-                        return {
-                            ok: false as const,
-                            requestId: 'r',
-                            error: { code: 'conflict' as const, message: 'Busy' },
-                        };
-                    }
-                    return base.command(input);
-                },
-            }),
-            data
-        );
-        await vi.waitFor(() => expect(named('Delete chats').disabled).toBe(false));
-        await click(named('Delete chats'));
-        const result = lastConfirm().onConfirm();
-        expect(result).toBeUndefined();
-        expect(toasts.progress).toHaveBeenLastCalledWith(expect.objectContaining({ total: 2 }));
-        const progress = toasts.progress.mock.results.at(-1)!.value;
-        expect(progress.update).not.toHaveBeenCalled();
-        act(() => reactRoot.render(null));
-        await act(async () => {
-            finish();
-            await pending;
-        });
-        await vi.waitFor(() =>
-            expect(toasts.warning).toHaveBeenLastCalledWith(
-                expect.objectContaining({
-                    message: expect.stringContaining('1 deleted, 1 failed'),
-                })
-            )
-        );
+        await open(FIXTURE_PROJECT_ID, undefined, data);
+        expect(container.textContent).not.toContain('Delete chats');
+        expect(named('Remove space').closest('section')?.querySelector('h2')?.textContent).toBe('Danger zone');
     });
 
     it('renames on blur, and puts the name back on Escape', async () => {
@@ -537,67 +450,17 @@ describe('ProjectsPage project', () => {
         expect(input.value).toBe('Clowdy');
     });
 
-    it('saves the agent and Autopilot of new chats, keeps Last used as a choice of its own, and follows the app with Default', async () => {
+    it('does not offer space-specific new-chat choices even with legacy settings', async () => {
         await open(FIXTURE_EMPTY_PROJECT_ID);
-
-        expect(container.textContent).not.toContain('Title provider');
-        const settings = () => store.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!.settings;
-        const checked = (group: string) => select(group).textContent;
-
-        // Nothing saved is Default, for the agent and for the mode: the project follows Settings > Chat.
-        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Default', 'Default']);
-
-        await choose('Agent', 'Codex');
-        await flush();
-        expect(settings().engine).toBe('codex');
-
-        await choose('Autopilot', 'Off');
-        await flush();
-        expect(settings().chatMode).toBe('default');
-
-        await choose('Agent', 'Last used');
-        await flush();
-        expect(settings().engine).toBe(LAST_USED);
-        expect(settings().chatMode).toBe('default');
-
-        await choose('Autopilot', 'Last used');
-        await flush();
-        expect(settings().chatMode).toBe(LAST_USED);
-        expect([checked('Agent'), checked('Autopilot')]).toEqual(['Last used', 'Last used']);
-
-        await choose('Agent', 'Default');
-        await choose('Autopilot', 'Default');
-        await flush();
-        expect(settings()).not.toHaveProperty('engine');
-        expect(settings()).not.toHaveProperty('chatMode');
-    });
-
-    it('keeps a saved agent that is gone or unavailable chosen on the project, and Default still clears it', async () => {
-        await open(FIXTURE_EMPTY_PROJECT_ID);
-
-        const settings = () => store.projects.find(project => project.id === FIXTURE_EMPTY_PROJECT_ID)!.settings;
-        const save = async (engine: string) => {
-            await store.command({ type: 'project.update', projectId: FIXTURE_EMPTY_PROJECT_ID, settings: { engine } });
-            await flush();
-        };
-
-        await save('removed-agent');
-        expect(select('Agent').textContent).toBe('removed-agent');
-
-        act(() => {
-            store.agents.find(agent => agent.id === 'codex')!.status = 'missing';
+        await store.command({
+            type: 'project.update',
+            projectId: FIXTURE_EMPTY_PROJECT_ID,
+            settings: { engine: 'codex', chatMode: 'default' },
         });
-        await save('codex');
-        expect(select('Agent').textContent).toBe('Codex');
-
-        await choose('Agent', 'Default');
         await flush();
-        expect(settings()).not.toHaveProperty('engine');
-        expect(select('Agent').textContent).toBe('Default');
-
-        await press(select('Agent'));
-        expect(option('Codex').getAttribute('aria-disabled')).toBe('true');
-        expect(option('Default')).toBeDefined();
+        expect(container.textContent).not.toContain('New chats');
+        expect(labelled(container, 'button', 'Agent')).toBeNull();
+        expect(labelled(container, 'button', 'Autopilot')).toBeNull();
     });
 
     it('confirms with the counts before removing, and leaves the page when the project is gone', async () => {
@@ -985,8 +848,10 @@ describe('ProjectsPage project', () => {
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
         expect(container.textContent).not.toContain('Add folders');
         expect(container.textContent).not.toContain('Remove space');
+        expect(container.textContent).not.toContain('Delete chats');
+        expect(container.textContent).not.toContain('Danger zone');
         expect(container.textContent).not.toContain('Upload');
-        expect(labelled(container, 'button', 'Agent')).not.toBeNull();
+        expect(labelled(container, 'button', 'Agent')).toBeNull();
     });
 
     it('says so when the folders could not be checked', async () => {

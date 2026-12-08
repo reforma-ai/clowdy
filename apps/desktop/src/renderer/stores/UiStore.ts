@@ -205,7 +205,7 @@ export class ProjectUi {
     draftWorkspaceRow: ChatWorkspace | null = null;
     /**
      * Agents: the agent the new-chat page's chat starts on, when the page was opened for one (a hand-off to another agent): the message box starts its picker there, on that
-     * agent's default model, as long as the agent can be used and until the person picks something else. `null` leaves the choice to the project's settings and the last pick.
+     * agent's default model, as long as the agent can be used and until the person picks something else. `null` leaves the choice to the app-wide settings and the last pick.
      * Not kept between sessions.
      */
     draftEngine: string | null = null;

@@ -1,5 +1,3 @@
-import { projectChatMode } from '@clowdy/protocol';
-
 import { backendLinkOf } from '../backend/client';
 import { getLabel } from '../db/taskLabels';
 import { getTask } from '../db/tasks';
@@ -74,7 +72,7 @@ const handlers: Pick<
         requireEnabled(agents, runs.resolveEngine(project, command.engine));
 
         const title = titleFrom(task.title);
-        const chat = createChat(store, { projectId: project.id, title, mode: projectChatMode(project.settings) });
+        const chat = createChat(store, { projectId: project.id, title });
         const text = taskMessage(task, project.folders);
         const run = runs.createRun({
             project,

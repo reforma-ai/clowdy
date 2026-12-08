@@ -146,26 +146,13 @@ export interface ProjectWorkspaceInfo {
 export interface ProjectSettings {
     /** Concurrent runs for this project; the daemon also applies a global cap. */
     maxParallelRuns?: number;
-    /**
-     * The agent of a new chat in this project, or `LAST_USED`. Left out, the project follows the app's own choice (Settings > Chat). The daemon reads an
-     * agent only (`projectEngine`), for a chat that names none.
-     */
+    /** @deprecated Legacy space default; new chats use the app-wide or daemon default. */
     engine?: EngineId | typeof LAST_USED;
-    /**
-     * The mode of a new chat in this project, or `LAST_USED`; left out, the app's own choice. The daemon reads a mode only (`projectChatMode`): for the
-     * chats it opens itself (a started task) and for `chat.create` without one, which then default to autopilot.
-     */
+    /** @deprecated Legacy space default; new chats use the app-wide mode. */
     chatMode?: ChatMode | typeof LAST_USED;
-    /**
-     * The model of a new chat that runs on this project's agent, in that agent's own spelling. It belongs to the agent
-     * `projectEngine` names when a daemon starts a chat. The app resolves an omitted engine and `LAST_USED` separately on each computer.
-     * Changing the selection drops the model unless the same update names it again. A started chat keeps its own model.
-     */
+    /** @deprecated Legacy model for the former space-specific agent. */
     model?: string;
-    /**
-     * The reasoning level of that model, in the agent's own spelling. It belongs to the model above, so a different agent or a
-     * different model drops it unless the same update names the level again. A chat that already has its own level is left as it is.
-     */
+    /** @deprecated Legacy reasoning level for the former space-specific model. */
     effort?: string;
     /**
      * The picture the person uploaded for the project, as the app made it: a small square PNG as a `data:image/png;base64,` URL. The project
@@ -181,7 +168,7 @@ export interface ProjectSettings {
 export type EngineId = string;
 
 /**
- * A project's choice for its new chats that keeps what the person picked last on their computer, in place of an agent or a mode. Only the app knows
+ * The new-chat preference that keeps what the person picked last on their computer, in place of an agent or a mode. Only the app knows
  * what that was, so the daemon reads it as no choice. It cannot be an agent's id, which never starts with `~`.
  */
 export const LAST_USED = '~last-used';
@@ -189,12 +176,12 @@ export const LAST_USED = '~last-used';
 /** `ProjectSettings.icon` of a project the person took the icon from: it shows the folder icon, even with a favicon in its main folder. */
 export const NO_PROJECT_ICON = 'none';
 
-/** The agent a project names for its new chats, leaving out `LAST_USED`, which only the app can resolve. */
+/** @deprecated Reads the legacy setting for compatibility; not used to resolve new chats. */
 export function projectEngine(settings: ProjectSettings): EngineId | undefined {
     return settings.engine === LAST_USED ? undefined : settings.engine;
 }
 
-/** The mode a project names for its new chats, leaving out `LAST_USED`, which only the app can resolve. */
+/** @deprecated Reads the legacy setting for compatibility; not used to resolve new chats. */
 export function projectChatMode(settings: ProjectSettings): ChatMode | undefined {
     return settings.chatMode === LAST_USED ? undefined : settings.chatMode;
 }

@@ -24,9 +24,9 @@ function deletionNotice(chats: number, days: number): string {
 }
 
 /**
- * Settings > About > Maintenance, the row "Delete archived chats": when the daemon deletes archived chats for good. The daemon owns the choice and sweeps by it, so the select
+ * Settings > Chat > Archived chats, the row "Delete archived chats": when the daemon deletes archived chats for good. The daemon owns the choice and sweeps by it, so the select
  * shows what it reports. Never saves at once. Any other choice first asks the daemon how many chats it would delete now: none saves at once, some ask the person first.
- * It is a row only: `AboutPage` puts it in the Maintenance card.
+ * It is a row only: `ChatPage` puts it in the Archived chats card.
  */
 export function ArchiveRetentionRow() {
     const { transport } = useRootStore();

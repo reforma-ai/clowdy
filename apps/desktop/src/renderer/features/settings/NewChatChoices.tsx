@@ -9,47 +9,31 @@ import { providerAgents } from './providers/providerView';
 import type { ChatMode } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 
-/** The key of "Default", a project's first choice: it follows the app's own (Settings > Chat) and saves nothing. Like `LAST_USED`, never an agent's id. */
-export const FOLLOW_APP = '~default';
-
 const MODES: ReadonlyArray<{ id: ChatMode; label: string }> = [
     { id: 'autopilot', label: 'On' },
     { id: 'default', label: 'Off' },
 ];
 
 export interface NewChatChoicesProps {
-    /** What is chosen: an agent's id, `LAST_USED`, or `FOLLOW_APP` where it is offered. */
+    /** What is chosen: an agent's id, `LAST_USED`. */
     engine: string;
-    /** A mode, `LAST_USED`, or `FOLLOW_APP` where it is offered. */
+    /** A mode, `LAST_USED`. */
     mode: string;
     onEngineChange: (next: string) => void;
     onModeChange: (next: string) => void;
-    /** A project's choices: Default comes first and follows the app's. */
-    followsApp?: boolean;
     children?: ReactNode;
 }
 
 /**
- * The New chats section, the same on Settings > Chat (the app's choice) and on a project's page (its own, or Default): the agent a new chat starts
+ * The New chats section, in Settings > Chat: the agent a new chat starts
  * with and whether Autopilot is on. "Last used" starts it where the last chat left off on this computer; a chat can still choose for itself.
  */
-export function NewChatChoices({
-    engine,
-    mode,
-    onEngineChange,
-    onModeChange,
-    followsApp = false,
-    children,
-}: NewChatChoicesProps) {
+export function NewChatChoices({ engine, mode, onEngineChange, onModeChange, children }: NewChatChoicesProps) {
     const { agents } = useAgents();
     const providers = providerAgents(agents);
     // An agent that is gone still shows, so what is saved is never hidden.
-    const unlisted =
-        engine !== FOLLOW_APP && engine !== LAST_USED && !providers.some(agent => agent.id === engine)
-            ? engine
-            : undefined;
+    const unlisted = engine !== LAST_USED && !providers.some(agent => agent.id === engine) ? engine : undefined;
     const agentChoices = [
-        ...(followsApp ? [{ id: FOLLOW_APP, label: 'Default', disabled: false }] : []),
         { id: LAST_USED, label: 'Last used', disabled: false },
         ...providers.map(agent => ({
             id: agent.id,
@@ -58,19 +42,14 @@ export function NewChatChoices({
         })),
         ...(unlisted ? [{ id: unlisted, label: unlisted, disabled: false }] : []),
     ];
-    const modeChoices = [
-        ...(followsApp ? [{ id: FOLLOW_APP, label: 'Default' }] : []),
-        { id: LAST_USED, label: 'Last used' },
-        ...MODES,
-    ];
-    const defaultHint = followsApp ? 'Default follows Settings > Chat, ' : '';
+    const modeChoices = [{ id: LAST_USED, label: 'Last used' }, ...MODES];
 
     return (
         <SettingsLayout.Section title="New chats">
             <SettingsLayout.Card divided>
                 <SettingsLayout.Row
                     title="Agent"
-                    description={`The agent a new chat starts with. ${defaultHint}Last used keeps the one you picked in your previous chat.`}
+                    description="The agent a new chat starts with. Last used keeps the one you picked in your previous chat."
                 >
                     <Select
                         aria-label="Agent"
@@ -87,7 +66,7 @@ export function NewChatChoices({
 
                 <SettingsLayout.Row
                     title="Autopilot"
-                    description={`Whether a new chat decides on its own. ${defaultHint}Last used keeps the choice of your previous chat.`}
+                    description="Whether a new chat decides on its own. Last used keeps the choice of your previous chat."
                 >
                     <Select
                         aria-label="Autopilot"
@@ -107,7 +86,7 @@ export function NewChatChoices({
     );
 }
 
-/** The mode a choice names, or nothing for "Last used" and "Default". */
+/** The mode a choice names, or nothing for "Last used". */
 export function modeOf(key: string): ChatMode | undefined {
     return MODES.find(choice => choice.id === key)?.id;
 }

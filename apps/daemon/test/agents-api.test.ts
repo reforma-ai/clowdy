@@ -229,9 +229,7 @@ describe('agent commands', () => {
         const { h, project, add } = await setup();
 
         add();
-        h.ok('project.update', { projectId: project.id, settings: { engine: 'mine' } });
-
-        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'mine' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'say it works' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the run on the added agent', 15_000);

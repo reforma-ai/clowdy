@@ -234,8 +234,8 @@ export interface ComposerProps {
     run: Run | undefined;
     /**
      * For the new-chat page: the project the chat is made in, the folder of it the chat works in (none: the main folder) and where in that folder (`workspace`: a
-     * worktree the chat makes or one that exists; none: the folder's own checkout), what to do once its first message is sent, and what the project asks a new chat to
-     * start with (its agent and its mode; what it leaves out starts where the last chat left off). `waiting` is why the first message cannot be sent yet, when what it is sent
+     * worktree the chat makes or one that exists; none: the folder's own checkout), what to do once its first message is sent, and the new chat's
+     * initial agent and mode (what is left out starts where the last chat left off). `waiting` is why the first message cannot be sent yet, when what it is sent
      * with is not known until an answer comes (the folder's worktrees are being read): the chat is not made, and Send says why. `workspaceRow` is the daemon's row of the
      * worktree `workspace` names when it exists and the page has asked for it (`ProjectUi.draftWorkspaceRow`): the place the box reads for `@`, as the chat will, since the
      * first message makes the chat in that same row.
@@ -384,7 +384,7 @@ export function Composer({
     const discarding = Boolean(start?.journal?.get()?.deleting);
     const boundElsewhere = Boolean(start?.journal?.get()?.boundChatId);
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
-    // The mode a new chat starts in: what was picked on this page for this project, else where the project and the last pick say it starts.
+    // The mode a new chat starts in: what was picked on this page for this project, else the initial mode or the last pick.
     const [rememberedMode, setRememberedMode] = useState(readRememberedMode);
     const [pickedMode, setPickedMode] = useState<{ projectId: ProjectId | undefined; mode: ChatMode }>();
     const draftMode =

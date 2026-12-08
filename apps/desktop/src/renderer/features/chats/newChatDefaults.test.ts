@@ -1,4 +1,3 @@
-import { LAST_USED } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { NewChatDefaults, startingChoice } from './newChatDefaults';
@@ -13,27 +12,15 @@ const memoryStorage = () => {
 };
 
 describe('startingChoice', () => {
-    it("takes the project's own agent and mode over the app's", () => {
-        expect(
-            startingChoice({ engine: 'codex', chatMode: 'default' }, { engine: 'claude', mode: 'autopilot' })
-        ).toEqual({
-            engine: 'codex',
-            mode: 'default',
-        });
-    });
-
-    it('follows the app where the project saved nothing (Default)', () => {
-        expect(startingChoice({}, { engine: 'claude', mode: 'default' })).toEqual({
+    it('uses the app-wide agent and mode', () => {
+        expect(startingChoice({ engine: 'claude', mode: 'default' })).toEqual({
             engine: 'claude',
             mode: 'default',
         });
     });
 
-    it('names nothing for Last used, in the project or in the app, so the message box starts where the last chat left off', () => {
-        expect(
-            startingChoice({ engine: LAST_USED, chatMode: LAST_USED }, { engine: 'claude', mode: 'default' })
-        ).toEqual({});
-        expect(startingChoice({}, {})).toEqual({});
+    it('leaves Last used to the composer', () => {
+        expect(startingChoice({})).toEqual({});
     });
 });
 

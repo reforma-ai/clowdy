@@ -13,8 +13,6 @@ import { SpaceBackendSection } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
 import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
-import { ArchivedChatsSection } from './ArchivedChatsSection';
-import { ProjectDefaults } from './ProjectDefaults';
 import styles from './ProjectDetail.module.css';
 import { ProjectFolders } from './ProjectFolders';
 import {
@@ -36,14 +34,11 @@ export interface ProjectDetailProps {
 
 /**
  * The blocks of the page of one project in Settings, which opens over the Projects page (its title and the line under it are the layer's,
- * in `ProjectsPage`): its archived chats older than 30 days, its name and icon, its folders with their git remotes, what new chats
- * start with, and removing it. The personal space has the archive, its folder and the new-chat settings.
+ * in `ProjectsPage`): its name and icon, its folders with their git remotes, and removal of the space. The personal space has its folder and worktree management.
  */
 export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps) {
     return (
         <>
-            <ArchivedChatsSection projectId={project.id} />
-
             {!project.personal && (
                 <SettingsLayout.Section title="Space">
                     <SettingsLayout.Card>
@@ -56,13 +51,17 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
 
             <WorktreesSection project={project} />
 
-            <ProjectDefaults project={project} />
-
             {!project.personal && <SpaceBackendSection projectId={project.id} projectName={project.name} />}
 
             <LinkedPreferences projectId={project.id} />
 
-            {!project.personal && <RemoveSection project={project} info={info} />}
+            {!project.personal && (
+                <SettingsLayout.Section title="Danger zone">
+                    <SettingsLayout.Card>
+                        <RemoveRow project={project} info={info} />
+                    </SettingsLayout.Card>
+                </SettingsLayout.Section>
+            )}
         </>
     );
 }
@@ -170,30 +169,26 @@ function IconField({ project, slot }: { project: Project; slot?: string }) {
     );
 }
 
-function RemoveSection({ project, info }: { project: Project; info: ProjectInfo | undefined }) {
+function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | undefined }) {
     const root = useRootStore();
     const working = (info?.activeRuns ?? 0) > 0;
     const stays = project.folders.length === 1 ? 'The folder and its files stay' : 'Its folders and their files stay';
 
     return (
-        <SettingsLayout.Section title="Danger zone">
-            <SettingsLayout.Card>
-                <SettingsLayout.Row
-                    title="Remove space"
-                    description={`Deletes ${project.name}'s chats, tasks and the work of its agents from Clowdy. ${stays} on your computer.`}
-                    footer={
-                        working && (
-                            <Text variant="sm" color="warning" role="status">
-                                Agents are working in this space. Stop them first.
-                            </Text>
-                        )
-                    }
-                >
-                    <Button color="danger" isDisabled={working} onPress={() => removeProject(root, project, info)}>
-                        Remove space
-                    </Button>
-                </SettingsLayout.Row>
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
+        <SettingsLayout.Row
+            title="Remove space"
+            description={`Deletes ${project.name}'s chats, tasks and the work of its agents from Clowdy. ${stays} on your computer.`}
+            footer={
+                working && (
+                    <Text variant="sm" color="warning" role="status">
+                        Agents are working in this space. Stop them first.
+                    </Text>
+                )
+            }
+        >
+            <Button color="danger" isDisabled={working} onPress={() => removeProject(root, project, info)}>
+                Remove space
+            </Button>
+        </SettingsLayout.Row>
     );
 }
