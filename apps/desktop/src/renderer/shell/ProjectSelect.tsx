@@ -3,8 +3,11 @@ import { listBoxItemDataShow, Menu, MenuItem, MenuSection, MenuSeparator, MenuTr
 import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { ChevronDown, Folder, HomeFilled, Sliders } from '@clowdy/icons/14';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { backends } from '../features/backends/backendsStore';
+import { connectionName } from '../features/backends/backendsView';
+import { keyOf, openSharedSpace, readSharedSpaces, type SharedSpace } from '../features/backends/SharedSpaces';
 import { ActivityIndicator } from '../shared/ActivityIndicator';
 import { ProjectIcon } from '../shared/ProjectIcon';
 import { SCREEN_TITLE } from '../shared/screenTitle';
@@ -61,6 +64,30 @@ export function ProjectSelect() {
     const project = useProjectState();
     const [isOpen, setIsOpen] = useState(false);
     const cardRow = useProjectRow(isOpen);
+    const [shared, setShared] = useState<SharedSpace[]>([]);
+    const [sharedWarning, setSharedWarning] = useState('');
+    const sharedKey = JSON.stringify(backends.connected.map(c => [c.id, c.backendId, c.user?.id]));
+    const linkKey = JSON.stringify(backends.worker.links);
+    useEffect(() => {
+        if (!isOpen) return;
+        let active = true;
+        setShared([]);
+        setSharedWarning('');
+        void readSharedSpaces().then(
+            ({ spaces, warning }) => {
+                if (active) {
+                    setShared(spaces);
+                    setSharedWarning(warning);
+                }
+            },
+            () => {
+                if (active) setSharedWarning("Couldn't read shared spaces");
+            }
+        );
+        return () => {
+            active = false;
+        };
+    }, [isOpen, sharedKey, linkKey]);
     // A press on a row's settings button reaches the row too, which must not switch to its project.
     const held = useRef(false);
     const selected = root.projects.find(candidate => candidate.id === project.id);
@@ -126,7 +153,11 @@ export function ProjectSelect() {
                             return;
                         }
 
-                        if (key === MANAGE) root.ui.openProjectSettings();
+                        const sharedSpace = shared.find(item => `shared:${keyOf(item)}` === key);
+                        if (sharedSpace) {
+                            setIsOpen(false);
+                            openSharedSpace(root.transport, sharedSpace);
+                        } else if (key === MANAGE) root.ui.openProjectSettings();
                         else {
                             root.selectProject(String(key));
                             setIsOpen(false);
@@ -168,6 +199,21 @@ export function ProjectSelect() {
                             />
                         ))}
                     </MenuSection>
+                    {shared.length > 0 && <MenuSeparator />}
+                    {shared.length > 0 && (
+                        <MenuSection aria-label="Backend-only spaces">
+                            {shared.map(item => (
+                                <MenuItem
+                                    key={keyOf(item)}
+                                    id={`shared:${keyOf(item)}`}
+                                    text={item.space.name}
+                                    description={connectionName(item.connection)}
+                                    icon={<Folder />}
+                                />
+                            ))}
+                        </MenuSection>
+                    )}
+                    {sharedWarning && <MenuItem id="shared-warning" isDisabled text={sharedWarning} />}
                     {root.projects.length > 0 && <MenuSeparator />}
                     <MenuItem id={MANAGE} text="Manage spaces…" icon={<Sliders />} />
                 </Menu>
