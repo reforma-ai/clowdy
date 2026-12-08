@@ -664,6 +664,51 @@ test('draft revisions reject stale writes and protect referenced images across c
     expect(() => store.readAnnotation(project.id, chat.id, image.id)).toThrow();
 });
 
+test('retargeting a saved annotation replaces evidence only at the current revision', async () => {
+    const h = await startHarness();
+    harnesses.push(h);
+    const project = h.openRepo();
+    const { chat } = h.ok('chat.create', { projectId: project.id });
+    const service = h.daemon.services.attachments;
+    const upload = () =>
+        pinnedUpload(h, project.id, chat.id, {
+            name: 'page.png',
+            contentType: 'image/png',
+            declaredLength: png.length,
+            body: (async function* () {
+                yield png;
+            })(),
+        });
+    const original = await upload();
+    const replacement = await upload();
+    const document = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+    const comment = {
+        version: 1 as const,
+        id: 'comment',
+        owner: { projectId: project.id, draftId: chat.id },
+        comment: 'Keep this text',
+        page: { url: 'https://example.com', document, frame: document },
+        viewport: { width: 800, height: 600 },
+        target: { kind: 'element' as const, rect: { x: 1, y: 2, width: 30, height: 40 } },
+        screenshotId: original.id,
+    };
+    service.replaceAnnotationDraft(project.id, chat.id, 0, [comment]);
+    const changed = {
+        ...comment,
+        target: { kind: 'element' as const, rect: { x: 100, y: 200, width: 30, height: 40 } },
+        screenshotId: replacement.id,
+    };
+    expect(() => service.replaceAnnotationDraft(project.id, chat.id, 0, [changed])).toThrow();
+    expect(service.annotationDraftState(project.id, chat.id)).toEqual({ revision: 1, annotations: [comment] });
+    expect(service.readAnnotation(project.id, chat.id, original.id).record.id).toBe(original.id);
+    expect(service.replaceAnnotationDraft(project.id, chat.id, 1, [changed])).toEqual({
+        revision: 2,
+        annotations: [changed],
+    });
+    expect(() => service.readAnnotation(project.id, chat.id, original.id)).toThrow();
+    expect(service.readAnnotation(project.id, chat.id, replacement.id).record.id).toBe(replacement.id);
+});
+
 test('abandoned capture expires without taking an authoritative comment image', async () => {
     const h = await startHarness();
     harnesses.push(h);

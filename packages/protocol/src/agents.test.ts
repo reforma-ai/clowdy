@@ -73,6 +73,9 @@ describe('followedPreset', () => {
         expect(followedPreset(['ask', 'accept-edits', 'auto', 'full'], 'auto')).toBe('auto');
         expect(followedPreset(['ask', 'full'], 'ask')).toBe('ask');
         expect(followedPreset(['ask', 'full'], 'auto')).toBe('full');
+        expect(followedPreset(['ask', 'accept-edits', 'auto', 'full'], 'accept-edits')).toBe('accept-edits');
+        expect(followedPreset(['ask', 'auto', 'full'], 'accept-edits')).toBe('auto');
+        expect(followedPreset(['ask', 'full'], 'accept-edits')).toBe('full');
         expect(followedPreset(['full'], 'ask')).toBe('full');
         // An agent with no Full access runs on the first preset it offers.
         expect(followedPreset(['accept-edits', 'auto'], 'full')).toBe('accept-edits');

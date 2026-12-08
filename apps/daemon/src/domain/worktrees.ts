@@ -10,6 +10,8 @@ import { isBelow } from '../fs/paths';
 import {
     baseOf,
     changedFiles,
+    countChanges,
+    hasCheckedOutSubmodules,
     isOnDisk,
     keptCheckedOutSubmodules,
     keptIsMerged,
@@ -42,6 +44,7 @@ const INSPECTIONS = 4;
 export interface WorktreeContext {
     /** The folder's own checkout, where git reads the refs (a worktree shares them) and the ancestor checks run. */
     folder: string;
+    fresh?: boolean;
     /** The ref new worktrees of the folder start from (`baseOf`), for a worktree whose record keeps none; absent in a repository with no commit. */
     defaultBase?: string;
     /** The commit a base ref names as last fetched (`refs/heads/<name>`, then `refs/remotes/<name>`, no network); nothing when the repository has no such branch or git did not say. */
@@ -189,7 +192,14 @@ export async function inspectWorktree(
     const counts =
         present === undefined
             ? ([0, undefined] as const)
-            : await Promise.all([changedFiles(present), keptCheckedOutSubmodules(present)]);
+            : await Promise.all([
+                  context.fresh ? countChanges(present).then(count => count ?? 1) : changedFiles(present),
+                  context.fresh
+                      ? isOnDisk(join(present, '.gitmodules')).then(hasModules =>
+                            hasModules ? hasCheckedOutSubmodules(present) : false
+                        )
+                      : keptCheckedOutSubmodules(present),
+              ]);
     const merged = base === undefined ? undefined : await isInBase(context, entry, base.commit);
     const chats = owner.chats ?? [];
     const blocked = blockOf(owner, entry.locked !== undefined, chats);
@@ -277,7 +287,10 @@ async function folderWorktrees(
     records: readonly WorkspaceRecord[],
     chatsOf: ReadonlyMap<string, WorktreeChat[]>,
     activePaths: readonly string[],
-    usedPaths: readonly { id: string; path: string }[]
+    usedPaths: readonly { id: string; path: string }[],
+    targetPath?: string,
+    targetWorkspaceId?: string,
+    fresh?: boolean
 ): Promise<FolderWorktrees> {
     const none: FolderWorktrees = { folderId: folder.id, name, isRepository: false, worktrees: [] };
     const root = (await isFolder(folder.path)) ? await workingTreeRoot(folder.path) : undefined;
@@ -318,6 +331,7 @@ async function folderWorktrees(
     const defaultBase = await baseOf(folder);
     const context: WorktreeContext = {
         folder: folder.path,
+        fresh,
         ...(defaultBase !== undefined && { defaultBase }),
         commitOfBase: baseCommits(folder.path),
         commitOfBranch: branchCommits(folder.path),
@@ -330,13 +344,18 @@ async function folderWorktrees(
     const recordAt = new Map(recordKeys);
     const siblingKeys = new Set(await Promise.all(siblings.map(keyOf)));
     const others = listed.flatMap((entry, index) =>
-        index === ownIndex
+        index === ownIndex ||
+        (targetPath !== undefined &&
+            keys[index] !== targetPath &&
+            (targetWorkspaceId === undefined || recordAt.get(keys[index])?.id !== targetWorkspaceId))
             ? []
             : [{ entry, key: keys[index], primary: entry === primary, sibling: siblingKeys.has(keys[index]) }]
     );
     // The folder's own checkout is the first row, with no record and no chats: it is where chats work when they have no worktree.
     const worktrees: WorktreeInfo[] = [
-        await inspectWorktree(context, { ...own, path: resolve(folder.path) }, { main: true }),
+        ...(targetPath === undefined || targetPath === rootKey
+            ? [await inspectWorktree(context, { ...own, path: resolve(folder.path) }, { main: true })]
+            : []),
     ];
 
     for (let start = 0; start < others.length; start += INSPECTIONS) {
@@ -367,7 +386,11 @@ async function folderWorktrees(
  * the base. The database is read once, up front, and the folders after it one after another (a project has few, and each starts a handful of gits), so a project with many worktrees
  * never starts a crowd of processes; each git read gives up after its own timeout.
  */
-export async function projectWorktrees(store: Store, project: Project): Promise<FolderWorktrees[]> {
+export async function projectWorktrees(
+    store: Store,
+    project: Project,
+    target?: { folderId: string; path: string; workspaceId?: string; fresh?: boolean }
+): Promise<FolderWorktrees[]> {
     const { records, chatsOf } = readWorkspaces(store, project.id);
     const activePaths = store.read(() =>
         listActiveRuns(store.db).flatMap(run => {
@@ -381,6 +404,7 @@ export async function projectWorktrees(store: Store, project: Project): Promise<
     const groups: FolderWorktrees[] = [];
 
     for (const [index, folder] of project.folders.entries()) {
+        if (target && folder.id !== target.folderId) continue;
         groups.push(
             await folderWorktrees(
                 folder,
@@ -389,7 +413,10 @@ export async function projectWorktrees(store: Store, project: Project): Promise<
                 records,
                 chatsOf,
                 activePaths,
-                usedPaths
+                usedPaths,
+                target ? await keyOf(target.path) : undefined,
+                target?.workspaceId,
+                target?.fresh
             )
         );
     }

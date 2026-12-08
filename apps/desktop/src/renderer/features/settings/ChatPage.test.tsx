@@ -270,12 +270,31 @@ describe('ChatPage', () => {
         // Cursor has the client's pair, which has no Approve for me.
         expect(container.textContent).toContain('Not available in Cursor, which runs on Full access');
 
-        await choosePreset('Agent permissions', 'Ask for approval');
-        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Ask for approval'));
-        expect(container.textContent).not.toContain('Not available in');
+        await choosePreset('Agent permissions', 'Accept edits');
+        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Accept edits'));
+        expect(container.textContent).toContain('Not available in Cursor, which runs on Full access');
     });
 
-    it('leaves out an agent that has a preset of its own, and tells the person where to set one', async () => {
+    it('offers only the three current presets, while preserving a legacy saved Ask selection until it is changed', async () => {
+        await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
+        await act(async () => {
+            await store.command({ type: 'agents.setPermission', preset: 'ask' });
+            await store.refreshAgents();
+        });
+        expect(select('Agent permissions').textContent).toBe('Ask for approval');
+
+        await choosePreset('Agent permissions', 'Accept edits');
+        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Accept edits'));
+
+        await press(select('Agent permissions'));
+        expect(
+            [...document.body.querySelectorAll('[role="option"]')].map(
+                option => option.querySelector('[slot="label"]')?.textContent
+            )
+        ).toEqual(['Accept edits', 'Approve for me', 'Full access']);
+    });
+
+    it('reports a previously saved provider override', async () => {
         await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
         await act(async () => {
             await store.command({ type: 'agent.update', id: 'cursor', permission: 'ask' });
@@ -285,7 +304,7 @@ describe('ChatPage', () => {
         await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Approve for me'));
 
         expect(container.textContent).not.toContain('Not available in');
-        expect(container.textContent).toContain('Set it for one agent under Advanced on its card');
+        expect(container.textContent).toContain('Saved provider permissions still apply to Cursor');
     });
 
     it('places sleep after all other sections', () => {

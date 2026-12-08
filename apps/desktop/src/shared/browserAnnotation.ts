@@ -2,7 +2,10 @@ import type { BrowserAnnotation } from '@clowdy/protocol';
 
 export type BrowserAnnotationCommand =
     | { type: 'start' | 'stop'; tabId: string; owner: string; sessionId?: string }
-    | { type: 'poll' | 'dismiss' | 'editor'; tabId: string; owner: string }
+    | { type: 'poll' | 'dismiss'; tabId: string; owner: string }
+    | { type: 'editor'; tabId: string; owner: string; annotationId?: string }
+    /** Return the open comment to an accepted selection, or a saved comment to its stored one (no sequence). */
+    | { type: 'select'; tabId: string; owner: string; sequence?: number }
     | { type: 'position'; tabId: string; owner: string; annotationId: string }
     | { type: 'bind'; tabId: string; owner: string; sequence: number; annotationId: string }
     | {
@@ -22,6 +25,8 @@ export type BrowserAnnotationSelection = {
     viewport: BrowserAnnotation['viewport'];
     page: BrowserAnnotation['page'];
     image: string;
+    /** A changed selection of the comment already open in the editor, with its fresh screenshot. */
+    retarget?: boolean;
 };
 
 export type BrowserAnnotationPosition = { x: number; y: number; viewport: BrowserAnnotation['viewport'] };
@@ -35,7 +40,7 @@ export interface BrowserAnnotationResult {
     position?: BrowserAnnotationPosition | null;
     outsideClick?: boolean;
     suspended?: boolean;
-    reason?: 'sensitive-surface' | 'capture-changed' | 'capture-too-large' | 'unavailable';
+    reason?: 'sensitive-surface' | 'capture-changed' | 'capture-too-large' | 'unavailable' | 'retarget-failed';
 }
 
 export interface BrowserAnnotationEvent {

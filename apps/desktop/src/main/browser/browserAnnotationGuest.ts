@@ -51,8 +51,11 @@ type Anchor = (
           scrollY: number;
           regionEpoch: number;
           samples: RegionSample[];
+          /** The fixed corner opposite the pin, in document coordinates; only single regions are resizable. */
+          corner?: { x: number; y: number };
       }
 ) & { invalid?: boolean; pin?: { x: number; y: number }; pinOffset?: { x: number; y: number } };
+type Point = { x: number; y: number };
 
 type Controller = {
     start(accent?: string): void;
@@ -64,12 +67,14 @@ type Controller = {
     pointer(
         input: AnnotationGuestPointer
     ): { id: string; position: { x: number; y: number; viewport: Viewport } } | null | undefined;
-    dragPin(input: AnnotationGuestPointer & { id?: string }): boolean;
+    dragPin(input: AnnotationGuestPointer & { id?: string }): boolean | 'changed';
+    select(sequence: number | null): void;
+    revert(): void;
     space(held: boolean, point?: AnnotationGuestPoint | null): void;
     position(id: string): { x: number; y: number; viewport: Viewport } | null | undefined;
     bind(input: AnnotationGuestBind): boolean;
     dismiss(point?: AnnotationGuestPoint): void;
-    editor(): void;
+    editor(id?: string): void;
     evidence(hidden: boolean): Promise<void>;
 };
 
@@ -93,15 +98,20 @@ function guestController(): Controller {
     const savedPins = new Map<string, HTMLButtonElement>();
     let visualScale = 1;
     let pending: AnnotationGuestPoll = {};
-    let current:
-        | {
-              selection: AnnotationGuestSelection;
-              anchor: Anchor;
-              scrollX: number;
-              scrollY: number;
-              pinFromText: boolean;
-          }
-        | undefined;
+    type Current = {
+        selection: AnnotationGuestSelection;
+        anchor: Anchor;
+        scrollX: number;
+        scrollY: number;
+        pinFromText: boolean;
+        /** The draft or saved comment this selection belongs to, once known. */
+        id?: string;
+    };
+    let current: Current | undefined;
+    // Every committed selection, so a refused or failed retarget can return to the accepted one.
+    const history = new Map<number, Current>();
+    let retargetPrevious: { value: Current | undefined } | undefined;
+    let editingId: string | undefined;
     const selections = new Map<number, Anchor>();
     const markerAnchors = new Map<string, Anchor>();
     let visible: AnnotationGuestMarker[] = [];
@@ -120,8 +130,26 @@ function guestController(): Controller {
     let markerPressed: string | undefined;
     let editingMarker = false;
     let pinDrag:
-        | { anchor: Anchor; x: number; y: number; offsetX: number; offsetY: number; pinX: number; pinY: number }
+        | {
+              anchor: Anchor;
+              id?: string;
+              x: number;
+              y: number;
+              offsetX: number;
+              offsetY: number;
+              pinX: number;
+              pinY: number;
+              /** Element pins: the droplet tip while it moves, and the element under it. */
+              tip?: Point;
+              drop?: Element;
+              /** Region resizing: which handle moves, where it started (viewport) and the fixed corner (document). */
+              handle?: 'pin' | 'corner';
+              start?: Point;
+              fixed?: Point;
+              candidate?: Anchor;
+          }
         | undefined;
+    const MIN_REGION = 8;
     let markerHits: {
         id: string;
         x: number;
@@ -283,6 +311,14 @@ function guestController(): Controller {
     }
     function pinPosition(anchor: Anchor) {
         if (!anchor.pin || !anchorRects(anchor).length) return undefined;
+        const size = 24 * visualScale;
+        // A dragged element pin follows the pointer until the drop decides its element.
+        if (pinDrag?.tip && pinDrag.anchor === anchor)
+            return {
+                x: Math.max(0, Math.min(innerWidth - size, pinDrag.tip.x)),
+                y: Math.max(size, Math.min(innerHeight, pinDrag.tip.y)),
+                viewport: snapshot(),
+            };
         let { x, y } = anchor.pin;
         if (anchor.kind === 'element') {
             const r = anchor.element.getBoundingClientRect();
@@ -302,11 +338,61 @@ function guestController(): Controller {
         x += anchor.pinOffset?.x ?? 0;
         y += anchor.pinOffset?.y ?? 0;
         if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
-        const size = 24 * visualScale;
         return {
             x: Math.max(0, Math.min(innerWidth - size, x)),
             y: Math.max(size, Math.min(innerHeight, y)),
             viewport: snapshot(),
+        };
+    }
+    /** The round handle's viewport point: the corner opposite the pin of a single live region. */
+    function regionCorner(anchor: Anchor): Point | undefined {
+        if (anchor.kind !== 'regions' || anchor.rects.length !== 1 || !anchor.corner || !anchor.pin) return undefined;
+        if (!anchorRects(anchor).length) return undefined;
+        return { x: anchor.corner.x - scrollX, y: anchor.corner.y - scrollY };
+    }
+    function paintHandle(anchor: Anchor) {
+        const corner = !gesture && overlay ? regionCorner(anchor) : undefined;
+        if (!corner || corner.x < 0 || corner.y < 0 || corner.x > innerWidth || corner.y > innerHeight) return;
+        const size = 12 * visualScale;
+        const node = document.createElement('div');
+        node.className = 'region-handle';
+        node.style.cssText = `left:${corner.x - size / 2}px;top:${corner.y - size / 2}px;width:${size}px;height:${size}px`;
+        overlay!.append(node);
+    }
+    /** Move one corner of a region inside the viewport, keeping it at least MIN_REGION from the fixed one. */
+    function resizeCorner(fixed: Point, point: Point): Point {
+        const axis = (value: number, origin: number, limit: number) => {
+            let next = Math.max(0, Math.min(limit, value));
+            if (Math.abs(next - origin) < MIN_REGION) next = origin + (next >= origin ? MIN_REGION : -MIN_REGION);
+            if (next > limit) next = origin - MIN_REGION;
+            if (next < 0) next = origin + MIN_REGION;
+            return next;
+        };
+        return { x: axis(point.x, fixed.x, innerWidth), y: axis(point.y, fixed.y, innerHeight) };
+    }
+    function resizedRegion(drag: NonNullable<typeof pinDrag>, input: Point): Anchor {
+        const fixed = { x: drag.fixed!.x - scrollX, y: drag.fixed!.y - scrollY };
+        const moving = resizeCorner(fixed, {
+            x: drag.start!.x + input.x - drag.x,
+            y: drag.start!.y + input.y - drag.y,
+        });
+        const area = {
+            x: Math.min(fixed.x, moving.x),
+            y: Math.min(fixed.y, moving.y),
+            width: Math.abs(moving.x - fixed.x),
+            height: Math.abs(moving.y - fixed.y),
+        };
+        const movingDocument = { x: moving.x + scrollX, y: moving.y + scrollY };
+        return {
+            kind: 'regions',
+            rects: [documentRect(area)],
+            samples: [],
+            viewport: snapshot(),
+            regionEpoch,
+            scrollX,
+            scrollY,
+            pin: drag.handle === 'pin' ? movingDocument : drag.fixed,
+            corner: drag.handle === 'pin' ? drag.fixed : movingDocument,
         };
     }
     function paintPin(anchor: Anchor, marker?: AnnotationGuestMarker) {
@@ -334,12 +420,16 @@ function guestController(): Controller {
                     if (!running || suspended || !event.isTrusted) return;
                     suppress(event);
                     editingMarker = true;
+                    editingId = marker.id;
                     pending.markerId = marker.id;
                     pending.markerAnchor = markerHits.find(item => item.id === marker.id)?.pin;
                     updateHover(true);
                 });
         }
         if (!marker && node instanceof HTMLDivElement) {
+            // A changed saved comment keeps its number while its new selection is pending.
+            const index = visible.findIndex(item => item.id === (pinDrag?.id ?? current?.id));
+            node.textContent = index >= 0 ? String(index + 1) : '';
             if (!animatedPins.has(anchor)) {
                 animatedPins.add(anchor);
                 node.dataset.enter = current?.pinFromText ? 'text' : 'comment';
@@ -351,7 +441,8 @@ function guestController(): Controller {
     function paint() {
         if (!overlay || !root) return;
         root.style.display = suspended || evidenceHidden ? 'none' : 'block';
-        if (draftPin && (suspended || current?.anchor !== draftPin.anchor || gesture)) {
+        const display = pinDrag?.candidate ?? current?.anchor;
+        if (draftPin && (suspended || display !== draftPin.anchor || gesture)) {
             draftPin.node.remove();
             draftPin = undefined;
         }
@@ -399,9 +490,11 @@ function guestController(): Controller {
                 shield.addEventListener(event, suppress);
             overlay.append(shield);
         }
+        // A saved comment whose selection is being changed is drawn from its candidate instead.
+        const replaced = pinDrag?.candidate ? pinDrag.id : current?.id;
         for (const marker of visible) {
             const anchor = markerAnchors.get(marker.id);
-            if (!anchor) continue;
+            if (!anchor || marker.id === replaced) continue;
             const rs = anchorRects(anchor).filter(intersect);
             if (anchor.kind !== 'text') rs.forEach(r => box(r, 'saved'));
             paintPin(anchor, marker);
@@ -413,15 +506,24 @@ function guestController(): Controller {
             }
         }
         syncMarkerHover();
-        if (current) {
-            const anchor = current.anchor;
+        if (display) {
+            const anchor = display;
             const rects = anchorRects(anchor);
             // Text is represented only by its native selection; never draw a rectangle over its glyphs.
             if (anchor.kind !== 'text') {
                 rects.forEach(r => box(r, 'selected-element'));
-                if (anchor.kind === 'element' && rects[0]) elementLabel(anchor.element, rects[0]);
+                if (anchor.kind === 'element' && rects[0] && !pinDrag?.tip) elementLabel(anchor.element, rects[0]);
             }
             if (!gesture) paintPin(anchor);
+            paintHandle(anchor);
+        } else if (editingMarker && editingId) {
+            const anchor = markerAnchors.get(editingId);
+            if (anchor) paintHandle(anchor);
+        }
+        if (pinDrag?.drop?.isConnected) {
+            const r = rect(pinDrag.drop.getBoundingClientRect());
+            box(r, 'drop');
+            elementLabel(pinDrag.drop, r);
         }
         if (preview.length) preview.forEach(r => box(r, 'selected'));
         else if (!current && !editingMarker && hover && hover.isConnected && !gesture) {
@@ -680,6 +782,7 @@ function guestController(): Controller {
                 regionEpoch,
                 scrollX,
                 scrollY,
+                corner: { x: start.x + scrollX, y: start.y + scrollY },
             };
             const anchoredRects = anchorRects(anchor);
             if (!anchor.samples.length || !anchoredRects.length) {
@@ -725,6 +828,7 @@ function guestController(): Controller {
         selections.set(sequence, anchor);
         if (selections.size > 64) selections.delete(selections.keys().next().value!);
         current = { selection, anchor, scrollX, scrollY, pinFromText: !!start.text };
+        remember(current);
         pending.selection = selection;
         updateHover(true);
     }
@@ -764,37 +868,158 @@ function guestController(): Controller {
             updateHover(true);
         }
     }
-    function dragPin(input: AnnotationGuestPointer & { id?: string }): boolean {
+    function remember(entry: Current) {
+        history.set(entry.selection.sequence, entry);
+        if (history.size > 64) history.delete(history.keys().next().value!);
+    }
+    /** Make a changed selection current, as a new committed selection for main to capture. */
+    function commitCandidate(candidate: Anchor, id: string | undefined): boolean {
+        if (candidate.kind === 'regions') {
+            candidate.samples = regionSamples(candidate.rects.map(viewportRect));
+            if (!candidate.samples.length) return false;
+        }
+        const rects = anchorRects(candidate);
+        if (!rects.length || (candidate.kind === 'element' && !intersect(rects[0]!))) return false;
+        const target: Target =
+            candidate.kind === 'element' ? { kind: 'element', rect: rects[0]! } : { kind: 'regions', rects };
+        const pin = pinPosition(candidate);
+        if (!pin) return false;
+        animatedPins.add(candidate);
+        const selection = { sequence: ++sequence, viewport: snapshot(), scrollX, scrollY, layoutEpoch, target, pin };
+        selections.set(sequence, candidate);
+        if (selections.size > 64) selections.delete(selections.keys().next().value!);
+        retargetPrevious = { value: current };
+        current = { selection, anchor: candidate, scrollX, scrollY, pinFromText: false, id };
+        remember(current);
+        pending.selection = selection;
+        return true;
+    }
+    /**
+     * Drag a handle of the open comment. An element pin rebinds to the element under its tip; a region's pin and
+     * its opposite round handle resize the region; a text pin moves only visually. A change returns 'changed'.
+     */
+    function dragPin(input: AnnotationGuestPointer & { id?: string }): boolean | 'changed' {
         if (!running || suspended) return false;
+        if (observer) checkMutations(observer.takeRecords());
         visualScale = input.visualScale ?? 1;
-        const anchor = current?.anchor ?? (input.id ? markerAnchors.get(input.id) : undefined);
-        const pin = anchor && pinPosition(anchor);
+        lastPointer = { x: input.x, y: input.y };
         const size = 24 * visualScale;
-        const hit = !!pin && input.x >= pin.x && input.x <= pin.x + size && input.y >= pin.y - size && input.y <= pin.y;
         if (input.phase === 'down') {
             pinDrag = undefined;
-            if (!anchor || !hit || input.button !== 0) return false;
+            const anchor = current?.anchor ?? (input.id ? markerAnchors.get(input.id) : undefined);
+            const pin = anchor && pinPosition(anchor);
+            const onPin =
+                !!pin && input.x >= pin.x && input.x <= pin.x + size && input.y >= pin.y - size && input.y <= pin.y;
+            const corner = anchor && regionCorner(anchor);
+            const onCorner =
+                !onPin &&
+                !!corner &&
+                Math.hypot(input.x - corner.x, input.y - corner.y) <= Math.max(10, 10 * visualScale);
+            if (!anchor || input.button !== 0 || (!onPin && !onCorner)) {
+                setCursor(null);
+                return false;
+            }
             pinDrag = {
                 anchor,
+                id: current ? current.id : input.id,
                 x: input.x,
                 y: input.y,
-                pinX: pin.x,
-                pinY: pin.y,
+                pinX: pin?.x ?? input.x,
+                pinY: pin?.y ?? input.y,
                 offsetX: anchor.pinOffset?.x ?? 0,
                 offsetY: anchor.pinOffset?.y ?? 0,
             };
-        } else if (pinDrag && anchor === pinDrag.anchor) {
-            const x = Math.max(0, Math.min(innerWidth - size, pinDrag.pinX + input.x - pinDrag.x));
-            const y = Math.max(size, Math.min(innerHeight, pinDrag.pinY + input.y - pinDrag.y));
-            anchor.pinOffset = {
-                x: pinDrag.offsetX + x - pinDrag.pinX,
-                y: pinDrag.offsetY + y - pinDrag.pinY,
-            };
-            paint();
+            if (anchor.kind === 'regions' && anchor.corner && anchor.pin && corner) {
+                pinDrag.handle = onCorner ? 'corner' : 'pin';
+                pinDrag.fixed = onCorner ? anchor.pin : anchor.corner;
+                pinDrag.start = onCorner ? corner : { x: anchor.pin.x - scrollX, y: anchor.pin.y - scrollY };
+            }
+            setCursor('grabbing');
+            return true;
         }
-        if (input.phase === 'up') pinDrag = undefined;
-        setCursor(pinDrag ? 'grabbing' : hit ? 'grab' : null);
-        return !!pinDrag || hit;
+        const drag = pinDrag;
+        if (!drag || drag.anchor.invalid) {
+            pinDrag = undefined;
+            const anchor = current?.anchor ?? (input.id ? markerAnchors.get(input.id) : undefined);
+            const pin = anchor && pinPosition(anchor);
+            const corner = anchor && regionCorner(anchor);
+            const over =
+                (!!pin && input.x >= pin.x && input.x <= pin.x + size && input.y >= pin.y - size && input.y <= pin.y) ||
+                (!!corner && Math.hypot(input.x - corner.x, input.y - corner.y) <= Math.max(10, 10 * visualScale));
+            setCursor(over ? 'grab' : null);
+            if (drag) paint();
+            return over;
+        }
+        const moved = Math.hypot(input.x - drag.x, input.y - drag.y) >= 4;
+        if (drag.handle) {
+            if (moved || drag.candidate) drag.candidate = resizedRegion(drag, input);
+        } else if (drag.anchor.kind === 'element') {
+            if (moved || drag.tip) {
+                const tip = {
+                    x: Math.max(0, Math.min(innerWidth - 1, drag.pinX + input.x - drag.x)),
+                    y: Math.max(0, Math.min(innerHeight - 1, drag.pinY + input.y - drag.y)),
+                };
+                const under = hitAt(tip.x, tip.y);
+                drag.tip = tip;
+                drag.drop = under && positive(rect(under.getBoundingClientRect())) ? under : undefined;
+            }
+        } else {
+            // Text keeps its selected range: its pin moves only visually.
+            const x = Math.max(0, Math.min(innerWidth - size, drag.pinX + input.x - drag.x));
+            const y = Math.max(size, Math.min(innerHeight, drag.pinY + input.y - drag.y));
+            drag.anchor.pinOffset = { x: drag.offsetX + x - drag.pinX, y: drag.offsetY + y - drag.pinY };
+        }
+        if (input.phase === 'move') {
+            setCursor('grabbing');
+            paint();
+            return true;
+        }
+        pinDrag = undefined;
+        let changed = false;
+        if (drag.candidate) changed = commitCandidate(drag.candidate, drag.id);
+        else if (drag.tip && drag.drop) {
+            // Re-read the element under the final tip; an invalid drop keeps the original element.
+            const tip = drag.tip;
+            const element = hitAt(tip.x, tip.y);
+            const r = element?.getBoundingClientRect();
+            if (element && r && r.width > 0 && r.height > 0)
+                changed = commitCandidate(
+                    {
+                        kind: 'element',
+                        element,
+                        pin: {
+                            x: Math.max(0, Math.min(1, (tip.x - r.x) / r.width)),
+                            y: Math.max(0, Math.min(1, (tip.y - r.y) / r.height)),
+                        },
+                    },
+                    drag.id
+                );
+        }
+        setCursor(null);
+        paint();
+        return changed ? 'changed' : true;
+    }
+    /** Return to a committed selection (or, for a saved comment, to its stored marker) after a refusal. */
+    function select(seq: number | null) {
+        pinDrag = undefined;
+        retargetPrevious = undefined;
+        if (seq === null) current = undefined;
+        else {
+            const entry = history.get(seq);
+            if (entry && !entry.anchor.invalid && anchorRects(entry.anchor).length) current = entry;
+        }
+        paint();
+    }
+    function revert() {
+        pinDrag = undefined;
+        if (retargetPrevious) {
+            const previous = retargetPrevious.value;
+            if (pending.selection && pending.selection.sequence === current?.selection.sequence)
+                delete pending.selection;
+            current = previous && !previous.anchor.invalid ? previous : undefined;
+        }
+        retargetPrevious = undefined;
+        paint();
     }
 
     function pointer(input: AnnotationGuestPointer) {
@@ -813,6 +1038,7 @@ function guestController(): Controller {
         if (input.phase === 'up' && markerPressed) {
             if (markerPressed === hit()) {
                 editingMarker = true;
+                editingId = markerPressed;
                 updateHover(true);
                 pending.markerId = markerPressed;
                 const marker = markerHits.find(item => item.id === markerPressed)!;
@@ -890,6 +1116,7 @@ function guestController(): Controller {
     }
     function changed(records: MutationRecord[]) {
         const affected = (anchor: Anchor) => records.some(record => touchesAnchor(record, anchor));
+        if (pinDrag && affected(pinDrag.anchor)) pinDrag = undefined;
         if (current && affected(current.anchor)) {
             current.anchor.invalid = true;
             if (pending.selection?.sequence === current.selection.sequence) delete pending.selection;
@@ -900,6 +1127,7 @@ function guestController(): Controller {
             if (affected(anchor)) {
                 anchor.invalid = true;
                 selections.delete(id);
+                history.delete(id);
             }
         for (const [id, anchor] of markerAnchors)
             if (affected(anchor)) {
@@ -929,7 +1157,7 @@ function guestController(): Controller {
         overlay = root.attachShadow({ mode: 'closed' });
         style = document.createElement('style');
         style.textContent =
-            '.outline{box-sizing:border-box;position:absolute;pointer-events:none;border:2px solid var(--annotation-accent);border-radius:2px}.hover{border:1px solid color-mix(in srgb,var(--annotation-accent) 72%,transparent);background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected{background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected-element{border-width:2px;background:none}.saved{border-width:1px}.element-label{position:absolute;box-sizing:border-box;pointer-events:none;max-width:min(240px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;padding:2px 5px;background:var(--annotation-accent);color:white;font:11px/14px system-ui}button{all:initial;box-sizing:border-box;position:absolute;pointer-events:auto;width:24px;height:24px;border-radius:12px;background:var(--annotation-accent);color:white;border:1px solid white;box-shadow:0 1px 3px #0006;text-align:center;font:bold 13px/24px system-ui;cursor:inherit}button:focus-visible{outline:2px solid white}.annotation-pin{all:initial;box-sizing:border-box;position:absolute;pointer-events:none;background:var(--annotation-accent);border:1.5px solid white;border-radius:50% 50% 50% 3px;box-shadow:0 1px 4px #0005;text-align:center;color:white;font:bold 13px system-ui;z-index:2}button.annotation-pin{pointer-events:auto;cursor:pointer;display:grid;place-items:center;transition:transform 140ms cubic-bezier(.2,0,0,1);transform-origin:50% 50%}button.annotation-pin[data-hovered]{transform:scale(1.1)}';
+            '.outline{box-sizing:border-box;position:absolute;pointer-events:none;border:2px solid var(--annotation-accent);border-radius:2px}.hover{border:1px solid color-mix(in srgb,var(--annotation-accent) 72%,transparent);background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected{background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.selected-element{border-width:2px;background:none}.saved{border-width:1px}.element-label{position:absolute;box-sizing:border-box;pointer-events:none;max-width:min(240px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;padding:2px 5px;background:var(--annotation-accent);color:white;font:11px/14px system-ui}button{all:initial;box-sizing:border-box;position:absolute;pointer-events:auto;width:24px;height:24px;border-radius:12px;background:var(--annotation-accent);color:white;border:1px solid white;box-shadow:0 1px 3px #0006;text-align:center;font:bold 13px/24px system-ui;cursor:inherit}button:focus-visible{outline:2px solid white}.annotation-pin{all:initial;box-sizing:border-box;position:absolute;pointer-events:none;background:var(--annotation-accent);border:1.5px solid white;border-radius:50% 50% 50% 3px;box-shadow:0 1px 4px #0005;text-align:center;color:white;font:bold 13px system-ui;z-index:2}button.annotation-pin{pointer-events:auto;cursor:pointer;display:grid;place-items:center;transition:transform 140ms cubic-bezier(.2,0,0,1);transform-origin:50% 50%}button.annotation-pin[data-hovered]{transform:scale(1.1)}.drop{border-width:2px;border-style:dashed;background:color-mix(in srgb,var(--annotation-accent) 8%,transparent)}.region-handle{box-sizing:border-box;position:absolute;pointer-events:none;border-radius:50%;background:var(--annotation-accent);border:1.5px solid white;box-shadow:0 1px 3px #0006;z-index:2}';
         style.textContent +=
             '.annotation-cursor{position:absolute;left:0;top:0;width:0;height:0;z-index:1;pointer-events:none;transform-origin:0 0}' +
             '.annotation-cursor:not([data-kind="comment"]):not([data-kind="text"]){visibility:hidden}' +
@@ -1028,6 +1256,9 @@ function guestController(): Controller {
         setCursor(null);
         clearOwnedSelection();
         current = undefined;
+        history.clear();
+        retargetPrevious = undefined;
+        editingId = undefined;
         editingMarker = false;
         gesture = undefined;
         hover = undefined;
@@ -1041,10 +1272,18 @@ function guestController(): Controller {
         stop,
         pointer,
         dragPin,
+        select,
+        revert,
         space,
         position(id) {
             if (observer) checkMutations(observer.takeRecords());
-            const anchor = markerAnchors.get(id);
+            // The composer follows a changed selection of its comment, not the stored one.
+            const anchor =
+                pinDrag?.candidate && pinDrag.id === id
+                    ? pinDrag.candidate
+                    : current?.id === id
+                      ? current.anchor
+                      : markerAnchors.get(id);
             if (!anchor) return undefined;
             return pinPosition(anchor);
         },
@@ -1054,11 +1293,13 @@ function guestController(): Controller {
             if (!anchor || !anchorRects(anchor).length) return false;
             markerAnchors.set(input.id, anchor);
             if (markerAnchors.size > 256) markerAnchors.delete(markerAnchors.keys().next().value!);
+            if (current?.selection.sequence === input.sequence) current.id = input.id;
             return true;
         },
-        editor() {
+        editor(id) {
             space(false);
             editingMarker = true;
+            editingId = id;
             updateHover(true);
         },
         dismiss(point) {
@@ -1066,6 +1307,8 @@ function guestController(): Controller {
             if (point) visualScale = point.visualScale;
             current = undefined;
             pinDrag = undefined;
+            retargetPrevious = undefined;
+            editingId = undefined;
             editingMarker = false;
             preview = [];
             clearOwnedSelection();
@@ -1133,6 +1376,8 @@ export function annotationGuestScript(
         | 'verify'
         | 'pointer'
         | 'dragPin'
+        | 'select'
+        | 'revert'
         | 'space'
         | 'position'
         | 'theme'
@@ -1148,6 +1393,7 @@ export function annotationGuestScript(
         | { held: boolean; point: AnnotationGuestPoint | null }
         | boolean
         | AnnotationGuestBind
+        | null
 ): string {
     const reference = 'globalThis[' + JSON.stringify(KEY) + ']';
     switch (action) {
@@ -1164,7 +1410,11 @@ export function annotationGuestScript(
         case 'bind':
             return `${reference}?.bind(${JSON.stringify(data)}) ?? false`;
         case 'editor':
-            return `${reference}?.editor()`;
+            return `${reference}?.editor(${typeof data === 'string' ? JSON.stringify(data) : ''})`;
+        case 'select':
+            return `${reference}?.select(${JSON.stringify(data ?? null)})`;
+        case 'revert':
+            return `${reference}?.revert()`;
         case 'dismiss':
             return `${reference}?.dismiss(${JSON.stringify(data)})`;
         case 'dragPin':
@@ -1176,7 +1426,7 @@ export function annotationGuestScript(
         case 'position':
             return `${reference}?.position(${JSON.stringify(data)})`;
         case 'space':
-            return typeof data === 'object' && 'held' in data
+            return !!data && typeof data === 'object' && 'held' in data
                 ? `${reference}?.space(${JSON.stringify(data.held)},${JSON.stringify(data.point)})`
                 : `${reference}?.space(${JSON.stringify(data)})`;
         case 'verify':

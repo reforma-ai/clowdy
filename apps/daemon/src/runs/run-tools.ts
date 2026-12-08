@@ -16,7 +16,7 @@ export function isQuestionTool(name: string, titles: readonly string[] = []): bo
 }
 
 /** Orchestrators in the default mode ask the user through a question card and wait for the answer. */
-export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDefinition {
+export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: ToolDeps, run: Run): ToolDefinition {
     return defineTool(
         ASK_USER,
         'Asks the user one question and waits for the answer. Offer concrete options the user can weigh, and mark the one you recommend. Only for significant forks; decide routine things yourself.',
@@ -33,8 +33,8 @@ export function askUserTool({ runs, pauseQuestion }: ToolDeps, run: Run): ToolDe
                 .min(1),
             recommended: z.string().optional().describe('The id of the option you recommend'),
         }),
-        async (input, signal) => {
-            if (pauseQuestion) {
+        async (input, signal, directQuestion) => {
+            if (pauseQuestion && (directQuestion ?? directQuestionDefault ?? true)) {
                 pauseQuestion(run.id, {
                     title: input.title,
                     description: input.description,

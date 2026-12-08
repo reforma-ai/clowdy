@@ -52,17 +52,112 @@ describe('annotation guest isolated program', () => {
         expect(run('verify', result.selection!.sequence)).toBe(false);
     });
 
-    it('moves the draft pin independently of the selected element', () => {
+    it('rebinds a dragged element pin to the element under its tip, and keeps the original on an invalid drop', () => {
+        const other = document.createElement('section');
+        document.body.append(other);
+        vi.spyOn(other, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 30, 80, 60));
+        vi.spyOn(document, 'elementFromPoint').mockImplementation((x: number) =>
+            x >= 200 && x <= 280 ? other : x >= 400 ? document.body : element
+        );
         point('down', 35, 40);
         point('up', 35, 40);
         const { selection } = run('poll') as AnnotationGuestPoll;
         expect(run('bind', { sequence: selection!.sequence, id: 'draft' })).toBe(true);
-        expect(run('dragPin', { phase: 'down', x: 45, y: 30, button: 0 })).toBe(true);
-        run('dragPin', { phase: 'move', x: 75, y: 50, button: 0 });
-        run('dragPin', { phase: 'up', x: 75, y: 50, button: 0 });
-        expect(run('position', 'draft')).toMatchObject({ x: 65, y: 60 });
+        // The pin's tip sits at the click; its 24 px droplet rises above it.
+        expect(run('dragPin', { phase: 'down', x: 45, y: 30, button: 0, id: 'draft' })).toBe(true);
+        run('dragPin', { phase: 'move', x: 215, y: 50, button: 0, id: 'draft' });
+        expect(shadow.querySelector('.drop')).not.toBeNull();
+        expect(run('position', 'draft')).toMatchObject({ x: 205, y: 60 });
+        expect(run('dragPin', { phase: 'up', x: 215, y: 50, button: 0, id: 'draft' })).toBe('changed');
+        const moved = (run('poll') as AnnotationGuestPoll).selection!;
+        expect(moved.sequence).toBeGreaterThan(selection!.sequence);
+        expect(moved.target).toEqual({ kind: 'element', rect: { x: 200, y: 30, width: 80, height: 60 } });
+        expect(run('verify', moved.sequence)).toBe(true);
+        expect(run('position', 'draft')).toMatchObject({ x: 205, y: 60 });
+        // A failed capture returns to the previous element; an accepted earlier one can be selected again.
+        run('revert');
+        expect(run('position', 'draft')).toMatchObject({ x: 35, y: 40 });
         expect(run('verify', selection!.sequence)).toBe(true);
-        expect(run('dragPin', { phase: 'down', x: 200, y: 200, button: 0 })).toBe(false);
+        // The document body is not a comment target: the pin returns and nothing is captured.
+        run('dragPin', { phase: 'down', x: 45, y: 30, button: 0, id: 'draft' });
+        run('dragPin', { phase: 'move', x: 600, y: 50, button: 0, id: 'draft' });
+        expect(run('dragPin', { phase: 'up', x: 600, y: 50, button: 0, id: 'draft' })).toBe(true);
+        expect(run('poll')).toEqual({});
+        expect(run('position', 'draft')).toMatchObject({ x: 35, y: 40 });
+        // A short press on the pin is not a drag.
+        run('dragPin', { phase: 'down', x: 45, y: 30, button: 0, id: 'draft' });
+        expect(run('dragPin', { phase: 'up', x: 46, y: 31, button: 0, id: 'draft' })).toBe(true);
+        expect(run('poll')).toEqual({});
+        expect(run('dragPin', { phase: 'down', x: 300, y: 300, button: 0 })).toBe(false);
+        other.remove();
+    });
+
+    it('resizes a region from its pin and from the round opposite handle, across corners and within bounds', () => {
+        point('down', 100, 80);
+        point('move', 140, 100);
+        point('up', 140, 100);
+        const first = (run('poll') as AnnotationGuestPoll).selection!;
+        expect(first.target).toEqual({ kind: 'regions', rects: [{ x: 100, y: 80, width: 40, height: 20 }] });
+        run('bind', { sequence: first.sequence, id: 'area' });
+        const handle = () => shadow.querySelector<HTMLElement>('.region-handle');
+        expect(handle()?.style.left).toBe('94px');
+        expect(handle()?.style.top).toBe('74px');
+        const drag = (from: [number, number], to: [number, number]) => {
+            expect(run('dragPin', { phase: 'down', x: from[0], y: from[1], button: 0, id: 'area' })).toBe(true);
+            run('dragPin', { phase: 'move', x: (from[0] + to[0]) / 2, y: (from[1] + to[1]) / 2, button: 0 });
+            const result = run('dragPin', { phase: 'up', x: to[0], y: to[1], button: 0, id: 'area' });
+            return [result, (run('poll') as AnnotationGuestPoll).selection] as const;
+        };
+        // The pin follows the gesture-end corner past the fixed one.
+        const [changed, crossed] = drag([150, 90], [90, 60]);
+        expect(changed).toBe('changed');
+        expect(crossed?.target).toEqual({ kind: 'regions', rects: [{ x: 80, y: 70, width: 20, height: 10 }] });
+        expect(crossed?.pin).toMatchObject({ x: 80, y: 70 });
+        expect(run('position', 'area')).toMatchObject({ x: 80, y: 70 });
+        // The round handle moves the opposite corner; the pin stays.
+        const [, grown] = drag([101, 81], [300, 200]);
+        expect(grown?.target).toEqual({ kind: 'regions', rects: [{ x: 80, y: 70, width: 219, height: 129 }] });
+        expect(run('position', 'area')).toMatchObject({ x: 80, y: 70 });
+        // A region never collapses below the minimum and never leaves the viewport.
+        const [, tiny] = drag([299, 199], [81, 71]);
+        expect(tiny?.target).toEqual({ kind: 'regions', rects: [{ x: 80, y: 70, width: 8, height: 8 }] });
+        const [, clamped] = drag([88, 78], [innerWidth + 500, innerHeight + 500]);
+        expect(clamped?.target).toEqual({
+            kind: 'regions',
+            rects: [{ x: 80, y: 70, width: innerWidth - 80, height: innerHeight - 70 }],
+        });
+        expect(run('verify', clamped!.sequence)).toBe(true);
+    });
+
+    it('changes a saved comment only as a candidate until it is saved or refused', () => {
+        point('down', 100, 80);
+        point('up', 140, 100);
+        const first = (run('poll') as AnnotationGuestPoll).selection!;
+        run('markers', [{ id: 'saved', target: first.target, sequence: first.sequence }]);
+        run('dismiss');
+        expect(shadow.querySelector('button.annotation-pin')?.textContent).toBe('1');
+        run('editor', 'saved');
+        expect(shadow.querySelector('.region-handle')).not.toBeNull();
+        run('dragPin', { phase: 'down', x: 150, y: 90, button: 0, id: 'saved' });
+        run('dragPin', { phase: 'move', x: 200, y: 150, button: 0, id: 'saved' });
+        // While dragging, the stored marker is replaced by the candidate, which keeps its number.
+        expect(shadow.querySelector('button.annotation-pin')).toBeNull();
+        expect(shadow.querySelector('div.annotation-pin')?.textContent).toBe('1');
+        expect(run('dragPin', { phase: 'up', x: 200, y: 150, button: 0, id: 'saved' })).toBe('changed');
+        const moved = (run('poll') as AnnotationGuestPoll).selection!;
+        expect(moved.target).toEqual({ kind: 'regions', rects: [{ x: 100, y: 80, width: 90, height: 80 }] });
+        expect(run('position', 'saved')).toMatchObject({ x: 190, y: 160 });
+        // Refusal returns to the stored selection.
+        run('select', null);
+        expect(run('position', 'saved')).toMatchObject({ x: 140, y: 100 });
+        expect(shadow.querySelector('button.annotation-pin')).not.toBeNull();
+        // Saving binds the stored marker to the new selection.
+        run('dragPin', { phase: 'down', x: 150, y: 90, button: 0, id: 'saved' });
+        run('dragPin', { phase: 'up', x: 200, y: 150, button: 0, id: 'saved' });
+        const saved = (run('poll') as AnnotationGuestPoll).selection!;
+        run('markers', [{ id: 'saved', target: saved.target, sequence: saved.sequence }]);
+        run('dismiss');
+        expect(run('position', 'saved')).toMatchObject({ x: 190, y: 160 });
     });
 
     it('does not outline or capture document gaps, but still allows a region drag there', () => {

@@ -11,14 +11,16 @@ import styles from './ProviderSettings.module.css';
 
 import type { AgentInfo, GlobalPermissionPresetId } from '@clowdy/protocol';
 
-/** What each choice does to every agent, in one place: each agent's own provider words are on its card. */
+/** What each choice does to every agent, in one place: provider capabilities may differ. */
 const DESCRIPTIONS: Record<GlobalPermissionPresetId, string> = {
-    ask: 'Every request for permission is put to you',
+    ask: 'Previously saved mode: every request is put to you',
+    'accept-edits':
+        'Agents apply supported edits without asking. Other requests may require approval. Providers without this mode use Approve for me or Full access.',
     auto: 'Agents decide what is risky and ask you only about that. Agents without this mode run on Full access.',
     full: 'Agents are never held up: every request is allowed',
 };
 
-const CHOICES = GLOBAL_PERMISSION_PRESETS.map(id => ({
+const CHOICES = GLOBAL_PERMISSION_PRESETS.filter(id => id !== 'ask').map(id => ({
     id,
     name: PERMISSION_PRESET_NAMES[id],
     description: DESCRIPTIONS[id],
@@ -29,27 +31,44 @@ const listOf = (names: string[]) =>
     names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 /**
- * What every agent may do without asking you (`agents.setPermission`). An agent the person chose a preset for under Advanced on its card keeps it. The daemon
- * says what the choice comes to for each agent (`AgentInfo.permissions`): the agents that have no such preset run on Full access, and the line under the row names them.
+ * What every agent may do without asking you (`agents.setPermission`). Previously saved provider overrides remain in effect. The daemon
+ * says what the choice comes to for each agent (`AgentInfo.permissions`): the line under the row names the effective fallback for each provider.
  */
 export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentInfo[]; isDisabled?: boolean }) {
     const root = useRootStore();
     const [saving, setSaving] = useState(false);
     // The daemon sends the same `global` on every agent, so the first that has permissions says it.
     const selected = agents.find(agent => agent.permissions)?.permissions?.global;
-    // The agents that follow the choice but cannot honour it. Each provider offers Full access, so that is what they run on.
+    // Report the actual fallback for agents that cannot follow the selected preset.
     const fallbacks =
         selected && selected !== 'full'
-            ? agents
-                  .filter(
-                      agent =>
-                          agent.enabled &&
-                          agent.permissions &&
-                          agent.permissions.value === undefined &&
-                          agent.permissions.effective !== selected
-                  )
-                  .map(agent => agent.name)
+            ? agents.filter(
+                  agent =>
+                      agent.enabled &&
+                      agent.permissions &&
+                      agent.permissions.value === undefined &&
+                      agent.permissions.effective !== selected
+              )
             : [];
+    const fallbackGroups = GLOBAL_PERMISSION_PRESETS.map(preset => ({
+        preset,
+        names: fallbacks.filter(agent => agent.permissions?.effective === preset).map(agent => agent.name),
+    })).filter(group => group.names.length > 0);
+    const choices =
+        selected === 'ask'
+            ? [
+                  {
+                      id: 'ask' as GlobalPermissionPresetId,
+                      name: PERMISSION_PRESET_NAMES.ask,
+                      description: DESCRIPTIONS.ask,
+                  },
+                  ...CHOICES,
+              ]
+            : CHOICES;
+
+    const overrides = agents
+        .filter(agent => agent.enabled && agent.permissions?.value !== undefined)
+        .map(agent => agent.name);
 
     async function choose(preset: GlobalPermissionPresetId) {
         setSaving(true);
@@ -65,14 +84,21 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
     return (
         <SettingsLayout.Row
             title="Agent permissions"
-            description="What agents may do without asking you. Set it for one agent under Advanced on its card."
+            description="What agents may do without asking you"
             footer={
-                fallbacks.length > 0 && (
-                    <Text as="p" variant="sm" color="secondary">
-                        Not available in {listOf(fallbacks)}, which {fallbacks.length === 1 ? 'runs' : 'run'} on Full
-                        access
-                    </Text>
-                )
+                <>
+                    {fallbackGroups.map(({ preset, names }) => (
+                        <Text key={preset} as="p" variant="sm" color="secondary">
+                            Not available in {listOf(names)}, which {names.length === 1 ? 'runs' : 'run'} on{' '}
+                            {PERMISSION_PRESET_NAMES[preset]}
+                        </Text>
+                    ))}
+                    {overrides.length > 0 && (
+                        <Text as="p" variant="sm" color="secondary">
+                            Saved provider permissions still apply to {listOf(overrides)}
+                        </Text>
+                    )}
+                </>
             }
         >
             <Select
@@ -80,7 +106,7 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
                 aria-busy={saving || undefined}
                 size="sm"
                 isDisabled={saving || isDisabled || selected === undefined}
-                items={CHOICES}
+                items={choices}
                 selectedKey={selected}
                 valueDisplay="text"
                 popoverClassName={styles.permissionMenu}

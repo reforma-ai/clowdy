@@ -509,9 +509,29 @@ describe('AgentRegistry', () => {
         expect(await registry(dataDir).resolve('mine')).toMatchObject({ ok: true, agent: { elicitation: true } });
         expect(registry(dataDir).questionElicitation('mine')).toBe(true);
         expect(registry(dataDir).questionElicitation('cursor')).toBe(false);
-        expect(registry(dataDir).questionElicitation('codex')).toBe(true);
+        expect(registry(dataDir).questionElicitation('codex')).toBe(false);
         expect(registry(dataDir).questionElicitation('claude')).toBe(true);
         expect(registry(dataDir).questionElicitation('unknown')).toBeUndefined();
+    });
+
+    test('Codex full access uses direct questions while auto and Claude retain elicitation', async () => {
+        program('codex', 'codex-cli 0.174.0');
+        program('claude', 'Claude Code 2.1.325');
+        const reg = registry();
+        const resolve = async (id: string) => {
+            const result = await reg.resolve(id);
+            if (!result.ok) throw new Error(result.message);
+            return result.agent;
+        };
+        reg.update('codex', { permission: 'full' });
+        expect(reg.questionElicitation('codex')).toBe(false);
+        expect((await resolve('codex')).elicitation).toBeUndefined();
+        reg.update('codex', { permission: 'auto' });
+        expect(reg.questionElicitation('codex')).toBe(true);
+        expect((await resolve('codex')).elicitation).toBe(true);
+        reg.update('claude', { permission: 'full' });
+        expect(reg.questionElicitation('claude')).toBe(true);
+        expect((await resolve('claude')).elicitation).toBe(true);
     });
 
     test("on macOS a run of Cursor keeps its state in a folder of Clowdy's own (owner only), and Cursor learns that the client can show a model's effort", async () => {
@@ -1267,11 +1287,12 @@ describe('AgentRegistry', () => {
             expect((await start(reg, 'claude')).permission).toMatchObject({ preset: 'ask' });
         });
 
-        test('the global choice is one of the three every agent can follow, and is kept in agents.json unless it is Full access', async () => {
+        test('the global choice includes Accept edits, and is kept in agents.json unless it is Full access', async () => {
             const dir = mkdtempSync(join(root, 'data-'));
             const reg = registry(dir);
 
-            expect(() => reg.setGlobalPermission('accept-edits' as never)).toThrow(AgentRegistryError);
+            reg.setGlobalPermission('accept-edits');
+            expect(registry(dir).globalPermission()).toBe('accept-edits');
 
             reg.setGlobalPermission('auto');
 
@@ -1282,8 +1303,8 @@ describe('AgentRegistry', () => {
             expect(JSON.parse(readFileSync(join(dir, 'agents.json'), 'utf8'))).not.toHaveProperty('permission');
             expect(registry(dir).globalPermission()).toBe('full');
 
-            // Written by hand: a value that is not one of the three counts as none.
-            writeFileSync(join(dir, 'agents.json'), JSON.stringify({ permission: 'accept-edits' }));
+            // Written by hand: an unknown value counts as none.
+            writeFileSync(join(dir, 'agents.json'), JSON.stringify({ permission: 'unknown' }));
 
             expect(registry(dir).globalPermission()).toBe('full');
         });

@@ -83,7 +83,7 @@ export interface ResolvedAgent {
     resumeModelConfigId?: string;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
-    /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice, else Full access where the agent has no such preset. */
+    /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice or its supported fallback. */
     permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
 
@@ -256,7 +256,13 @@ export class AgentRegistry {
     /** Whether a known ACP agent has been verified to forward form elicitation. */
     questionElicitation(id: string): boolean | undefined {
         const agent = this.spec(id) ?? this.stored.agents.find(candidate => candidate.id === id);
-        return agent === undefined ? undefined : agent.elicitation === true;
+        return agent === undefined
+            ? undefined
+            : agent.elicitation === true &&
+                  !(
+                      id === 'codex' &&
+                      this.permissionPlan(id, this.effectiveOverride(id)).permission.mode === 'agent-full-access'
+                  );
     }
 
     /** Whether Fork and Edit may be offered for chats of the agent (`AgentSpec.fork`); a custom agent has neither. */
@@ -686,7 +692,7 @@ export class AgentRegistry {
             name: spec.name,
             login: spec.login,
             protocol: spec.protocol ?? 'v1',
-            ...(spec.elicitation && { elicitation: true }),
+            ...(this.questionElicitation(spec.id) && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.denyNativeTools && { denyNativeTools: spec.denyNativeTools }),
@@ -1049,7 +1055,7 @@ function settingsOf(spec: AgentSpec | undefined, override: AgentOverride): Agent
 const chosenPreset = (support: PermissionSupport, override: AgentOverride): PermissionPresetId | undefined =>
     support.presets.some(preset => preset.id === override.permission) ? override.permission : undefined;
 
-/** What an agent runs on: the person's choice for it, else the global choice, else Full access where the agent has no such preset. */
+/** What an agent runs on: the person's choice for it, else the global choice or its supported fallback. */
 const effectivePreset = (
     support: PermissionSupport,
     override: AgentOverride,

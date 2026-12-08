@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 
 import { useAgents, useRootStore } from '../../../stores';
 import { ReadFailed } from '../ReadFailed';
+import { PermissionsRow } from './PermissionsRow';
 import { ProviderCard } from './ProviderCard';
 import styles from './ProvidersPage.module.css';
 import { providerAgents } from './providerView';
@@ -84,6 +85,12 @@ export function ProvidersPage() {
                     onRetry={() => void refresh()}
                 />
             )}
+            <SettingsLayout.Section title="Permissions">
+                <SettingsLayout.Card>
+                    <PermissionsRow agents={providers} isDisabled={status === 'loading'} />
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+
             <SettingsLayout.Section
                 title="Provider CLIs"
                 description={

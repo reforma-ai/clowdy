@@ -83,20 +83,6 @@ const press = (element: HTMLElement | undefined) => act(async () => element!.cli
 const switchOf = (within: ParentNode, label: string) => named<HTMLInputElement>(within, 'input', label)!;
 
 const permissionSelect = (within: ParentNode) => within.querySelector<HTMLSelectElement>('select')!;
-/** The key of the line that hands the choice back to Settings > Chat. */
-const FOLLOW = '$follow';
-/** Opens the Advanced part of a card, where the permissions are, and waits for them. */
-const openPermissions = async (name: string) => {
-    await act(async () => button(card(name), 'Advanced')!.click());
-    await vi.waitFor(() => expect(permissionSelect(card(name))).not.toBeNull());
-};
-const choosePermission = (within: ParentNode, value: string) =>
-    act(async () => {
-        const select = permissionSelect(within);
-        select.value = value;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
 /** The agents of the fixture with `change` applied to the one called `id`. */
 function withAgent(id: string, change: (agent: AgentInfo) => void) {
     const data = createFixtureData();
@@ -823,9 +809,6 @@ describe('the switch of a provider', () => {
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'claude')?.enabled).toBe(true));
         await draw();
         expect(switchOf(card('Claude Code'), 'Memory')).not.toBeNull();
-        // The permissions are in Advanced, and not on the card itself.
-        expect(permissionSelect(card('Claude Code'))).toBeNull();
-        await openPermissions('Claude Code');
     });
 
     it('turns it off through the daemon, and then its usage is gone and the card says it is off', async () => {
@@ -887,130 +870,12 @@ describe('the switch of a provider', () => {
     });
 });
 
-describe('the permission presets', () => {
-    it('are in Advanced, follow the global choice until one is picked, and list the presets the provider has', async () => {
+describe('provider advanced settings', () => {
+    it.each(['Claude Code', 'Codex', 'Cursor'])('has no permission picker for %s', async name => {
         await start();
-        expect(permissionSelect(card('Claude Code'))).toBeNull();
-        await openPermissions('Claude Code');
-        await openPermissions('Codex');
-        await openPermissions('Cursor');
-        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
-        expect([...permissionSelect(card('Codex')).options].map(option => option.value).filter(Boolean)).toEqual([
-            FOLLOW,
-            'ask',
-            'accept-edits',
-            'auto',
-            'full',
-        ]);
-        expect(permissionSelect(card('Cursor')).value).toBe(FOLLOW);
-        expect([...permissionSelect(card('Cursor')).options].map(option => option.value).filter(Boolean)).toEqual([
-            FOLLOW,
-            'ask',
-            'full',
-        ]);
-    });
-
-    it('saves a choice for one provider and keeps the other unchanged', async () => {
-        await start();
-        await openPermissions('Codex');
-        await openPermissions('Claude Code');
-        const command = vi.spyOn(store, 'command');
-        await choosePermission(card('Codex'), 'accept-edits');
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.permissions?.value).toBe('accept-edits')
-        );
-        await draw();
-        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', permission: 'accept-edits' });
-        expect(permissionSelect(card('Codex')).value).toBe('accept-edits');
-        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
-        await act(async () => reactRoot.render(null));
-        await store.refreshAgents();
-        await draw();
-        await openPermissions('Codex');
-        expect(permissionSelect(card('Codex')).value).toBe('accept-edits');
-    });
-
-    it('hands the choice back to the global one', async () => {
-        await start();
-        await openPermissions('Codex');
-        await choosePermission(card('Codex'), 'accept-edits');
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.permissions?.value).toBe('accept-edits')
-        );
-        await draw();
-
-        const command = vi.spyOn(store, 'command');
-
-        await choosePermission(card('Codex'), FOLLOW);
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.permissions?.value).toBeUndefined()
-        );
-        await draw();
-        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', permission: null });
-        expect(permissionSelect(card('Codex')).value).toBe(FOLLOW);
-    });
-
-    it('retains an unfamiliar saved value', async () => {
-        await start(
-            withAgent('claude', agent => {
-                agent.permissions!.value = 'custom-mode' as never;
-            })
-        );
-        await openPermissions('Claude Code');
-        expect(permissionSelect(card('Claude Code')).value).toBe('custom-mode');
-    });
-
-    it('holds the saved value and ignores further changes while saving', async () => {
-        let release = () => {};
-        const held = new Promise<void>(resolve => {
-            release = resolve;
-        });
-        const sent = vi.fn();
-        await start(
-            overrideTransport(transport, {
-                command: async input => {
-                    sent(input);
-                    await held;
-                    return transport.command(input);
-                },
-            })
-        );
-        await openPermissions('Claude Code');
-        await choosePermission(card('Claude Code'), 'full');
-        await draw();
-        expect(card('Claude Code').querySelector('[aria-busy="true"]')).not.toBeNull();
-        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
-        await choosePermission(card('Claude Code'), 'ask');
-        expect(sent).toHaveBeenCalledTimes(1);
-        release();
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'claude')?.permissions?.value).toBe('full')
-        );
-        await draw();
-        expect(permissionSelect(card('Claude Code')).value).toBe('full');
-    });
-
-    it('retains the previous value and reports a refusal', async () => {
-        const refused = { ok: false, requestId: 'r', error: { code: 'invalid', message: 'Refused' } } as const;
-        await start(overrideTransport(transport, { command: async () => refused }));
-        await openPermissions('Claude Code');
-        await choosePermission(card('Claude Code'), 'full');
-        await vi.waitFor(() => expect(toasts.error).toHaveBeenCalledWith({ message: 'Refused' }));
-        await draw();
-        expect(permissionSelect(card('Claude Code')).value).toBe(FOLLOW);
-    });
-
-    it('omits the control when the provider has no presets', async () => {
-        await start(
-            withAgent('cursor', agent => {
-                delete agent.permissions;
-            })
-        );
-        await openPermissions('Claude Code');
-        await act(async () => button(card('Cursor'), 'Advanced')!.click());
-        await vi.waitFor(() => expect(card('Cursor').querySelector('textarea')).not.toBeNull());
-        expect(card('Cursor').querySelector('select')).toBeNull();
-        expect(permissionSelect(card('Claude Code'))).not.toBeNull();
+        await press(button(card(name), 'Advanced'));
+        await vi.waitFor(() => expect(card(name).querySelector('textarea')).not.toBeNull());
+        expect(permissionSelect(card(name))).toBeNull();
     });
 });
 
