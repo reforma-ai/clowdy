@@ -73,9 +73,11 @@ function attachmentsOf(value: unknown): BackendChatAttachmentUpload[] | undefine
             throw invalid('An attachment needs a name');
         if (mediaType !== undefined && (typeof mediaType !== 'string' || mediaType.length > 200))
             throw invalid('An attachment media type is text');
-        if (typeof data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(data))
-            throw invalid('Attachment data is base64');
-        total += Buffer.from(data, 'base64').length;
+        if (typeof data !== 'string' || !data || !/^[A-Za-z0-9+/]*={0,2}$/.test(data))
+            throw invalid('Attachment data is base64 and not empty');
+        const size = Buffer.from(data, 'base64').length;
+        if (!size) throw invalid('Attachment data is base64 and not empty');
+        total += size;
         return { name, ...(mediaType !== undefined && { mediaType }), data };
     });
     if (total > BACKEND_CHAT_ATTACHMENT_BYTES)

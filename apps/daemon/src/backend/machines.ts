@@ -503,8 +503,9 @@ export class BackendMachines {
         const held = new Set<string>();
         for (const row of rows) {
             const chatOp = row.chatId && BACKEND_MACHINE_OPS[row.op].access === 'chat';
+            // Only a command still waiting is held back (one already delivered may be running); a cancel always goes out.
             const error =
-                chatOp && held.has(row.chatId as string)
+                chatOp && row.state === 'pending' && row.op !== 'chat.cancel' && held.has(row.chatId as string)
                     ? UNDELIVERED_EARLIER
                     : this.allowed(machine, row.requesterUserId, row.op, row.spaceId)
                       ? REVOKED
@@ -515,7 +516,7 @@ export class BackendMachines {
                     Date.now(),
                     row.seq,
                 ]);
-                if (chatOp && row.op !== 'chat.cancel') held.add(row.chatId as string);
+                if (chatOp && row.state === 'pending' && row.op !== 'chat.cancel') held.add(row.chatId as string);
                 failed = true;
                 continue;
             }

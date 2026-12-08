@@ -547,6 +547,12 @@ test('steer, small attachments, edits, forks and withdrawals use the daemon comm
     });
     expect(big.status).toBe(400);
     expect(big.body.message).toContain('unsupported');
+    const empty = await f.api(f.alice.token, 'POST', path('messages'), {
+        commandId: 'f3',
+        text: 'nothing inside',
+        attachments: [{ name: 'empty.txt', data: '' }],
+    });
+    expect(empty.status).toBe(400);
     const withFile = await until(async () => {
         const rows = (await f.itemsOf(f.alice.token, chatId)).items;
         return rows.find(row => row.item?.body.kind === 'user' && row.item.body.text === 'see file');
