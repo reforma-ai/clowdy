@@ -32,6 +32,10 @@ export interface WorkerChatLink {
     chatId: string;
     localChatId: string;
     projectId: string;
+    /** The Space folder the chat was created on (portable id); null for links made before it was kept. */
+    folderId: string | null;
+    /** The GitHub identity chosen for that folder when the chat was created; null when none was chosen or it is not a repository. */
+    gitIdentity: 'team' | 'personal' | null;
 }
 export interface TranscriptRow {
     seq: number;
@@ -72,12 +76,18 @@ export class WorkerStore {
             CREATE TABLE IF NOT EXISTS folder_links (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
                 folderId TEXT NOT NULL, rootPath TEXT NOT NULL, PRIMARY KEY(backendId, spaceId, folderId));
             CREATE TABLE IF NOT EXISTS chat_links (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, chatId TEXT NOT NULL,
-                localChatId TEXT NOT NULL UNIQUE, projectId TEXT NOT NULL, PRIMARY KEY(backendId, chatId));
+                localChatId TEXT NOT NULL UNIQUE, projectId TEXT NOT NULL, folderId TEXT, gitIdentity TEXT, PRIMARY KEY(backendId, chatId));
             CREATE TABLE IF NOT EXISTS transcript_outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, backendId TEXT NOT NULL, chatId TEXT NOT NULL,
                 key TEXT, entry TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS transcript_outbox_key ON transcript_outbox(backendId, chatId, key);
             CREATE TABLE IF NOT EXISTS pending_authors (seq INTEGER PRIMARY KEY AUTOINCREMENT, localChatId TEXT NOT NULL, userId TEXT NOT NULL, text TEXT NOT NULL);
         `);
+        // Databases made before the chat's folder and creation identity were kept get the columns, empty for the old links.
+        const chatColumns = new Set(
+            (this.db.query('PRAGMA table_info(chat_links)').all() as { name: string }[]).map(column => column.name)
+        );
+        if (!chatColumns.has('folderId')) this.db.run('ALTER TABLE chat_links ADD COLUMN folderId TEXT');
+        if (!chatColumns.has('gitIdentity')) this.db.run('ALTER TABLE chat_links ADD COLUMN gitIdentity TEXT');
         // Made once, kept for good: the same worker pairing again is the same machine to a backend.
         this.db.run('INSERT OR IGNORE INTO machine VALUES (1, ?)', [crypto.randomUUID()]);
     }
@@ -182,13 +192,21 @@ export class WorkerStore {
             .all(backendId, spaceId) as FolderLink[];
     }
 
-    linkChat(link: WorkerChatLink): void {
-        this.db.run('INSERT OR IGNORE INTO chat_links VALUES (?,?,?,?)', [
-            link.backendId,
-            link.chatId,
-            link.localChatId,
-            link.projectId,
-        ]);
+    linkChat(
+        link: Omit<WorkerChatLink, 'folderId' | 'gitIdentity'> &
+            Partial<Pick<WorkerChatLink, 'folderId' | 'gitIdentity'>>
+    ): void {
+        this.db.run(
+            'INSERT OR IGNORE INTO chat_links (backendId, chatId, localChatId, projectId, folderId, gitIdentity) VALUES (?,?,?,?,?,?)',
+            [
+                link.backendId,
+                link.chatId,
+                link.localChatId,
+                link.projectId,
+                link.folderId ?? null,
+                link.gitIdentity ?? null,
+            ]
+        );
     }
 
     chatLink(backendId: string, chatId: string): WorkerChatLink | undefined {

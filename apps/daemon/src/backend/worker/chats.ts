@@ -178,7 +178,14 @@ export class WorkerChats {
                             this.command('chat.fork', { chatId: source.localChatId, itemId })
                         )
                     );
-                    this.store.linkChat({ backendId, chatId, localChatId: chat.id, projectId: source.projectId });
+                    this.store.linkChat({
+                        backendId,
+                        chatId,
+                        localChatId: chat.id,
+                        projectId: source.projectId,
+                        folderId: source.folderId,
+                        gitIdentity: source.gitIdentity,
+                    });
                     this.routed = true;
                     this.resync(backendId, chatId, chat.id);
                     return { chatId };
@@ -290,7 +297,15 @@ export class WorkerChats {
                 })
             )
         );
-        this.store.linkChat({ backendId, chatId, localChatId: chat.id, projectId });
+        const gitIdentity = identities?.[payload.folderId];
+        this.store.linkChat({
+            backendId,
+            chatId,
+            localChatId: chat.id,
+            projectId,
+            folderId: payload.folderId,
+            gitIdentity: gitIdentity === 'team' || gitIdentity === 'personal' ? gitIdentity : null,
+        });
         this.routed = true;
         if (typeof payload.text === 'string') this.send(chat.id, payload.text, context.actor.userId);
     }

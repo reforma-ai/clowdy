@@ -19,9 +19,24 @@ export interface WorkerBackendLink {
     spaceId: string;
 }
 
+/**
+ * A backend chat this computer executes, and the local chat that runs it. `folderId` is the Space folder (portable id) the chat
+ * was created on and `gitIdentity` the GitHub identity chosen for it then; both are null when none was kept.
+ */
+export interface WorkerBackendChatLink {
+    localChatId: string;
+    backendId: BackendId;
+    chatId: string;
+    projectId: string;
+    folderId: string | null;
+    gitIdentity: 'team' | 'personal' | null;
+}
+
 export interface WorkerBackendState {
     memberships: WorkerBackendMembership[];
     links: WorkerBackendLink[];
+    /** Absent from a daemon older than the field: read it as no routed chats. */
+    chats?: WorkerBackendChatLink[];
 }
 
 /** Body of `POST /v1/backend-worker/pair`: redeems a code a member made on the backend. */

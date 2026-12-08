@@ -1,10 +1,13 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { workerStoreFor } from '../src/backend/client';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
+import { WorkerStore } from '../src/backend/worker/store';
 import { cleanTempDirs, startHarness } from './helpers';
 
 import type { WorkerBackendState } from '@clowdy/protocol';
@@ -54,7 +57,7 @@ test('pair, state, link, unlink and leave', async () => {
     const { store, url, harness, code, call } = await setup();
     const project = harness.personal;
 
-    expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [] });
+    expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [], chats: [] });
 
     const paired = await call('POST', '/pair', { url, code: await code(), name: 'Test box' });
     expect(paired.status).toBe(200);
@@ -81,7 +84,7 @@ test('pair, state, link, unlink and leave', async () => {
 
     await call('PUT', `/links/${project.id}`, { backendId: store.backendId, spaceId: 'space-1' });
     expect((await call('DELETE', `/memberships/${encodeURIComponent(store.backendId)}`)).status).toBe(200);
-    expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [] });
+    expect(await (await call('GET', '')).json()).toEqual({ memberships: [], links: [], chats: [] });
 });
 
 test('validation errors are 400 and a bad token is refused', async () => {
@@ -148,4 +151,94 @@ test('a pairing answer beyond the cap is refused without being read whole', asyn
     expect(paired.status).toBe(400);
     expect(JSON.stringify(await paired.json())).toContain('refused the pairing');
     expect(((await (await call('GET', '')).json()) as WorkerBackendState).memberships).toEqual([]);
+});
+
+test('the state names each routed chat with its folder and creation identity, never a credential', async () => {
+    const { store, url, harness, code, call } = await setup();
+    await call('POST', '/pair', { url, code: await code() });
+    const worker = workerStoreFor(harness.config.dataDir);
+    const projectId = harness.personal.id;
+    worker.linkChat({
+        backendId: store.backendId,
+        chatId: 'chat-team',
+        localChatId: 'local-team',
+        projectId,
+        folderId: 'folder-1',
+        gitIdentity: 'team',
+    });
+    worker.linkChat({
+        backendId: store.backendId,
+        chatId: 'chat-personal',
+        localChatId: 'local-personal',
+        projectId,
+        folderId: 'folder-1',
+        gitIdentity: 'personal',
+    });
+    worker.linkChat({ backendId: store.backendId, chatId: 'chat-plain', localChatId: 'local-plain', projectId });
+
+    const state = (await (await call('GET', '')).json()) as WorkerBackendState;
+    expect(state.chats.toSorted((a, b) => a.chatId.localeCompare(b.chatId))).toEqual([
+        {
+            localChatId: 'local-personal',
+            backendId: store.backendId,
+            chatId: 'chat-personal',
+            projectId,
+            folderId: 'folder-1',
+            gitIdentity: 'personal',
+        },
+        {
+            localChatId: 'local-plain',
+            backendId: store.backendId,
+            chatId: 'chat-plain',
+            projectId,
+            folderId: null,
+            gitIdentity: null,
+        },
+        {
+            localChatId: 'local-team',
+            backendId: store.backendId,
+            chatId: 'chat-team',
+            projectId,
+            folderId: 'folder-1',
+            gitIdentity: 'team',
+        },
+    ]);
+    expect(JSON.stringify(state)).not.toContain('token');
+});
+
+test('a worker database from before the chat identity gets the columns and keeps its links', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'clowdy-bw-migrate-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const old = new Database(join(dir, 'backend-worker.sqlite'), { create: true });
+    old.exec(`PRAGMA foreign_keys=ON;
+        CREATE TABLE memberships (backendId TEXT PRIMARY KEY, url TEXT NOT NULL, machineId TEXT NOT NULL, token TEXT NOT NULL, ca TEXT, createdAt INTEGER NOT NULL);
+        CREATE TABLE chat_links (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, chatId TEXT NOT NULL,
+            localChatId TEXT NOT NULL UNIQUE, projectId TEXT NOT NULL, PRIMARY KEY(backendId, chatId));
+        INSERT INTO memberships VALUES ('b', 'http://127.0.0.1:1', 'm', 't', NULL, 1);
+        INSERT INTO chat_links VALUES ('b', 'old-chat', 'old-local', 'p');`);
+    old.close();
+
+    const worker = new WorkerStore(dir);
+    expect(worker.chatLink('b', 'old-chat')).toEqual({
+        backendId: 'b',
+        chatId: 'old-chat',
+        localChatId: 'old-local',
+        projectId: 'p',
+        folderId: null,
+        gitIdentity: null,
+    });
+    worker.linkChat({
+        backendId: 'b',
+        chatId: 'new-chat',
+        localChatId: 'new-local',
+        projectId: 'p',
+        folderId: 'f',
+        gitIdentity: 'team',
+    });
+    expect(worker.chatOfLocal('new-local')).toMatchObject({ folderId: 'f', gitIdentity: 'team' });
+    worker.close();
+    // Opening it again finds the columns and changes nothing.
+    const again = new WorkerStore(dir);
+    expect(again.chatLink('b', 'new-chat')).toMatchObject({ folderId: 'f', gitIdentity: 'team' });
+    again.close();
 });

@@ -61,6 +61,7 @@ test('shared member creates first local chat from scoped preprovisioned team map
     await expect(Promise.resolve(f.create({ ...f.payload, gitIdentities: { folder: 'team' } }))).resolves.toEqual({
         chatId: 'chat',
     });
+    expect(f.worker.chatLink('backend', 'chat')).toMatchObject({ folderId: 'folder', gitIdentity: 'team' });
     expect(f.worker.chatLink('backend', 'chat')?.localChatId).toBeTruthy();
     expect(existsSync(`${f.managed}/folders`)).toBe(false);
 });
@@ -95,6 +96,7 @@ test('owner explicit personal identity may clone its selected repository', async
         )
     ).resolves.toEqual({ chatId: 'chat' });
     expect(f.worker.chatLink('backend', 'chat')?.localChatId).toBeTruthy();
+    expect(f.worker.chatLink('backend', 'chat')).toMatchObject({ folderId: 'folder', gitIdentity: 'personal' });
 });
 
 test('team worktree pins a locally available base commit instead of retaining a remote fetch target', async () => {
