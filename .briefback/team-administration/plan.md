@@ -146,16 +146,18 @@ The independent package smoke can proceed first. The identity and Space access f
 **Tasks:** `CLO-672`.
 **Depends on:** Stages 1 and 2. Invitation acceptance follows the authentication primitive; no concurrent writes to shared identity/session files.
 
-- [ ] Complete
-  - [ ] Organization admins list members, invite a person, change roles, revoke outstanding invitations and remove membership.
-  - [ ] Invitations establish individual account access and Organization membership with the selected role and Space scope. They expire and can be withdrawn. Existing accounts accept invitations into the intended Organization without exposing unrelated accounts. Record invitation and membership lifecycle changes. No public registration or shared login.
-  - [ ] Membership removal immediately removes organization access and assignment eligibility. Preserve historical attribution.
+- [x] Complete
+  - [x] Organization admins list members, invite a person, change roles, revoke outstanding invitations and remove membership.
+  - [x] Invitations establish individual account access and Organization membership with the selected role and Space scope. They expire and can be withdrawn. Existing accounts accept invitations into the intended Organization without exposing unrelated accounts. Record invitation and membership lifecycle changes. No public registration or shared login.
+  - [x] Membership removal immediately removes organization access and assignment eligibility. Preserve historical attribution.
 
 **Read / files:** `apps/daemon/src/backend/{store,server,admin}.ts`, `packages/protocol/src/backend.ts`; coordinate with the human authentication feature.
 
 **Done when:** An invited account sees only its permitted organization data and removal denies subsequent access. Expired and revoked invitations cannot be accepted.
 **Verify:** Focused backend membership/invitation fixtures with disposable accounts.
-**Commits:** None yet.
+**Commits:** `d798b4e30` Organization member and invitation lifecycle, schema 12 and browser acceptance; integrated at `d097d87ef`.
+
+**Checks:** Independent review fixed scoped account disclosure and expiry-audit atomicity. On `d798b4e30`, 74 backend tests, 17 web tests, affected types/lint and web build passed. Populated v9/v10/v11 fixtures verified retention and compatible backups. Integrated candidate `d097d87ef`: 74 backend tests, 17 web tests, daemon/web types all passed (exit 0). See `invitation-checks.md`. Real browser, native acceptance, packaged schema-12 migration and separate OS-process migration races remain for final verification.
 
 ## Stage 4 — Backend-hosted web administration and organization UI
 
@@ -231,7 +233,7 @@ The independent package smoke can proceed first. The identity and Space access f
 
 - [ ] Complete
   - [ ] Disposable packaged Linux backend serves the admin web and sign-in independently of the desktop. Initialize an administrator, sign in, configure an Organization, invite another person, create a shared Space, adjust policy, add a Marketing AI member and assign a task in the desktop. Remove membership and verify access is denied.
-  - [ ] Verify browser and real Electron desktop sign-in/logout and protected credential storage, including authenticated TLS; account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the populated packaged schema-9/10-to-11 upgrades and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
+  - [ ] Verify browser and real Electron desktop sign-in/logout and protected credential storage, including authenticated TLS; account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the populated packaged schema-9/10/11-to-12 upgrades and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
   - [ ] Visually review organization and Space pages, authentication and native Manage links. Verify packaged service assets and record platform coverage separately.
   - [ ] Document a short self-hosted setup flow in the existing server guide. Distinguish initial provisioning, web administration and desktop sign-in. Record verified and unsupported behavior.
 
