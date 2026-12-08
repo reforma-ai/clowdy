@@ -14,11 +14,11 @@ The temporary Shared Spaces dialog and read-only chat history are partial UI, no
 
 Replace the temporary shared-space dialog with the ordinary Space navigation and full task board. List local and authorized remote Spaces together; open backend-only Spaces without a local folder; support full existing task board, comments, labels, archive, assignees and references where portable. Keep clear unavailable states for machine-dependent features.
 
-- [ ] **Done when:** Fixture with two backends, same-named Spaces and revoked membership; no duplicate local Space or task writes; UI tests and isolated Electron review.
+- [x] **Done when:** Fixture with two backends, same-named Spaces and revoked membership; no duplicate local Space or task writes; UI tests and isolated Electron review.
 
 **Read / likely integration surfaces:** `apps/desktop/src/renderer/features/backends/SharedSpaces.tsx`, `apps/desktop/src/renderer/shell/ProjectSelect.tsx`, `apps/desktop/src/renderer/features/tasks/Screen.tsx`
 
-**Commits:** None yet.
+**Commits:** `e94051ea6` — normal navigation and board; 34 parent tests, typecheck, isolated Electron. Done. Startup restoration remains a product gap.
 
 ## 2. Integrate shared conversation history into normal chat navigation
 
@@ -28,11 +28,11 @@ Replace the temporary shared-space dialog with the ordinary Space navigation and
 
 Replace the temporary read-only history dialog with the normal chat rail and conversation surface. Display authorized conversations, chronological text and existing supported item types, task links, actor and machine badges, and explicit offline/read-only states. Do not expose unsupported controls or machine data.
 
-- [ ] **Done when:** Two backends and a revoked membership fixture; user can find and read permitted chats when the machine is offline; private histories remain isolated in the UI.
+- [x] **Done when:** Two backends and a revoked membership fixture; user can find and read permitted chats when the machine is offline; private histories remain isolated in the UI.
 
 **Read / likely integration surfaces:** `apps/desktop/src/renderer/features/backends/SharedHistory.tsx`, `apps/desktop/src/renderer/features/chats`, `apps/desktop/src/renderer/stores/ProjectState.ts`
 
-**Commits:** None yet.
+**Commits:** `01a4c5e93` — normal read-only history; 4 parent tests, typecheck, isolated Electron. Done.
 
 ## 3. Design machine selection and unavailable states for distributed chats
 
@@ -46,7 +46,7 @@ Finish the user experience for creating a chat: present the authorized machine l
 
 **Read / likely integration surfaces:** `apps/desktop/src/renderer/features/backends/MachinesPage.tsx`, `apps/desktop/src/renderer/features/chats`, `.briefback/distributed-backend/github-service.md`
 
-**Commits:** None yet.
+**Commits:** `6bd239993` — [compact machine-picker specification](machine-picker.md); implementation and interactive mock still absent, Review.
 
 ## 4. Expose shared preferences in normal Settings
 
@@ -56,11 +56,11 @@ Finish the user experience for creating a chat: present the authorized machine l
 
 Extend current member attribution preference to supported member, team and Space preferences and policies in the existing settings UI. Present inherited versus overridden value; nonadministrators cannot edit team policy. Keep device and machine-specific settings local.
 
-- [ ] **Done when:** Two user fixtures across two backend connections; settings precedence, read-only policy and access revocation; no repeated machine credential configuration.
+- [x] **Done when:** Two user fixtures across two backend connections; settings precedence, read-only policy and access revocation; no repeated machine credential configuration.
 
 **Read / likely integration surfaces:** `apps/desktop/src/renderer/features/backends/SharedSpaces.tsx`, `apps/desktop/src/renderer/features/settings`, `packages/protocol/src/backendSettings.ts`
 
-**Commits:** None yet.
+**Commits:** `dce63dac6` — scoped settings, 8 daemon and 4 desktop parent tests, typecheck. Done. Provider/delegation execution integration remains at parent stage.
 
 ## 5. Make backend canonical for local and shared Spaces
 
@@ -92,7 +92,7 @@ Design and implement the ordinary identity selector and grant visibility in Chan
 
 **Read / likely integration surfaces:** `apps/desktop/src/renderer/features`, `packages/protocol/src/backendGithub.ts`, `.briefback/distributed-backend/github-service.md`
 
-**Commits:** None yet.
+**Commits:** None. No working Changes identity selector, Review.
 
 ## 7. Review transcript retention and participant consistency
 
@@ -106,7 +106,7 @@ Close known conversation data integrity gaps: delayed transcript attribution, fo
 
 **Read / likely integration surfaces:** `apps/daemon/src/backend/chats.ts`, `apps/daemon/test/backend-chats.test.ts`
 
-**Commits:** None yet.
+**Commits:** `b0aeb82d4` — fork sender snapshot, 12 backend tests/133 assertions and typecheck passed. Review for delayed restart and broader retention checks.
 
 ## 8. Verify packaged desktop and headless compatibility
 
@@ -120,7 +120,7 @@ Verify integrated fresh install, backend and daemon role packaging, backup and r
 
 **Read / likely integration surfaces:** `apps/daemon/server/README.md`, `apps/daemon/server/test-host/thin-client.ts`, `apps/daemon/scripts/bundle.ts`, `apps/desktop/AGENTS.md`
 
-**Commits:** None yet.
+**Commits:** No code changes. At `c7e31427be`: 195 desktop and 128 daemon tests passed, Linux arm64 package and isolated Ubuntu role smoke; hidden Electron verified collaboration. Actual packaged desktop first launch, TLS/lifecycle and other OS/architectures remain Review.
 
 ## 9. Verify GitHub integration on authorized test repositories
 
@@ -134,5 +134,13 @@ Review live permission behavior on isolated, explicitly authorized GitHub test r
 
 **Read / likely integration surfaces:** `apps/daemon/test/backend-github-issuer.test.ts`, `.briefback/distributed-backend/github-service.md`
 
-**Commits:** None yet.
+**Commits:** None. Review pending authorized GitHub App and granted/denied disposable test repositories.
 
+
+## 10. UI quality audit
+
+**Task:** `CLO-661` (parent `CLO-647`)
+
+- [x] Visual inspection and targeted polish of Backends, Machines, Spaces, shared preferences, task board and history in hidden Electron. Removed repetitive text, aligned controls, fixed raw IDs, same-named Space icon distinction, and message attribution spacing.
+
+**Commits:** `a86954edc`, `2acb942f0`. 136 chat/navigation/stream tests and 118 backend/settings/dialog tests passed, plus desktop typecheck and scoped Biome. Light/dark and narrow fixtures; no Windows or live backend. Screenshot references and exact gaps are on the task.
