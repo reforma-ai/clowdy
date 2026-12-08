@@ -2916,6 +2916,12 @@ export class FixtureTransport implements Transport {
                     else if (value !== undefined) Object.assign(settings, { [key]: value });
                 }
 
+                if (command.aiMember) {
+                    settings.aiMembers = [
+                        ...(settings.aiMembers ?? []).filter(member => member.id !== command.aiMember?.id),
+                        command.aiMember,
+                    ];
+                }
                 Object.assign(project, { name: command.name ?? project.name, folders: nextFolders, settings });
                 this.#emit(project.id, {
                     type: 'project.upserted',

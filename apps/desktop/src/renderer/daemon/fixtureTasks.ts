@@ -4,8 +4,8 @@ import {
     BLOCKED_LABEL_COLOR,
     isBlockedLabel,
     isClosedCategory,
-    LOCAL_TASK_ASSIGNEE_ID,
     labelKey,
+    localTaskAssignees,
     MAX_TASK_DEPTH,
     MAX_TASK_LABEL_NAME,
     TASK_LABEL_COLORS,
@@ -438,7 +438,11 @@ export class FixtureTasks {
             if (labelIds.length > 0) task.labelIds = labelIds;
 
             if (command.assigneeUserId != null) {
-                if (command.assigneeUserId !== LOCAL_TASK_ASSIGNEE_ID)
+                if (
+                    !localTaskAssignees(project.settings).some(
+                        member => member.id === command.assigneeUserId && !member.archived
+                    )
+                )
                     throw invalid('The assignee must be a member of this Space');
                 task.assigneeUserId = command.assigneeUserId;
             }
@@ -497,7 +501,11 @@ export class FixtureTasks {
 
             if (command.assigneeUserId === null) delete next.assigneeUserId;
             else if (command.assigneeUserId !== undefined) {
-                if (command.assigneeUserId !== LOCAL_TASK_ASSIGNEE_ID)
+                if (
+                    !localTaskAssignees(this.#requireProject(task.projectId).settings).some(
+                        member => member.id === command.assigneeUserId && !member.archived
+                    )
+                )
                     throw invalid('The assignee must be a member of this Space');
                 next.assigneeUserId = command.assigneeUserId;
             }

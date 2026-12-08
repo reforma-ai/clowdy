@@ -13,6 +13,7 @@ import { useRootStore } from '../../../stores';
 import { connectionName } from '../../backends/backendsView';
 import { SharedPreferences } from '../../backends/SharedPreferences';
 import { keyOf } from '../../backends/sharedSpaceDirectory';
+import { SharedAiMembers } from './AiMembersSection';
 import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
 import styles from './ProjectsPage.module.css';
@@ -43,6 +44,7 @@ export function ProjectsPage() {
                 {shared && (
                     <>
                         <SettingsLayout.Intro>{connectionName(shared.connection)}</SettingsLayout.Intro>
+                        <SharedAiMembers connection={shared.connection} spaceId={shared.space.id} />
                         <SharedPreferences choice={shared} />
                     </>
                 )}

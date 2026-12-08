@@ -1,30 +1,34 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { User } from '@clowdy/icons/14';
+import { Robot2, User } from '@clowdy/icons/14';
 import { useRef, useState } from 'react';
 
 import { PickerPopover } from '../../shared/PickerPopover';
 import { useProjectState } from '../../stores';
 import { Section } from './DetailSections';
 import styles from './ParentRow.module.css';
-import { assigneeName, assigneeOptions, UNASSIGNED_ID } from './taskAssignees';
+import { assigneeMembers, assigneeName, assigneeOptions, UNASSIGNED_ID } from './taskAssignees';
 
-import type { Task } from '@clowdy/protocol';
+import type { ProjectSettings, Task } from '@clowdy/protocol';
 import type { BackendTaskSource } from '../backends/taskSource';
 
 export interface AssigneeSectionProps {
     task: Pick<Task, 'assigneeUserId'>;
     source?: BackendTaskSource;
+    settings?: ProjectSettings;
     onChange?: (userId: string | null) => Promise<boolean>;
 }
 
-/** The same human assignment control for local and backend Spaces. */
-export function AssigneeSection({ task, source, onChange }: AssigneeSectionProps) {
+/** The same member assignment control for local and backend Spaces. */
+export function AssigneeSection({ task, source, settings, onChange }: AssigneeSectionProps) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [anchor, setAnchor] = useState<Element | null>(null);
     const [pending, setPending] = useState(false);
     const assigneeUserId = task.assigneeUserId ?? null;
-    const options = assigneeOptions(source);
+    const options = assigneeOptions(source, settings).map(option => ({
+        ...option,
+        icon: option.kind === 'ai' ? <Robot2 /> : undefined,
+    }));
     const reason = source?.unavailable ?? source?.whyNot('assignee');
 
     const pick = async (id: string) => {
@@ -43,7 +47,7 @@ export function AssigneeSection({ task, source, onChange }: AssigneeSectionProps
     return (
         <Section title="Assignee">
             <div className={styles.row}>
-                <span className={styles.none}>{assigneeName(assigneeUserId, source)}</span>
+                <span className={styles.none}>{assigneeName(assigneeUserId, source, settings)}</span>
                 {onChange && (
                     <Button
                         ref={trigger}
@@ -66,7 +70,7 @@ export function AssigneeSection({ task, source, onChange }: AssigneeSectionProps
                     options={options}
                     selectedIds={[assigneeUserId ?? UNASSIGNED_ID]}
                     aria-label="Assignee"
-                    placeholder="Find a person…"
+                    placeholder="Find a member…"
                     onPick={id => void pick(id)}
                     onClose={() => setAnchor(null)}
                 />
@@ -75,13 +79,17 @@ export function AssigneeSection({ task, source, onChange }: AssigneeSectionProps
     );
 }
 
-/** One compact label for human work ownership, distinct from the agents running a task. */
+/** One compact label for work ownership, distinct from the agents running a task. */
 export function TaskAssigneeChip({ task }: { task: Pick<Task, 'assigneeUserId'> }) {
-    const { source } = useProjectState();
+    const { source, project } = useProjectState();
     if (!task.assigneeUserId) return null;
-    const name = assigneeName(task.assigneeUserId, source);
+    const name = assigneeName(task.assigneeUserId, source, project.settings);
+    const Icon =
+        assigneeMembers(source, project.settings).find(member => member.id === task.assigneeUserId)?.kind === 'ai'
+            ? Robot2
+            : User;
     return (
-        <Chip icon={<User width={12} height={12} />} role="img" aria-label={`Assignee ${name}`} title={name}>
+        <Chip icon={<Icon width={12} height={12} />} role="img" aria-label={`Assignee ${name}`} title={name}>
             {name}
         </Chip>
     );

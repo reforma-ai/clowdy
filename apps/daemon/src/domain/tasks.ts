@@ -1,4 +1,4 @@
-import { isClosedCategory, LOCAL_TASK_ASSIGNEE_ID, MAX_TASK_DEPTH } from '@clowdy/protocol';
+import { isClosedCategory, localTaskAssignees, MAX_TASK_DEPTH } from '@clowdy/protocol';
 
 import { chatIdsOfTask, insertChatTaskLink } from '../db/chats';
 import { listStatuses, takeTaskNumber } from '../db/projects';
@@ -224,9 +224,10 @@ export interface NewTask {
     chatId?: string;
 }
 
-function localAssignee(id: string | null): string | undefined {
+function localAssignee(project: Project, id: string | null): string | undefined {
     if (id === null) return undefined;
-    if (id !== LOCAL_TASK_ASSIGNEE_ID) throw invalid('The assignee must be a member of this Space');
+    if (!localTaskAssignees(project.settings).some(member => member.id === id && !member.archived))
+        throw invalid('The assignee must be a member of this Space');
     return id;
 }
 
@@ -278,7 +279,7 @@ export function createTask(store: Store, input: NewTask): Task {
             task.labelIds = labelIds;
         }
 
-        if (input.assigneeUserId != null) task.assigneeUserId = localAssignee(input.assigneeUserId);
+        if (input.assigneeUserId != null) task.assigneeUserId = localAssignee(project, input.assigneeUserId);
 
         upsertTask(store.db, task);
         store.emit(project.id, { type: 'task.upserted', task });
@@ -343,7 +344,8 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
         }
 
         if (patch.assigneeUserId === null) delete next.assigneeUserId;
-        else if (patch.assigneeUserId !== undefined) next.assigneeUserId = localAssignee(patch.assigneeUserId);
+        else if (patch.assigneeUserId !== undefined)
+            next.assigneeUserId = localAssignee(requireProject(store, task.projectId), patch.assigneeUserId);
 
         // A parent that does not change is not checked again: an edit of something else must not be refused for a tree that was fine when it was made.
         if (patch.parentId === null) {

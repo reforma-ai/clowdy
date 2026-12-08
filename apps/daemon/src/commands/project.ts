@@ -1,4 +1,4 @@
-import { workerStoreFor } from '../backend/client';
+import { backendLinkOf, workerStoreFor } from '../backend/client';
 import {
     addProject,
     deleteProject,
@@ -30,7 +30,9 @@ export const projectHandlers: Pick<
         return { project, ...(existing && { existing: true }) };
     },
 
-    'project.update': ({ store, runs, skills }, command) => {
+    'project.update': ({ store, runs, skills, config }, command) => {
+        if (command.aiMember && backendLinkOf(config.dataDir, command.projectId))
+            throw invalid('Manage AI members on the Space backend');
         if (command.folders) {
             assertProjectChatsAvailable(store, command.projectId);
             for (const folder of command.folders) if ('path' in folder) assertWorkspaceAvailable(store, folder.path);

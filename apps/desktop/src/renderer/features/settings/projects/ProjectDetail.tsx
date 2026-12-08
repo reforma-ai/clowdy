@@ -13,6 +13,7 @@ import { SpaceBackendSection } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
 import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
+import { SpaceAiMembers } from './AiMembersSection';
 import styles from './ProjectDetail.module.css';
 import { ProjectFolders } from './ProjectFolders';
 import {
@@ -50,6 +51,8 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
             <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
 
             <WorktreesSection project={project} />
+
+            <SpaceAiMembers project={project} />
 
             {!project.personal && <SpaceBackendSection projectId={project.id} projectName={project.name} />}
 

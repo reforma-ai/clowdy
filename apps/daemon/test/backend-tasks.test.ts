@@ -149,6 +149,58 @@ test('two clients share one task board, Spaces stay isolated, and assignees are 
     ).toBeNull();
 });
 
+test('AI member assignment is shared, Space-scoped, and retained after archive', async () => {
+    const { call, alice, bob, eve, space, other, store, machine, machines, admin, url } = await fixture();
+    const member = { id: `ai_${crypto.randomUUID()}`, name: 'Maya', role: 'Marketing', instructions: 'Write a draft' };
+    const path = `spaces/${space.id}`;
+    expect((await call(eve.credential.token, 'POST', `${path}/ai-members`, member)).status).toBe(403);
+    expect((await call(alice.token, 'POST', `${path}/ai-members`, member)).body).toEqual(member);
+    expect((await call(bob.credential.token, 'GET', `${path}/ai-members`)).body).toEqual([member]);
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    expect(
+        (await call(machine.credential.token, 'POST', `${path}/ai-members`, { ...member, role: 'Different' })).status
+    ).toBe(403);
+    expect((await call(alice.token, 'GET', `spaces/${other.id}/ai-members`)).body).toEqual([]);
+    expect(
+        (await call(alice.token, 'POST', `spaces/${other.id}/tasks`, { title: 'Other', assigneeUserId: member.id }))
+            .status
+    ).toBe(400);
+    const task = (
+        await call(bob.credential.token, 'POST', `${path}/tasks`, { title: 'Campaign', assigneeUserId: member.id })
+    ).body as BackendTask;
+    expect(task.assigneeUserId).toBe(member.id);
+    const revised = (await call(alice.token, 'PATCH', `${path}/tasks/${task.id}`, { title: 'Campaign draft' })).body;
+    expect(revised.assigneeUserId).toBe(member.id);
+    expect(
+        (await call(alice.token, 'POST', `${path}/ai-members`, { ...member, name: 'Maya Chen', archived: true })).status
+    ).toBe(200);
+    expect((await call(bob.credential.token, 'GET', `${path}/assignees`)).body).toContainEqual({
+        id: member.id,
+        name: 'Maya Chen',
+        kind: 'ai',
+        archived: true,
+    });
+    expect((await call(alice.token, 'GET', `${path}/tasks/${task.id}`)).body.task.assigneeUserId).toBe(member.id);
+    const tools = backendTaskTools(
+        new BackendTaskClient(
+            { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id },
+            { chatId: 'cht_1', runId: 'run_1' }
+        ),
+        run('cht_1', 'run_1')
+    );
+    expect(await tool(tools, 'task_get').execute({ taskId: task.key }, signal)).toMatchObject({
+        task: { assignee: { id: member.id, name: 'Maya Chen', kind: 'ai', archived: true } },
+    });
+    expect((await call(alice.token, 'POST', `${path}/tasks`, { title: 'New', assigneeUserId: member.id })).status).toBe(
+        400
+    );
+    expect(
+        (await call(alice.token, 'PATCH', `${path}/tasks/${task.id}`, { assigneeUserId: null })).body.assigneeUserId
+    ).toBeNull();
+    expect((await call(alice.token, 'GET', `${path}/assignees`)).body).toHaveLength(3);
+    expect(store.db.query('SELECT id FROM users WHERE id=?').get(member.id)).toBeNull();
+});
+
 test('graph rules hold on the backend: no cycles, no self parent, depth limit', async () => {
     const { call, alice, space } = await fixture();
     const make = async (title: string, extra = {}) =>

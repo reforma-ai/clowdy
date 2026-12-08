@@ -32,7 +32,7 @@ function toggle<T>(list: readonly T[], value: T): T[] {
 export function FilterPopover({ filter, onChange, statuses, agents, isOpen, onOpenChange }: FilterPopoverProps) {
     const facets = facetCount(filter);
     const labelOf = useRunLabel();
-    const { source } = useProjectState();
+    const { source, project } = useProjectState();
 
     return (
         <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
@@ -68,7 +68,7 @@ export function FilterPopover({ filter, onChange, statuses, agents, isOpen, onOp
 
                     <div className={styles.group}>
                         <span className={styles.heading}>Assignee</span>
-                        {assigneeOptions(source).map(person => (
+                        {assigneeOptions(source, project.settings, true).map(person => (
                             <Checkbox
                                 key={person.id}
                                 size="sm"

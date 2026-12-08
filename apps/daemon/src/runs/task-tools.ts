@@ -1,5 +1,5 @@
 import { parseChecklist } from '@clowdy/lib/checklist';
-import { BLOCKED_LABEL, LOCAL_TASK_ASSIGNEE_ID, labelKey, MAX_TASK_DEPTH, shownRunStatus } from '@clowdy/protocol';
+import { BLOCKED_LABEL, labelKey, localTaskAssignees, MAX_TASK_DEPTH, shownRunStatus } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { taskIdsOfChat } from '../db/chats';
@@ -41,12 +41,14 @@ const MAX_CHILDREN = 50;
 const LATEST_COMMENTS = 3;
 const COMMENT_PREVIEW_CHARS = 300;
 
-const LOCAL_ASSIGNEE = { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' };
-
-function assigneeId(value: string | undefined): string | undefined {
+function assigneeId(store: Store, projectId: string, value: string | undefined): string | undefined {
     if (value === undefined) return undefined;
-    if (value === LOCAL_TASK_ASSIGNEE_ID || value.trim().toLowerCase() === 'me') return LOCAL_TASK_ASSIGNEE_ID;
-    throw invalid('The only member of this local Space is Me');
+    const members = localTaskAssignees(requireProject(store, projectId).settings);
+    const byId = members.find(member => member.id === value);
+    if (byId) return byId.id;
+    const named = members.filter(member => member.name.toLowerCase() === value.trim().toLowerCase());
+    if (named.length === 1) return named[0].id;
+    throw invalid('Choose a unique member from task_assignees');
 }
 
 const statusField = z
@@ -211,7 +213,11 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
         ...(checklist && { checklist }),
         status: statusName(task),
         category: categoryOf(store, task),
-        ...(task.assigneeUserId === LOCAL_TASK_ASSIGNEE_ID && { assignee: LOCAL_ASSIGNEE }),
+        ...(task.assigneeUserId && {
+            assignee: localTaskAssignees(requireProject(store, task.projectId).settings).find(
+                member => member.id === task.assigneeUserId
+            ),
+        }),
         ...(task.archivedAt !== undefined && { archived: true as const, archivedAt: isoTime(task.archivedAt) }),
         ...(parent && { parent: { key: parent.key, title: parent.title } }),
         ...(task.locations && { locations: task.locations }),
@@ -236,9 +242,9 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
     return [
         defineTool(
             'task_assignees',
-            'Lists the eligible human assignees of this Space',
+            'Lists the human and AI members of this Space',
             z.strictObject({}),
-            () => ({ users: [LOCAL_ASSIGNEE] }),
+            () => ({ users: localTaskAssignees(requireProject(store, run.projectId).settings) }),
             { cli: {} }
         ),
         defineTool(
@@ -342,6 +348,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                         tasks: listAllTasks(store.db, run.projectId),
                         statuses,
                         labels,
+                        assignees: localTaskAssignees(requireProject(store, run.projectId).settings),
                         isRunning: taskId => runs.activeRunsOfTask(taskId).length > 0,
                         linkedToChat: taskId => mine.has(taskId),
                     },
@@ -359,7 +366,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                               )
                             : undefined,
                         labelIds: input.label?.length ? new Set(labelsFiltered(labels, input.label)) : undefined,
-                        assigneeUserId: assigneeId(input.assignee),
+                        assigneeUserId: assigneeId(store, run.projectId, input.assignee),
                         updatedSince: input.updatedSince === undefined ? undefined : parseSince(input.updatedSince),
                     }
                 );
@@ -576,7 +583,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                 references: referencesField,
                 labels: labelsField,
                 status: statusField,
-                assignee: z.string().optional().describe('A human assignee by name or id'),
+                assignee: z.string().optional().describe('A human or AI member by name or id'),
             }),
             input =>
                 store.tx(() => {
@@ -591,7 +598,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         dependsOn: idsOf(store, run, input.dependsOn),
                         references: referencesOf(store, run, input.references),
                         labelIds: labelsNamed(store, run.projectId, input.labels ?? []).map(label => label.id),
-                        assigneeUserId: assigneeId(input.assignee),
+                        assigneeUserId: assigneeId(store, run.projectId, input.assignee),
                         parentId:
                             input.parent === undefined ? undefined : resolveTask(store, run.projectId, input.parent).id,
                         createdBy: { kind: 'run', runId: run.id },
@@ -658,8 +665,8 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .optional()
                     .describe('Labels to take off the task, by name in any case; one it does not carry is skipped'),
                 status: statusField,
-                assignee: z.string().optional().describe('A human assignee by name or id'),
-                unassign: z.boolean().optional().describe('Remove the human assignee'),
+                assignee: z.string().optional().describe('A human or AI member by name or id'),
+                unassign: z.boolean().optional().describe('Remove the assignee'),
             }),
             input =>
                 store.tx(() => {
@@ -710,7 +717,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         dependsOn: dependenciesAfter(store, run, task, input),
                         references: referencesAfter(store, run, task, input),
                         labelIds: labelsAfter(store, run, task, input),
-                        assigneeUserId: input.unassign ? null : assigneeId(input.assignee),
+                        assigneeUserId: input.unassign ? null : assigneeId(store, run.projectId, input.assignee),
                         parentId: input.clearParent
                             ? null
                             : input.parent === undefined

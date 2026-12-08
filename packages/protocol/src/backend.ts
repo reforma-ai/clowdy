@@ -1,4 +1,4 @@
-import type { StreamItem } from './domain';
+import type { AiMember, StreamItem, TaskAssignee } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -443,7 +443,9 @@ export interface BackendTaskInput {
  */
 export interface BackendTaskRoutes {
     'GET /v1/spaces': { response: BackendSpace[] };
-    'GET /v1/spaces/:space/assignees': { response: BackendUser[] };
+    'GET /v1/spaces/:space/assignees': { response: TaskAssignee[] };
+    'GET /v1/spaces/:space/ai-members': { response: AiMember[] };
+    'POST /v1/spaces/:space/ai-members': { body: AiMember; response: AiMember };
     'GET /v1/spaces/:space/revision': { response: { revision: number } };
     'GET /v1/spaces/:space/tasks': { response: BackendTaskBoard };
     'POST /v1/spaces/:space/tasks': { body: BackendTaskInput & { title: string }; response: BackendTask };

@@ -12,8 +12,8 @@ import type {
     BackendTaskDetail,
     BackendTaskLocation,
     BackendTaskReference,
-    BackendUser,
     Run,
+    TaskAssignee,
 } from '@clowdy/protocol';
 import type { BackendTaskClient } from '../backend/client';
 import type { ToolDefinition } from '../engine/types';
@@ -42,7 +42,7 @@ const spell = (item: BackendTaskReference) => `${item.folderId}:${item.path}`;
 export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefinition[] {
     const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
     const detail = (taskId: string) => client.request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
-    const assignees = () => client.request<BackendUser[]>('GET', '/assignees');
+    const assignees = () => client.request<TaskAssignee[]>('GET', '/assignees');
     const chatPath = () => {
         if (!run.chatId) throw invalid('This run has no chat');
         return `/chats/${encodeURIComponent(run.chatId)}/tasks`;
@@ -64,7 +64,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
     function describe(
         task: BackendTask,
         context: Pick<BackendTaskBoard, 'statuses' | 'labels' | 'tasks'>,
-        users: BackendUser[]
+        users: TaskAssignee[]
     ) {
         const keyOf = (id: string) => context.tasks.find(item => item.id === id)?.key ?? id;
         return {
@@ -80,7 +80,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
             }),
             ...(task.references.length > 0 && { references: task.references.map(spell) }),
             assignee: task.assigneeUserId
-                ? { id: task.assigneeUserId, name: users.find(user => user.id === task.assigneeUserId)?.name }
+                ? (users.find(user => user.id === task.assigneeUserId) ?? { id: task.assigneeUserId })
                 : null,
             claim: task.claim,
             ...(task.locations.length > 0 && { locations: task.locations }),
@@ -109,7 +109,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 query: z.string().optional().describe('Words in the title or key'),
                 status: statusField,
                 all: z.boolean().optional().describe('Include Done and Canceled tasks'),
-                assignee: z.string().optional().describe('Only tasks assigned to this member, by user id or name'),
+                assignee: z.string().optional().describe('Only tasks assigned to this member, by id or name'),
                 mine: z.boolean().optional().describe("Only tasks in this chat's task list"),
                 archived: z
                     .boolean()
@@ -198,7 +198,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
         ),
         defineTool(
             'task_assignees',
-            "Lists the members of the Space's team who can be assigned a task.",
+            'Lists the human and AI members of the Space.',
             z.strictObject({}),
             async () => ({ users: await assignees() }),
             { cli: {} }
@@ -214,7 +214,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 references: referencesField,
                 labels: z.array(z.string()).optional().describe('Label names; a new name makes a label'),
                 status: statusField,
-                assignee: z.string().optional().describe('A member by user id or name (task_assignees lists them)'),
+                assignee: z.string().optional().describe('A member by id or name (task_assignees lists them)'),
             }),
             async input => {
                 const task = await client.request<BackendTask>('POST', '/tasks', {
@@ -254,7 +254,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 references: referencesField,
                 addLabels: z.array(z.string()).optional(),
                 removeLabels: z.array(z.string()).optional(),
-                assignee: z.string().optional().describe('A member by user id or name'),
+                assignee: z.string().optional().describe('A member by id or name'),
                 unassign: z.boolean().optional(),
                 expectedRevision: z
                     .number()

@@ -181,7 +181,12 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     canAdminister={source?.supports('labelAdmin') ?? true}
                 />
 
-                <AssigneeSection task={task} source={source} onChange={assigneeUserId => update({ assigneeUserId })} />
+                <AssigneeSection
+                    task={task}
+                    source={source}
+                    settings={project.project.settings}
+                    onChange={assigneeUserId => update({ assigneeUserId })}
+                />
 
                 <ParentRow
                     task={task}

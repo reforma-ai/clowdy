@@ -332,6 +332,33 @@ describe('the tool vocabulary', () => {
         expect((await exec(orchestrator, 'task_list', { assignee: 'Me' })).tasks).toEqual([]);
     });
 
+    test('local AI member profiles can be assigned and renamed without losing task ownership', async () => {
+        const { h, project, exec, orchestrator, task } = await setup();
+        const member = {
+            id: `ai_${crypto.randomUUID()}`,
+            name: 'Maya',
+            role: 'Marketing',
+            instructions: 'Prepare campaign drafts',
+        };
+        const saved = h.ok('project.update', { projectId: project.id, aiMember: member }).project;
+        expect(saved.settings.aiMembers).toEqual([member]);
+        expect(await exec(orchestrator, 'task_assignees')).toEqual({
+            users: [
+                { id: 'local-user', name: 'Me' },
+                { id: member.id, name: 'Maya', kind: 'ai' },
+            ],
+        });
+        const assigned = await task('Campaign', { assignee: 'Maya' });
+        expect(assigned.assignee).toMatchObject({ id: member.id, name: 'Maya', kind: 'ai' });
+        h.ok('project.update', { projectId: project.id, aiMember: { ...member, name: 'Maya Chen', archived: true } });
+        expect((await exec(orchestrator, 'task_list', { assignee: member.id })).tasks).toMatchObject([
+            { key: assigned.key, assignee: { id: member.id, name: 'Maya Chen', archived: true } },
+        ]);
+        await expect(task('New', { assignee: member.id })).rejects.toThrow('member of this Space');
+        await exec(orchestrator, 'task_update', { taskId: assigned.key, unassign: true });
+        expect((await exec(orchestrator, 'task_list', { assignee: member.id })).tasks).toEqual([]);
+    });
+
     test('tasks come back with key, status name and category, dependencies and dependents as key, title and status, and active runs; task_list adds the statuses', async () => {
         const { exec, orchestrator, task, h, project } = await setup();
         const first = await task('Groundwork', { description: 'Outcome: x' });

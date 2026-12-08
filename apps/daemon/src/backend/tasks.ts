@@ -1,8 +1,9 @@
-import { isClosedCategory, MAX_TASK_DEPTH, TASK_LABEL_COLORS } from '@clowdy/protocol';
+import { aiMemberSchema, isClosedCategory, MAX_TASK_DEPTH, TASK_LABEL_COLORS } from '@clowdy/protocol';
 
 import { BackendError } from './store';
 
 import type {
+    AiMember,
     BackendActor,
     BackendPrincipal,
     BackendSpace,
@@ -16,7 +17,7 @@ import type {
     BackendTaskLocation,
     BackendTaskReference,
     BackendTaskStatus,
-    BackendUser,
+    TaskAssignee,
 } from '@clowdy/protocol';
 import type { BackendStore } from './store';
 
@@ -212,7 +213,12 @@ export class BackendTasks {
             references: this.db
                 .query('SELECT folderId, path FROM task_references WHERE taskId=? ORDER BY position')
                 .all(row.id) as BackendTaskReference[],
-            assigneeUserId: row.assigneeUserId,
+            assigneeUserId:
+                (
+                    this.db.query('SELECT memberId FROM task_ai_assignees WHERE taskId=?').get(row.id) as {
+                        memberId: string;
+                    } | null
+                )?.memberId ?? row.assigneeUserId,
             createdBy: JSON.parse(row.createdBy),
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
@@ -253,9 +259,12 @@ export class BackendTasks {
         if (userId === null) return null;
         if (
             typeof userId !== 'string' ||
-            !this.db.query('SELECT 1 FROM memberships WHERE teamId=? AND userId=?').get(space.teamId, userId)
+            (!this.db.query('SELECT 1 FROM memberships WHERE teamId=? AND userId=?').get(space.teamId, userId) &&
+                !this.db
+                    .query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=? AND archived=0')
+                    .get(space.id, userId))
         )
-            throw invalid("The assignee must be a member of the Space's team");
+            throw invalid('The assignee must be an active member of this Space');
         return userId;
     }
 
@@ -345,7 +354,15 @@ export class BackendTasks {
             }
         }
         if (input.parent !== undefined) row.parentId = this.parent(space.id, row.id, input.parent);
-        if (input.assigneeUserId !== undefined) row.assigneeUserId = this.assignee(space, input.assigneeUserId);
+        let aiAssignee: string | null = null;
+        if (input.assigneeUserId !== undefined) {
+            const id = this.assignee(space, input.assigneeUserId);
+            aiAssignee =
+                id && this.db.query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=?').get(space.id, id)
+                    ? id
+                    : null;
+            row.assigneeUserId = aiAssignee ? null : id;
+        }
         this.db.run(
             `INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
             description=excluded.description, statusId=excluded.statusId, parentId=excluded.parentId,
@@ -366,6 +383,10 @@ export class BackendTasks {
                 row.revision,
             ]
         );
+        if (input.assigneeUserId !== undefined) {
+            this.db.run('DELETE FROM task_ai_assignees WHERE taskId=?', [row.id]);
+            if (aiAssignee) this.db.run('INSERT INTO task_ai_assignees VALUES (?,?,?)', [row.id, space.id, aiAssignee]);
+        }
         if (input.dependsOn !== undefined) {
             const ids = this.dependencies(space.id, row.id, input.dependsOn);
             this.db.run('DELETE FROM task_deps WHERE taskId=?', [row.id]);
@@ -396,13 +417,48 @@ export class BackendTasks {
         return this.store.spaces(principal);
     }
 
-    assignees(principal: BackendPrincipal, spaceId: string): BackendUser[] {
+    aiMembers(principal: BackendPrincipal, spaceId: string): AiMember[] {
+        this.actorOf(principal, spaceId);
+        return (
+            this.db
+                .query(
+                    'SELECT id,name,role,instructions,archived FROM space_ai_members WHERE spaceId=? ORDER BY name,id'
+                )
+                .all(spaceId) as (Omit<AiMember, 'archived'> & { archived: number })[]
+        ).map(({ archived, ...member }) => ({ ...member, ...(archived !== 0 && { archived: true }) }));
+    }
+
+    saveAiMember(principal: BackendPrincipal, spaceId: string, input: unknown): AiMember {
+        this.actorOf(principal, spaceId);
+        if (principal.kind !== 'client') throw new BackendError('forbidden');
+        const parsed = aiMemberSchema.safeParse(input);
+        if (!parsed.success) throw invalid('Invalid AI member profile');
+        const member = parsed.data;
+        return this.write(spaceId, () => {
+            this.db.run(
+                'INSERT INTO space_ai_members VALUES (?,?,?,?,?,?) ON CONFLICT(spaceId,id) DO UPDATE SET name=excluded.name,role=excluded.role,instructions=excluded.instructions,archived=excluded.archived',
+                [spaceId, member.id, member.name, member.role, member.instructions, member.archived ? 1 : 0]
+            );
+            return member;
+        });
+    }
+
+    assignees(principal: BackendPrincipal, spaceId: string): TaskAssignee[] {
         const { space } = this.actorOf(principal, spaceId);
-        return this.db
+        const humans = this.db
             .query(
                 'SELECT users.* FROM users JOIN memberships ON memberships.userId=users.id WHERE memberships.teamId=? ORDER BY users.name, users.id'
             )
-            .all(space.teamId) as BackendUser[];
+            .all(space.teamId) as TaskAssignee[];
+        return [
+            ...humans,
+            ...this.aiMembers(principal, spaceId).map(({ id, name, archived }) => ({
+                id,
+                name,
+                kind: 'ai' as const,
+                ...(archived && { archived }),
+            })),
+        ];
     }
 
     revision(principal: BackendPrincipal, spaceId: string): { revision: number } {

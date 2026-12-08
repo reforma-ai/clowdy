@@ -14,10 +14,10 @@ import type {
     BackendTaskDetail,
     BackendTaskInput,
     BackendTaskLabel,
-    BackendUser,
     CommandResult,
     ErrorCode,
     Task,
+    TaskAssignee,
     TaskComment,
     TaskLabel,
 } from '@clowdy/protocol';
@@ -128,7 +128,7 @@ export class BackendTaskSource {
     /** The first board is in. */
     loaded = false;
     revision = -1;
-    assignees: BackendUser[] = [];
+    assignees: TaskAssignee[] = [];
     /** Names of the machines the Space's agents run on, by machine id, for the line of an agent's comment. */
     readonly machineNames = observable.map<string, string>({}, { deep: false });
     /** Who wrote each comment read so far, by comment id: the local comment has no user id, the backend's has. */
@@ -287,7 +287,7 @@ export class BackendTaskSource {
         const connection = this.connection;
         const [folders, assignees, machines] = await Promise.allSettled([
             this.#request<BackendFolder[]>('GET', '/folders'),
-            this.#request<BackendUser[]>('GET', '/assignees'),
+            this.#request<TaskAssignee[]>('GET', '/assignees'),
             connection
                 ? this.backends.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines')
                 : Promise.reject(new Error('No connection')),

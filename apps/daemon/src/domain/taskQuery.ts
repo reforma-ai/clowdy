@@ -5,7 +5,7 @@ import { invalid } from '../errors';
 import { sameArchiveSide, TaskTree } from './taskTree';
 
 import type { Checklist } from '@clowdy/lib/checklist';
-import type { Task, TaskLabel, TaskStatus, TaskStatusCategory } from '@clowdy/protocol';
+import type { Task, TaskAssignee, TaskLabel, TaskStatus, TaskStatusCategory } from '@clowdy/protocol';
 
 /** The categories of work in flight: what `task_list` shows when it is asked for nothing else. Backlog is parked, `done` and `canceled` are closed. */
 export const OPEN_CATEGORIES: readonly TaskStatusCategory[] = ['todo', 'active', 'review'];
@@ -62,6 +62,7 @@ export interface TaskQueryContext {
     statuses: readonly TaskStatus[];
     /** The project's labels, to name the ones a row carries. */
     labels: readonly TaskLabel[];
+    assignees?: readonly TaskAssignee[];
     isRunning(taskId: string): boolean;
     linkedToChat(taskId: string): boolean;
 }
@@ -300,8 +301,12 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
                 ...(parent && { parent: parent.key }),
                 dependsOn: task.dependsOn.flatMap(id => byId.get(id)?.key ?? []),
                 ...(task.labelIds && { labels: task.labelIds.flatMap(id => labelNames.get(id) ?? []) }),
-                ...(task.assigneeUserId === LOCAL_TASK_ASSIGNEE_ID && {
-                    assignee: { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' },
+                ...(task.assigneeUserId && {
+                    assignee:
+                        context.assignees?.find(member => member.id === task.assigneeUserId) ??
+                        (task.assigneeUserId === LOCAL_TASK_ASSIGNEE_ID
+                            ? { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' }
+                            : undefined),
                 }),
                 ...(blockedBy.length > 0 && { blockedBy }),
                 ...(children.length > 0 && { children: countByCategory(children.map(categoryOf)) }),

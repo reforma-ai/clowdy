@@ -411,6 +411,29 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).not.toContain('Tidy up worktrees');
     });
 
+    it('creates an AI member with a named role and instructions from Space settings', async () => {
+        await open(FIXTURE_PROJECT_ID);
+        await click(named('Add member'));
+        await flush();
+        const form = document.body.querySelector<HTMLInputElement>('input[placeholder="Maya"]')!.closest('form')!;
+        type(form.querySelector<HTMLInputElement>('input[placeholder="Maya"]')!, 'Maya Chen');
+        type(form.querySelector<HTMLInputElement>('input[placeholder="Marketing"]')!, 'Marketing');
+        const instructions = form.querySelector<HTMLTextAreaElement>('textarea')!;
+        act(() => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+                instructions,
+                'Prepare campaign drafts'
+            );
+            instructions.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => form.requestSubmit());
+        await flush();
+        expect(store.projects.find(project => project.id === FIXTURE_PROJECT_ID)?.settings.aiMembers).toMatchObject([
+            { name: 'Maya Chen', role: 'Marketing', instructions: 'Prepare campaign drafts' },
+        ]);
+        expect(container.textContent).toContain('Maya Chen');
+    });
+
     it('leaves archived-chat cleanup to the global setting', async () => {
         const data = createFixtureData();
         const old = data.chats.find(chat => chat.id === 'c-2')!;

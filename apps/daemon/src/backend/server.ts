@@ -633,6 +633,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             ({ actor, params: [space, task, location], body, execution }) =>
                 tasks.updateLocation(actor, space, task, location, body, execution),
         ],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/ai-members$/, ({ actor, params: [space] }) => tasks.aiMembers(actor, space)],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/ai-members$/,
+            ({ actor, params: [space], body }) => tasks.saveAiMember(actor, space, body),
+        ],
         ['GET', /^\/v1\/spaces\/([^/]+)\/assignees$/, ({ actor, params: [space] }) => tasks.assignees(actor, space)],
         ['GET', /^\/v1\/spaces\/([^/]+)\/revision$/, ({ actor, params: [space] }) => tasks.revision(actor, space)],
         ['GET', /^\/v1\/spaces\/([^/]+)\/tasks$/, ({ actor, params: [space] }) => tasks.board(actor, space)],

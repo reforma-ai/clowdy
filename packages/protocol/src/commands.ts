@@ -15,6 +15,14 @@ import {
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
  * returns the first result instead of acting twice, so a retry after a dropped response is safe.
  */
+export const aiMemberSchema = z.strictObject({
+    id: z.string().regex(/^ai_[a-f0-9-]{36}$/),
+    name: z.string().trim().min(1).max(100),
+    role: z.string().trim().min(1).max(100),
+    instructions: z.string().max(16000),
+    archived: z.boolean().optional(),
+});
+
 const base = { requestId: z.string().min(8).max(100) };
 
 const chatMode = z.enum(['autopilot', 'default']);
@@ -432,6 +440,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         ...base,
         type: z.literal('project.update'),
         projectId: z.string(),
+        aiMember: aiMemberSchema.optional(),
         name: z.string().min(1).optional(),
         folders: z
             .array(

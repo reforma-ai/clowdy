@@ -165,6 +165,29 @@ describe('Tasks screen of a linked Space', () => {
         expect(sent).toEqual([]);
     });
 
+    it('assigns a task to an active AI member of the backend Space', async () => {
+        await mountLinked();
+        const profile = {
+            id: 'ai_00000000-0000-0000-0000-000000000001',
+            name: 'Maya',
+            role: 'Marketing',
+            instructions: 'Prepare campaign drafts',
+        };
+        await backends.request('team', 'POST', '/v1/spaces/space_site/ai-members', profile);
+        await project().source?.refresh();
+        await wait();
+        await draw(() => ui().openTask('task_1'));
+        await click(buttonNamed('Change assignee'));
+        await wait(100);
+        const options = [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
+        expect(options.map(item => item.textContent)).toContain('Maya');
+        await click(options.find(item => item.textContent === 'Maya'));
+        await wait();
+        expect(project().tasks.get('task_1')?.assigneeUserId).toBe(profile.id);
+        expect(itemOf('task_1')?.querySelector('[aria-label="Assignee Maya"]')).not.toBeNull();
+        expect(sent).toEqual([]);
+    });
+
     it('offers Me and team members and shows the assigned person on the board', async () => {
         await mountLinked();
         await draw(() => ui().openTask('task_1'));

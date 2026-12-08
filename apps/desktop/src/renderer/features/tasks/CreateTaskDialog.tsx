@@ -6,6 +6,7 @@ import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import { Robot2 } from '@clowdy/icons/14';
 import { type FormEvent, useId, useState } from 'react';
 
 import styles from './CreateTaskDialog.module.css';
@@ -151,14 +152,20 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
                     <FormField.Label>Assignee</FormField.Label>
                     <Select
                         aria-label="Assignee"
-                        items={assigneeOptions(project.source)}
+                        items={assigneeOptions(project.source, project.project.settings)}
                         selectedKey={assigneeUserId ?? UNASSIGNED_ID}
                         isDisabled={project.source?.unavailable !== undefined}
                         onSelectionChange={(key: unknown) =>
                             typeof key === 'string' && setAssigneeUserId(key === UNASSIGNED_ID ? null : key)
                         }
                     >
-                        {item => <ListBoxItem id={item.id} text={item.label} />}
+                        {item => (
+                            <ListBoxItem
+                                id={item.id}
+                                text={item.label}
+                                icon={item.kind === 'ai' ? <Robot2 /> : undefined}
+                            />
+                        )}
                     </Select>
                 </FormField>
             </div>
