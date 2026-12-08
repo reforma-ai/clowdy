@@ -179,7 +179,7 @@ export function useFolderGit(
             window.removeEventListener('focus', readGit);
             listeners.delete(onRefresh);
         };
-    }, [store, projectId, folderId, key, workspace?.id, workspace?.ready, enabled]);
+    }, [store, projectId, folderId, key, workspace?.id, workspace?.ready, workspace?.branch, enabled]);
 
     if (!enabled) return undefined;
 
