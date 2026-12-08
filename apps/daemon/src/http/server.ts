@@ -33,7 +33,7 @@ export interface ServerOptions {
     heartbeatMs?: number;
     /** Stops the daemon after the response to `POST /v1/shutdown` went out. */
     shutdown(): void;
-    direct?: { host: string; port: number; token?: string };
+    direct?: { host: string; port: number; token?: string; digest?: string };
     /** Routes reserved for the loopback listener. They are never exposed via Direct. */
     localRoutes?: Route[];
 }
@@ -57,7 +57,7 @@ export function startServer({
     localRoutes,
 }: ServerOptions): Server<SocketData> {
     const { config } = services;
-    const token = direct?.token ?? config.token;
+    const token = direct?.digest ? { digest: direct.digest } : (direct?.token ?? config.token);
     const context = {
         services,
         version,

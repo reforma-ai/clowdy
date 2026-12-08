@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
@@ -10,8 +11,9 @@ import { defaultWorkerOps } from './backend/worker/ops';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
+import { type Config, directHostAddress } from './config';
 import { openDatabase } from './db/connection';
-import { isDirectAccessRevoked, revokeDirectAccess } from './db/directAccess';
+import { isDirectAccessRevoked, readDesktopDirect, revokeDirectAccess, writeDesktopDirect } from './db/directAccess';
 import { getPersonalProject, listProjects } from './db/projects';
 import { ensurePersonalProject } from './domain/projects';
 import { createEngines } from './engine';
@@ -41,6 +43,7 @@ import { GitHubConnection } from './github/connection';
 import { GitHubGitTransport } from './github/gitTransport';
 import { GitHubRepositoryModes } from './github/repositoryModes';
 import { GitHubSetupService } from './github/setup';
+import { BodyTooLarge, JSON_BODY_LIMIT, readText } from './http/body';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
@@ -71,10 +74,9 @@ import { validateValue } from './workflows/schema';
 import { type Delay, WorkflowService } from './workflows/service';
 import { WorkflowWorkers } from './workflows/workers';
 
-import type { DaemonInfo } from '@clowdy/protocol';
+import type { DaemonInfo, LocalDirectStatus } from '@clowdy/protocol';
 import type { BackendWorkerOptions } from './backend/worker/worker';
 import type { Services } from './commands';
-import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
 import type { EventLogPrunerOptions } from './maintenance/eventLog';
 import type { OperationRunner } from './providers/maintenance';
@@ -446,51 +448,146 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         notices.recover();
         autopilot.recover();
         completions.recover();
+        let desktopDirect = config.direct ? undefined : readDesktopDirect(store.db);
+        let directStatus: LocalDirectStatus = config.direct
+            ? { status: 'managed-by-env', host: config.direct.host, port: config.direct.port }
+            : { status: 'off' };
+        const publishDirect = () => {
+            if (!info) return;
+            info.directAddress = directServer
+                ? { host: directServer.hostname!, port: directServer.port as number }
+                : null;
+            removeInfo = writeDaemonInfo(config.dataDir, info);
+        };
+        const closeDirect = async () => {
+            const listener = directServer;
+            directServer = undefined;
+            if (listener) directClosing = Promise.resolve(listener.stop(true));
+            await directClosing;
+            publishDirect();
+        };
+        const openDirect = () => {
+            if (stopping) return;
+            const direct = config.direct ?? desktopDirect;
+            if (!direct) return;
+            try {
+                directServer = startServer({
+                    services,
+                    version: VERSION,
+                    startedAt,
+                    heartbeatMs: options.heartbeatMs,
+                    shutdown: () => void setTimeout(() => void stop().then(options.onShutdown), 50),
+                    direct,
+                });
+                if (!config.direct) directStatus = { status: 'on', host: direct.host, port: direct.port };
+            } catch {
+                if (config.direct) throw new Error('Could not start the configured Direct listener');
+                directStatus = {
+                    status: 'failed',
+                    host: direct.host,
+                    port: direct.port,
+                    reason: 'Could not listen on this address and port; check that the address is available and the port is free',
+                };
+            }
+            publishDirect();
+        };
+        // Serialize listener changes, including requests whose bodies arrive out of order.
+        let directMutation: Promise<unknown> = Promise.resolve();
+        const mutateDirect = (operation: () => Promise<Response>) => {
+            const result = directMutation.then(operation);
+            directMutation = result.catch(() => undefined);
+            return result;
+        };
+        const unavailable = () =>
+            new Response(JSON.stringify({ error: 'Incoming access is managed by the server configuration' }), {
+                status: 409,
+            });
         server = startServer({
             services,
             version: VERSION,
             startedAt,
             heartbeatMs: options.heartbeatMs,
-            // Answer first: stopping closes the connection this request came in on.
             shutdown: () => void setTimeout(() => void stop().then(options.onShutdown), 50),
             localRoutes: [
+                { method: 'GET', pattern: /^\/v1\/local\/direct$/, handle: () => Response.json(directStatus) },
+                {
+                    method: 'POST',
+                    pattern: /^\/v1\/local\/direct\/enable$/,
+                    handle: request =>
+                        mutateDirect(async () => {
+                            if (stopping) return new Response(null, { status: 503 });
+                            if (config.direct) return unavailable();
+                            if (desktopDirect) return new Response(null, { status: 409 });
+                            let body: { host?: unknown; port?: unknown };
+                            try {
+                                body = JSON.parse(await readText(request, JSON_BODY_LIMIT));
+                            } catch (error) {
+                                if (error instanceof BodyTooLarge) throw error;
+                                return new Response(null, { status: 400 });
+                            }
+                            if (stopping) return new Response(null, { status: 503 });
+                            const host = typeof body?.host === 'string' ? directHostAddress(body.host) : undefined;
+                            const port = body?.port;
+                            if (
+                                !host ||
+                                typeof port !== 'number' ||
+                                !Number.isInteger(port) ||
+                                port < 1 ||
+                                port > 65535
+                            )
+                                return new Response(null, { status: 400 });
+                            const key = randomBytes(32).toString('hex');
+                            desktopDirect = { host, port, digest: createHash('sha256').update(key).digest('hex') };
+                            writeDesktopDirect(store.db, desktopDirect);
+                            openDirect();
+                            return Response.json({ host, port, key });
+                        }),
+                },
+                {
+                    method: 'POST',
+                    pattern: /^\/v1\/local\/direct\/rotate$/,
+                    handle: () =>
+                        mutateDirect(async () => {
+                            if (stopping) return new Response(null, { status: 503 });
+                            if (config.direct) return unavailable();
+                            if (!desktopDirect) return new Response(null, { status: 409 });
+                            const key = randomBytes(32).toString('hex');
+                            desktopDirect = {
+                                ...desktopDirect,
+                                digest: createHash('sha256').update(key).digest('hex'),
+                            };
+                            writeDesktopDirect(store.db, desktopDirect);
+                            await closeDirect();
+                            openDirect();
+                            return Response.json({ key });
+                        }),
+                },
                 {
                     method: 'POST',
                     pattern: /^\/v1\/local\/direct\/revoke$/,
-                    handle: async () => {
-                        if (stopping) return new Response(null, { status: 503 });
-                        if (!config.direct) return new Response(null, { status: 204 });
-
-                        revokeDirectAccess(store.db, config.direct.token ?? config.token);
-                        const listener = directServer;
-                        directServer = undefined;
-                        if (listener) directClosing = Promise.resolve(listener.stop(true));
-                        info.directAddress = null;
-                        removeInfo = writeDaemonInfo(config.dataDir, info);
-                        await directClosing;
-                        return new Response(null, { status: 204 });
-                    },
+                    handle: () =>
+                        mutateDirect(async () => {
+                            if (stopping) return new Response(null, { status: 503 });
+                            if (config.direct) revokeDirectAccess(store.db, config.direct.token ?? config.token);
+                            else {
+                                writeDesktopDirect(store.db, undefined);
+                                desktopDirect = undefined;
+                                directStatus = { status: 'off' };
+                            }
+                            await closeDirect();
+                            return new Response(null, { status: 204 });
+                        }),
                 },
             ],
         });
-        if (config.direct && !isDirectAccessRevoked(store.db, config.direct.token ?? config.token)) {
-            directServer = startServer({
-                services,
-                version: VERSION,
-                startedAt,
-                heartbeatMs: options.heartbeatMs,
-                shutdown: () => void setTimeout(() => void stop().then(options.onShutdown), 50),
-                direct: config.direct,
-            });
-        }
+        if (!config.direct || !isDirectAccessRevoked(store.db, config.direct.token ?? config.token)) openDirect();
         info = {
             pid: process.pid,
             port: server.port as number,
             token: config.token,
             protocol: PROTOCOL_VERSION,
             startedAt,
-            directAddress:
-                directServer && config.direct ? { host: config.direct.host, port: config.direct.port } : null,
+            directAddress: directServer ? { host: directServer.hostname!, port: directServer.port as number } : null,
         };
         removeInfo = writeDaemonInfo(config.dataDir, info);
         // The runs seen at rest since the daemon started: a run that comes to rest has changed its tree as an agent does, outside any request (`treeReadsAfterRest`).

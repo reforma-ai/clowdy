@@ -130,7 +130,7 @@ const UNSPECIFIED_ADDRESSES = new Set(['0.0.0.0', '::', '::ffff:0:0']);
  * The host a direct listener may bind, in canonical form, or nothing when it is not one specific address.
  * A zone id is rejected: it is not a stable address, and the URL parser throws on it.
  */
-function directHostAddress(host: string): string | undefined {
+export function directHostAddress(host: string): string | undefined {
     if (host.includes('%')) return undefined;
 
     const kind = isIP(host);

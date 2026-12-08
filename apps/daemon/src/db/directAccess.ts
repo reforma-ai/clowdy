@@ -14,3 +14,24 @@ export function isDirectAccessRevoked(db: Database, token: string): boolean {
 export function revokeDirectAccess(db: Database, token: string): void {
     db.query("INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, 'true')").run(revocationKey(token));
 }
+
+export interface DesktopDirectSetting {
+    host: string;
+    port: number;
+    digest: string;
+}
+
+export function readDesktopDirect(db: Database): DesktopDirectSetting | undefined {
+    const row = db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'desktopDirect'").get();
+    return row ? JSON.parse(row.value) : undefined;
+}
+
+export function writeDesktopDirect(db: Database, setting: DesktopDirectSetting | undefined): void {
+    if (!setting) {
+        db.query("DELETE FROM app_settings WHERE key = 'desktopDirect'").run();
+        return;
+    }
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('desktopDirect', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(JSON.stringify(setting));
+}

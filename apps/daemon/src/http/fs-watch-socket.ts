@@ -26,7 +26,7 @@ export async function openFsWatchSocket(
     request: Request,
     server: Server<FsWatchSocketData>,
     services: Services,
-    token: string,
+    token: string | { digest: string },
     heartbeatMs?: number
 ): Promise<Response | undefined> {
     const offered = request.headers.get('sec-websocket-protocol');

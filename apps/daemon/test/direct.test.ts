@@ -210,3 +210,88 @@ test('direct and loopback coexist and rotation rejects the old token after resta
         await h.stop();
     }
 });
+
+test('desktop incoming access rejects remote administration and closes streams on rotation', async () => {
+    const reserve = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const port = reserve.port as number;
+    await reserve.stop(true);
+    const h = await startHarness({ token });
+    const auth = (key: string) => ({ authorization: `Bearer ${key}` });
+    const local = (path = '', body?: unknown) =>
+        fetch(`${h.url}/v1/local/direct${path}`, {
+            method: body === undefined ? 'GET' : 'POST',
+            headers: { ...auth(token), 'content-type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+    try {
+        expect(await (await local()).json()).toEqual({ status: 'off' });
+        expect((await local('/enable', { host: '0.0.0.0', port })).status).toBe(400);
+        const { key } = await (await local('/enable', { host: '127.0.0.1', port })).json();
+        expect(key).toMatch(/^[a-f0-9]{64}$/);
+        expect(await (await local()).json()).toEqual({ status: 'on', host: '127.0.0.1', port });
+        expect((await local('/enable', { host: '127.0.0.1', port })).status).toBe(409);
+        const url = `http://127.0.0.1:${port}`;
+        expect((await fetch(`${url}/v1/local/direct`, { headers: auth(key) })).status).toBe(404);
+        expect((await fetch(`${h.url}/v1/local/direct`, { headers: auth(key) })).status).toBe(401);
+        const stream = await fetch(`${url}/v1/events`, { headers: auth(key) });
+        expect(stream.status).toBe(200);
+        const closed = stream.text().then(
+            () => true,
+            () => true
+        );
+        expect((await local('/rotate', {})).status).toBe(200);
+        expect(await Promise.race([closed, Bun.sleep(2000).then(() => false)])).toBe(true);
+        expect((await fetch(`${url}/v1/health`, { headers: auth(key) })).status).toBe(401);
+        expect((await local('/revoke', {})).status).toBe(204);
+        expect((await local('/rotate', {})).status).toBe(409);
+    } finally {
+        await h.stop();
+    }
+});
+
+test('desktop bind failure stays observable across restart while local access remains available', async () => {
+    const busy = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const port = busy.port as number;
+    let h = await startHarness({ token });
+    const status = () => fetch(`${h.url}/v1/local/direct`, { headers: { authorization: `Bearer ${token}` } });
+    try {
+        const enabled = await fetch(`${h.url}/v1/local/direct/enable`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ host: '127.0.0.1', port }),
+        });
+        expect(enabled.status).toBe(200);
+        const failed = await (await status()).json();
+        expect(failed).toMatchObject({ status: 'failed', host: '127.0.0.1', port });
+        expect(typeof failed.reason).toBe('string');
+        expect(failed.key).toBeUndefined();
+        await h.stop();
+        h = await restartHarness(h);
+        expect(await (await status()).json()).toMatchObject({ status: 'failed', host: '127.0.0.1', port });
+        expect((await fetch(`${h.url}/v1/health`)).status).toBe(200);
+    } finally {
+        await h.stop();
+        await busy.stop(true);
+    }
+});
+
+test('environment managed access refuses desktop enable and rotation', async () => {
+    const reserve = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const port = reserve.port as number;
+    await reserve.stop(true);
+    const h = await startHarness({ token, direct: { host: '127.0.0.1', port, token: 'b'.repeat(64) } });
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    try {
+        expect(await (await fetch(`${h.url}/v1/local/direct`, { headers })).json()).toEqual({
+            status: 'managed-by-env',
+            host: '127.0.0.1',
+            port,
+        });
+        expect((await fetch(`${h.url}/v1/local/direct/enable`, { method: 'POST', headers, body: '{}' })).status).toBe(
+            409
+        );
+        expect((await fetch(`${h.url}/v1/local/direct/rotate`, { method: 'POST', headers })).status).toBe(409);
+    } finally {
+        await h.stop();
+    }
+});
