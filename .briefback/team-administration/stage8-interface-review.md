@@ -174,25 +174,75 @@ On the committed tree (`f277cc0d8`), macOS, all exit 0:
 
 No full suite was run.
 
+## Follow-up before acceptance
+
+The parent asked to close four points from Remaining. All four are done.
+
+- Narrow navigation (`Administration.tsx`, `.module.css`): under 640 px the
+  sidebar becomes a two-row header. The first row holds "Clowdy" and the host,
+  which is cut with an ellipsis. The second puts two selects side by side,
+  Organization and Page. Page lists the same items as the sidebar list.
+  Choosing Spaces on a Space's page goes back to the list. The list and the
+  account footer are hidden at that width; Your account shows who is signed
+  in. Content starts at about 88 px, down from 293 px. On wide pages the Page
+  select is `display: none`, so it is not in the accessibility tree; the
+  scene `wide-no-page-menu` checks that.
+- AI members (`AiProfiles.tsx`): anyone who cannot change a profile (a member,
+  or an administrator of an archived Space) reads Role and Instructions as
+  text in a `<dl>`, with line breaks kept and Close as the only action. No
+  field or Save is rendered. The section description says why ("Only
+  Organization administrators can change them." or "Restore this Space to
+  change them."). The test asserts the text, no fields, Close only, the
+  reason and no writes, for both cases.
+- Wording: web and native use the names of the desktop's own settings
+  ("Clowdy attribution" on Source Control, "Reduce usage at" and "Stop usage
+  at" on Delegation) and one value format, `Workflows on, reduce at 80%, stop
+  at 100%`. Row descriptions read `<source>: <value>` (`Default: On`). Native
+  "Your preferences" now calls the unset choice "Default", as the web does,
+  because nothing lies under a personal preference except the default. The
+  chat activity line "Pull request attribution enabled" was left alone
+  because it is outside this lane.
+- This browser: `GET /auth/sessions` adds `current: boolean`, which is true
+  for the session the request came with (`authHttp.ts`, the protocol type,
+  `backend-auth.test.ts`: two logins, each list marks only its own session,
+  and rows hold only `id`, `expiresAt` and `current`). There is no schema
+  change and no new data. The web lists the current session first as "This
+  browser", then the others latest first as "Browser session" with their end
+  time. The Revoke buttons are named "Revoke this browser", "Revoke browser
+  session until <time>" and "Revoke desktop sign-in with no expiry". IDs are
+  not shown or used in accessible names. The App test checks the order, that
+  no ID reaches text or an `aria-label`, and that each Revoke still sends its
+  own ID to the same endpoint.
+
+Checks: `bun run --cwd apps/web test` (34), web typecheck and build;
+`bun test test/backend-auth.test.ts --timeout 20000` in `apps/daemon` (11
+pass), daemon and protocol typecheck; `bunx vitest run
+src/renderer/features/backends` in `apps/desktop` (118), desktop typecheck;
+Biome on the 12 changed source files; `git diff --check`. Screens:
+`node /tmp/clo674-ui/shoot.mjs /tmp/clo674-ui/followup` took 73 scenes, all at
+390 px and 1440 px, light and dark. Nine of them are new: two sessions, the
+member AI member view at narrow and wide, the Page menu open for an
+administrator and a member, Space back to Spaces, Spaces to Policy, and no Page
+menu on wide pages. `invite-conflict` fails for the known ordering reason:
+the scene before it uses up its invitation. The native shared Space settings
+were captured again in light and dark (`/tmp/clo674-ui/native-followup`).
+
 ## Remaining
 
-- A member's read-only AI member fields are disabled (40% opacity). Stage 6
-  tests assert disabled; read-only fields would read better. Left as is.
-- Sessions cannot be told apart or marked "this browser": `/auth/sessions`
-  and `/auth/credentials` return only an ID and expiry, so a person can revoke
-  their own session unknowingly, and each Revoke button is still named by the
-  session ID for assistive technology. Backend/protocol gap: a current flag and
-  a device or browser name would fix both. Not changed.
+- Sessions show only "This browser" or a time. No device, browser or creation
+  time is stored, so two other sessions differ only by their end time, which
+  is seven days after sign-in. Naming them needs session metadata, which this
+  follow-up was not allowed to add.
 - Invitation acceptance answers 409 both when the account is already a member
   and when the invitation was used or withdrawn meanwhile; the page can only
   name both causes. A distinct error code would let it say which.
+- Revoked, accepted and expired invitations stay in the list in creation order
+  (no history or filtering, as asked).
+- Members still see the Space and Organization preference selects disabled at
+  reduced opacity, as in Stage 6. Only AI members were changed to text.
 - AI member fields keep their `aria-label` ("AI member name") next to the
   visible "Name" label; tests select by it. The accessible name contains the
   visible text.
-- Revoked, accepted and expired invitations stay in the list in creation order.
-- Native "PR attribution" and "Default: Workflows on, usage 80–100%" differ in
-  wording from the web's "Pull request attribution" and longer delegation line.
-- At 390 px the sidebar stacks above the content and takes about 290 px.
 - Not seen: OS browser opening from the desktop, real Electron sign-in waiting
   state (no signed-out fixture), TLS, Windows, Safari and Firefox, the
   "account created" invitation state, packaged service assets.
