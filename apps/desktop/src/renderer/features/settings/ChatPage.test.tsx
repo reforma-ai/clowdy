@@ -270,9 +270,28 @@ describe('ChatPage', () => {
         // Cursor has the client's pair, which has no Approve for me.
         expect(container.textContent).toContain('Not available in Cursor, which runs on Full access');
 
-        await choosePreset('Agent permissions', 'Ask for approval');
-        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Ask for approval'));
-        expect(container.textContent).not.toContain('Not available in');
+        await choosePreset('Agent permissions', 'Accept edits');
+        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Accept edits'));
+        expect(container.textContent).toContain('Not available in Cursor, which runs on Full access');
+    });
+
+    it('offers only the three current presets, while preserving a legacy saved Ask selection until it is changed', async () => {
+        await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
+        await act(async () => {
+            await store.command({ type: 'agents.setPermission', preset: 'ask' });
+            await store.refreshAgents();
+        });
+        expect(select('Agent permissions').textContent).toBe('Ask for approval');
+
+        await choosePreset('Agent permissions', 'Accept edits');
+        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Accept edits'));
+
+        await press(select('Agent permissions'));
+        expect(
+            [...document.body.querySelectorAll('[role="option"]')].map(
+                option => option.querySelector('[slot="label"]')?.textContent
+            )
+        ).toEqual(['Accept edits', 'Approve for me', 'Full access']);
     });
 
     it('reports a previously saved provider override', async () => {

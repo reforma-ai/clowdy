@@ -29,7 +29,7 @@ function updateHint(agent: AgentInfo, version: string): string {
 /**
  * One provider. Its first block is one row: the mark; the name over who is signed in; and at the end the button that reads the usage
  * again (not while a sign-in runs), the sign-in button and the switch. A running sign-in is a plate under that row.
- * Then what is left of its plan, its settings, and Advanced (which holds its permissions), each in a block of its own. A provider that is off or not installed shows
+ * Then what is left of its plan, its settings, and Advanced (which holds its program and environment), each in a block of its own. A provider that is off or not installed shows
  * less, because there is nothing to sign in to or to read.
  */
 export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo; unconfigured?: boolean }) {

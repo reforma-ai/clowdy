@@ -54,8 +54,8 @@
 }
 
 .permissionMenu {
-    min-width: 22rem;
-    max-width: min(28rem, calc(100vw - 2rem));
+    min-width: 0;
+    max-width: min(280px, calc(100vw - 2rem));
 }
 
 .permissionMenu .permissionDescription {

@@ -83,7 +83,7 @@ export interface ResolvedAgent {
     resumeModelConfigId?: string;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
-    /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice, else Full access where the agent has no such preset. */
+    /** The permission preset the agent runs on and what it means for this start: the person's choice for the agent, else the global choice or its supported fallback. */
     permission: { preset: PermissionPresetId; mode?: string; strictMode?: boolean; answer: 'ask' | 'allow' };
 }
 
@@ -1055,7 +1055,7 @@ function settingsOf(spec: AgentSpec | undefined, override: AgentOverride): Agent
 const chosenPreset = (support: PermissionSupport, override: AgentOverride): PermissionPresetId | undefined =>
     support.presets.some(preset => preset.id === override.permission) ? override.permission : undefined;
 
-/** What an agent runs on: the person's choice for it, else the global choice, else Full access where the agent has no such preset. */
+/** What an agent runs on: the person's choice for it, else the global choice or its supported fallback. */
 const effectivePreset = (
     support: PermissionSupport,
     override: AgentOverride,

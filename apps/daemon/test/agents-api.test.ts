@@ -197,8 +197,10 @@ describe('agent commands', () => {
         h.ok('agents.setPermission', { preset: 'full' });
 
         expect(await presets('claude')).toMatchObject({ global: 'full', effective: 'full' });
-        // The middle step is an agent's own, not one choice for all of them.
-        expect(h.send('agents.setPermission', { preset: 'accept-edits' as 'auto' }).ok).toBe(false);
+        h.ok('agents.setPermission', { preset: 'accept-edits' });
+        expect(await presets('claude')).toMatchObject({ global: 'accept-edits', effective: 'accept-edits' });
+        expect(await presets('opencode')).toMatchObject({ global: 'accept-edits', effective: 'full' });
+        expect(await presets('mine')).toMatchObject({ global: 'accept-edits', effective: 'ask' });
     });
 
     test('refusals are command errors: a bad id, a clash, an unknown agent, a built-in one removed', async () => {

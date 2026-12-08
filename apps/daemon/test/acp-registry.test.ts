@@ -1287,11 +1287,12 @@ describe('AgentRegistry', () => {
             expect((await start(reg, 'claude')).permission).toMatchObject({ preset: 'ask' });
         });
 
-        test('the global choice is one of the three every agent can follow, and is kept in agents.json unless it is Full access', async () => {
+        test('the global choice includes Accept edits, and is kept in agents.json unless it is Full access', async () => {
             const dir = mkdtempSync(join(root, 'data-'));
             const reg = registry(dir);
 
-            expect(() => reg.setGlobalPermission('accept-edits' as never)).toThrow(AgentRegistryError);
+            reg.setGlobalPermission('accept-edits');
+            expect(registry(dir).globalPermission()).toBe('accept-edits');
 
             reg.setGlobalPermission('auto');
 
@@ -1302,8 +1303,8 @@ describe('AgentRegistry', () => {
             expect(JSON.parse(readFileSync(join(dir, 'agents.json'), 'utf8'))).not.toHaveProperty('permission');
             expect(registry(dir).globalPermission()).toBe('full');
 
-            // Written by hand: a value that is not one of the three counts as none.
-            writeFileSync(join(dir, 'agents.json'), JSON.stringify({ permission: 'accept-edits' }));
+            // Written by hand: an unknown value counts as none.
+            writeFileSync(join(dir, 'agents.json'), JSON.stringify({ permission: 'unknown' }));
 
             expect(registry(dir).globalPermission()).toBe('full');
         });

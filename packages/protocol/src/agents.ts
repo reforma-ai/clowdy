@@ -263,11 +263,8 @@ export interface AgentPermissionPreset {
     description: string;
 }
 
-/**
- * The presets the one setting for every agent offers (Settings > Chat). `accept-edits` is left out: it is a middle step some agents have and most do not, and
- * an agent without it would have to run on something the person did not mean. A person who wants it sets it on one agent.
- */
-export const GLOBAL_PERMISSION_PRESETS = ['ask', 'auto', 'full'] as const;
+/** Global presets, including the legacy Ask value so saved preferences remain intact. */
+export const GLOBAL_PERMISSION_PRESETS = ['ask', 'accept-edits', 'auto', 'full'] as const;
 
 export type GlobalPermissionPresetId = (typeof GLOBAL_PERMISSION_PRESETS)[number];
 
@@ -275,7 +272,7 @@ export type GlobalPermissionPresetId = (typeof GLOBAL_PERMISSION_PRESETS)[number
 export const DEFAULT_GLOBAL_PERMISSION: GlobalPermissionPresetId = 'full';
 
 /**
- * The preset an agent runs on when the person chose none for it: the global choice, or Full access where the agent has no such preset (an agent that cannot
+ * The preset an agent runs on when the person chose none for it: the global choice, Approve for me when Accept edits is unavailable, or Full access where the agent has no such preset (an agent that cannot
  * decide what is risky allows it all). An agent that offers no Full access either runs on the first preset it offers.
  */
 export function followedPreset(
@@ -283,6 +280,7 @@ export function followedPreset(
     global: GlobalPermissionPresetId
 ): PermissionPresetId {
     if (offered.includes(global)) return global;
+    if (global === 'accept-edits' && offered.includes('auto')) return 'auto';
 
     return offered.includes('full') ? 'full' : (offered[0] ?? 'full');
 }
@@ -295,7 +293,7 @@ export interface AgentPermissions {
     value?: PermissionPresetId;
     /** The global choice (Settings > Chat), the same on every agent. */
     global: GlobalPermissionPresetId;
-    /** What the agent runs on: `value`, else the global choice, else Full access where the agent has no such preset. */
+    /** What the agent runs on: `value`, else the global choice, else the supported fallback. */
     effective: PermissionPresetId;
 }
 
