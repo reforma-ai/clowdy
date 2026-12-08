@@ -314,3 +314,36 @@ test('a refused desktop consent answers 409 and the browser session stays valid'
     csrf = ((await session.json()) as { csrf: string }).csrf;
     expect(await authorize({ id: live.id, state, consent: true, code: live.verificationCode })).toBe(200);
 });
+
+// Break: mark every session current, mark none, or leak a session secret into the list.
+test('the session list marks only the session of the request as current', async () => {
+    const { store, local, auth } = fixture();
+    const { startBackend } = await import('../src/backend/server');
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const signIn = async () => {
+        const login = await fetch(`${origin}/auth/login`, {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ login: 'alice', password: 'a long synthetic password' }),
+        });
+        const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+        const { proof } = (await login.json()) as { proof: string };
+        return { origin, cookie, 'x-clowdy-proof': proof };
+    };
+    const list = async (headers: Record<string, string>) =>
+        (await (await fetch(`${origin}/auth/sessions`, { headers })).json()) as Record<string, unknown>[];
+    const first = await signIn();
+    const second = await signIn();
+    const seenByFirst = await list(first);
+    const seenBySecond = await list(second);
+
+    expect(seenByFirst).toHaveLength(2);
+    expect(seenByFirst.filter(row => row.current)).toHaveLength(1);
+    expect(seenBySecond.filter(row => row.current)).toHaveLength(1);
+    // Each browser sees its own session as current, and the two are different rows.
+    expect(seenByFirst.find(row => row.current)!.id).not.toBe(seenBySecond.find(row => row.current)!.id);
+    expect(Object.keys(seenByFirst[0]!).sort()).toEqual(['current', 'expiresAt', 'id']);
+});

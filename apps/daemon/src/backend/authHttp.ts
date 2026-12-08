@@ -145,7 +145,14 @@ export class BackendAuthHttp {
                     expiresAt: session.expiresAt,
                 });
             }
-            if (path === '/auth/sessions') return reply(this.auth.sessions(session.userId));
+            // `current` marks the session this request came with, so the page can name it; no other detail is kept.
+            if (path === '/auth/sessions')
+                return reply(
+                    (this.auth.sessions(session.userId) as { id: string; expiresAt: number }[]).map(row => ({
+                        ...row,
+                        current: row.id === session.id,
+                    }))
+                );
             if (path === '/auth/credentials') return reply(this.auth.credentials(session.userId));
         } else {
             if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)

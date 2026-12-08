@@ -27,7 +27,8 @@ Responses use no-store and no-referrer.
 - POST `/auth/setup`: `{token,login,password}` → `{ok:true}`; no automatic login
 - GET `/auth/session`: `{backendId,userId,csrf,expiresAt}`
 - POST `/auth/logout`: revoke current session, expire cookie
-- GET `/auth/sessions`: own session metadata only
+- GET `/auth/sessions`: own session metadata only: `{id,expiresAt,current}`, where `current` marks the
+  session of the request (no device, address or creation time is kept)
 - POST `/auth/revoke`: `{id}` revokes one browser session
 - POST `/auth/revoke-all`: revokes every browser session and user credential
 - GET `/auth/credentials`: own credential metadata, no bearer values
