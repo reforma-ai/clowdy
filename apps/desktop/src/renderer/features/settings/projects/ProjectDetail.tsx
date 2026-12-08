@@ -11,7 +11,6 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
-import { ArchivedChatsRow } from './ArchivedChatsRow';
 import styles from './ProjectDetail.module.css';
 import { ProjectFolders } from './ProjectFolders';
 import {
@@ -33,7 +32,7 @@ export interface ProjectDetailProps {
 
 /**
  * The blocks of the page of one project in Settings, which opens over the Projects page (its title and the line under it are the layer's,
- * in `ProjectsPage`): its name and icon, its folders with their git remotes, and destructive actions for archived chats and the space. The personal space has the archive and its folder.
+ * in `ProjectsPage`): its name and icon, its folders with their git remotes, and removal of the space. The personal space has its folder and worktree management.
  */
 export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps) {
     return (
@@ -50,12 +49,13 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
 
             <WorktreesSection project={project} />
 
-            <SettingsLayout.Section title="Danger zone">
-                <SettingsLayout.Card divided>
-                    <ArchivedChatsRow projectId={project.id} />
-                    {!project.personal && <RemoveRow project={project} info={info} />}
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+            {!project.personal && (
+                <SettingsLayout.Section title="Danger zone">
+                    <SettingsLayout.Card>
+                        <RemoveRow project={project} info={info} />
+                    </SettingsLayout.Card>
+                </SettingsLayout.Section>
+            )}
         </>
     );
 }

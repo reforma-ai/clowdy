@@ -19,6 +19,7 @@ import {
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
+import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 import { modeOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
 import { PermissionsRow } from './providers/PermissionsRow';
@@ -216,6 +217,11 @@ export function ChatPage() {
                             <Switch size="sm" isSelected={option.isOn()} onChange={on => option.set(on)} />
                         </SettingsLayout.Row>
                     ))}
+                </SettingsLayout.Card>
+            </SettingsLayout.Section>
+            <SettingsLayout.Section title="Archived chats">
+                <SettingsLayout.Card>
+                    <ArchiveRetentionRow />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SleepSettings />

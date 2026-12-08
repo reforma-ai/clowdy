@@ -411,86 +411,13 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).not.toContain('Tidy up worktrees');
     });
 
-    it('deletes archived chats older than 30 days from this space, and leaves a newer one', async () => {
-        const data = createFixtureData();
-        const old = data.chats.find(chat => chat.id === 'c-2')!;
-        const young = data.chats.find(chat => chat.id === 'c-4')!;
-        const sent: unknown[] = [];
-
-        old.archivedAt = Date.now() - 40 * 24 * 60 * 60 * 1000;
-        young.archivedAt = Date.now() - 24 * 60 * 60 * 1000;
-        await open(
-            FIXTURE_PROJECT_ID,
-            (base: Transport) => ({
-                command: async input => {
-                    sent.push(input);
-
-                    return base.command(input);
-                },
-            }),
-            data
-        );
-        await vi.waitFor(() => expect(container.textContent).toContain('1 archived chat is older than 30 days'));
-
-        const danger = named('Delete chats').closest('section')!;
-        expect(danger.querySelector('h2')?.textContent).toBe('Danger zone');
-        expect(danger.contains(named('Remove space'))).toBe(true);
-        await click(named('Delete chats'));
-        expect(lastConfirm().title).toBe('Delete 1 archived chat?');
-        await act(async () => {
-            await lastConfirm().onConfirm?.();
-        });
-
-        expect(sent).toEqual([{ type: 'chat.delete', chatId: 'c-2' }]);
-        await vi.waitFor(() => expect(toasts.success).toHaveBeenCalled());
-        expect(toasts.progress.mock.results.at(-1)!.value.update).toHaveBeenLastCalledWith(1);
-    });
-
-    it('continues a partially failed deletion after leaving the page', async () => {
+    it('leaves archived-chat cleanup to the global setting', async () => {
         const data = createFixtureData();
         const old = data.chats.find(chat => chat.id === 'c-2')!;
         old.archivedAt = Date.now() - 40 * 24 * 60 * 60 * 1000;
-        data.chats.push({ ...old, id: 'c-extra' as typeof old.id, title: 'Extra' });
-        let finish!: () => void;
-        const pending = new Promise<void>(resolve => {
-            finish = resolve;
-        });
-        await open(
-            FIXTURE_PROJECT_ID,
-            base => ({
-                command: async input => {
-                    if (input.type === 'chat.delete' && input.chatId === 'c-2') {
-                        await pending;
-                        return {
-                            ok: false as const,
-                            requestId: 'r',
-                            error: { code: 'conflict' as const, message: 'Busy' },
-                        };
-                    }
-                    return base.command(input);
-                },
-            }),
-            data
-        );
-        await vi.waitFor(() => expect(named('Delete chats').disabled).toBe(false));
-        await click(named('Delete chats'));
-        const result = lastConfirm().onConfirm();
-        expect(result).toBeUndefined();
-        expect(toasts.progress).toHaveBeenLastCalledWith(expect.objectContaining({ total: 2 }));
-        const progress = toasts.progress.mock.results.at(-1)!.value;
-        expect(progress.update).not.toHaveBeenCalled();
-        act(() => reactRoot.render(null));
-        await act(async () => {
-            finish();
-            await pending;
-        });
-        await vi.waitFor(() =>
-            expect(toasts.warning).toHaveBeenLastCalledWith(
-                expect.objectContaining({
-                    message: expect.stringContaining('1 deleted, 1 failed'),
-                })
-            )
-        );
+        await open(FIXTURE_PROJECT_ID, undefined, data);
+        expect(container.textContent).not.toContain('Delete chats');
+        expect(named('Remove space').closest('section')?.querySelector('h2')?.textContent).toBe('Danger zone');
     });
 
     it('renames on blur, and puts the name back on Escape', async () => {
@@ -921,7 +848,8 @@ describe('ProjectsPage project', () => {
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
         expect(container.textContent).not.toContain('Add folders');
         expect(container.textContent).not.toContain('Remove space');
-        expect(named('Delete chats').closest('section')?.querySelector('h2')?.textContent).toBe('Danger zone');
+        expect(container.textContent).not.toContain('Delete chats');
+        expect(container.textContent).not.toContain('Danger zone');
         expect(container.textContent).not.toContain('Upload');
         expect(labelled(container, 'button', 'Agent')).toBeNull();
     });

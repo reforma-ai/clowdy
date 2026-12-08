@@ -127,6 +127,15 @@ describe('ChatPage', () => {
         expect(input.checked).toBe(false);
     });
 
+    it('shows the global archive retention in Chat settings', async () => {
+        const archive = () => select('Delete archived chats');
+        await vi.waitFor(() => expect(archive().textContent).toContain('After 30 days'));
+        expect(archive().closest('section')?.querySelector('h2')?.textContent).toBe('Archived chats');
+        await choose('Delete archived chats', 'Never');
+        await vi.waitFor(() => expect(archive().textContent).toContain('Never'));
+        expect(await store.transport.getArchiveRetention()).toEqual({ value: 'never' });
+    });
+
     it('leaves the worktree prefix to Source Control', () => {
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
     });
