@@ -11,7 +11,7 @@ import styles from './ProviderSettings.module.css';
 
 import type { AgentInfo, GlobalPermissionPresetId } from '@clowdy/protocol';
 
-/** What each choice does to every agent, in one place: each agent's own provider words are on its card. */
+/** What each choice does to every agent, in one place: provider capabilities may differ. */
 const DESCRIPTIONS: Record<GlobalPermissionPresetId, string> = {
     ask: 'Every request for permission is put to you',
     auto: 'Agents decide what is risky and ask you only about that. Agents without this mode run on Full access.',
@@ -29,7 +29,7 @@ const listOf = (names: string[]) =>
     names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 /**
- * What every agent may do without asking you (`agents.setPermission`). An agent the person chose a preset for under Advanced on its card keeps it. The daemon
+ * What every agent may do without asking you (`agents.setPermission`). Previously saved provider overrides remain in effect. The daemon
  * says what the choice comes to for each agent (`AgentInfo.permissions`): the agents that have no such preset run on Full access, and the line under the row names them.
  */
 export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentInfo[]; isDisabled?: boolean }) {
@@ -51,6 +51,10 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
                   .map(agent => agent.name)
             : [];
 
+    const overrides = agents
+        .filter(agent => agent.enabled && agent.permissions?.value !== undefined)
+        .map(agent => agent.name);
+
     async function choose(preset: GlobalPermissionPresetId) {
         setSaving(true);
 
@@ -65,14 +69,21 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
     return (
         <SettingsLayout.Row
             title="Agent permissions"
-            description="What agents may do without asking you. Set it for one agent under Advanced on its card."
+            description="What agents may do without asking you"
             footer={
-                fallbacks.length > 0 && (
-                    <Text as="p" variant="sm" color="secondary">
-                        Not available in {listOf(fallbacks)}, which {fallbacks.length === 1 ? 'runs' : 'run'} on Full
-                        access
-                    </Text>
-                )
+                <>
+                    {fallbacks.length > 0 && (
+                        <Text as="p" variant="sm" color="secondary">
+                            Not available in {listOf(fallbacks)}, which {fallbacks.length === 1 ? 'runs' : 'run'} on
+                            Full access
+                        </Text>
+                    )}
+                    {overrides.length > 0 && (
+                        <Text as="p" variant="sm" color="secondary">
+                            Saved provider permissions still apply to {listOf(overrides)}
+                        </Text>
+                    )}
+                </>
             }
         >
             <Select

@@ -279,7 +279,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
 
             {!unconfigured && (
                 <SettingsLayout.Block>
-                    <ProviderAdvanced agent={agent} commands={commands} isOn={isOn} />
+                    <ProviderAdvanced agent={agent} commands={commands} />
                 </SettingsLayout.Block>
             )}
         </SettingsLayout.Card>
