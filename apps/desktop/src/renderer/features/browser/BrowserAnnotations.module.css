@@ -26,6 +26,10 @@
     corner-shape: round;
 }
 
+.surface > .editor:has(.form[data-multiline]) {
+    border-radius: var(--spacing-18);
+}
+
 .surface {
     box-sizing: border-box;
     padding: var(--spacing-4);
