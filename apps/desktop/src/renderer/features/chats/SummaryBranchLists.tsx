@@ -39,26 +39,28 @@ export function SummaryBranchLists({
     const base = state.kind === 'repository' ? state.status.base : undefined;
     const files = changes ? (allFiles ? changes.files : changes.files.slice(0, 5)) : [];
     const fileMotion = useSummaryListMotion(files, file => file.path);
-    if (!base || base.state !== 'ready') return null;
+    if (!base) return null;
     const openChanges = (scope: string, path?: string) => {
         if (!git.facts) return;
         const model = placeChangesOf(root.transport, git.facts);
-        if (path !== undefined) model.showBranchFile(path);
+        if (path !== undefined) model.showAllFile(path);
         else model.setScope(commitScope(scope));
         root.ui.forProject(project.id).openSidePanelTab('changes');
         close();
     };
     return (
         <>
-            <div ref={commitsRef}>
-                <CommitList commits={base.commits} total={base.ahead} onCommit={openChanges} />
-            </div>
+            {base.state === 'ready' && (
+                <div ref={commitsRef}>
+                    <CommitList commits={base.commits} total={base.ahead} onCommit={openChanges} />
+                </div>
+            )}
             <div>
                 <SummaryGroup title="Changed files" summary={changes ? `${changes.fileCount}` : undefined}>
                     {fileMotion.rows.length ? (
                         <Collapsible as="Fragment" defaultOpen>
                             <ComposerBannerList
-                                label="Branch files"
+                                label="Changed files"
                                 listRef={fileMotion.listRef}
                                 onAction={id => {
                                     if (id === 'show-all') setAllFiles(value => !value);
@@ -120,10 +122,10 @@ export function SummaryBranchLists({
                     ) : (
                         <SummaryNote>
                             {changes
-                                ? 'No branch files'
+                                ? 'No changed files'
                                 : changes === undefined
-                                  ? 'Reading branch files'
-                                  : "Couldn't read branch files"}
+                                  ? 'Reading changed files'
+                                  : "Couldn't read changed files"}
                         </SummaryNote>
                     )}
                     {changes && (changes.truncated || changes.files.length < changes.fileCount) && (
