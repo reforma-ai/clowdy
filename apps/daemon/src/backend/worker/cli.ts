@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { isAbsolute } from 'node:path';
 import { daemonDataDir } from '@clowdy/protocol';
 
 import { pairWithBackend } from './pair';
@@ -14,6 +15,7 @@ import { WorkerStore } from './store';
  *   leave <backendId>
  *   link <projectId> <backendId> <spaceId>
  *   unlink <projectId>
+ *   map-folder <backendId> <spaceId> <folderId> <absolute path>   (an existing checkout stands for a Space folder)
  */
 const store = new WorkerStore(daemonDataDir({ platform: process.platform, home: homedir(), env: process.env }));
 const args = process.argv.slice(2);
@@ -46,9 +48,14 @@ try {
         case 'unlink':
             store.unlink(rest[0]);
             break;
+        case 'map-folder':
+            if (!rest[3] || !isAbsolute(rest[3]))
+                throw new Error('Expected map-folder <backend> <space> <folder> <absolute path>');
+            store.mapFolder(rest[0], rest[1], rest[2], rest[3]);
+            break;
         default:
             throw new Error(
-                'Expected pair <url> <code> [name] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>'
+                'Expected pair <url> <code> [name] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>, map-folder <backend> <space> <folder> <path>'
             );
     }
 } catch (error) {

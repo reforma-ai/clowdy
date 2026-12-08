@@ -71,6 +71,9 @@ const isOp = (op: unknown): op is BackendMachineOp => typeof op === 'string' && 
  * request, and again before each delivery, so a revoked membership or share stops requests that were still waiting.
  */
 export class BackendMachines {
+    /** Called after requests may have reached a final state, so the chat service settles what waits on them. */
+    onSettled: () => void = () => {};
+
     constructor(private readonly store: BackendStore) {}
 
     private get db() {
@@ -309,6 +312,7 @@ export class BackendMachines {
                 );
             })
             .immediate();
+        this.onSettled();
     }
 
     private releaseClaims(machineId: string, spaceId: string, now: number): void {
@@ -378,12 +382,13 @@ export class BackendMachines {
         };
     }
 
-    private expire(machineId: string): void {
+    expire(machineId: string): void {
         // Only a request never put on a connection expires: one that was delivered may already run on the worker.
-        this.db.run(
+        const { changes } = this.db.run(
             "UPDATE machine_requests SET state='expired', updatedAt=? WHERE machineId=? AND state='pending' AND expiresAt<?",
             [Date.now(), machineId, Date.now()]
         );
+        if (changes) this.onSettled();
     }
 
     /** Whether the requester may still send this request: checked on create and again before every delivery. */
@@ -403,11 +408,19 @@ export class BackendMachines {
         return null;
     }
 
-    createRequest(actor: BackendPrincipal, machineId: string, body: Record<string, unknown>): BackendMachineRequest {
+    /** `internal`: made by the backend's chat service, the only maker of `chat` operations. */
+    createRequest(
+        actor: BackendPrincipal,
+        machineId: string,
+        body: Record<string, unknown>,
+        internal = false
+    ): BackendMachineRequest {
         const { machine, userId } = this.usable(actor, machineId);
-        const id = printable(body.requestId, 'requestId');
+        const id = printable(body.requestId, 'requestId', 300);
         if (!isOp(body.op)) throw new BackendError('invalid', 'Unknown operation');
         const op = body.op;
+        if (BACKEND_MACHINE_OPS[op].access === 'chat' && !internal)
+            throw new BackendError('forbidden', 'Chat operations go through the chat routes');
         const spaceId = optionalId(body.spaceId, 'spaceId');
         const chatId = optionalId(body.chatId, 'chatId');
         const runId = optionalId(body.runId, 'runId');
@@ -480,12 +493,14 @@ export class BackendMachines {
             .query("SELECT * FROM machine_requests WHERE machineId=? AND state IN ('pending','delivered') ORDER BY seq")
             .all(machineId) as RequestRow[];
         const envelopes: BackendRequestEnvelope[] = [];
+        let failed = false;
         for (const row of rows) {
             if (this.allowed(machine, row.requesterUserId, row.op, row.spaceId)) {
                 this.db.run(
                     "UPDATE machine_requests SET state='failed', error='Access to the machine was revoked', updatedAt=? WHERE seq=?",
                     [Date.now(), row.seq]
                 );
+                failed = true;
                 continue;
             }
             envelopes.push({
@@ -504,6 +519,7 @@ export class BackendMachines {
                 expiresAt: row.expiresAt,
             });
         }
+        if (failed) this.onSettled();
         return envelopes;
     }
 
@@ -527,6 +543,7 @@ export class BackendMachines {
                 machineId,
             ]
         );
+        if (!accepted) this.onSettled();
     }
 
     /** A worker result; it settles a request once, later copies are acknowledged and dropped. */
@@ -545,5 +562,6 @@ export class BackendMachines {
             AND state IN ('pending','delivered','accepted')`,
             [error === null ? 'completed' : 'failed', result, error, Date.now(), Number(message.id), machineId]
         );
+        this.onSettled();
     }
 }

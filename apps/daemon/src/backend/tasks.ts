@@ -39,7 +39,7 @@ const MAX_LIST = 100;
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 const invalid = (detail: string) => new BackendError('invalid', detail);
 
-interface TaskRow {
+export interface TaskRow {
     id: string;
     spaceId: string;
     number: number;
@@ -534,43 +534,77 @@ export class BackendTasks {
         execution: BackendExecution
     ): BackendTaskClaim {
         const { machine, chatId, actor } = this.requireWorker(principal, spaceId, execution);
-        return this.write(spaceId, () => {
-            const row = this.row(spaceId, reference);
-            const live = this.db
-                .query("SELECT * FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
-                .get(row.id) as ClaimRow | null;
-            if (live) {
-                if (live.machineId === machine.id && live.chatId === chatId && live.runId === (execution.runId ?? null))
-                    return this.claimOf(live, spaceId);
-                throw new BackendError('conflict', `Task is already claimed by chat ${live.chatId}`);
-            }
-            const now = Date.now();
-            const claim: ClaimRow = {
-                id: newId('clm'),
-                taskId: row.id,
-                machineId: machine.id,
-                chatId,
-                runId: execution.runId ?? null,
-                actor: JSON.stringify(actor),
-                state: 'pending',
-                reason: null,
-                createdAt: now,
-                updatedAt: now,
-            };
-            this.db.run('INSERT INTO task_claims VALUES (?,?,?,?,?,?,?,?,?,?)', [
-                claim.id,
-                claim.taskId,
-                claim.machineId,
-                claim.chatId,
-                claim.runId,
-                claim.actor,
-                claim.state,
-                claim.reason,
-                claim.createdAt,
-                claim.updatedAt,
-            ]);
-            return this.claimOf(claim, spaceId);
-        });
+        // A claim names an execution that exists: a chat of this Space pinned to this machine.
+        if (
+            !this.db
+                .query('SELECT 1 FROM chats WHERE id=? AND spaceId=? AND machineId=?')
+                .get(chatId, spaceId, machine.id)
+        )
+            throw new BackendError('forbidden', 'The claim must name a chat of this Space that runs on this machine');
+        return this.write(spaceId, () =>
+            this.insertClaim(this.startable(spaceId, reference), spaceId, machine.id, chatId, execution.runId, actor)
+        );
+    }
+
+    /** A task that work may start on: an open one. A done or canceled task is a `conflict`. */
+    startable(spaceId: string, reference: string): TaskRow & { key: string } {
+        const row = this.row(spaceId, reference);
+        const category = (
+            this.db.query('SELECT category FROM task_statuses WHERE id=?').get(row.statusId) as { category: string }
+        ).category;
+        if (category === 'done' || category === 'canceled')
+            throw new BackendError('conflict', 'The task is closed; reopen it before starting work');
+        return { ...row, key: `${this.prefix(spaceId)}-${row.number}` };
+    }
+
+    /** Statuses and numbering of a Space a member reads; used before a task start outside the task routes. */
+    prepare(principal: BackendPrincipal, spaceId: string): void {
+        this.actorOf(principal, spaceId);
+    }
+
+    /** Inside a write: a pending claim of exactly this execution, or `conflict` while another execution holds the task. */
+    insertClaim(
+        row: TaskRow,
+        spaceId: string,
+        machineId: string,
+        chatId: string,
+        runId: string | undefined,
+        actor: BackendActor
+    ): BackendTaskClaim {
+        const live = this.db
+            .query("SELECT * FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
+            .get(row.id) as ClaimRow | null;
+        if (live) {
+            if (live.machineId === machineId && live.chatId === chatId && live.runId === (runId ?? null))
+                return this.claimOf(live, spaceId);
+            throw new BackendError('conflict', `Task is already claimed by chat ${live.chatId}`);
+        }
+        const now = Date.now();
+        const claim: ClaimRow = {
+            id: newId('clm'),
+            taskId: row.id,
+            machineId,
+            chatId,
+            runId: runId ?? null,
+            actor: JSON.stringify(actor),
+            state: 'pending',
+            reason: null,
+            createdAt: now,
+            updatedAt: now,
+        };
+        this.db.run('INSERT INTO task_claims VALUES (?,?,?,?,?,?,?,?,?,?)', [
+            claim.id,
+            claim.taskId,
+            claim.machineId,
+            claim.chatId,
+            claim.runId,
+            claim.actor,
+            claim.state,
+            claim.reason,
+            claim.createdAt,
+            claim.updatedAt,
+        ]);
+        return this.claimOf(claim, spaceId);
     }
 
     settleClaim(
@@ -596,6 +630,7 @@ export class BackendTasks {
             if (claim.state === state) return this.claimOf(claim, spaceId);
             if (claim.state === 'failed' || claim.state === 'released')
                 throw new BackendError('conflict', `The claim is already ${claim.state}`);
+            if (state === 'accepted') this.startable(spaceId, claim.taskId);
             const now = Date.now();
             this.db.run('UPDATE task_claims SET state=?, reason=?, updatedAt=? WHERE id=?', [
                 state,

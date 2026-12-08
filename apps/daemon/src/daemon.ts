@@ -4,6 +4,8 @@ import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 import pkg from '../package.json';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
+import { WorkerChats } from './backend/worker/chats';
+import { defaultWorkerOps } from './backend/worker/ops';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
@@ -68,6 +70,7 @@ import { type Delay, WorkflowService } from './workflows/service';
 import { WorkflowWorkers } from './workflows/workers';
 
 import type { DaemonInfo } from '@clowdy/protocol';
+import type { BackendWorkerOptions } from './backend/worker/worker';
 import type { Services } from './commands';
 import type { Config } from './config';
 import type { EngineRegistry } from './engine/types';
@@ -118,6 +121,8 @@ export interface DaemonOptions {
     /** Replaces the retention and the timing of the event log's pruner; tests use it to prune at once. */
     eventLog?: EventLogPrunerOptions;
     heartbeatMs?: number;
+    /** Timings of the machine role's backend connections; tests shorten them. */
+    backendWorker?: Pick<BackendWorkerOptions, 'rescanMs' | 'backoffMs' | 'maxBackoffMs'>;
     /** Replaces the wait between the attempts of a workflow call and between the tries of a notice; tests use it to retry at once. */
     workflowDelay?: Delay;
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
@@ -365,6 +370,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let server: ReturnType<typeof startServer> | undefined;
         let directServer: ReturnType<typeof startServer> | undefined;
         let backendWorker: BackendWorker | undefined;
+        let backendChats: WorkerChats | undefined;
         let removeInfo: (() => void) | undefined;
         let unsubscribePower: (() => void) | undefined;
         let stopping: Promise<void> | undefined;
@@ -413,6 +419,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.models.stop();
                 services.fs.stop();
                 skills.stop();
+                backendChats?.stop();
                 backendWorker?.stop();
                 closeWorkerStore(config.dataDir);
                 store.db.close();
@@ -477,8 +484,19 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         eventLog.start();
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {
-            backendWorker = new BackendWorker(workerStoreFor(config.dataDir), { version: pkg.version });
-            backendWorker.start();
+            const workerStore = workerStoreFor(config.dataDir);
+            // Chats a backend routes here run through this daemon's own commands, queue and agents.
+            const chats = new WorkerChats(services, workerStore, WorkerChats.managedRootOf(config.workspacesDir));
+            const worker = new BackendWorker(workerStore, {
+                version: pkg.version,
+                ...options.backendWorker,
+                ops: { ...defaultWorkerOps, ...chats.ops },
+            });
+            chats.deliver = row => worker.transcript(row);
+            backendChats = chats;
+            backendWorker = worker;
+            chats.start();
+            worker.start();
         }
 
         return { info, services, stop };
