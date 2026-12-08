@@ -150,6 +150,14 @@ export class WorkerStore {
         return row && membership ? { projectId, spaceId: row.spaceId, membership } : undefined;
     }
 
+    projectLinks(): { projectId: string; backendId: string; spaceId: string }[] {
+        return this.db.query('SELECT * FROM project_links').all() as {
+            projectId: string;
+            backendId: string;
+            spaceId: string;
+        }[];
+    }
+
     /** The local project of a backend Space, if one is linked. */
     projectOf(backendId: string, spaceId: string): string | undefined {
         return (

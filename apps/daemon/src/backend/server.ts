@@ -325,8 +325,93 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
         [
             'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/edits$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.edit(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/forks$/,
+            ({ actor, params: [space, chat], body }) => {
+                const forked = chats.fork(actor, space, chat, body);
+                hub.flush(forked.chat.machineId);
+                return forked;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/commands\/([^/]+)\/withdraw$/,
+            ({ actor, params: [space, chat, command] }) => chats.withdraw(actor, space, chat, command),
+        ],
+        [
+            'POST',
             /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
             ({ actor, params: [space, chat], body }) => chats.linkTask(actor, space, chat, body),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
+            ({ actor, params: [space, chat] }) => chats.linkedTasks(actor, space, chat),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/archive$/,
+            ({ actor, params: [space], query }) =>
+                tasks.archived(actor, space, { limit: query.get('limit'), after: query.get('after') }),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/labels$/,
+            ({ actor, params: [space], body }) => tasks.createLabel(actor, space, body),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)\/labels\/([^/]+)$/,
+            ({ actor, params: [space, label], body }) => tasks.updateLabel(actor, space, label, body),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/labels\/([^/]+)$/,
+            ({ actor, params: [space, label] }) => tasks.deleteLabel(actor, space, label),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/,
+            ({ actor, params: [space, task] }) => tasks.remove(actor, space, task),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/archive$/,
+            ({ actor, params: [space, task], body, execution }) => {
+                if (body.cancel !== undefined && typeof body.cancel !== 'boolean') throw new BackendError('invalid');
+                return tasks.archive(actor, space, task, body.cancel === true, execution);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/unarchive$/,
+            ({ actor, params: [space, task] }) => tasks.unarchive(actor, space, task),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/comments\/([^/]+)$/,
+            ({ actor, params: [space, task, comment], body, execution }) =>
+                tasks.editComment(actor, space, task, comment, body.body, execution),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/comments\/([^/]+)$/,
+            ({ actor, params: [space, task, comment], execution }) =>
+                tasks.deleteComment(actor, space, task, comment, execution),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/locations\/([^/]+)$/,
+            ({ actor, params: [space, task, location], body, execution }) =>
+                tasks.updateLocation(actor, space, task, location, body, execution),
         ],
         ['GET', /^\/v1\/spaces\/([^/]+)\/assignees$/, ({ actor, params: [space] }) => tasks.assignees(actor, space)],
         ['GET', /^\/v1\/spaces\/([^/]+)\/revision$/, ({ actor, params: [space] }) => tasks.revision(actor, space)],

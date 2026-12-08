@@ -12,6 +12,8 @@ import { WorkspaceProvisioner } from '../../workspace-provisioning';
 import { settingsForProject } from './settings';
 
 import type {
+    ArchiveRetention,
+    BackendChatAttachmentUpload,
     BackendChatWorkspace,
     BackendTranscriptEntry,
     Command,
@@ -20,6 +22,7 @@ import type {
     Run,
 } from '@clowdy/protocol';
 import type { Services } from '../../commands';
+import type { RetentionPolicies } from '../../retention';
 import type { PortableFolder } from '../../workspace-provisioning';
 import type { WorkerOpContext, WorkerOps } from './ops';
 import type { TranscriptRow, WorkerStore } from './store';
@@ -82,11 +85,56 @@ export class WorkerChats {
             }),
         'chat.send': (payload, context) =>
             this.serial(context, async ({ backendId, chatId }) => {
-                const text = (payload as { text?: unknown })?.text;
+                const { text, mode, attachments } = (payload ?? {}) as {
+                    text?: unknown;
+                    mode?: unknown;
+                    attachments?: BackendChatAttachmentUpload[];
+                };
                 if (typeof text !== 'string') throw new Error('The message is not text');
-                this.send(this.local(backendId, chatId), text, context.actor.userId);
+                const local = this.local(backendId, chatId);
+                const attachmentIds = attachments?.length ? await this.upload(local, attachments) : undefined;
+                this.send(local, text, context.actor.userId, mode === 'steer' ? 'steer' : 'queue', attachmentIds);
                 return { queued: true };
             }),
+        'chat.edit': (payload, context) =>
+            this.serial(context, async ({ backendId, chatId }) => {
+                const { itemId, text } = (payload ?? {}) as { itemId?: unknown; text?: unknown };
+                if (typeof itemId !== 'string' || typeof text !== 'string') throw new Error('The edit is not valid');
+                const local = this.local(backendId, chatId);
+                this.store.expectAuthor(local, context.actor.userId, text.trim());
+                const result = await executeCommandAsync(
+                    this.services,
+                    this.command('chat.edit', { chatId: local, itemId, text })
+                );
+                if (!result.ok) {
+                    this.store.takeAuthor(local, text.trim());
+                    throw new Error(result.error.message);
+                }
+                return { edited: true };
+            }),
+        // The new chat is the request's chat; the fork waits for the source chat's own operations.
+        'chat.fork': (payload, context) => {
+            const { sourceChatId, itemId } = (payload ?? {}) as { sourceChatId?: unknown; itemId?: unknown };
+            if (typeof sourceChatId !== 'string' || typeof itemId !== 'string')
+                return Promise.reject(new Error('The fork is not valid'));
+            return this.serial(context, ({ backendId, chatId }) =>
+                this.chain(`${backendId}:${sourceChatId}`, async () => {
+                    if (this.store.chatLink(backendId, chatId)) return { chatId };
+                    const source = this.store.chatLink(backendId, sourceChatId);
+                    if (!source) throw new Error('The chat is not on this machine');
+                    const { chat } = ok<{ chat: { id: string } }>(
+                        await executeCommandAsync(
+                            this.services,
+                            this.command('chat.fork', { chatId: source.localChatId, itemId })
+                        )
+                    );
+                    this.store.linkChat({ backendId, chatId, localChatId: chat.id, projectId: source.projectId });
+                    this.routed = true;
+                    this.resync(backendId, chatId, chat.id);
+                    return { chatId };
+                })
+            );
+        },
         'chat.cancel': (_payload, context) =>
             this.serial(context, async ({ backendId, chatId }) => {
                 const chat = requireChat(this.services.store, this.local(backendId, chatId));
@@ -104,10 +152,12 @@ export class WorkerChats {
     ): Promise<T> {
         const { backendId, spaceId, chatId } = scope;
         if (!spaceId || !chatId) return Promise.reject(new Error('A chat operation names its Space and chat'));
-        const key = `${backendId}:${chatId}`;
-        const next = (this.chains.get(key) ?? Promise.resolve())
-            .catch(() => undefined)
-            .then(() => work({ backendId, spaceId, chatId }));
+        return this.chain(`${backendId}:${chatId}`, () => work({ backendId, spaceId, chatId }));
+    }
+
+    /** Runs `work` after everything queued under `key`. */
+    private chain<T>(key: string, work: () => Promise<T>): Promise<T> {
+        const next = (this.chains.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
         this.chains.set(key, next);
         void next
             .finally(() => {
@@ -212,6 +262,7 @@ export class WorkerChats {
                 )
             ).project;
             this.store.link(added.id, backendId, spaceId);
+            void this.refreshRetention();
             return added.id;
         }
         const known = new Set(project.folders.map(folder => realpath(folder.path)));
@@ -232,11 +283,36 @@ export class WorkerChats {
         return project.id;
     }
 
-    private send(localChatId: string, text: string, userId: string): void {
+    /** Stores small routed files as the daemon's own uploads to the chat's project. */
+    private async upload(localChatId: string, files: BackendChatAttachmentUpload[]): Promise<string[]> {
+        const project = requireProject(this.services.store, requireChat(this.services.store, localChatId).projectId);
+        const ids: string[] = [];
+        for (const file of files) {
+            const bytes = new Uint8Array(Buffer.from(file.data, 'base64'));
+            const attachment = await this.services.attachments.upload(project, {
+                name: file.name,
+                contentType: file.mediaType ?? null,
+                body: (async function* () {
+                    yield bytes;
+                })(),
+                declaredLength: bytes.length,
+            });
+            ids.push(attachment.id);
+        }
+        return ids;
+    }
+
+    private send(
+        localChatId: string,
+        text: string,
+        userId: string,
+        mode: 'queue' | 'steer' = 'queue',
+        attachmentIds?: string[]
+    ): void {
         this.store.expectAuthor(localChatId, userId, text.trim());
         const result = executeCommand(
             this.services,
-            this.command('chat.send', { chatId: localChatId, text, mode: 'queue' })
+            this.command('chat.send', { chatId: localChatId, text, mode, ...(attachmentIds && { attachmentIds }) })
         );
         if (!result.ok) {
             this.store.takeAuthor(localChatId, text.trim());
@@ -245,16 +321,14 @@ export class WorkerChats {
     }
 
     /** Forwards what routed chats stream, and at start every item they have, since the process may have stopped mid-send. */
-    start(): void {
+    start(refreshMs = 10 * 60_000): void {
+        void this.refreshRetention();
+        this.retentionTimer = setInterval(() => void this.refreshRetention(), refreshMs);
+        this.retentionTimer.unref?.();
         const { store } = this.services;
         const links = this.store.chatLinks();
         this.routed = links.length > 0;
-        for (const link of links)
-            for (const run of runsOfChat(store.db, link.localChatId)) {
-                for (const item of listItems(store.db, run.id, -1)) this.item(link.backendId, link.chatId, item, true);
-                const full = getRun(store.db, run.id);
-                if (full?.role === 'orchestrator') this.status(link.backendId, link.chatId, full);
-            }
+        for (const link of links) this.resync(link.backendId, link.chatId, link.localChatId);
         this.unsubscribe = store.subscribe(events => {
             // A machine that executes no backend chat pays nothing per event.
             if (!this.routed) return;
@@ -285,7 +359,44 @@ export class WorkerChats {
         });
     }
 
+    /**
+     * Archive retention of linked projects: the Space's resolved policy. Until it was read once, a linked project keeps its archived
+     * chats (`never`): neither the local choice nor a guess deletes Space work. A failed read keeps the last known policy.
+     */
+    readonly policies: RetentionPolicies = {
+        of: projectId => (this.store.linkOf(projectId) ? (this.retention.get(projectId) ?? 'never') : undefined),
+        all: () => [...this.retention.values()],
+    };
+    private readonly retention = new Map<string, ArchiveRetention>();
+    private retentionTimer: ReturnType<typeof setInterval> | undefined;
+
+    async refreshRetention(): Promise<void> {
+        const links = this.store.projectLinks();
+        for (const projectId of this.retention.keys())
+            if (!links.some(link => link.projectId === projectId)) this.retention.delete(projectId);
+        await Promise.all(
+            links.map(async ({ projectId }) => {
+                const settings = await settingsForProject(this.services.config.dataDir, projectId).catch(
+                    () => undefined
+                );
+                const value = settings?.values.archiveRetention;
+                if (value !== undefined) this.retention.set(projectId, value);
+            })
+        );
+    }
+
+    /** Queues every item and the status a routed chat has now; the backend ignores what it already holds. */
+    private resync(backendId: string, chatId: string, localChatId: string): void {
+        const { db } = this.services.store;
+        for (const run of runsOfChat(db, localChatId)) {
+            for (const item of listItems(db, run.id, -1)) this.item(backendId, chatId, item, true);
+            const full = getRun(db, run.id);
+            if (full?.role === 'orchestrator') this.status(backendId, chatId, full);
+        }
+    }
+
     stop(): void {
+        if (this.retentionTimer) clearInterval(this.retentionTimer);
         this.unsubscribe?.();
     }
 

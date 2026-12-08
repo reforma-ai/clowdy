@@ -94,7 +94,10 @@ export interface BackendPairing {
  * owner's personal credentials or files.
  */
 export const BACKEND_MACHINE_OPS: Readonly<
-    Record<'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel', { access: 'user' | 'owner' | 'chat' }>
+    Record<
+        'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel' | 'chat.edit' | 'chat.fork',
+        { access: 'user' | 'owner' | 'chat' }
+    >
 > = {
     /** Round trip through the worker; the worker answers with its time and the acting user. */
     'machine.ping': { access: 'user' },
@@ -105,6 +108,8 @@ export const BACKEND_MACHINE_OPS: Readonly<
     'chat.create': { access: 'chat' },
     'chat.send': { access: 'chat' },
     'chat.cancel': { access: 'chat' },
+    'chat.edit': { access: 'chat' },
+    'chat.fork': { access: 'chat' },
 };
 export type BackendMachineOp = keyof typeof BACKEND_MACHINE_OPS;
 
@@ -208,12 +213,22 @@ export interface BackendChat {
 export interface BackendChatCommand {
     id: string;
     chatId: string;
-    kind: 'create' | 'send' | 'cancel';
+    /** `fork` is recorded on the new chat it makes. */
+    kind: 'create' | 'send' | 'cancel' | 'edit' | 'fork';
     actorUserId: BackendUserId;
     text?: string;
     state: BackendMachineRequest['state'];
     error?: string;
     createdAt: number;
+}
+/** Total decoded bytes of the files one routed message may carry inline. */
+export const BACKEND_CHAT_ATTACHMENT_BYTES = 40 * 1024;
+/** A file sent with a routed message; the machine stores it as the daemon's own attachment of the chat's project. */
+export interface BackendChatAttachmentUpload {
+    name: string;
+    mediaType?: string;
+    /** The bytes, base64. */
+    data: string;
 }
 /** One transcript row: the item as the machine last reported it, or a tombstone (`item: null`) after an edit removed it. */
 export interface BackendChatItem {
@@ -253,10 +268,39 @@ export interface BackendChatRoutes {
         query: { after?: string };
         response: { seq: number; items: BackendChatItem[] };
     };
-    /** A reader allowed on the chat's machine. Idempotent by `commandId`; sends are delivered in the order they were accepted. */
+    /**
+     * A reader allowed on the chat's machine. Idempotent by `commandId`. Commands of a chat reach the machine in the order they were
+     * accepted; one never delivered (expired, or its sender lost the machine) fails every later pending command of the chat with
+     * `An earlier message of this chat was not delivered`, so no turn is skipped silently. `mode: 'steer'` hands the message to a
+     * running turn when the agent can take one. `attachments` carry small files inline (`BACKEND_CHAT_ATTACHMENT_BYTES` in total,
+     * base64); larger files are refused as unsupported.
+     */
     'POST /v1/spaces/:space/chats/:chat/messages': {
-        body: { commandId: string; text: string };
+        body: {
+            commandId: string;
+            text: string;
+            mode?: 'queue' | 'steer';
+            attachments?: BackendChatAttachmentUpload[];
+        };
         response: BackendChatCommand;
+    };
+    /** Its sender withdraws a command that is still `pending`; a delivered command is a `conflict`. */
+    'POST /v1/spaces/:space/chats/:chat/commands/:command/withdraw': { response: BackendChatCommand };
+    /**
+     * Rewrites the chat from one of the caller's own messages (`itemId` of a `user` item with `actorUserId` of the caller), as the
+     * daemon's `chat.edit`: the transcript from there on becomes tombstones and `text` is sent as a new turn.
+     */
+    'POST /v1/spaces/:space/chats/:chat/edits': {
+        body: { commandId: string; itemId: string; text: string };
+        response: BackendChatCommand;
+    };
+    /**
+     * A new chat on the same machine with the conversation up to `itemId` (the daemon's `chat.fork`). The caller creates it, so it is
+     * theirs; `visibility` defaults to the source's. Its `fork` command settles it like a creation.
+     */
+    'POST /v1/spaces/:space/chats/:chat/forks': {
+        body: { commandId: string; itemId: string; visibility?: 'private' | 'team'; title?: string };
+        response: { chat: BackendChat; command: BackendChatCommand };
     };
     /** Stops the chat's running turn; the same access as a message. */
     'POST /v1/spaces/:space/chats/:chat/cancel': { body: { commandId: string }; response: BackendChatCommand };
@@ -323,6 +367,8 @@ export interface BackendTask {
     createdAt: number;
     updatedAt: number;
     closedAt: number | null;
+    /** When the task's archive batch was archived; archived tasks are off the board and read through the archive route. */
+    archivedAt: number | null;
     /** Increases on every change of the task; `expectedRevision` on update compares against it. */
     revision: number;
     claim: BackendTaskClaim | null;
@@ -334,6 +380,8 @@ export interface BackendTaskComment {
     author: BackendActor;
     body: string;
     createdAt: number;
+    /** Set once the author changed the body. */
+    editedAt?: number;
 }
 export interface BackendTaskBoard {
     space: BackendSpace;
@@ -393,6 +441,40 @@ export interface BackendTaskRoutes {
         response: BackendTaskLocation;
     };
     'DELETE /v1/spaces/:space/tasks/:task/locations/:location': { response: { ok: true } };
+    /** Worker of the location's machine; `prUrl: null` clears the pull request. */
+    'PATCH /v1/spaces/:space/tasks/:task/locations/:location': {
+        body: { path?: string; prUrl?: string | null };
+        response: BackendTaskLocation;
+    };
+    /** Member only. Deletes the task; dependents lose the dependency, children move to its parent. `conflict` while claimed. */
+    'DELETE /v1/spaces/:space/tasks/:task': { response: { taskId: string } };
+    /**
+     * Members and granted workers. Archives the task and the tasks inside it that are on the board, as one batch. `conflict` while any
+     * is claimed, except by the calling worker's own chat (released with the archive); `invalid` while any is open unless `cancel`
+     * moves the open ones to Canceled.
+     */
+    'POST /v1/spaces/:space/tasks/:task/archive': {
+        body: { cancel?: boolean };
+        response: { task: BackendTask; archived: string[]; canceled: string[] };
+    };
+    /** Members and granted workers. Restores the task's archive batch; `invalid` while its parent is archived. */
+    'POST /v1/spaces/:space/tasks/:task/unarchive': { response: { task: BackendTask; restored: string[] } };
+    /** Archived tasks, latest batch first; pass `nextCursor` as `after`. `limit` 1 to 100, default 25. */
+    'GET /v1/spaces/:space/archive': {
+        query: { limit?: number; after?: string };
+        response: { tasks: BackendTask[]; nextCursor: string | null };
+    };
+    /** The author edits (a member, or an agent on the same machine). */
+    'PATCH /v1/spaces/:space/tasks/:task/comments/:comment': { body: { body: string }; response: BackendTaskComment };
+    /** The author or a team admin deletes. */
+    'DELETE /v1/spaces/:space/tasks/:task/comments/:comment': { response: { commentId: string } };
+    /** Member only. `color` is one of `TASK_LABEL_COLORS`; without it the label takes the next one. Names are unique per Space. */
+    'POST /v1/spaces/:space/labels': { body: { name: string; color?: string }; response: BackendTaskLabel };
+    'PATCH /v1/spaces/:space/labels/:label': { body: { name?: string; color?: string }; response: BackendTaskLabel };
+    /** Member only. Takes the label off every task. */
+    'DELETE /v1/spaces/:space/labels/:label': { response: { labelId: string } };
+    /** The tasks linked to a chat the caller reads, archived ones included. */
+    'GET /v1/spaces/:space/chats/:chat/tasks': { response: BackendTask[] };
 }
 
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */
