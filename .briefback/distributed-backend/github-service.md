@@ -61,16 +61,35 @@ Personal native Git/gh remains separate and selectable; this service never borro
 a prior member's personal credential. Arbitrary agent shell isolation is outside
 this built-in operation boundary.
 
-Initial team onboarding is still incomplete: Stage 5 `chat.create` starts ordinary
-native provisioning before a later team clone request on a pending chat. The team
-clone operation itself is scoped, but that earlier native provisioning is not
-controlled by this endpoint. Add explicit team identity to initial provisioning,
-or provision through the team operation before creating the chat, before claiming
-that initial team clone never consults native credentials. Existing prepared-chat
-team fetch/push and backend PR use the actual scoped execution path.
+Initial provisioning now requires `gitIdentities` on
+`POST /v1/spaces/:space/chats`: an exact map from every Git folder ID to
+`"team"` or `"personal"`. Plain mapped folders need no identity. Missing, unknown
+or partial choices are rejected before any provisioning. Personal is permitted
+only when the authenticated actor owns the selected machine. Team choices require
+clone grants for every selected repository; all policies are validated before
+cloning the first repository. The backend performs scoped ephemeral clone first,
+then queues credential-free `chat.create`. Failed or unavailable team access
+never falls back to native credentials. The worker repeats the owner/policy checks,
+requires preprovisioned team folder mappings, and refuses native clone for team
+folders even if a mapping disappears before provisioning.
+
+Changes/create-chat UI contract: load portable Space folders and grant metadata,
+collect a choice for each Git folder, disable personal on a colleague's machine,
+and send the exact `gitIdentities` map together with commandId, machineId, folderId
+and workspace. The HTTP request remains pending during initial team clone; show
+frontend-to-backend loading and surface denied/unavailable errors. Retry with the
+same commandId and unchanged choices; changing choices requires a fresh commandId.
+No credential or installation token is supplied by the UI. Existing prepared-chat
+Changes operations continue to use the explicit `/github/execute` contract above.
+
+Team `workspace.mode: "worktree"` is explicitly rejected before provisioning.
+The existing worktree creation path can fetch with native credentials; scoped
+worktree fetch wiring is required before enabling this combination. Team root
+checkout onboarding and personal owner-only worktree provisioning remain separate
+explicit choices. Agent-shell credential isolation is not implied.
 
 Live GitHub granted/denied, remote TLS deployment, Windows physical execution,
-desktop selection and first team onboarding remain Review gaps. Tests use mocked
+desktop selection and scoped team worktree creation remain Review gaps. Tests use mocked
 GitHub HTTP, local Git fixtures and real local backend/worker WebSockets only.
 The full suite has not been run.
 
@@ -83,3 +102,10 @@ worker mapping, backend chats/machines, workspace provisioning — 57 pass, 441
 assertions, exit 0. Daemon typecheck, scoped Biome and whitespace checks passed.
 Independent review confirmed the security boundary; its separate provisioner run
 had one test-commit signing-agent failure, while the integrated run passed.
+
+Initial onboarding `42448c70` supersedes the earlier native-before-team risk.
+Final focused nine-suite run passed 52 tests/377 assertions, exit 0, including
+real first-clone/provisioner/WorkerChats fixture with local Git and no GitHub
+configuration. Daemon/protocol typechecks, scoped Biome and whitespace checks
+passed. Independent review confirmed root first-clone ordering, no-selection and
+denial gates, idempotent retry and owner-only personal mode.
