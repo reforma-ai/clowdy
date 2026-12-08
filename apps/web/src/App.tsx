@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import styles from './App.module.css';
 import { type Access, AuthError, auth, readEntry, type Session } from './auth';
+import { InvitationAccept } from './InvitationAccept';
 
 /** Chrome compiles `pattern` with the `v` flag, where a bare `-` at the end of a class is a syntax error: escape it. */
 export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
@@ -16,6 +17,7 @@ export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
 const entry = readEntry(window.location, window.history);
 
 export function App() {
+    const [invitation, setInvitation] = useState(entry.invitation);
     const [token, setToken] = useState(entry.token);
     const [desktop, setDesktop] = useState(entry.desktop);
     const [session, setSession] = useState<Session | null>(null);
@@ -88,6 +90,24 @@ export function App() {
                     {entry.invalidDesktop && (
                         <Text role="alert">Incomplete desktop request. Start again from Clowdy.</Text>
                     )}
+                    {invitation && !token && (
+                        <InvitationAccept
+                            token={invitation}
+                            session={session}
+                            pending={pending}
+                            run={run}
+                            refresh={refresh}
+                            accepted={() => {
+                                setInvitation('');
+                                entry.invitation = '';
+                                setNotice('Organization joined');
+                            }}
+                            dismiss={() => {
+                                setInvitation('');
+                                entry.invitation = '';
+                            }}
+                        />
+                    )}
                     {token ? (
                         <>
                             <Text as="h2" variant="heading-5">
@@ -99,7 +119,7 @@ export function App() {
                             </Text>
                         </>
                     ) : null}
-                    {(token || !session) && (
+                    {(token || (!session && !invitation)) && (
                         <form
                             onSubmit={event => {
                                 event.preventDefault();

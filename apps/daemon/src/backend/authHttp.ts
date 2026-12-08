@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { BackendAuth } from './auth';
+import { BackendInvitations } from './invitations';
 import { BackendError, digest } from './store';
 
 /** Dedicated browser boundary; never forwards cookies or Origins into the native API. */
@@ -74,11 +75,17 @@ export class BackendAuthHttp {
             return value;
         };
         const path = url.pathname;
+        const invitations = new BackendInvitations(this.auth.store);
         if (request.method === 'POST') {
             if (path === '/auth/desktop/start') return reply(this.auth.start(string('state')));
             if (path === '/auth/desktop/poll' || path === '/auth/desktop/cancel')
                 return reply(
                     this.auth.poll(string('id'), string('pollSecret'), string('state'), path.endsWith('/cancel'))
+                );
+            if (path === '/auth/invitations/inspect') return reply(invitations.inspect(string('token')));
+            if (path === '/auth/invitations/register')
+                return reply(
+                    await invitations.register(string('token'), string('name'), string('login'), string('password'))
                 );
             if (path === '/auth/setup') {
                 await this.auth.setup(string('token'), string('login'), string('password'));
@@ -97,7 +104,15 @@ export class BackendAuthHttp {
             }
         }
         const session = this.sessionOf(cookies, proof, origin);
+        const actor = { kind: 'client' as const, backendId: this.auth.store.backendId, userId: session.userId };
         if (request.method === 'GET') {
+            if (path === '/auth/invitations')
+                return reply(invitations.list(actor, url.searchParams.get('teamId') ?? ''));
+            if (path === '/auth/members') {
+                const teamId = url.searchParams.get('teamId') ?? '';
+                const memberships = this.auth.store.memberships(actor, teamId);
+                return reply({ memberships, users: this.auth.store.users(actor, teamId) });
+            }
             if (path === '/auth/session') {
                 const csrf = randomBytes(32).toString('base64url');
                 this.auth.store.db.run('UPDATE browser_sessions SET csrf=? WHERE id=?', [digest(csrf), session.id]);
@@ -113,6 +128,24 @@ export class BackendAuthHttp {
         } else {
             if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
                 throw new BackendError('forbidden');
+            if (path === '/auth/invitations/accept') return reply(invitations.accept(session.userId, string('token')));
+            if (path === '/auth/invitations')
+                return reply(
+                    invitations.issue(actor, body as unknown as import('@clowdy/protocol').BackendInvitationInput)
+                );
+            if (path === '/auth/invitations/revoke') {
+                invitations.revoke(actor, string('teamId'), string('id'));
+                return reply({ ok: true });
+            }
+            if (path === '/auth/members') {
+                this.auth.store.setMembership(
+                    actor,
+                    string('teamId'),
+                    string('userId'),
+                    body.membership as Parameters<typeof this.auth.store.setMembership>[3]
+                );
+                return reply({ ok: true });
+            }
             if (path === '/auth/logout') {
                 this.auth.revoke(session.userId, session.id);
                 setCookie('', 0);

@@ -6,6 +6,7 @@ import { basename, join } from 'node:path';
 import { BackendAccess, spaceAccessSql } from './access';
 import { AUTH_SCHEMA } from './authSchema';
 import { CHAT_SCHEMA } from './chatSchema';
+import { INVITATION_SCHEMA } from './invitationsSchema';
 import { MACHINE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
 
@@ -24,7 +25,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Raised when a table changes. v9 is upgraded in place after a backup; anything else older, or newer, is refused. */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict' | 'rate_limited';
@@ -140,14 +141,35 @@ export class BackendStore {
             this.upgradeBackup ??= backup;
         } else if (existing && version > SCHEMA_VERSION)
             throw new Error('The backend database was made by a newer version; run that version or restore its backup');
-        else if (existing && version !== SCHEMA_VERSION)
+        else if (existing && version !== SCHEMA_VERSION && version !== 11)
             throw new Error(
                 'The backend database was made by an earlier version; start the backend on an empty directory'
             );
+        if (existing && (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 11) {
+            const backup = join(directory, `backend.v11-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+            this.db.run('VACUUM INTO ?', [backup]);
+            chmodSync(backup, 0o600);
+            this.db
+                .transaction(() => {
+                    if ((this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 11)
+                        return;
+                    this.db.exec(INVITATION_SCHEMA);
+                    this.db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                        Date.now(),
+                        JSON.stringify({ kind: 'system' }),
+                        'backend.upgraded',
+                        JSON.stringify({ from: 11, to: 12, backup: basename(backup) }),
+                    ]);
+                    this.db.exec('PRAGMA user_version=12');
+                })
+                .immediate();
+            this.upgradeBackup ??= backup;
+        }
         this.db.exec(CORE_SCHEMA);
         if (!existing) {
             this.db.exec(V10_TABLES);
             this.db.exec(AUTH_SCHEMA);
+            this.db.exec(INVITATION_SCHEMA);
         }
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);
@@ -224,12 +246,12 @@ export class BackendStore {
         if (actor.backendId !== this.backendId || actor.kind !== 'admin') throw new BackendError('forbidden');
     }
     /** The server's administrative credential, or an active administrator of the Organization. */
-    private assertTeamAdmin(actor: BackendPrincipal, teamId: string): void {
+    assertTeamAdmin(actor: BackendPrincipal, teamId: string): void {
         if (actor.backendId === this.backendId && actor.kind === 'admin') return;
         if (actor.backendId !== this.backendId || actor.kind !== 'client' || !this.access.isAdmin(teamId, actor.userId))
             throw new BackendError('forbidden');
     }
-    private audit(
+    audit(
         actor: BackendPrincipal,
         action: BackendAuditAction,
         teamId: string | null,
@@ -294,6 +316,7 @@ export class BackendStore {
         this.assertTeamAdmin(actor, teamId);
         const change = typeof input === 'string' ? { role: input } : input;
         if (change !== null) {
+            if (!change || typeof change !== 'object') throw new BackendError('invalid');
             if (change.role !== 'admin' && change.role !== 'member') throw new BackendError('invalid');
             if (change.spaceAccess !== undefined && change.spaceAccess !== 'all' && change.spaceAccess !== 'selected')
                 throw new BackendError('invalid');
@@ -309,13 +332,14 @@ export class BackendStore {
         }
         this.db
             .transaction(() => {
-                this.userRow(userId);
                 if (!this.db.query('SELECT id FROM teams WHERE id=?').get(teamId)) throw new BackendError('not_found');
                 const current = this.db
                     .query('SELECT role, spaceAccess FROM memberships WHERE teamId=? AND userId=?')
                     .get(teamId, userId) as { role: BackendRole; spaceAccess: BackendSpaceAccess } | null;
                 if (!current && actor.kind !== 'admin')
                     throw new BackendError('forbidden', 'Only the server administrator adds people for now');
+                // Check the scoped target first: Organization administrators cannot probe unrelated account IDs.
+                this.userRow(userId);
                 if (!current && change === null) return;
                 const before = this.access.spaceIdsIn(teamId, userId);
                 const losesAdmin = current?.role === 'admin' && change?.role !== 'admin';

@@ -83,6 +83,10 @@ export class BackendAuth {
             if (row.count > max) throw new BackendError('rate_limited');
         }
     }
+    reserveInvitationRegistration(): void {
+        // Commit the reservation even when it exceeds the limit, just like login's buckets.
+        this.store.db.transaction(() => this.reserve([['invitation-register', 30]])).immediate();
+    }
     setupLink(actor: BackendPrincipal, userId: string): string {
         this.store.assertAdmin(actor);
         if (!this.store.isActiveUser(userId)) deny();

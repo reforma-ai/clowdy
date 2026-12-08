@@ -10,13 +10,14 @@ it('removes a setup secret while preserving the root desktop request', () => {
         { replaceState }
     );
     expect({ result, history: replaceState.mock.calls }).toEqual({
-        result: { token: 'secret', desktop: { id: 'request', state: 'proof' }, invalidDesktop: false },
+        result: { token: 'secret', invitation: '', desktop: { id: 'request', state: 'proof' }, invalidDesktop: false },
         history: [[null, '', '/?desktop=request&state=proof']],
     });
 });
 it('does not create consent from an incomplete desktop request', () => {
     expect(readEntry({ href: 'https://backend.test/?desktop=request' }, { replaceState: vi.fn() })).toEqual({
         token: '',
+        invitation: '',
         desktop: null,
         invalidDesktop: true,
     });
@@ -53,4 +54,11 @@ it('keeps the login proof in origin storage, sends it as a header and never retu
     expect(fetch.mock.calls[1]![1].headers).toEqual({ 'x-clowdy-proof': 'secret-proof' });
     await auth('logout', {}, 'csrf');
     expect(window.localStorage.getItem('clowdy-session-proof')).toBeNull();
+});
+
+it('removes the invitation bearer from history without storing it', () => {
+    const replaceState = vi.fn();
+    const result = readEntry({ href: 'https://backend.test/#invite=one-use-secret' }, { replaceState });
+    expect(result.invitation).toBe('one-use-secret');
+    expect(replaceState.mock.calls).toEqual([[null, '', '/']]);
 });
