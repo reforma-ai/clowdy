@@ -184,7 +184,7 @@ export function modelRow(models: readonly AgentModel[], id: string): AgentModel 
 
     if (row) return row;
 
-    const resolved = models.find(candidate => candidate.id === id)?.resolvedId;
+    const resolved = models.find(candidate => candidate.id === id)?.resolvedId ?? id;
 
     return resolved
         ? rows.find(candidate => candidate.id === resolved || candidate.resolvedId === resolved)
