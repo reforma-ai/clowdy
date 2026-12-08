@@ -1,8 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
-import { linkProjectToBackend, pairThisComputer, unpairMachine, useThisComputerOnly } from './backendActions';
+import {
+    linkProjectToBackend,
+    pairThisComputer,
+    prepareLocalSpace,
+    selectAuthorizedSpace,
+    unpairMachine,
+    useThisComputerOnly,
+} from './backendActions';
 import { Backends } from './backendsStore';
-import { type MockBackends, type MockDaemon, mockBackends, mockDaemon, ok, refused, TEAM_BACKEND } from './testing';
+import {
+    LOCAL,
+    type MockBackends,
+    type MockDaemon,
+    machine,
+    mockBackends,
+    mockDaemon,
+    ok,
+    refused,
+    TEAM_BACKEND,
+} from './testing';
 
 import type { WorkerBackendState } from '@clowdy/protocol';
 
@@ -208,5 +225,62 @@ describe('leaving a link and a machine', () => {
 
         expect(daemon.leaveBackendWorker).not.toHaveBeenCalled();
         expect(bridge.leave).not.toHaveBeenCalled();
+    });
+});
+
+describe('canonical task backend choice', () => {
+    it('provisions only the automatically paired local backend', async () => {
+        bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+            'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
+            'POST /v1/spaces': ok({ id: 'new', name: 'New', teamId: 'personal' }),
+            'POST /v1/machines/local_machine/spaces': ok({}),
+        });
+        daemon = mockDaemon({
+            memberships: [{ backendId: 'backend_local', machineId: 'local_machine', url: LOCAL.url, pinnedCa: false }],
+            links: [],
+        });
+        store = new Backends();
+        await store.start(bridge, daemon.transport).loaded;
+        expect(await prepareLocalSpace(store, 'New')).toEqual({ backendId: 'backend_local', spaceId: 'new' });
+        expect(bridge.request.mock.calls.every(([request]) => request.connectionId === 'local')).toBe(true);
+        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
+    });
+
+    it('changes only the link to a previously authorized Space on a second backend', async () => {
+        await start(
+            {
+                'GET /v1/spaces': ok([{ id: 's1', teamId: 't1', name: 'New' }]),
+                'GET /v1/machines': ok([machine({ id: 'machine_me', name: 'Mine', spaceIds: ['s1'] })]),
+            },
+            {
+                memberships: [
+                    { backendId: 'backend_team', machineId: 'machine_me', url: TEAM_BACKEND.url, pinnedCa: true },
+                ],
+                links: [{ projectId: 'p1', backendId: 'backend_local', spaceId: 'old' }],
+            }
+        );
+        expect(await selectAuthorizedSpace(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } })).toEqual({
+            ok: true,
+        });
+        expect(store.linkOf('p1')).toEqual({ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' });
+        expect(bridge.request.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
+        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
+    });
+
+    it('does not establish a remote link without an existing grant', async () => {
+        await start(
+            { 'GET /v1/spaces': ok([{ id: 's1' }]), 'GET /v1/machines': ok([]) },
+            {
+                memberships: [
+                    { backendId: 'backend_team', machineId: 'machine_me', url: TEAM_BACKEND.url, pinnedCa: true },
+                ],
+                links: [],
+            }
+        );
+        expect(
+            await selectAuthorizedSpace(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } })
+        ).toMatchObject({ ok: false });
+        expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
+        expect(bridge.request.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
     });
 });

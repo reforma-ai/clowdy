@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { FormField } from '@clowdy/components/FormField';
-import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
@@ -11,19 +10,17 @@ import { useEffect, useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
 import styles from './Backends.module.css';
-import { type LinkResult, linkProjectToBackend, readSpaceChoices } from './backendActions';
+import { type LinkResult, readSpaceChoices, selectAuthorizedSpace } from './backendActions';
 import { connectionName } from './backendsView';
 
 import type { BackendSpace, BackendTeam } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
-const NEW_SPACE = '__new';
-
 export interface SpaceBackendDialogProps {
     store: Backends;
     projectId: string;
-    /** The local Space's name: the default name of a Space made on the backend. */
+    /** The local Space name supplied by its preferences. */
     projectName: string;
 }
 
@@ -64,23 +61,16 @@ function useChoices(store: Backends, connection: BackendConnection | undefined) 
     return state;
 }
 
-function SpaceBackendForm({ store, projectId, projectName }: SpaceBackendDialogProps) {
+function SpaceBackendForm({ store, projectId }: SpaceBackendDialogProps) {
     const { modal } = useModalContext();
     const connections = store.connected;
     const [connectionId, setConnectionId] = useState<string | undefined>(connections[0]?.id);
     const connection = connections.find(candidate => candidate.id === connectionId);
-    const { spaces, teams, error, loading } = useChoices(store, connection);
+    const { spaces, error, loading } = useChoices(store, connection);
     const [spaceKey, setSpaceKey] = useState<string>();
-    const [teamId, setTeamId] = useState<string>();
-    const [name, setName] = useState(projectName);
     const [failure, setFailure] = useState('');
     const [isPending, setIsPending] = useState(false);
-    const creating = spaceKey === NEW_SPACE;
-    const team = teamId ?? teams[0]?.id;
-    const spaceItems = [
-        ...spaces.map(space => ({ id: space.id, label: space.name })),
-        { id: NEW_SPACE, label: 'New Space' },
-    ];
+    const spaceItems = spaces.map(space => ({ id: space.id, label: space.name }));
 
     const submit = async () => {
         if (isPending || !connection) return;
@@ -90,19 +80,12 @@ function SpaceBackendForm({ store, projectId, projectName }: SpaceBackendDialogP
             return;
         }
 
-        if (creating && (!team || !name.trim())) {
-            setFailure(
-                team ? 'Enter a name for the Space' : 'You are not in a team yet, so there is no team to create it in'
-            );
-            return;
-        }
-
         setIsPending(true);
         setFailure('');
 
-        const result: LinkResult = await linkProjectToBackend(store, projectId, {
+        const result: LinkResult = await selectAuthorizedSpace(store, projectId, {
             connection,
-            space: creating ? { create: { teamId: team!, name: name.trim() } } : { id: spaceKey },
+            space: { id: spaceKey },
         });
 
         if (result.ok) {
@@ -144,7 +127,6 @@ function SpaceBackendForm({ store, projectId, projectName }: SpaceBackendDialogP
 
                                 setConnectionId(key);
                                 setSpaceKey(undefined);
-                                setTeamId(undefined);
                                 setFailure('');
                             }}
                         >
@@ -167,27 +149,6 @@ function SpaceBackendForm({ store, projectId, projectName }: SpaceBackendDialogP
                             {choice => <ListBoxItem id={choice.id} text={choice.label} />}
                         </Select>
                     </FormField>
-                    {creating && (
-                        <>
-                            <FormField layout="vertical">
-                                <FormField.Label>Team</FormField.Label>
-                                <Select
-                                    aria-label="Team"
-                                    items={teams.map(item => ({ id: item.id, label: item.name }))}
-                                    selectedKey={team}
-                                    onSelectionChange={(key: unknown) => {
-                                        if (typeof key === 'string') setTeamId(key);
-                                    }}
-                                >
-                                    {choice => <ListBoxItem id={choice.id} text={choice.label} />}
-                                </Select>
-                            </FormField>
-                            <FormField layout="vertical">
-                                <FormField.Label>Name</FormField.Label>
-                                <Input type="text" aria-label="Space name" value={name} onChange={setName} />
-                            </FormField>
-                        </>
-                    )}
                     {error && (
                         <Text variant="sm" color="danger" role="alert">
                             {`Couldn't read the backend: ${error}`}

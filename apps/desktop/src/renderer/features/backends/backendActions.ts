@@ -1,5 +1,5 @@
 import { reasonOf } from '../remote/remoteActions';
-import { membershipOn } from './backendsView';
+import { isConnected, membershipOn } from './backendsView';
 
 import type { BackendMachineView, BackendPairing, BackendSpace, BackendTeam } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
@@ -132,6 +132,80 @@ export async function linkProjectToBackend(
     } catch (error) {
         return { ok: false, step, message: `${STEP_FAILURES[step]}: ${reasonOf(error)}` };
     }
+}
+
+function assertCurrentConnection(store: Backends, connection: BackendConnection): void {
+    const current = store.connectionOf(connection.id);
+    if (
+        !current ||
+        !isConnected(current) ||
+        current.backendId !== connection.backendId ||
+        current.user?.id !== connection.user?.id
+    )
+        throw new Error('Backend connection changed');
+}
+
+/** Select an authorized existing Space without enrolling or granting a remote machine. */
+export async function selectAuthorizedSpace(
+    store: Backends,
+    projectId: string,
+    choice: LinkChoice
+): Promise<LinkResult> {
+    const { connection, space } = choice;
+    try {
+        await store.refreshWorker();
+        const backendId = connection.backendId;
+        const membership = membershipOn(store.worker.memberships, backendId ?? null);
+        if (!backendId || !membership || store.workerFailed || !store.transport)
+            throw new Error('This computer is not paired with that backend');
+        if (!('id' in space)) throw new Error('Choose an existing authorized Space');
+        assertCurrentConnection(store, connection);
+        const spaces = await store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces');
+        const machines = await store.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines');
+        if (
+            !spaces.some(item => item.id === space.id) ||
+            !machines.some(machine => machine.id === membership.machineId && machine.spaceIds?.includes(space.id))
+        )
+            throw new Error('This computer does not have access to that Space');
+        assertCurrentConnection(store, connection);
+        if (
+            store.worker.links.some(
+                link => link.projectId !== projectId && link.backendId === backendId && link.spaceId === space.id
+            )
+        )
+            throw new Error('That Space is already linked to another local Space');
+        await store.transport.linkProjectToBackend(projectId, { backendId, spaceId: space.id });
+        await store.refreshWorker();
+        return { ok: true };
+    } catch (error) {
+        return { ok: false, step: 'link', message: reasonOf(error) };
+    }
+}
+
+/** Provision a new Space on the automatically paired local backend, using the existing owner's grant route. */
+export async function prepareLocalSpace(
+    store: Backends,
+    name: string
+): Promise<{ backendId: string; spaceId: string }> {
+    await store.refreshWorker();
+    const connection = store.connected.find(candidate => candidate.kind === 'local');
+    const backendId = connection?.backendId;
+    const membership = membershipOn(store.worker.memberships, backendId ?? null);
+    if (!connection || !backendId || !membership || store.workerFailed) throw new Error('Local backend unavailable');
+    const teams = await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams');
+    if (teams.length !== 1) throw new Error('Choose an authorized Space in Settings');
+    assertCurrentConnection(store, connection);
+    const space = await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', {
+        teamId: teams[0]!.id,
+        name,
+    });
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(membership.machineId)}/spaces`, {
+        spaceId: space.id,
+        granted: true,
+    });
+    assertCurrentConnection(store, connection);
+    return { backendId, spaceId: space.id };
 }
 
 /** Takes a project back to local tasks. The backend keeps its Space and the tasks in it. */

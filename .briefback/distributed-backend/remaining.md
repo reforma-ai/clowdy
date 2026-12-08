@@ -74,7 +74,11 @@ Make a fresh local installation use its local backend for collaboration data by 
 
 **Read / likely integration surfaces:** `apps/desktop/src/main/backends/localBackend.ts`, `apps/desktop/src/renderer/features/backends/taskSource.ts`, `apps/daemon/src/backend/store.ts`
 
-**Commits:** None yet.
+**Scoped implementation:** A new folder-backed Space from a desktop window on this computer provisions a Space in the automatically started local backend's single team, grants the already paired owner machine through the existing owner route, then adds the local project with its backend link in the same command. If preparation fails, the local project is not created. An existing local project can select an existing member-visible Space with a pre-existing grant to the paired machine; no remote enrollment or grant is made. The old backend keeps all its data. Local chats, folders, machine state and agent tool implementation remain unchanged.
+
+**Checks:** Focused renderer tests cover provisioning, unavailable preparation, authorization refusal, changing the link and task-source writes. A disposable daemon and two independent in-process backend stores confirm that linked project creation and link replacement refuse local task creation, and retain each backend's own task with zero local task rows.
+
+**Remaining:** The automatically created Personal project and existing unlinked projects remain legacy local. The existing worker membership-removal path drops links; durable fail-closed task authority after unpairing requires separate work. The backend Space is created before the daemon project command, so a failure or canonical-path duplicate can leave an empty authorized backend Space; no destructive cleanup or automatic migration is performed. Packaged first launch and visual Electron verification are not covered by these fixtures. This is not a complete collaboration cutover.
 
 ## 6. Expose personal and team GitHub identity in Changes
 

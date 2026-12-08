@@ -604,3 +604,54 @@ test('agent tools link, archive, restore and move locations through the backend'
     expect(strayTask.linked).toBe(false);
     await expect(tool(stray, 'task_list').execute({ mine: true }, signal)).rejects.toThrow('Chat not found');
 });
+
+test('a newly added linked project has one task authority and switching keeps both backend boards', async () => {
+    const local = await fixture();
+    const remote = await fixture();
+    const harness = await startHarness();
+    cleanup.push(() => harness.stop());
+    const worker = workerStoreFor(harness.config.dataDir);
+    for (const backend of [local, remote]) {
+        backend.machines.setSpaceGrant(backend.admin.principal, backend.machine.machine.id, backend.space.id, true);
+        worker.saveMembership({
+            backendId: backend.store.backendId,
+            url: backend.url,
+            machineId: backend.machine.machine.id,
+            token: backend.machine.credential.token,
+            ca: null,
+        });
+    }
+    expect(
+        harness.send('project.add', { name: 'Unavailable', backend: { backendId: 'missing', spaceId: 'missing' } })
+    ).toMatchObject({ ok: false });
+    const { project } = harness.ok('project.add', {
+        name: 'Fresh linked Space',
+        backend: { backendId: local.store.backendId, spaceId: local.space.id },
+    });
+    expect(worker.links()).toEqual([
+        { projectId: project.id, backendId: local.store.backendId, spaceId: local.space.id },
+    ]);
+    expect(harness.send('task.create', { projectId: project.id, title: 'Not local' })).toMatchObject({ ok: false });
+    expect(
+        (await local.call(local.alice.token, 'POST', `spaces/${local.space.id}/tasks`, { title: 'Local backend task' }))
+            .status
+    ).toBe(200);
+    worker.link(project.id, remote.store.backendId, remote.space.id);
+    expect(harness.send('task.create', { projectId: project.id, title: 'Still not local' })).toMatchObject({
+        ok: false,
+    });
+    expect(
+        (
+            await remote.call(remote.alice.token, 'POST', `spaces/${remote.space.id}/tasks`, {
+                title: 'Remote backend task',
+            })
+        ).status
+    ).toBe(200);
+    const board = async (backend: Awaited<ReturnType<typeof fixture>>) =>
+        (await backend.call(backend.alice.token, 'GET', `spaces/${backend.space.id}/tasks`)).body;
+    expect(await board(local)).toMatchObject({ tasks: [{ title: 'Local backend task' }] });
+    expect(await board(remote)).toMatchObject({ tasks: [{ title: 'Remote backend task' }] });
+    expect(harness.store.db.query('SELECT count(*) AS count FROM tasks WHERE project_id=?').get(project.id)).toEqual({
+        count: 0,
+    });
+});
