@@ -38,17 +38,10 @@ describe('Add environment', () => {
         await settle();
         expect(field('Server token').type).toBe('password');
         expect(field('Identity file')).toBeNull();
-        const releases = document.body.querySelector<HTMLAnchorElement>(
-            'a[href="https://github.com/reforma-ai/clowdy/releases"]'
+        const guide = document.body.querySelector<HTMLAnchorElement>(
+            'a[href$="#direct-connections-on-a-trusted-network"]'
         );
-        expect(releases?.textContent).toContain('Download server archive');
-        const commands = [...document.body.querySelectorAll('code')].map(node => node.textContent);
-        expect(commands).toContain('uname -m');
-        expect(commands).toContain('tar -xzf clowdy-server-<version>-linux-<arch>.tar.gz');
-        expect(commands).toContain('./clowdy-server-<version>-linux-<arch>/install.sh');
-        expect(commands).toContain('~/.local/bin/clowdy-server direct-enable <ip> <port>');
-        expect(commands).toContain('~/.local/bin/clowdy-server restart');
-        expect(commands).toContain('~/.local/bin/clowdy-server token-show');
+        expect(guide?.textContent).toContain('Direct connection setup');
         await type(field('Host'), '10.1.2.3');
         await type(field('Port'), '8080');
         await submit();
@@ -83,7 +76,7 @@ describe('Add environment', () => {
     it('asks for the fields of an environment', async () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 
-        expect(document.body.textContent).toContain('Add remote server');
+        expect(document.body.textContent).toContain('Add machine');
         expect(['Name', 'Host', 'User', 'Port', 'Identity file'].map(label => field(label) !== null)).toEqual([
             true,
             true,

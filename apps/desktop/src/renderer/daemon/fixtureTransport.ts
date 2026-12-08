@@ -166,6 +166,11 @@ import type {
     TerminalId,
     TerminalInfo,
     ThreadNotice,
+    WorkerBackendLink,
+    WorkerBackendLinkRequest,
+    WorkerBackendPairRequest,
+    WorkerBackendPairResult,
+    WorkerBackendState,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
@@ -2300,6 +2305,52 @@ export class FixtureTransport implements Transport {
         };
 
         return { before: sizeOf(before), after: sizeOf(await this.getDatabaseInfo()), durationMs: 7_000 };
+    }
+
+    #backendWorker: WorkerBackendState = { memberships: [], links: [] };
+
+    async getBackendWorker(): Promise<WorkerBackendState> {
+        return structuredClone(this.#backendWorker);
+    }
+
+    async pairBackendWorker(request: WorkerBackendPairRequest): Promise<WorkerBackendPairResult> {
+        const backendId = `backend_${request.url}`;
+        const machineId = `machine_fixture_${this.#backendWorker.memberships.length + 1}`;
+
+        this.#backendWorker.memberships = [
+            ...this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
+            { backendId, url: request.url, machineId, pinnedCa: request.ca !== undefined },
+        ];
+
+        return {
+            backendId,
+            machine: {
+                id: machineId,
+                name: request.name ?? 'This computer',
+                ownerUserId: 'user_fixture',
+                platform: 'darwin',
+                arch: 'arm64',
+            },
+        };
+    }
+
+    async leaveBackendWorker(backendId: string): Promise<void> {
+        this.#backendWorker = {
+            memberships: this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
+            links: this.#backendWorker.links.filter(link => link.backendId !== backendId),
+        };
+    }
+
+    async linkProjectToBackend(projectId: string, request: WorkerBackendLinkRequest): Promise<WorkerBackendLink> {
+        const link = { projectId, ...request };
+
+        this.#backendWorker.links = [...this.#backendWorker.links.filter(item => item.projectId !== projectId), link];
+
+        return link;
+    }
+
+    async unlinkProjectFromBackend(projectId: string): Promise<void> {
+        this.#backendWorker.links = this.#backendWorker.links.filter(link => link.projectId !== projectId);
     }
 
     #archiveRetention: ArchiveRetention = DEFAULT_ARCHIVE_RETENTION;

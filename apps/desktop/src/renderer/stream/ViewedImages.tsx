@@ -95,8 +95,10 @@ function PreviewLoader({
 /** A path identifies an attachment only when both its id and name match the message. */
 export function ViewedImages({ items }: { items: StreamItem[] }) {
     const attachments = use(ImageAttachmentsContext);
+    const { machineContentUnavailable } = use(StreamLinksContext);
     const sources = useMemo(() => {
         const result: Source[] = [];
+        if (machineContentUnavailable) return [];
         for (const item of items) {
             if (item.body.kind !== 'tool') continue;
             if (item.body.images?.length) {
@@ -130,7 +132,7 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                 result.push({ key: item.id, file: supportedFile ? file : undefined, path, mime });
         }
         return result.map(source => JSON.stringify(source));
-    }, [items, attachments]);
+    }, [items, attachments, machineContentUnavailable]);
     const [resolved, setResolved] = useState<Record<string, Preview>>({});
     const onChange = useCallback((key: string, value?: Preview) => {
         setResolved(current => {

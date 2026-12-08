@@ -1,7 +1,9 @@
 import { Image } from '@clowdy/components/Image';
 import { Lightbox, type LightboxOpen } from '@clowdy/components/Lightbox';
 import { Pressable } from '@clowdy/components/Pressable';
+import { use } from 'react';
 
+import { StreamLinksContext } from '../../StreamLinks';
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
 
 import type { ImgHTMLAttributes } from 'react';
@@ -12,6 +14,9 @@ export function StreamdownImage(props: ExtraProps) {
     const { src, alt, ...rest } = domProps;
     const imageSrc = typeof src === 'string' ? src : undefined;
     const imageAlt = typeof alt === 'string' ? alt : '';
+
+    const { machineContentUnavailable } = use(StreamLinksContext);
+    if (machineContentUnavailable) return <span>{imageAlt || 'Image'}</span>;
 
     if (!imageSrc) {
         return (

@@ -95,6 +95,8 @@ export interface TaskCommandDeps {
      * that cancels. The daemon's refusals and the undo are its own (`archiveTasks`).
      */
     archive: (tasks: readonly Task[]) => void;
+    /** Whether the project's tasks can do it: a Space of a backend may lack some (`BackendTaskSource.supports`). Everything is on when absent. */
+    supports?: (capability: 'archive' | 'delete' | 'start') => boolean;
     /** Opens a picker beside the cursor task. */
     openPicker: (request: PickerRequest) => void;
     /** Asks before something that cannot be undone. `onConfirm` runs when the person agrees, and the dialog stays until it settles. */
@@ -486,7 +488,12 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
             when: () => {
                 const taskId = startTarget(deps);
 
-                return taskId !== null && hasTask(taskId) && startBlocked(taskId) === null;
+                return (
+                    deps.supports?.('start') !== false &&
+                    taskId !== null &&
+                    hasTask(taskId) &&
+                    startBlocked(taskId) === null
+                );
             },
             focus: () => inList(deps),
             handler: () => {
@@ -509,6 +516,7 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
             keys: 'e',
             scope: TASKS_SCOPE,
             ...onTheList(deps),
+            when: () => deps.supports?.('archive') !== false && hasCursor(deps),
             handler: () =>
                 onTargets(deps, () => {
                     const targets = targetTasks(deps);
@@ -523,6 +531,7 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
             keys: { mac: '$mod+Backspace', win: '$mod+Delete' },
             scope: TASKS_SCOPE,
             ...onTheList(deps),
+            when: () => deps.supports?.('delete') !== false && hasCursor(deps),
             handler: () =>
                 onTargets(deps, () => {
                     const targets = targetTasks(deps);

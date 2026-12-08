@@ -71,7 +71,7 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
         setIsPending(true);
         setError('');
 
-        const result = await root.command({
+        const result = await root.commandForProject(project, {
             type: 'task.create',
             projectId: project.id,
             title: title.trim(),

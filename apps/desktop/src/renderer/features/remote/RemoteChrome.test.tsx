@@ -123,7 +123,7 @@ describe('RemoteIndicator', () => {
 
         await press(indicator());
 
-        expect([store.ui.settingsOpen, store.ui.settingsPage]).toEqual([true, 'environments']);
+        expect([store.ui.settingsOpen, store.ui.settingsPage]).toEqual([true, 'machines']);
     });
 });
 
@@ -167,7 +167,7 @@ describe('RemoteBanner', () => {
 
         await press(buttonNamed(container, 'Open environments'));
 
-        expect(store.ui.settingsPage).toBe('environments');
+        expect(store.ui.settingsPage).toBe('machines');
     });
 
     it('says what a restart of the server interrupted, until it is dismissed', async () => {

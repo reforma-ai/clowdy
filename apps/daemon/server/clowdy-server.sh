@@ -6,14 +6,18 @@
 #   releases/<version>/   one unpacked package each (bun/, daemon/, system-skills/, rg, lib/, bin/, VERSION)
 #   current               link to the release the service runs; an upgrade swaps it in one step
 #   state                 previous=<version> and backup=<file> of the last upgrade, for `rollback`
+#   roles                 the roles this host runs: `daemon` (agents, and the machine connection to paired backends), `backend` (the
+#                         collaboration backend), or both; `daemon` when the file is missing
 # The daemon keeps its data where it always does (~/.local/share/clowdy/daemon, or CLOWDY_DATA_DIR): this script never touches it except for
-# `backup`, `upgrade` (a backup first), `rollback --restore-backup` and `uninstall --purge`.
+# `backup`, `upgrade` (a backup first), `rollback --restore-backup` and `uninstall --purge`. The backend keeps its own, never the daemon's
+# (~/.local/share/clowdy/backend, or CLOWDY_BACKEND_DATA_DIR in its settings file), touched the same way except `rollback --restore-backup`.
 #
 # Written for POSIX sh (dash, busybox ash, bash); `local` is the one extension, which all three have.
 set -eu
 
 PROG=clowdy-server
 UNIT=clowdy-daemon.service
+BACKEND_UNIT=clowdy-backend.service
 
 EXIT_ACTIVE_RUNS=3
 EXIT_ROLLED_BACK=4
@@ -57,6 +61,8 @@ esac
 BIN_DIR=${CLOWDY_SERVER_BIN_DIR:-$HOME/.local/bin}
 UNIT_DIR=$HOME/.config/systemd/user
 ENV_FILE=${CLOWDY_SERVER_ENV_FILE:-$HOME/.config/clowdy/server.env}
+BACKEND_ENV_FILE=${CLOWDY_SERVER_BACKEND_ENV_FILE:-$HOME/.config/clowdy/backend.env}
+ROLES_FILE=$SERVER_DIR/roles
 
 # The folder of the release this script belongs to, with every link resolved: `current` and ~/.local/bin/clowdy-server are links.
 SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
@@ -77,10 +83,10 @@ valid_version() {
     esac
 }
 
-# The value of KEY in the environment file (the unit reads the same file), or nothing.
+# The value of KEY in the environment file (the unit reads the same file), or nothing. A second argument names another file (the backend's).
 env_file_get() {
-    [ -f "$ENV_FILE" ] || return 0
-    local line key val found=
+    local file="${2:-$ENV_FILE}" line key val found=
+    [ -f "$file" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
         case $line in '' | '#'* | ';'*) continue ;; esac
         key=${line%%=*}
@@ -92,7 +98,7 @@ env_file_get() {
         esac
         # The last assignment wins, as it does for systemd.
         found=$val
-    done <"$ENV_FILE"
+    done <"$file"
     printf '%s' "$found"
 }
 
@@ -112,10 +118,25 @@ data_dir() {
     printf '%s' "$HOME/.local/share/clowdy/daemon"
 }
 
-# Exports the environment file's variables, for a daemon that runs in this shell's process (`run`).
+# Where the backend role keeps its data, by the same rule: its settings file, then the shell, then the default beside the daemon's.
+backend_data_dir() {
+    local from_file
+    from_file=$(env_file_get CLOWDY_BACKEND_DATA_DIR "$BACKEND_ENV_FILE")
+    if [ -n "$from_file" ]; then
+        printf '%s' "$from_file"
+        return
+    fi
+    if [ -n "${CLOWDY_BACKEND_DATA_DIR:-}" ]; then
+        printf '%s' "$CLOWDY_BACKEND_DATA_DIR"
+        return
+    fi
+    printf '%s' "$HOME/.local/share/clowdy/backend"
+}
+
+# Exports the environment file's variables, for a daemon that runs in this shell's process (`run`). A second argument names another file.
 load_env_file() {
-    [ -f "$ENV_FILE" ] || return 0
-    local line key val
+    local file="${1:-$ENV_FILE}" line key val
+    [ -f "$file" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
         case $line in '' | '#'* | ';'*) continue ;; esac
         key=${line%%=*}
@@ -126,7 +147,46 @@ load_env_file() {
         \'*\') val=${val#\'}; val=${val%\'} ;;
         esac
         export "$key=$val"
-    done <"$ENV_FILE"
+    done <"$file"
+}
+
+# ---- roles ------------------------------------------------------------------------------------------------------------------------------------
+
+# The roles of this host, `daemon` first, one line: what the roles file says, or `daemon` for an installation made before roles existed.
+roles_get() {
+    local text
+    text=$(cat "$ROLES_FILE" 2>/dev/null || true)
+    normalize_roles "${text:-daemon}"
+}
+
+has_role() {
+    case " $(roles_get) " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+# A list such as `backend,daemon` or `daemon backend` as `daemon backend`; exit 2 for an unknown or empty one.
+normalize_roles() {
+    local word daemon=0 backend=0
+    for word in $(printf '%s' "$1" | tr ',' ' '); do
+        case $word in
+        daemon) daemon=1 ;;
+        backend) backend=1 ;;
+        *) usage_error "unknown role: $word (roles are daemon and backend)" ;;
+        esac
+    done
+    [ "$daemon$backend" != 00 ] || usage_error 'name at least one role: daemon, backend or daemon,backend'
+    { [ "$daemon" = 1 ] && printf 'daemon'; [ "$daemon$backend" = 11 ] && printf ' '; [ "$backend" = 1 ] && printf 'backend'; } || true
+}
+
+roles_set() {
+    mkdir -p "$SERVER_DIR"
+    printf '%s\n' "$1" >"$ROLES_FILE.$$"
+    mv -f "$ROLES_FILE.$$" "$ROLES_FILE"
+}
+
+# Commands that act on the daemon service alone, on a host whose roles leave the daemon out.
+need_daemon_role() {
+    has_role daemon || die "this host runs the $(roles_get) role only: the daemon is not one of its roles (\`$PROG roles set daemon,$(roles_get)\` adds it)"
 }
 
 # ---- systemd ----------------------------------------------------------------------------------------------------------------------------------
@@ -162,10 +222,15 @@ sc() {
     systemctl --user "$@"
 }
 
-# A unit that failed too often in a row refuses to start until it is reset.
+# A unit that failed too often in a row refuses to start until it is reset. The daemon's unit unless a second argument names another.
 sc_start() {
-    sc reset-failed "$UNIT" >/dev/null 2>&1 || true
-    sc "$1" "$UNIT"
+    local unit="${2:-$UNIT}"
+    sc reset-failed "$unit" >/dev/null 2>&1 || true
+    sc "$1" "$unit"
+}
+
+backend_active() {
+    have_systemd && [ "$(sc is-active "$BACKEND_UNIT" 2>/dev/null || true)" = active ]
 }
 
 service_active() {
@@ -245,6 +310,14 @@ assert_fresh_install() {
         check_fresh_path "$entry"
         [ ! -e "$entry" ] && [ ! -L "$entry" ] || die 'first installation refused: daemon data already exists'
     done
+    case " ${2:-daemon} " in
+    *" backend "*)
+        for entry in "$UNIT_DIR/$BACKEND_UNIT" "$BACKEND_ENV_FILE" "$(backend_data_dir)"; do
+            check_fresh_path "$entry"
+            [ ! -e "$entry" ] && [ ! -L "$entry" ] || die "first installation refused: backend configuration or data already exists ($entry)"
+        done
+        ;;
+    esac
     if ! have_systemd; then
         [ "${1:-0}" = 1 ] && return 0
         die 'first installation refused: cannot inspect the user service manager'
@@ -423,6 +496,169 @@ write_unit() {
     return 0
 }
 
+# The same for the backend role's unit; true when the file changed.
+write_backend_unit() {
+    local dir="$1" text current_text=
+    # Called in conditions, where `set -e` is off: a release whose helper cannot render the unit must not leave an empty one.
+    text=$("$dir/bun/bun" "$dir/lib/ctl.js" backend-unit "$HOME" "$SERVER_DIR" "$BACKEND_ENV_FILE") && [ -n "$text" ] ||
+        die "the release at $dir cannot write the backend unit"
+    [ ! -f "$UNIT_DIR/$BACKEND_UNIT" ] || current_text=$(cat "$UNIT_DIR/$BACKEND_UNIT")
+    [ "$text" != "$current_text" ] || return 1
+    mkdir -p "$UNIT_DIR"
+    printf '%s\n' "$text" >"$UNIT_DIR/$BACKEND_UNIT.new"
+    mv -f "$UNIT_DIR/$BACKEND_UNIT.new" "$UNIT_DIR/$BACKEND_UNIT"
+    return 0
+}
+
+# The backend's folder holds its credentials (`local-credentials.json`) and every team's tasks: private, and never a folder of the daemon's or
+# the home folder. Run by the backend unit before every start, which does not start when this fails.
+secure_backend_data_dir() {
+    local data daemon_data
+    data=$(backend_data_dir)
+    daemon_data=$(data_dir)
+    case $data in
+    /*) ;;
+    *) die "CLOWDY_BACKEND_DATA_DIR must be an absolute path: $data" ;;
+    esac
+    case ${data%/} in
+    '' | "${HOME%/}") die "refusing $data as the backend's data folder: use a folder of its own" ;;
+    "${daemon_data%/}") die "the backend's data folder $data is the daemon's: set CLOWDY_BACKEND_DATA_DIR in $BACKEND_ENV_FILE to a folder of its own" ;;
+    esac
+    case ${daemon_data%/}/ in
+    "${data%/}"/*) die "the daemon's data folder $daemon_data is inside the backend's $data: give the backend a folder of its own" ;;
+    esac
+    case ${data%/}/ in
+    "${daemon_data%/}"/*) die "the backend's data folder $data is inside the daemon's $daemon_data: give the backend a folder of its own" ;;
+    esac
+    case ${HOME%/}/ in
+    "${data%/}"/*) die "your home folder is inside $data: give the backend a folder of its own" ;;
+    esac
+    mkdir -p "$data"
+    chmod 700 "$data" 2>/dev/null || warn "could not make $data private"
+}
+
+# A port that is free now, from the bundled Bun; nothing when it cannot tell.
+free_port() {
+    "$BUN" -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true);' 2>/dev/null || true
+}
+
+# The backend's own settings, beside the daemon's and apart from them. Mode 0600: TLS key paths and the host it listens on. The port is fixed
+# here once: paired machines keep the URL they paired with, and a backend that picked a new port at every start would leave them offline.
+write_backend_env_template() {
+    local port
+    [ ! -e "$BACKEND_ENV_FILE" ] || return 0
+    mkdir -p "$(dirname "$BACKEND_ENV_FILE")"
+    port=$(free_port)
+    case $port in '' | *[!0-9]*) port= ;; esac
+    [ -n "$port" ] || warn "could not pick a port for the backend: set CLOWDY_BACKEND_PORT in $BACKEND_ENV_FILE, or paired machines lose it at every restart"
+    (
+        umask 077
+        cat >"$BACKEND_ENV_FILE" <<'EOF'
+# Settings of the Clowdy backend service, one KEY=value per line, read by systemd (and by `clowdy-server backend run`) at every start.
+# Restart after a change: clowdy-server backend restart
+#
+# Where the backend keeps its database and credentials (default: ~/.local/share/clowdy/backend); never the daemon's folder:
+# CLOWDY_BACKEND_DATA_DIR=/srv/clowdy/backend
+# The port, fixed at install so that paired machines find the backend after a restart (without it: a new free port at every start):
+# Beyond loopback only with TLS: the address to listen on, PEM certificate and key, and the names clients use (a Tailscale name):
+# CLOWDY_BACKEND_HOST=100.100.100.100
+# CLOWDY_BACKEND_TLS_CERT=/home/me/.config/clowdy/backend.crt
+# CLOWDY_BACKEND_TLS_KEY=/home/me/.config/clowdy/backend.key
+# CLOWDY_BACKEND_ALLOWED_HOSTS=backend.example.ts.net
+# For `clowdy-server backend admin` against a self-signed certificate: the PEM file to trust
+# CLOWDY_BACKEND_CA=/home/me/.config/clowdy/backend.crt
+EOF
+        [ -z "$port" ] || printf 'CLOWDY_BACKEND_PORT=%s\n' "$port" >>"$BACKEND_ENV_FILE"
+    )
+}
+
+BACKEND_HEALTH=
+read_backend_health() {
+    BACKEND_HEALTH=$(ctl backend-health "$(backend_data_dir)" 2>/dev/null) || { BACKEND_HEALTH=; return 1; }
+}
+
+backend_value() {
+    printf '%s\n' "$BACKEND_HEALTH" | sed -n "s/^$1=//p" | head -n 1
+}
+
+# Waits for the backend to answer, from a process other than `not_pid` when given; sets BACKEND_HEALTH.
+wait_backend_healthy() {
+    local seconds="$1" not_pid="${2:-}"
+    set -- "$(backend_data_dir)" "$seconds"
+    [ -z "$not_pid" ] || set -- "$@" --not-pid "$not_pid"
+    BACKEND_HEALTH=$(ctl backend-wait "$@" 2>/dev/null) || { BACKEND_HEALTH=; return 1; }
+}
+
+describe_backend_failure() {
+    # shellcheck disable=SC2069
+    ctl backend-health "$(backend_data_dir)" 2>&1 >/dev/null || true
+}
+
+report_backend_healthy() {
+    say "backend:    healthy, pid $(backend_value pid), $(backend_value url), id $(backend_value backendId)"
+    say "data:       $(backend_data_dir)"
+}
+
+# Writes, enables and starts the units of `roles` from the release at `dir`, then checks that each answers. Exit 1 when one does not.
+start_roles() {
+    local roles="$1" dir="$2" unit_changed=0
+    case " $roles " in
+    *" daemon "*)
+        write_unit "$dir" && unit_changed=1
+        sc daemon-reload
+        sc cat "$UNIT" >/dev/null 2>&1 || die "systemd does not see $UNIT_DIR/$UNIT"
+        sc enable "$UNIT" >/dev/null 2>&1 || die "could not enable $UNIT"
+        if service_active; then
+            if [ "$unit_changed" = 1 ]; then
+                sc_start restart || die "could not restart $UNIT"
+                say "service:    $UNIT restarted with the new unit"
+            else
+                say "service:    $UNIT is running already"
+            fi
+        else
+            sc_start start || die "could not start $UNIT (see: $PROG logs)"
+            say "service:    $UNIT started"
+        fi
+        ;;
+    esac
+    case " $roles " in
+    *" backend "*)
+        unit_changed=0
+        write_backend_unit "$dir" && unit_changed=1
+        sc daemon-reload
+        sc cat "$BACKEND_UNIT" >/dev/null 2>&1 || die "systemd does not see $UNIT_DIR/$BACKEND_UNIT"
+        sc enable "$BACKEND_UNIT" >/dev/null 2>&1 || die "could not enable $BACKEND_UNIT"
+        if backend_active && [ "$unit_changed" = 0 ]; then
+            say "service:    $BACKEND_UNIT is running already"
+        else
+            sc_start restart "$BACKEND_UNIT" || die "could not start $BACKEND_UNIT (see: $PROG backend logs)"
+            say "service:    $BACKEND_UNIT started"
+        fi
+        ;;
+    esac
+    ensure_linger
+    case " $roles " in
+    *" daemon "*)
+        if wait_healthy "$HEALTH_WAIT"; then
+            report_healthy
+        else
+            warn "the daemon did not answer within ${HEALTH_WAIT}s ($(describe_wait_failure)); see: $PROG logs"
+            exit 1
+        fi
+        ;;
+    esac
+    case " $roles " in
+    *" backend "*)
+        if wait_backend_healthy "$HEALTH_WAIT"; then
+            report_backend_healthy
+        else
+            warn "the backend did not answer within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+            exit 1
+        fi
+        ;;
+    esac
+}
+
 # The daemon makes its data folder with the account's umask, which on most hosts lets the group in. Its database holds the person's chats, so
 # the folder is closed to everyone else before every start (the unit's ExecStartPre; the files inside keep the modes the daemon gives them,
 # `daemon.json` 0600). Only a folder that is plainly the daemon's own: never the root or the home folder, whatever CLOWDY_DATA_DIR says.
@@ -493,8 +729,10 @@ cmd_help() {
 Usage: $PROG <command>
 
 Commands:
-  install [--fresh-only | --update-only] [--no-service] [--force]
-                               Install this package for the current user
+  install [--roles <list>] [--fresh-only | --update-only] [--no-service] [--force]
+                               Install this package for the current user; --roles daemon (the default), backend or daemon,backend
+  roles                        The roles of this host and their services
+  roles set <list> [--force]   Start the roles added and stop the roles left out (their data stays)
   direct-enable <bind-ip> <port>  Enable direct access and create a token if needed
   direct-disable               Disable direct access
   token-rotate                 Replace the direct access token
@@ -509,15 +747,26 @@ Commands:
   rollback [--restore-backup] [--force]
                                Switch back to the previous release; --restore-backup also puts back the database as it was before the upgrade
   backup [<file>]              A consistent copy of the database, while the daemon runs
-  uninstall [--purge --yes]    Remove the service and the releases; --purge also removes the daemon's data
+  uninstall [--purge --yes]    Remove the services and the releases; --purge also removes the daemon's and the backend's data
   --version                    The version of this package
+
+The backend role (the collaboration backend: users, teams, Spaces, tasks, machine pairing):
+  backend status | start | stop | restart | run | logs [-f] [-n <lines>] | backup [<file>]
+  backend admin <command>      The backend's administrative CLI: users, user-create <name>, teams, team-create <name>,
+                               member-set <team> <user> <role>, pairing-create <user>, machines, machine-grant <machine> <space>, ...
+
+The daemon's machine connection (pairs this host with backends, as an execution machine):
+  machine pair <url> <code> [name] [--ca <pem>] | memberships | leave <backend> | link <project> <backend> <space> | unlink <project>
+
+Commands without a role name (start, stop, restart, logs, run, backup) act on the daemon.
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back,
 5 the old version did not start either.
 
 Files: releases under $SERVER_DIR
-       data in $(data_dir)
-       settings in $ENV_FILE (read at every start)
+       roles: $(roles_get)
+       data in $(data_dir); backend data in $(backend_data_dir)
+       settings in $ENV_FILE and $BACKEND_ENV_FILE (read at every start)
 EOF
 }
 
@@ -533,13 +782,19 @@ cmd_print_unit() {
 # Installs the package this script belongs to. With nothing installed yet that is a fresh install; with another version current it is an upgrade
 # (backup, active-run check, health check, roll back on failure), so one command serves both.
 cmd_install() {
-    local force=0 no_service=0 fresh_only=0 update_only=0 unit_changed=0 version current comparison
+    local force=0 no_service=0 fresh_only=0 update_only=0 version current comparison roles='' roles_given=0
     while [ $# -gt 0 ]; do
         case $1 in
         --force) force=1 ;;
         --no-service) no_service=1 ;;
         --fresh-only) fresh_only=1 ;;
         --update-only) update_only=1 ;;
+        --roles)
+            [ $# -ge 2 ] || usage_error 'install: --roles needs a list: daemon, backend or daemon,backend'
+            roles=$(normalize_roles "$2")
+            roles_given=1
+            shift
+            ;;
         *) usage_error "install: unknown option $1" ;;
         esac
         shift
@@ -548,9 +803,14 @@ cmd_install() {
     [ "$fresh_only" != 1 ] || [ "$force" != 1 ] || usage_error 'install: --fresh-only cannot be combined with --force'
     [ "$update_only" != 1 ] || { [ "$fresh_only" != 1 ] && [ "$force" != 1 ]; } || usage_error 'install: --update-only cannot be combined with --fresh-only or --force'
     acquire_lock
-    [ "$fresh_only" != 1 ] || assert_fresh_install "$no_service"
+    [ -n "$roles" ] || roles=$(roles_get)
+    [ "$fresh_only" != 1 ] || assert_fresh_install "$no_service" "$roles"
     version=$(cat "$RELEASE_DIR/VERSION")
     current=$(current_version || true)
+    # The roles of an installation change with `roles set`, which stops what is left out; an install or upgrade keeps them.
+    if [ "$roles_given" = 1 ] && [ -n "$current" ] && [ "$roles" != "$(roles_get)" ]; then
+        die "this host runs the $(roles_get) role(s) already: change them with \`$PROG roles set $(printf '%s' "$roles" | tr ' ' ',')\`"
+    fi
     if [ "$update_only" = 1 ]; then
         [ -n "$current" ] && [ "$(readlink "$SERVER_DIR/current" 2>/dev/null || true)" = "releases/$current" ] &&
             [ -f "$SERVER_DIR/releases/$current/VERSION" ] && [ "$(cat "$SERVER_DIR/releases/$current/VERSION")" = "$current" ] ||
@@ -581,39 +841,31 @@ cmd_install() {
     *":$BIN_DIR:"*) ;;
     *) warn "$BIN_DIR is not on the PATH of this shell: open a new login (or add it to your shell profile) to run \`$PROG\` by name, or run $BIN_DIR/$PROG status" ;;
     esac
-    write_env_template
-    say "settings:   $ENV_FILE"
-    secure_data_dir
+    roles_set "$roles"
+    say "roles:      $roles"
+    case " $roles " in
+    *" daemon "*)
+        write_env_template
+        say "settings:   $ENV_FILE"
+        secure_data_dir
+        ;;
+    esac
+    case " $roles " in
+    *" backend "*)
+        write_backend_env_template
+        say "settings:   $BACKEND_ENV_FILE (backend)"
+        secure_backend_data_dir
+        ;;
+    esac
 
     if [ "$no_service" = 1 ] || ! have_systemd; then
         [ "$no_service" = 1 ] || warn "no systemd user manager here: the service is not installed"
-        say "Run the daemon in the foreground with:  $BIN_DIR/clowdy-server run"
+        case " $roles " in *" daemon "*) say "Run the daemon in the foreground with:  $BIN_DIR/clowdy-server run" ;; esac
+        case " $roles " in *" backend "*) say "Run the backend in the foreground with:  $BIN_DIR/clowdy-server backend run" ;; esac
         return 0
     fi
 
-    write_unit "$RELEASE_DIR" && unit_changed=1
-    sc daemon-reload
-    sc cat "$UNIT" >/dev/null 2>&1 || die "systemd does not see $UNIT_DIR/$UNIT"
-    sc enable "$UNIT" >/dev/null 2>&1 || die "could not enable $UNIT"
-    if service_active; then
-        if [ "$unit_changed" = 1 ]; then
-            sc_start restart || die "could not restart $UNIT"
-            say "service:    $UNIT restarted with the new unit"
-        else
-            say "service:    $UNIT is running already"
-        fi
-    else
-        sc_start start || die "could not start $UNIT (see: $PROG logs)"
-        say "service:    $UNIT started"
-    fi
-    ensure_linger
-
-    if wait_healthy "$HEALTH_WAIT"; then
-        report_healthy
-    else
-        warn "the daemon did not answer within ${HEALTH_WAIT}s ($(describe_wait_failure)); see: $PROG logs"
-        exit 1
-    fi
+    start_roles "$roles" "$RELEASE_DIR"
 }
 
 report_healthy() {
@@ -622,11 +874,16 @@ report_healthy() {
 }
 
 cmd_status() {
-    local current previous state enabled linger
+    local current previous state enabled linger failed=0
     current=$(current_version || true)
     previous=$(state_get previous)
     say "Clowdy server ${current:-$(cat "$RELEASE_DIR/VERSION" 2>/dev/null || echo unknown)}  (linux-$(host_arch))"
     say "install:  $SERVER_DIR${previous:+  (previous release: $previous)}"
+    say "roles:    $(roles_get)"
+    if has_role backend; then
+        backend_status || failed=1
+    fi
+    has_role daemon || return "$failed"
     say "data:     $(data_dir)"
     if have_systemd; then
         state=$(sc is-active "$UNIT" 2>/dev/null || true)
@@ -644,6 +901,24 @@ cmd_status() {
         say "daemon:   not answering ($(describe_wait_failure))"
         return 1
     fi
+    return "$failed"
+}
+
+# The backend's lines of `status`, and of `backend status`; false when it does not answer.
+backend_status() {
+    local state enabled
+    say "backend data: $(backend_data_dir)"
+    if have_systemd; then
+        state=$(sc is-active "$BACKEND_UNIT" 2>/dev/null || true)
+        enabled=$(sc is-enabled "$BACKEND_UNIT" 2>/dev/null || true)
+        say "backend service: ${state:-unknown}, ${enabled:-not installed}"
+    fi
+    if read_backend_health; then
+        say "backend:  healthy, pid $(backend_value pid), $(backend_value url), id $(backend_value backendId)"
+    else
+        say "backend:  not answering ($(describe_backend_failure))"
+        return 1
+    fi
 }
 
 warn_active_runs() {
@@ -653,6 +928,7 @@ warn_active_runs() {
 }
 
 cmd_start() {
+    need_daemon_role
     need_systemd
     sc_start start || die "could not start $UNIT (is it installed? run \`$PROG install\`)"
     if wait_healthy "$HEALTH_WAIT"; then
@@ -664,6 +940,7 @@ cmd_start() {
 }
 
 cmd_stop() {
+    need_daemon_role
     need_systemd
     warn_active_runs
     sc stop "$UNIT"
@@ -672,6 +949,7 @@ cmd_stop() {
 
 cmd_restart() {
     local old_pid=''
+    need_daemon_role
     need_systemd
     warn_active_runs
     old_pid=$(health_value pid)
@@ -711,6 +989,7 @@ cmd_logs() {
 cmd_run() {
     local current_dir
     [ $# -eq 0 ] || usage_error 'run takes no arguments'
+    need_daemon_role
     check_release_dir "$RELEASE_DIR"
     if service_active; then
         die "the service is running: stop it first (\`$PROG stop\`), or use \`$PROG status\`"
@@ -728,10 +1007,189 @@ cmd_run() {
 cmd_backup() {
     local dest dir
     [ $# -le 1 ] || usage_error 'backup takes one file name at most'
+    need_daemon_role
     dir=$(data_dir)
     dest=${1:-$dir/backups/manual-$(cat "$RELEASE_DIR/VERSION")-$(date -u +%Y%m%dT%H%M%SZ).db}
     ctl backup "$dir" "$dest" || exit 1
     say "$dest"
+}
+
+# ---- the backend role ---------------------------------------------------------------------------------------------------------------------------
+
+need_backend_role() {
+    has_role backend || die "the backend is not one of this host's roles ($(roles_get)): \`$PROG roles set $(roles_get | tr ' ' ','),backend\` adds it"
+}
+
+cmd_backend() {
+    local sub="${1:-}" old_pid='' dest dir follow=0 lines=200
+    [ $# -eq 0 ] || shift
+    case $sub in
+    prepare-data)
+        secure_backend_data_dir
+        return
+        ;;
+    print-unit)
+        ctl backend-unit "$HOME" "$SERVER_DIR" "$BACKEND_ENV_FILE"
+        return
+        ;;
+    '' | help) usage_error 'backend needs a command: status, start, stop, restart, logs, run, backup, admin' ;;
+    esac
+    need_backend_role
+    case $sub in
+    status)
+        backend_status
+        ;;
+    start)
+        need_systemd
+        sc_start start "$BACKEND_UNIT" || die "could not start $BACKEND_UNIT (is it installed? run \`$PROG roles\`)"
+        if wait_backend_healthy "$HEALTH_WAIT"; then
+            report_backend_healthy
+        else
+            warn "the backend did not answer within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+            exit 1
+        fi
+        ;;
+    stop)
+        need_systemd
+        sc stop "$BACKEND_UNIT"
+        say "stopped; paired machines reconnect when it starts again"
+        ;;
+    restart)
+        need_systemd
+        read_backend_health && old_pid=$(backend_value pid)
+        sc_start restart "$BACKEND_UNIT" || die "could not restart $BACKEND_UNIT"
+        if wait_backend_healthy "$HEALTH_WAIT" "$old_pid"; then
+            report_backend_healthy
+        else
+            warn "the backend did not answer within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+            exit 1
+        fi
+        ;;
+    logs)
+        while [ $# -gt 0 ]; do
+            case $1 in
+            -f | --follow) follow=1 ;;
+            -n)
+                [ $# -ge 2 ] || usage_error 'backend logs: -n needs a number'
+                lines=$2
+                shift
+                ;;
+            *) usage_error "backend logs: unknown option $1" ;;
+            esac
+            shift
+        done
+        case $lines in '' | *[!0-9]*) usage_error 'backend logs: -n needs a number' ;; esac
+        need_systemd
+        command -v journalctl >/dev/null 2>&1 || die 'journalctl is missing'
+        [ "$follow" = 0 ] || exec journalctl --user -u "$BACKEND_UNIT" -n "$lines" -f
+        journalctl --user -u "$BACKEND_UNIT" -n "$lines" --no-pager
+        ;;
+    run)
+        [ $# -eq 0 ] || usage_error 'backend run takes no arguments'
+        check_release_dir "$RELEASE_DIR"
+        ! backend_active || die "the backend service is running: stop it first (\`$PROG backend stop\`)"
+        CLOWDY_BACKEND_DATA_DIR=$(backend_data_dir)
+        export CLOWDY_BACKEND_DATA_DIR
+        load_env_file "$BACKEND_ENV_FILE"
+        secure_backend_data_dir
+        exec "$BUN" "$RELEASE_DIR/daemon/backend.js"
+        ;;
+    backup)
+        [ $# -le 1 ] || usage_error 'backend backup takes one file name at most'
+        dir=$(backend_data_dir)
+        dest=${1:-$dir/backups/manual-$(cat "$RELEASE_DIR/VERSION")-$(date -u +%Y%m%dT%H%M%SZ).db}
+        ctl backup "$dir" "$dest" --file backend.sqlite || exit 1
+        say "$dest"
+        ;;
+    admin)
+        # The administrative CLI signs in with the credential the backend wrote into its own folder; it never opens the database.
+        CLOWDY_BACKEND_DATA_DIR=$(backend_data_dir)
+        export CLOWDY_BACKEND_DATA_DIR
+        dir=$(env_file_get CLOWDY_BACKEND_CA "$BACKEND_ENV_FILE")
+        if [ -n "$dir" ]; then
+            CLOWDY_BACKEND_CA=$dir
+            export CLOWDY_BACKEND_CA
+        fi
+        exec "$BUN" "$RELEASE_DIR/daemon/backend-admin.js" "$@"
+        ;;
+    *) usage_error "unknown backend command: $sub" ;;
+    esac
+}
+
+# Pairs this host's daemon with backends and links its projects to Spaces (`src/backend/worker/cli.ts`), on the daemon's data folder; the
+# running daemon picks a change up within seconds.
+cmd_machine() {
+    [ $# -gt 0 ] || usage_error 'machine needs a command: pair <url> <code> [name] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>'
+    need_daemon_role
+    CLOWDY_DATA_DIR=$(data_dir)
+    export CLOWDY_DATA_DIR
+    exec "$BUN" "$RELEASE_DIR/daemon/machine.js" "$@"
+}
+
+# `roles` lists the roles and their services; `roles set <list>` starts the roles it adds and stops and disables those it leaves out. Data
+# and settings of a role that is left out stay where they are.
+cmd_roles() {
+    local sub="${1:-}" force=0 wanted current added='' removed='' role
+    if [ -z "$sub" ]; then
+        say "$(roles_get)"
+        if have_systemd; then
+            say "daemon service:  $(sc is-active "$UNIT" 2>/dev/null || true), $(sc is-enabled "$UNIT" 2>/dev/null || echo not installed)"
+            say "backend service: $(sc is-active "$BACKEND_UNIT" 2>/dev/null || true), $(sc is-enabled "$BACKEND_UNIT" 2>/dev/null || echo not installed)"
+        fi
+        return 0
+    fi
+    [ "$sub" = set ] || usage_error "unknown roles command: $sub"
+    shift
+    [ $# -ge 1 ] || usage_error 'roles set needs a list: daemon, backend or daemon,backend'
+    wanted=$(normalize_roles "$1")
+    shift
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --force) force=1 ;;
+        *) usage_error "roles set: unknown option $1" ;;
+        esac
+        shift
+    done
+    [ -n "$(current_version || true)" ] || die 'nothing is installed: unpack the package and run its install.sh'
+    acquire_lock
+    current=$(roles_get)
+    for role in daemon backend; do
+        case " $wanted " in
+        *" $role "*) case " $current " in *" $role "*) ;; *) added="$added $role" ;; esac ;;
+        *) case " $current " in *" $role "*) removed="$removed $role" ;; esac ;;
+        esac
+    done
+    if [ -z "$added$removed" ]; then
+        say "roles:      $current (unchanged)"
+        return 0
+    fi
+    case " $removed " in *" daemon "*) refuse_active_runs "$force" 'removing the daemon role' ;; esac
+    if have_systemd; then
+        for role in $removed; do
+            if [ "$role" = daemon ]; then
+                sc disable --now "$UNIT" >/dev/null 2>&1 || true
+                rm -f "$UNIT_DIR/$UNIT"
+            else
+                sc disable --now "$BACKEND_UNIT" >/dev/null 2>&1 || true
+                rm -f "$UNIT_DIR/$BACKEND_UNIT"
+            fi
+            say "stopped:    the $role role (its data and settings stay)"
+        done
+        [ -z "$removed" ] || sc daemon-reload
+    fi
+    roles_set "$wanted"
+    say "roles:      $wanted"
+    case " $added " in *" daemon "*) write_env_template; secure_data_dir ;; esac
+    case " $added " in *" backend "*) write_backend_env_template; secure_backend_data_dir ;; esac
+    if [ -z "$added" ]; then
+        return 0
+    fi
+    if ! have_systemd; then
+        warn "no systemd user manager here: run the roles in the foreground (\`$PROG run\`, \`$PROG backend run\`)"
+        return 0
+    fi
+    # shellcheck disable=SC2086
+    start_roles "$(normalize_roles "$(printf '%s ' $added)")" "$SERVER_DIR/current"
 }
 
 # Unpacks `tarball` beside the installed releases and upgrades to it.
@@ -823,10 +1281,16 @@ refuse_runs() {
 PREVIOUS_BEFORE=
 BACKUP_BEFORE=
 BACKUP_FROM_BEFORE=
+# What a failed upgrade has to put back: which services ran, and whether their units were rewritten.
+DAEMON_WAS_ACTIVE=0
+BACKEND_WAS_ACTIVE=0
+BACKEND_RESTARTED=0
+BACKEND_UNIT_CHANGED=0
 
 # The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
 upgrade_from_dir() {
     local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' stamp suffix unit_changed=0 data placed
+    local daemon_role=0 backend_role=0 backend_data backend_pid='' backend_backup=''
     check_release_dir "$src"
     new_ver=$(cat "$src/VERSION")
     old_ver=$(current_version)
@@ -834,18 +1298,46 @@ upgrade_from_dir() {
         say "Clowdy server $new_ver is installed and current already"
         return 0
     fi
-    refuse_active_runs 0 upgrade
+    has_role daemon && daemon_role=1
+    has_role backend && backend_role=1
+    [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
     data=$(data_dir)
+    backend_data=$(backend_data_dir)
 
     place_release "$src" "$new_ver"
     placed=$PLACED
-    if read_health; then
+    if [ "$daemon_role" = 1 ] && read_health; then
         old_pid=$(health_value pid)
     fi
-    service_active && was_active=1
+    [ "$daemon_role" = 0 ] || ! service_active || was_active=1
+    DAEMON_WAS_ACTIVE=$was_active
+    BACKEND_WAS_ACTIVE=0
+    BACKEND_UNIT_CHANGED=0
+    if [ "$backend_role" = 1 ]; then
+        backend_active && BACKEND_WAS_ACTIVE=1
+        read_backend_health && backend_pid=$(backend_value pid)
+        # The backend never migrates its database (a release with another schema refuses it and the upgrade is rolled back), so this copy is
+        # for recovery by hand, not for `rollback --restore-backup`.
+        if [ -f "$backend_data/backend.sqlite" ]; then
+            stamp=$(date -u +%Y%m%dT%H%M%SZ)
+            backend_backup=$backend_data/backups/pre-upgrade-$stamp-from-$old_ver.db
+            suffix=0
+            while [ -e "$backend_backup" ] || [ -L "$backend_backup" ]; do
+                suffix=$((suffix + 1))
+                backend_backup=$backend_data/backups/pre-upgrade-$stamp-retry-$(printf '%08d' "$suffix")-from-$old_ver.db
+            done
+            if ! ctl backup "$backend_data" "$backend_backup" --file backend.sqlite; then
+                [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+                die "the backend database could not be backed up, so nothing was changed"
+            fi
+            say "backup:    $backend_backup (backend)"
+        fi
+    fi
 
     # A consistent copy of the database before anything changes. A new version may migrate it, and an old one cannot read a migrated database.
-    if [ -f "$data/clowdy.db" ]; then
+    if [ "$daemon_role" = 0 ]; then
+        :
+    elif [ -f "$data/clowdy.db" ]; then
         stamp=$(date -u +%Y%m%dT%H%M%SZ)
         backup_file=$data/backups/pre-upgrade-$stamp-from-$old_ver.db
         suffix=0
@@ -862,7 +1354,7 @@ upgrade_from_dir() {
         say "backup:    none (no database yet)"
     fi
 
-    refuse_active_runs 0 upgrade
+    [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
     PREVIOUS_BEFORE=$(state_get previous)
     BACKUP_BEFORE=$(state_get backup)
     BACKUP_FROM_BEFORE=$(state_get backup_from)
@@ -876,11 +1368,17 @@ upgrade_from_dir() {
     say "release:   $old_ver -> $new_ver"
 
     if have_systemd; then
-        if write_unit "$SERVER_DIR/releases/$new_ver"; then
+        if [ "$daemon_role" = 1 ] && write_unit "$SERVER_DIR/releases/$new_ver"; then
             unit_changed=1
             sc daemon-reload
         fi
-        if [ "$was_active" = 1 ]; then
+        if [ "$backend_role" = 1 ] && write_backend_unit "$SERVER_DIR/releases/$new_ver"; then
+            BACKEND_UNIT_CHANGED=1
+            sc daemon-reload
+        fi
+        if [ "$daemon_role" = 0 ]; then
+            :
+        elif [ "$was_active" = 1 ]; then
             sc_start restart || true
             if wait_healthy "$HEALTH_WAIT" "$new_ver" "$old_pid"; then
                 say "daemon:    healthy as $new_ver (pid $(health_value pid), protocol $(health_value protocol))"
@@ -892,11 +1390,25 @@ upgrade_from_dir() {
         else
             say "service:   was not running, left stopped (start it with \`$PROG start\`)"
         fi
+        if [ "$BACKEND_WAS_ACTIVE" = 1 ]; then
+            BACKEND_RESTARTED=1
+            sc_start restart "$BACKEND_UNIT" || true
+            if wait_backend_healthy "$HEALTH_WAIT" "$backend_pid"; then
+                say "backend:   healthy on $new_ver (pid $(backend_value pid))"
+            else
+                warn "the new backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); a release with another backend schema refuses the existing database"
+                roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed" "$placed"
+                exit $?
+            fi
+        elif [ "$backend_role" = 1 ]; then
+            say "backend:   was not running, left stopped (start it with \`$PROG backend start\`)"
+        fi
     else
-        say "The daemon does not run under systemd here: restart it to use the new release (\`$PROG run\`)"
+        say "No systemd here: restart the roles in the foreground to use the new release (\`$PROG run\`, \`$PROG backend run\`)"
     fi
     prune_releases
-    prune_backups "$data"
+    [ "$daemon_role" = 0 ] || prune_backups "$data"
+    [ "$backend_role" = 0 ] || prune_backups "$backend_data"
     say "Upgraded to $new_ver. The previous release $old_ver is kept: \`$PROG rollback\` goes back."
 }
 
@@ -909,12 +1421,31 @@ roll_back_failed_upgrade() {
     # What `rollback` knew before this attempt stays true.
     if [ -n "$PREVIOUS_BEFORE" ]; then state_set previous "$PREVIOUS_BEFORE"; else state_clear previous; fi
     if [ -n "$BACKUP_BEFORE" ]; then backup_state_set "$BACKUP_BEFORE" "$BACKUP_FROM_BEFORE"; else backup_state_clear; fi
-    if [ "$unit_changed" = 1 ]; then
-        write_unit "$SERVER_DIR/releases/$old_ver" || true
+    if [ "$unit_changed" = 1 ] || [ "$BACKEND_UNIT_CHANGED" = 1 ]; then
+        [ "$unit_changed" = 0 ] || write_unit "$SERVER_DIR/releases/$old_ver" || true
+        [ "$BACKEND_UNIT_CHANGED" = 0 ] || write_backend_unit "$SERVER_DIR/releases/$old_ver" || true
         sc daemon-reload
+    fi
+    # The backend's database was not changed by the new release (it refuses another schema rather than migrating), so only a restart, and
+    # only when it was restarted onto the new release: a daemon that failed first leaves it running the old one.
+    if [ "$BACKEND_RESTARTED" = 1 ]; then
+        sc_start restart "$BACKEND_UNIT" || true
+        if wait_backend_healthy "$HEALTH_WAIT"; then
+            say "backend:   healthy again on $old_ver"
+        else
+            warn "the backend does not start on $old_ver either: see \`$PROG backend logs\`"
+            BACKEND_WAS_ACTIVE=failed
+        fi
+    fi
+    if [ "$DAEMON_WAS_ACTIVE" = 0 ]; then
+        [ "$BACKEND_WAS_ACTIVE" != failed ] || return "$EXIT_ROLLBACK_FAILED"
+        [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
+        say "The upgrade to $new_ver failed and $old_ver is in place as before"
+        return "$EXIT_ROLLED_BACK"
     fi
     sc_start restart || true
     if wait_healthy "$HEALTH_WAIT" "$old_ver"; then
+        [ "$BACKEND_WAS_ACTIVE" != failed ] || return "$EXIT_ROLLBACK_FAILED"
         [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
         prune_backups "$data"
         say "daemon:    healthy again as $old_ver"
@@ -927,6 +1458,7 @@ roll_back_failed_upgrade() {
         restore_database "$backup_file" "$data"
         sc_start start || true
         if wait_healthy "$HEALTH_WAIT" "$old_ver"; then
+            [ "$BACKEND_WAS_ACTIVE" != failed ] || return "$EXIT_ROLLBACK_FAILED"
             [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
             say "daemon:    healthy again as $old_ver, on the database copy taken before the upgrade"
             return "$EXIT_ROLLED_BACK"
@@ -947,7 +1479,7 @@ restore_database() {
 }
 
 cmd_rollback() {
-    local force=0 restore=0 previous current target backup_file backup_from data was_active=0 old_pid=0 switch=1
+    local force=0 restore=0 previous current target backup_file backup_from data was_active=0 old_pid=0 switch=1 backend_pid='' backend_failed=0
     while [ $# -gt 0 ]; do
         case $1 in
         --force) force=1 ;;
@@ -977,10 +1509,14 @@ cmd_rollback() {
         fi
     fi
     check_release_dir "$SERVER_DIR/releases/$target"
+    [ "$restore" = 0 ] || has_role daemon || die "--restore-backup puts back the daemon's database, and the daemon is not one of this host's roles"
+    # A release from before roles has no backend: the backend unit would start nothing.
+    ! has_role backend || [ -f "$SERVER_DIR/releases/$target/daemon/backend.js" ] ||
+        die "$target has no backend role: leave it out first (\`$PROG roles set daemon\`), or stay on $current"
     refuse_active_runs "$force" rollback
 
-    service_wanted && was_active=1
-    if read_health; then
+    ! has_role daemon || ! service_wanted || was_active=1
+    if has_role daemon && read_health; then
         old_pid=$(health_value pid)
     fi
     # A copy cannot be put under a daemon that is running outside the service: it would be writing to the file that is replaced.
@@ -1015,7 +1551,24 @@ cmd_rollback() {
     else
         backup_state_clear
     fi
-    if have_systemd; then
+    if have_systemd && has_role backend; then
+        if write_backend_unit "$SERVER_DIR/releases/$target"; then
+            sc daemon-reload
+        fi
+        if [ "$switch" = 1 ] && backend_active; then
+            read_backend_health && backend_pid=$(backend_value pid)
+            sc_start restart "$BACKEND_UNIT" || true
+            if wait_backend_healthy "$HEALTH_WAIT" "$backend_pid"; then
+                say "backend:   healthy on $target (pid $(backend_value pid))"
+            else
+                warn "the backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+                backend_failed=1
+            fi
+        fi
+    fi
+    if ! has_role daemon; then
+        :
+    elif have_systemd; then
         if write_unit "$SERVER_DIR/releases/$target"; then
             sc daemon-reload
         fi
@@ -1040,6 +1593,7 @@ cmd_rollback() {
     else
         say "Start the daemon with \`$PROG run\`"
     fi
+    [ "$backend_failed" = 0 ] || exit 1
     if [ "$switch" = 1 ]; then
         say "Rolled back to $previous."
     else
@@ -1048,7 +1602,7 @@ cmd_rollback() {
 }
 
 cmd_uninstall() {
-    local purge=0 yes=0 data answer
+    local purge=0 yes=0 data answer backend_data purge_backend=0
     while [ $# -gt 0 ]; do
         case $1 in
         --purge) purge=1 ;;
@@ -1079,9 +1633,28 @@ cmd_uninstall() {
         /*) ;;
         *) die "the data folder is not an absolute path: $data" ;;
         esac
-        [ -f "$data/clowdy.db" ] || [ -f "$data/daemon.json" ] || [ -f "$data/daemon.lock" ] || die "$data does not look like a Clowdy data folder (no clowdy.db or daemon.json): not purging it"
+        if has_role daemon || [ -e "$data" ]; then
+            [ -f "$data/clowdy.db" ] || [ -f "$data/daemon.json" ] || [ -f "$data/daemon.lock" ] || die "$data does not look like a Clowdy data folder (no clowdy.db or daemon.json): not purging it"
+        fi
+        # The backend's folder goes too when it is plainly the backend's: its database, its endpoint record or its credentials are there.
+        backend_data=$(backend_data_dir)
+        case $backend_data in
+        '' | / | "$HOME" | "$HOME"/ | "$data" | "$data"/) ;;
+        /*)
+            # Never a folder that holds the home folder, the daemon's data or the releases: those are not the backend's alone.
+            case ${HOME%/}/ in "${backend_data%/}"/*) backend_data= ;; esac
+            case ${data%/}/ in "${backend_data%/}"/*) backend_data= ;; esac
+            case ${SERVER_DIR%/}/ in "${backend_data%/}"/*) backend_data= ;; esac
+            if [ -z "$backend_data" ]; then
+                warn "the backend's data folder $(backend_data_dir) holds other folders too: not purging it"
+            elif [ -f "$backend_data/backend.sqlite" ] || [ -f "$backend_data/endpoint.json" ] || [ -f "$backend_data/local-credentials.json" ]; then
+                purge_backend=1
+            fi
+            ;;
+        esac
         if [ "$yes" = 0 ]; then
             [ -t 0 ] || die "--purge deletes every chat, task and token in $data: run it with --yes to confirm"
+            [ "$purge_backend" = 0 ] || printf 'It also deletes the backend in %s: every user, team, Space, task and machine pairing it holds.\n' "$backend_data"
             printf 'This deletes everything in %s (chats, tasks, settings, the access token).\nType "purge" to continue: ' "$data"
             read -r answer
             [ "$answer" = purge ] || die 'not purged'
@@ -1094,11 +1667,17 @@ cmd_uninstall() {
         sc disable --now "$UNIT" >/dev/null 2>&1 || true
         sc reset-failed "$UNIT" >/dev/null 2>&1 || true
     fi
-    if [ -f "$UNIT_DIR/$UNIT" ]; then
-        rm -f "$UNIT_DIR/$UNIT"
-        have_systemd && sc daemon-reload
-        say "removed:   $UNIT_DIR/$UNIT"
+    if have_systemd; then
+        sc disable --now "$BACKEND_UNIT" >/dev/null 2>&1 || true
+        sc reset-failed "$BACKEND_UNIT" >/dev/null 2>&1 || true
     fi
+    for answer in "$UNIT" "$BACKEND_UNIT"; do
+        if [ -f "$UNIT_DIR/$answer" ]; then
+            rm -f "$UNIT_DIR/$answer"
+            have_systemd && sc daemon-reload
+            say "removed:   $UNIT_DIR/$answer"
+        fi
+    done
     if [ -L "$BIN_DIR/clowdy-server" ]; then
         case $(readlink "$BIN_DIR/clowdy-server") in
         "$SERVER_DIR"/*)
@@ -1116,8 +1695,18 @@ cmd_uninstall() {
         rm -rf "$data"
         rm -f "$ENV_FILE"
         say "removed:   $data and $ENV_FILE"
+        if [ "$purge_backend" = 1 ]; then
+            rm -rf "$backend_data"
+            say "removed:   $backend_data (backend)"
+        fi
+        # The settings name the backend folder: they stay with a folder that was kept.
+        if [ -f "$BACKEND_ENV_FILE" ] && { [ "$purge_backend" = 1 ] || [ ! -e "$backend_data" ]; }; then
+            rm -f "$BACKEND_ENV_FILE"
+            say "removed:   $BACKEND_ENV_FILE"
+        fi
     else
         say "kept:      $data (the database, the token and the chats), and $ENV_FILE"
+        [ ! -e "$(backend_data_dir)" ] || say "kept:      $(backend_data_dir) (the backend), and $BACKEND_ENV_FILE"
         say "           reinstall to pick them up again, or run \`uninstall --purge\` to delete them"
     fi
     # What this script made and nothing else: a folder that still holds something of the account's stays.
@@ -1213,6 +1802,9 @@ main() {
     upgrade) cmd_upgrade "$@" ;;
     rollback) cmd_rollback "$@" ;;
     uninstall) cmd_uninstall "$@" ;;
+    roles) cmd_roles "$@" ;;
+    backend) cmd_backend "$@" ;;
+    machine) cmd_machine "$@" ;;
     print-unit) cmd_print_unit "$@" ;;
     prepare-data) cmd_prepare_data "$@" ;;
     --version | version | -V) cmd_version ;;

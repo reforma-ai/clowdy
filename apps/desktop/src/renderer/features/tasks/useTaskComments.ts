@@ -74,7 +74,11 @@ export function useTaskComments(taskId: TaskId): { state: TaskComments; retry: (
         const timer = setTimeout(
             () => {
                 readComments(
-                    cursor => transport.getTaskComments(taskId, { limit: COMMENTS_PAGE_SIZE, cursor }),
+                    // A Space of a backend has its comments there, whole in one read.
+                    cursor =>
+                        project.source
+                            ? project.source.comments(taskId)
+                            : transport.getTaskComments(taskId, { limit: COMMENTS_PAGE_SIZE, cursor }),
                     () => isCurrent
                 ).then(
                     state => {
@@ -104,7 +108,7 @@ export function useTaskComments(taskId: TaskId): { state: TaskComments; retry: (
             isCurrent = false;
             clearTimeout(timer);
         };
-    }, [transport, taskId, revision, attempt]);
+    }, [transport, project, taskId, revision, attempt]);
 
     return {
         // What was read for another task is not this task's.

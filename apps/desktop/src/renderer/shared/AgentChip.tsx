@@ -1,6 +1,7 @@
 import { Chip } from '@clowdy/components/Chip';
 
 import { AgentMark } from '../features/agents/AgentMark';
+import { isClaimRun } from '../features/backends/taskMapping';
 import { useProjectUi } from '../stores';
 import { useRunLabel } from './useRunLabel';
 
@@ -23,7 +24,8 @@ export function AgentChip({ run, onPress, className }: AgentChipProps) {
             className={className}
             icon={<AgentMark engine={run.engine} size={12} />}
             tooltip={label}
-            onPress={onPress ?? (() => ui.openRun(run.id))}
+            // A claim names an agent on another machine: there is no run of this computer to open.
+            onPress={onPress ?? (isClaimRun(run) ? undefined : () => ui.openRun(run.id))}
         >
             {label}
         </Chip>

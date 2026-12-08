@@ -1,0 +1,498 @@
+import { MAX_TASK_DEPTH } from '@clowdy/protocol';
+import { z } from 'zod';
+
+import { invalid } from '../errors';
+import { defineTool, taskRef } from './tool-kit';
+
+import type {
+    BackendTask,
+    BackendTaskBoard,
+    BackendTaskClaim,
+    BackendTaskComment,
+    BackendTaskDetail,
+    BackendTaskLocation,
+    BackendTaskReference,
+    BackendUser,
+    Run,
+} from '@clowdy/protocol';
+import type { BackendTaskClient } from '../backend/client';
+import type { ToolDefinition } from '../engine/types';
+
+const REFERENCE =
+    'A path relative to a Space folder, written as <folderId>:<path>; a bare path uses the folder "default"';
+const statusField = z
+    .string()
+    .optional()
+    .describe('A status by id, name ("In progress") or category (todo, active, ...)');
+const referencesField = z.array(z.string()).optional().describe(`Files and folders the task points at. ${REFERENCE}`);
+
+function reference(text: string): BackendTaskReference {
+    const match = /^([^:/\\]+):(.+)$/.exec(text.trim());
+    return match ? { folderId: match[1], path: match[2] } : { folderId: 'default', path: text.trim() };
+}
+
+const spell = (item: BackendTaskReference) => `${item.folderId}:${item.path}`;
+
+/**
+ * The task tools of a run whose project is linked to a collaboration backend Space. They carry the same names, so `clowdy task ...`
+ * and MCP calls keep working, but every read and write goes to the backend with this machine's worker credential and the run's chat
+ * and run IDs: agents and members read and write the same rows. The chat task list is the backend chat's: a run whose chat is not a
+ * backend chat of this machine gets an explicit error from `task_link` and `mine`, and `task_create` says `linked: false`.
+ */
+export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefinition[] {
+    const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
+    const detail = (taskId: string) => client.request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
+    const assignees = () => client.request<BackendUser[]>('GET', '/assignees');
+    const chatPath = () => {
+        if (!run.chatId) throw invalid('This run has no chat');
+        return `/chats/${encodeURIComponent(run.chatId)}/tasks`;
+    };
+    const chatTasks = () => client.request<BackendTask[]>('GET', chatPath());
+
+    async function assigneeId(value: string): Promise<string> {
+        const users = await assignees();
+        const byId = users.find(user => user.id === value);
+        if (byId) return byId.id;
+        const named = users.filter(user => user.name.toLowerCase() === value.trim().toLowerCase());
+        if (named.length !== 1)
+            throw invalid(
+                `${named.length ? 'Several members are' : 'No member is'} named ${value}; members: ${users.map(user => `${user.name} (${user.id})`).join(', ')}`
+            );
+        return named[0].id;
+    }
+
+    function describe(
+        task: BackendTask,
+        context: Pick<BackendTaskBoard, 'statuses' | 'labels' | 'tasks'>,
+        users: BackendUser[]
+    ) {
+        const keyOf = (id: string) => context.tasks.find(item => item.id === id)?.key ?? id;
+        return {
+            id: task.id,
+            key: task.key,
+            title: task.title,
+            status: context.statuses.find(status => status.id === task.statusId)?.name ?? task.statusId,
+            ...(task.description && { description: task.description }),
+            ...(task.parentId && { parent: keyOf(task.parentId) }),
+            ...(task.dependsOn.length > 0 && { dependsOn: task.dependsOn.map(keyOf) }),
+            ...(task.labelIds.length > 0 && {
+                labels: task.labelIds.map(id => context.labels.find(label => label.id === id)?.name ?? id),
+            }),
+            ...(task.references.length > 0 && { references: task.references.map(spell) }),
+            assignee: task.assigneeUserId
+                ? { id: task.assigneeUserId, name: users.find(user => user.id === task.assigneeUserId)?.name }
+                : null,
+            claim: task.claim,
+            ...(task.locations.length > 0 && { locations: task.locations }),
+            ...(task.archivedAt !== null && { archivedAt: task.archivedAt }),
+            revision: task.revision,
+            backendId: task.backendId,
+            spaceId: task.spaceId,
+        };
+    }
+
+    /** Keys of task IDs, archived ones included (the board lists only tasks on it). */
+    async function keys(ids: string[]): Promise<string[]> {
+        return Promise.all(ids.map(async id => (await detail(id)).task.key));
+    }
+
+    async function described(task: BackendTask) {
+        const [context, users] = await Promise.all([board(), assignees()]);
+        return describe(task, context, users);
+    }
+
+    return [
+        defineTool(
+            'task_list',
+            "Lists the Space's tasks from its collaboration backend: open ones unless all is set. Shows statuses, each task's status, assignee and claim.",
+            z.strictObject({
+                query: z.string().optional().describe('Words in the title or key'),
+                status: statusField,
+                all: z.boolean().optional().describe('Include Done and Canceled tasks'),
+                assignee: z.string().optional().describe('Only tasks assigned to this member, by user id or name'),
+                mine: z.boolean().optional().describe("Only tasks in this chat's task list"),
+                archived: z
+                    .boolean()
+                    .optional()
+                    .describe('List the archive instead, latest batch first; pass the returned cursor as after'),
+                after: z.string().optional().describe('The cursor of the previous archive page'),
+                limit: z.number().int().min(1).max(100).optional(),
+            }),
+            async input => {
+                if (input.archived) {
+                    const query = new URLSearchParams({
+                        ...(input.limit && { limit: String(input.limit) }),
+                        ...(input.after && { after: input.after }),
+                    });
+                    const page = await client.request<{ tasks: BackendTask[]; nextCursor: string | null }>(
+                        'GET',
+                        `/archive${query.size ? `?${query}` : ''}`
+                    );
+                    return {
+                        tasks: page.tasks.map(task => ({
+                            key: task.key,
+                            title: task.title,
+                            archivedAt: task.archivedAt,
+                        })),
+                        nextCursor: page.nextCursor,
+                    };
+                }
+                const [context, users] = await Promise.all([board(), assignees()]);
+                const linked = input.mine ? new Set((await chatTasks()).map(task => task.id)) : undefined;
+                const status = input.status?.trim().toLowerCase();
+                const closed = new Set(
+                    context.statuses.filter(item => ['done', 'canceled'].includes(item.category)).map(item => item.id)
+                );
+                const assignee = input.assignee === undefined ? undefined : await assigneeId(input.assignee);
+                const tasks = context.tasks.filter(task => {
+                    const taskStatus = context.statuses.find(item => item.id === task.statusId);
+                    if (!input.all && !status && closed.has(task.statusId)) return false;
+                    if (
+                        status &&
+                        taskStatus?.id !== input.status &&
+                        taskStatus?.name.toLowerCase() !== status &&
+                        taskStatus?.category !== status
+                    )
+                        return false;
+                    if (assignee !== undefined && task.assigneeUserId !== assignee) return false;
+                    if (linked && !linked.has(task.id)) return false;
+                    const words = input.query?.trim().toLowerCase();
+                    return !words || `${task.key} ${task.title}`.toLowerCase().includes(words);
+                });
+                return {
+                    spaceId: context.space.id,
+                    revision: context.revision,
+                    statuses: context.statuses.map(item => `${item.name} (${item.category})`),
+                    tasks: tasks.map(task => {
+                        const item = describe(task, context, users);
+                        return {
+                            key: item.key,
+                            title: item.title,
+                            status: item.status,
+                            assignee: item.assignee,
+                            ...(item.parent && { parent: item.parent }),
+                            ...(task.claim && { claimedBy: { chatId: task.claim.chatId, state: task.claim.state } }),
+                        };
+                    }),
+                };
+            },
+            { cli: {} }
+        ),
+        defineTool(
+            'task_get',
+            'Reads one task from the collaboration backend: description, status, assignee, labels, references, claim, machine-qualified locations, children, dependents and comments.',
+            z.strictObject({ taskId: taskRef }),
+            async input => {
+                const [result, context, users] = await Promise.all([detail(input.taskId), board(), assignees()]);
+                const keyOf = (id: string) => context.tasks.find(item => item.id === id)?.key ?? id;
+                return {
+                    task: {
+                        ...describe(result.task, context, users),
+                        children: result.children.map(keyOf),
+                        dependents: result.dependents.map(keyOf),
+                        comments: result.comments,
+                    },
+                };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_assignees',
+            "Lists the members of the Space's team who can be assigned a task.",
+            z.strictObject({}),
+            async () => ({ users: await assignees() }),
+            { cli: {} }
+        ),
+        defineTool(
+            'task_create',
+            'Creates a task in the Space on its collaboration backend. Without a status it starts in To do.',
+            z.strictObject({
+                title: z.string().min(1),
+                description: z.string().optional(),
+                dependsOn: z.array(taskRef).optional(),
+                parent: taskRef.optional().describe(`The task the new one is part of; up to ${MAX_TASK_DEPTH} levels`),
+                references: referencesField,
+                labels: z.array(z.string()).optional().describe('Label names; a new name makes a label'),
+                status: statusField,
+                assignee: z.string().optional().describe('A member by user id or name (task_assignees lists them)'),
+            }),
+            async input => {
+                const task = await client.request<BackendTask>('POST', '/tasks', {
+                    title: input.title,
+                    description: input.description,
+                    dependsOn: input.dependsOn,
+                    parent: input.parent,
+                    references: input.references?.map(reference),
+                    labels: input.labels,
+                    status: input.status,
+                    assigneeUserId: input.assignee === undefined ? undefined : await assigneeId(input.assignee),
+                });
+                // The new task joins this chat's task list when the chat is a backend chat of this machine; the result says when not.
+                let linked: true | { linked: false; reason: string } = true;
+                try {
+                    await client.request('POST', chatPath(), { taskId: task.id });
+                } catch (error) {
+                    linked = { linked: false, reason: error instanceof Error ? error.message : 'failed' };
+                }
+                return { task: await described(task), ...(linked !== true && linked) };
+            },
+            { cli: {} }
+        ),
+        defineTool(
+            'task_update',
+            'Changes a task on the collaboration backend. Adding or removing labels or dependencies is checked against the revision read first: a concurrent change fails with a conflict instead of being overwritten.',
+            z.strictObject({
+                taskId: taskRef,
+                title: z.string().min(1).optional(),
+                description: z.string().optional().describe('The whole new text'),
+                status: statusField,
+                dependsOn: z.array(taskRef).optional().describe('The complete list'),
+                addDependsOn: z.array(taskRef).optional(),
+                removeDependsOn: z.array(taskRef).optional(),
+                parent: taskRef.optional(),
+                clearParent: z.boolean().optional(),
+                references: referencesField,
+                addLabels: z.array(z.string()).optional(),
+                removeLabels: z.array(z.string()).optional(),
+                assignee: z.string().optional().describe('A member by user id or name'),
+                unassign: z.boolean().optional(),
+                expectedRevision: z
+                    .number()
+                    .int()
+                    .optional()
+                    .describe('Fail with a conflict unless the task is at this revision'),
+            }),
+            async input => {
+                if (input.dependsOn && (input.addDependsOn || input.removeDependsOn))
+                    throw invalid(
+                        'dependsOn is the whole list; do not combine it with addDependsOn or removeDependsOn'
+                    );
+                if (input.parent !== undefined && input.clearParent)
+                    throw invalid('Give parent or clearParent, not both');
+                if (input.assignee !== undefined && input.unassign)
+                    throw invalid('Give assignee or unassign, not both');
+                const relative = input.addDependsOn || input.removeDependsOn || input.addLabels || input.removeLabels;
+                let expectedRevision = input.expectedRevision;
+                let dependsOn = input.dependsOn;
+                let labels: string[] | undefined;
+                if (relative) {
+                    const [current, context] = await Promise.all([detail(input.taskId), board()]);
+                    expectedRevision ??= current.task.revision;
+                    const keyOf = (id: string) => context.tasks.find(item => item.id === id)?.key ?? id;
+                    const same = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
+                    if (input.addDependsOn || input.removeDependsOn) {
+                        const removed = await Promise.all(
+                            (input.removeDependsOn ?? []).map(async ref => (await detail(ref)).task.id)
+                        );
+                        dependsOn = [
+                            ...current.task.dependsOn.filter(id => !removed.includes(id)).map(keyOf),
+                            ...(input.addDependsOn ?? []),
+                        ];
+                    }
+                    if (input.addLabels || input.removeLabels) {
+                        const names = current.task.labelIds.map(
+                            id => context.labels.find(label => label.id === id)?.name ?? id
+                        );
+                        labels = [
+                            ...names.filter(name => !(input.removeLabels ?? []).some(other => same(other, name))),
+                            ...(input.addLabels ?? []).filter(name => !names.some(other => same(other, name))),
+                        ];
+                    }
+                }
+                const task = await client.request<BackendTask>('PATCH', `/tasks/${encodeURIComponent(input.taskId)}`, {
+                    title: input.title,
+                    description: input.description,
+                    status: input.status,
+                    dependsOn,
+                    parent: input.clearParent ? null : input.parent,
+                    references: input.references?.map(reference),
+                    labels,
+                    assigneeUserId: input.unassign
+                        ? null
+                        : input.assignee === undefined
+                          ? undefined
+                          : await assigneeId(input.assignee),
+                    expectedRevision,
+                });
+                return { task: await described(task) };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_comment',
+            'Adds a Markdown comment to a task on the collaboration backend, authored by this run.',
+            z.strictObject({ taskId: taskRef, body: z.string() }),
+            async input => ({
+                comment: await client.request<BackendTaskComment>(
+                    'POST',
+                    `/tasks/${encodeURIComponent(input.taskId)}/comments`,
+                    { body: input.body }
+                ),
+            }),
+            { cli: { positional: ['taskId', 'body'], stdin: 'body' } }
+        ),
+        defineTool(
+            'task_comments',
+            'Reads all comments of a task on the collaboration backend.',
+            z.strictObject({ taskId: taskRef }),
+            async input => ({ comments: (await detail(input.taskId)).comments }),
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_claim',
+            'Claims a task for this chat on this machine. One chat holds a task at a time: a claim held by another chat fails with a conflict. The claim is recorded as pending, then accepted.',
+            z.strictObject({ taskId: taskRef }),
+            async input => {
+                if (!run.chatId) throw invalid('This run has no chat');
+                const pending = await client.request<BackendTaskClaim>(
+                    'POST',
+                    `/tasks/${encodeURIComponent(input.taskId)}/claims`
+                );
+                if (pending.state === 'accepted') return { claim: pending };
+                try {
+                    return {
+                        claim: await client.request<BackendTaskClaim>('POST', `/claims/${pending.id}`, {
+                            state: 'accepted',
+                        }),
+                    };
+                } catch (error) {
+                    // The claim stays pending on the backend: say so, so nobody assumes the work started.
+                    throw invalid(
+                        `Claim ${pending.id} was recorded but not accepted (${error instanceof Error ? error.message : 'unknown'}); task_release can drop it`
+                    );
+                }
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_release',
+            "Ends this chat's claim on a task: released when the work stops normally, failed with a reason otherwise.",
+            z.strictObject({ taskId: taskRef, failed: z.string().optional().describe('Why the work failed') }),
+            async input => {
+                const { task } = await detail(input.taskId);
+                if (!task.claim || task.claim.chatId !== client.chatId)
+                    throw invalid(`This chat holds no claim on ${task.key}`);
+                return {
+                    claim: await client.request<BackendTaskClaim>('POST', `/claims/${task.claim.id}`, {
+                        state: input.failed ? 'failed' : 'released',
+                        reason: input.failed,
+                    }),
+                };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_location_add',
+            'Declares where this task’s work lives on this machine: an absolute checkout path, optionally an HTTPS pull request URL. The backend records the machine, chat and run.',
+            z.strictObject({ taskId: taskRef, path: z.string(), prUrl: z.string().optional() }),
+            async input => ({
+                location: await client.request<BackendTaskLocation>(
+                    'POST',
+                    `/tasks/${encodeURIComponent(input.taskId)}/locations`,
+                    { path: input.path, prUrl: input.prUrl }
+                ),
+            }),
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_link',
+            "Lists an existing task in this chat's task list on the collaboration backend. Archived and canceled tasks are refused. Does not change its status or claim it. Repeating the call is safe.",
+            z.strictObject({ taskId: taskRef }),
+            async input => {
+                await client.request('POST', chatPath(), { taskId: input.taskId });
+                return { task: await described((await detail(input.taskId)).task) };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_archive',
+            "Archives closed tasks on the collaboration backend, each with every task inside it. An open task is refused unless cancel moves it to Canceled; a task claimed by another chat is refused (this chat's own claim is released). Tasks are archived one by one in the given order: on an error the result names those already archived.",
+            z.strictObject({
+                taskId: z.array(taskRef).min(1).describe('The tasks to archive, each by key'),
+                cancel: z.boolean().optional().describe('Cancel the open tasks among them first'),
+            }),
+            async input => {
+                const archived: string[] = [];
+                const canceled: string[] = [];
+                for (const taskId of input.taskId) {
+                    try {
+                        const result = await client.request<{ archived: string[]; canceled: string[] }>(
+                            'POST',
+                            `/tasks/${encodeURIComponent(taskId)}/archive`,
+                            { cancel: input.cancel ?? false }
+                        );
+                        archived.push(...result.archived);
+                        canceled.push(...result.canceled);
+                    } catch (error) {
+                        throw invalid(
+                            `${taskId}: ${error instanceof Error ? error.message : 'failed'}${archived.length ? `; already archived: ${(await keys(archived)).join(', ')}` : ''}`
+                        );
+                    }
+                }
+                return {
+                    archived: await keys(archived),
+                    ...(canceled.length > 0 && { canceled: await keys(canceled) }),
+                };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_unarchive',
+            'Brings archived tasks back to the board on the collaboration backend, each with the tasks archived together with it. A task whose parent is archived is refused: restore the parent first.',
+            z.strictObject({
+                taskId: z.array(taskRef).min(1).describe('The archived tasks to bring back, each by key'),
+            }),
+            async input => {
+                const restored: string[] = [];
+                for (const taskId of input.taskId) {
+                    try {
+                        const result = await client.request<{ restored: string[] }>(
+                            'POST',
+                            `/tasks/${encodeURIComponent(taskId)}/unarchive`
+                        );
+                        restored.push(...result.restored);
+                    } catch (error) {
+                        throw invalid(
+                            `${taskId}: ${error instanceof Error ? error.message : 'failed'}${restored.length ? `; already restored: ${(await keys(restored)).join(', ')}` : ''}`
+                        );
+                    }
+                }
+                return { restored: await keys(restored) };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_location_update',
+            'Updates one declared place on this machine by its ID. Set clearPr to remove its pull request.',
+            z.strictObject({
+                taskId: taskRef,
+                locationId: z.string(),
+                path: z.string().optional(),
+                prUrl: z.string().optional(),
+                clearPr: z.boolean().optional(),
+            }),
+            async input => {
+                if (input.clearPr && input.prUrl !== undefined) throw invalid('Use prUrl or clearPr, not both');
+                return {
+                    location: await client.request<BackendTaskLocation>(
+                        'PATCH',
+                        `/tasks/${encodeURIComponent(input.taskId)}/locations/${encodeURIComponent(input.locationId)}`,
+                        { path: input.path, prUrl: input.clearPr ? null : input.prUrl }
+                    ),
+                };
+            },
+            { cli: { positional: ['taskId', 'locationId'] } }
+        ),
+        defineTool(
+            'task_location_remove',
+            'Removes one declared place on this machine by its ID.',
+            z.strictObject({ taskId: taskRef, locationId: z.string() }),
+            async input =>
+                client.request<{ ok: true }>(
+                    'DELETE',
+                    `/tasks/${encodeURIComponent(input.taskId)}/locations/${encodeURIComponent(input.locationId)}`
+                ),
+            { cli: { positional: ['taskId', 'locationId'] } }
+        ),
+    ];
+}

@@ -12,6 +12,7 @@ import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
+import { AssigneeSection } from './AssigneeSection';
 import { archiveTasks } from './archiveActions';
 import { archiveWording, openWork } from './archiveRules';
 import { CommentsSection } from './CommentsSection';
@@ -74,7 +75,10 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
 
     const status = project.statuses.find(candidate => candidate.id === task.statusId);
-    const blocked = startBlockedReason(taskRuns, labelOf);
+    const { source } = project;
+    // The backend's words for what a Space of it cannot do yet; the local project can do everything.
+    const whyNotStart = source?.whyNot('start');
+    const blocked = whyNotStart ?? startBlockedReason(taskRuns, labelOf);
     const link = externalLink(task.external);
     const checklist = checklistOf(task);
 
@@ -83,6 +87,8 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
         (await sendWithUndo(root, project, [{ type: 'task.update', taskId: task.id, ...changes }]))[0].ok;
 
     const start = () => startTask(project, ui, task.id);
+    const canArchive = source?.supports('archive') ?? true;
+    const canDelete = source?.supports('delete') ?? true;
 
     const openRun = (runId: string) => void openRunInAgents(root, project, ui, runId);
 
@@ -101,7 +107,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
     };
 
     const remove = async () => {
-        const result = await sendCommand(root, { type: 'task.delete', taskId: task.id });
+        const result = await sendCommand(root, { type: 'task.delete', taskId: task.id }, project);
 
         if (result.ok) nav.openTask(null);
     };
@@ -169,7 +175,19 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     )}
                 </div>
 
-                <LabelsSection task={task} onChange={labelIds => void update({ labelIds })} />
+                <LabelsSection
+                    task={task}
+                    onChange={labelIds => void update({ labelIds })}
+                    canAdminister={source?.supports('labelAdmin') ?? true}
+                />
+
+                {source && (
+                    <AssigneeSection
+                        task={task}
+                        assigneeUserId={project.backendExtras.get(task.id)?.assigneeUserId ?? null}
+                        source={source}
+                    />
+                )}
 
                 <ParentRow
                     task={task}
@@ -190,10 +208,12 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     onCreate={onCreateSubtask}
                 />
 
-                <TaskChats
-                    rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
-                    onOpen={chatId => void openChat(root, project, ui, chatId)}
-                />
+                {!project.backendOnly && (
+                    <TaskChats
+                        rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
+                        onOpen={chatId => void openChat(root, project, ui, chatId)}
+                    />
+                )}
 
                 <Section title="Dependencies" count={task.dependsOn.length}>
                     <DependencyList
@@ -210,21 +230,25 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     />
                 </Section>
 
-                <LocationsSection task={task} />
+                {!source && <LocationsSection task={task} />}
 
                 <ReferencesSection
                     references={references}
-                    folders={project.project.folders}
+                    folders={source ? project.referenceFolders : project.project.folders}
+                    isReadOnly={source ? !source.supports('referenceEdit') : false}
+                    canOpen={!source}
                     onOpen={reference => void nav.openReference(reference)}
                     onAdd={addReference}
                     onRemove={reference => void update({ references: withoutReference(references, reference) })}
                 />
 
-                <Results
-                    taskId={task.id}
-                    expectChecks={activeExecutors(taskRuns).length > 0}
-                    onOpenDoc={path => nav.openDoc(path)}
-                />
+                {!source && (
+                    <Results
+                        taskId={task.id}
+                        expectChecks={activeExecutors(taskRuns).length > 0}
+                        onOpenDoc={path => nav.openDoc(path)}
+                    />
+                )}
 
                 <LatestActivity activity={taskActivity(task, taskRuns, project.runs, labelOf)} />
 
@@ -232,13 +256,14 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
             </div>
 
             <div className={styles.foot}>
-                {blocked && <Text color="secondary">{blocked}</Text>}
+                {blocked && !project.backendOnly && <Text color="secondary">{blocked}</Text>}
                 <div className={styles.actions}>
                     {/* The keys act on the cursor task, which is this one while the panel follows the cursor. A task that cannot start has no hint (the command is off). */}
                     <Button
                         color="primary"
                         size="sm"
                         isDisabled={blocked !== null}
+                        disabledReason={whyNotStart}
                         tooltip={commandTooltip('Start in new chat', 'tasks.start')}
                         onPress={start}
                     >
@@ -251,21 +276,25 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                         </Button>
                     )}
                     <span className={styles.spacer} />
-                    <Button
-                        variant="bordered"
-                        size="sm"
-                        tooltip={commandTooltip(archiveLabel, 'tasks.archive')}
-                        onPress={archive}
-                    >
-                        <Archive />
-                        {archiveLabel}
-                    </Button>
+                    {canArchive && (
+                        <Button
+                            variant="bordered"
+                            size="sm"
+                            tooltip={commandTooltip(archiveLabel, 'tasks.archive')}
+                            onPress={archive}
+                        >
+                            <Archive />
+                            {archiveLabel}
+                        </Button>
+                    )}
                     <ConfirmButton
                         variant="filling"
                         color="danger"
                         size="sm"
                         confirmColor="danger"
                         confirmVariant="filled"
+                        isDisabled={!canDelete}
+                        disabledReason={source?.whyNot('delete')}
                         tooltip={commandTooltip('Delete task', 'tasks.delete')}
                         onConfirm={remove}
                     >

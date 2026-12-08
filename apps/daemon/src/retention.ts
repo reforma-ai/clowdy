@@ -98,7 +98,18 @@ export interface SweepResult {
  * stops at its cap, the next batch after `backlogDelayMs` until nothing eligible is left. A sweep deletes one tree at a time and lets the event loop run in between;
  * it asks again, in the very tick of the delete, whether the tree still is eligible, since a person may have brought the chat back while the sweep waited.
  */
+/**
+ * The retention of projects whose policy is not the person's local choice: a project linked to a collaboration backend Space follows
+ * the Space's resolved policy. `of` answers `undefined` for a project it does not govern; `all` lists the policies in force, so a sweep
+ * plans with the shortest one.
+ */
+export interface RetentionPolicies {
+    of(projectId: string): ArchiveRetention | undefined;
+    all(): ArchiveRetention[];
+}
+
 export class ArchiveRetentionService {
+    #policies: RetentionPolicies | undefined;
     readonly #store: Store;
     readonly #services: () => Services;
     readonly #clock: RetentionClock;
@@ -241,7 +252,7 @@ export class ArchiveRetentionService {
         // What a sweep began is ended first, whatever the choice is now.
         await this.#finishBegun(result);
 
-        const days = this.#days();
+        const days = this.#widest();
 
         // A clock far ahead of everything the daemon did is a jump, and every archived chat would be old by it: nothing is swept until the log shows the clock is in use.
         if (!clockIsBelieved(this.#store.db, this.#clock.now(), readSweptAt(this.#store.db))) {
@@ -265,10 +276,15 @@ export class ArchiveRetentionService {
         }
 
         const room = this.#batchChats + this.#failed.size;
-        const plan = expiredArchivedTrees(this.#store.db, cutoffOf(this.#clock.now(), days), {
-            limit: room,
-            skip: this.#failed,
-        });
+        // With per-project policies the plan is made with the shortest one, then kept to the trees their own project lets go.
+        const plan = this.#policies
+            ? expiredArchivedTrees(this.#store.db, cutoffOf(this.#clock.now(), days), { skip: this.#failed })
+                  .filter(tree => this.#eligible(tree.rootId))
+                  .slice(0, room)
+            : expiredArchivedTrees(this.#store.db, cutoffOf(this.#clock.now(), days), {
+                  limit: room,
+                  skip: this.#failed,
+              });
 
         for (const [index, tree] of plan.entries()) {
             if (this.#stopped) {
@@ -280,7 +296,7 @@ export class ArchiveRetentionService {
                 break;
             }
 
-            if (this.#days() === 'never') {
+            if (this.#widest() === 'never') {
                 break;
             }
 
@@ -311,11 +327,28 @@ export class ArchiveRetentionService {
         writeSweptAt(this.#store.db, this.#clock.now());
 
         // Once the backlog is gone, one pass over the event log takes what the deleted chats left in it.
-        if (!result.more && !this.#stopped && this.#days() !== 'never') {
+        if (!result.more && !this.#stopped && this.#widest() !== 'never') {
             await this.#purgeEvents();
         }
 
         return result;
+    }
+
+    /** Lets linked projects follow their Space's policy instead of the local choice. */
+    usePolicies(policies: RetentionPolicies): void {
+        this.#policies = policies;
+    }
+
+    /** The shortest retention any project is under: what a sweep plans with. `never` only when every choice is never. */
+    #widest(): ArchiveRetention {
+        const days = [this.#days(), ...(this.#policies?.all() ?? [])].filter(value => value !== 'never');
+        return days.length ? (Math.min(...days) as ArchiveRetention) : 'never';
+    }
+
+    /** The retention of the project a tree belongs to. */
+    #daysOf(rootId: string): ArchiveRetention {
+        const projectId = getChat(this.#store.db, rootId)?.projectId;
+        return (projectId !== undefined && this.#policies?.of(projectId)) || this.#days();
     }
 
     /** The choice in force, read again at every delete: a person who picks Never stops the sweep at the next one. A value that cannot be read deletes nothing. */
@@ -445,7 +478,7 @@ export class ArchiveRetentionService {
 
     /** Whether the tree is eligible at this moment, by the choice in force now. */
     #eligible(rootId: string): ExpiredTree | undefined {
-        const days = this.#days();
+        const days = this.#daysOf(rootId);
 
         return days === 'never'
             ? undefined

@@ -7,7 +7,7 @@ import { ChevronLeft } from '@clowdy/icons/14';
 import { isBlockedLabel, MAX_TASK_LABEL_NAME } from '@clowdy/protocol';
 import { useState } from 'react';
 
-import { useRootStore } from '../../stores';
+import { useProjectState, useRootStore } from '../../stores';
 import styles from './LabelForm.module.css';
 import { colorName, swatchesFor } from './taskLabels';
 
@@ -28,6 +28,7 @@ export interface LabelFormProps {
  */
 export function LabelForm({ label, carriers, onBack }: LabelFormProps) {
     const root = useRootStore();
+    const project = useProjectState();
     const isBuiltIn = isBlockedLabel(label);
     const [name, setName] = useState(label.name);
     const [color, setColor] = useState(label.color);
@@ -42,7 +43,7 @@ export function LabelForm({ label, carriers, onBack }: LabelFormProps) {
         setIsSaving(true);
         setError(undefined);
 
-        const result = await root.command({
+        const result = await root.commandForProject(project, {
             type: 'task.label.update',
             labelId: label.id,
             ...(!isBuiltIn && trimmed !== label.name && { name: trimmed }),
@@ -58,7 +59,7 @@ export function LabelForm({ label, carriers, onBack }: LabelFormProps) {
     const remove = async () => {
         setError(undefined);
 
-        const result = await root.command({ type: 'task.label.delete', labelId: label.id });
+        const result = await root.commandForProject(project, { type: 'task.label.delete', labelId: label.id });
 
         if (result.ok) onBack();
         else setError(result.error.message);

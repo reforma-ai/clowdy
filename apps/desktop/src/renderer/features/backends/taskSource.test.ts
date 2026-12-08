@@ -1,0 +1,653 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ProjectState } from '../../stores/ProjectState';
+import { Backends } from './backendsStore';
+import { BackendTaskSource, CHANGED_MEANWHILE, POLL_INTERVAL_MS } from './taskSource';
+import { type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
+
+import type { BackendTask, BackendTaskBoard, Project } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
+
+const SPACE = '/v1/spaces/space_site';
+const ME = { kind: 'user', userId: 'user_max' } as const;
+
+const task = (number: number, patch: Partial<BackendTask> = {}): BackendTask => ({
+    id: `task_${number}`,
+    backendId: 'backend_team',
+    spaceId: 'space_site',
+    number,
+    key: `WEB-${number}`,
+    title: `Task ${number}`,
+    description: '',
+    statusId: 'st_todo',
+    parentId: null,
+    dependsOn: [],
+    labelIds: [],
+    references: [],
+    assigneeUserId: null,
+    createdBy: ME,
+    createdAt: 1,
+    updatedAt: 1,
+    closedAt: null,
+    archivedAt: null,
+    revision: 1,
+    claim: null,
+    locations: [],
+    ...patch,
+});
+
+let tasks: BackendTask[];
+let revision: number;
+let labels: BackendTaskBoard['labels'];
+let bridge: MockBackends;
+let backends: Backends;
+let local: { command: ReturnType<typeof vi.fn> };
+let state: ProjectState;
+let source: BackendTaskSource;
+
+const board = (): BackendTaskBoard => ({
+    space: { id: 'space_site', teamId: 'team', name: 'Website' },
+    prefix: 'WEB',
+    revision,
+    statuses: [
+        { id: 'st_todo', name: 'Todo', category: 'todo' },
+        { id: 'st_done', name: 'Done', category: 'done' },
+    ],
+    labels,
+    tasks: tasks.filter(item => item.archivedAt === null),
+});
+
+const calls = (method: string, path: string) =>
+    bridge.request.mock.calls.filter(([request]) => request.method === method && request.path === path);
+
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+async function setup(connection = TEAM_BACKEND) {
+    tasks = [task(1, { labelIds: ['label_a'], parentId: null }), task(2, { revision: 3 })];
+    revision = 1;
+    labels = [{ id: 'label_a', name: 'Design', color: '#5e6ad2' }];
+    bridge = mockBackends([connection], {
+        [`GET ${SPACE}/tasks`]: () => ok(board()),
+        [`GET ${SPACE}/revision`]: () => ok({ revision }),
+        [`GET ${SPACE}/folders`]: ok([{ id: 'folder_1', spaceId: 'space_site', name: 'website', git: null }]),
+        [`GET ${SPACE}/assignees`]: ok([{ id: 'user_max', name: 'Max' }]),
+        [`POST ${SPACE}/tasks`]: request => {
+            const created = task(3, { title: (request.body as { title: string }).title });
+
+            tasks = [...tasks, created];
+
+            return ok(created);
+        },
+        [`GET ${SPACE}/tasks/task_1`]: () =>
+            ok({
+                task: tasks[0],
+                comments: [{ id: 'c1', taskId: 'task_1', author: ME, body: 'Hello', createdAt: 5 }],
+                children: [],
+                dependents: [],
+            }),
+        [`PATCH ${SPACE}/tasks/task_1`]: request => {
+            const { expectedRevision, ...fields } = request.body as Record<string, unknown>;
+
+            // Names the backend resolves are not the ids the board holds: the fixture keeps the fields it knows.
+            tasks = [
+                { ...tasks[0], ...(fields.title !== undefined && { title: fields.title as string }), revision: 2 },
+                ...tasks.slice(1),
+            ];
+            revision++;
+
+            return ok(tasks[0]);
+        },
+        [`POST ${SPACE}/tasks/task_1/comments`]: ok({
+            id: 'c2',
+            taskId: 'task_1',
+            author: ME,
+            body: 'New',
+            createdAt: 6,
+        }),
+        [`PATCH ${SPACE}/tasks/task_2`]: refused('conflict', 'Task moved on', 409),
+        [`POST ${SPACE}/tasks/task_1/archive`]: () => {
+            tasks = tasks.map(item => (item.id === 'task_1' ? { ...item, archivedAt: 9, revision: 2 } : item));
+            revision++;
+
+            return ok({ task: tasks[0], archived: ['task_1'], canceled: [] });
+        },
+        [`POST ${SPACE}/tasks/task_2/archive`]: refused('conflict', 'A machine works on this task', 409),
+        [`POST ${SPACE}/tasks/task_1/unarchive`]: () => {
+            tasks = tasks.map(item => (item.id === 'task_1' ? { ...item, archivedAt: null, revision: 3 } : item));
+            revision++;
+
+            return ok({ task: tasks[0], restored: ['task_1'] });
+        },
+        [`DELETE ${SPACE}/tasks/task_1`]: () => {
+            tasks = tasks.filter(item => item.id !== 'task_1');
+            revision++;
+
+            return ok({ taskId: 'task_1' });
+        },
+        [`DELETE ${SPACE}/tasks/task_2`]: refused('conflict', 'A machine works on this task', 409),
+        [`PATCH ${SPACE}/tasks/task_1/comments/c1`]: ok({
+            id: 'c1',
+            taskId: 'task_1',
+            author: ME,
+            body: 'Changed',
+            createdAt: 5,
+            editedAt: 7,
+        }),
+        [`DELETE ${SPACE}/tasks/task_1/comments/c1`]: ok({ commentId: 'c1' }),
+        [`POST ${SPACE}/labels`]: request =>
+            ok({ id: 'label_b', name: (request.body as { name: string }).name, color: '#26b5ce' }),
+        [`PATCH ${SPACE}/labels/label_a`]: request =>
+            ok({ id: 'label_a', name: 'Design', color: '#5e6ad2', ...(request.body as object) }),
+        [`DELETE ${SPACE}/labels/label_a`]: () => {
+            labels = [];
+            revision++;
+
+            return ok({ labelId: 'label_a' });
+        },
+        [`GET ${SPACE}/archive?limit=2&after=cur_1`]: () =>
+            ok({ tasks: [task(9, { archivedAt: 4 })], nextCursor: 'cur_2' }),
+        [`GET ${SPACE}/archive?limit=2`]: () => ok({ tasks: [task(9, { archivedAt: 4 })], nextCursor: null }),
+        [`GET ${SPACE}/chats/chat_1/tasks`]: () => ok([task(1, { archivedAt: 3 }), task(2)]),
+        'GET /v1/machines': ok([{ id: 'machine_mac', name: 'Studio Mac' }]),
+    });
+    backends = new Backends();
+    await backends.start(bridge).loaded;
+    local = { command: vi.fn() };
+    state = new ProjectState(local as unknown as Transport, { id: 'p1', taskPrefix: 'WEB' } as Project);
+    source = new BackendTaskSource({ backendId: 'backend_team', spaceId: 'space_site', uiProjectId: 'p1' }, backends);
+    state.useSource(source);
+    await flush();
+}
+
+const visibility = (value: 'visible' | 'hidden') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+};
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    visibility('visible');
+});
+
+afterEach(() => {
+    source?.dispose();
+    vi.useRealTimers();
+});
+
+describe('BackendTaskSource board', () => {
+    it('maps the board to the local task shapes under the Space id of the window', async () => {
+        await setup();
+
+        expect(state.statuses.map(status => status.id)).toEqual(['st_todo', 'st_done']);
+        expect(state.labels).toEqual([{ id: 'label_a', name: 'Design', color: '#5e6ad2', projectId: 'p1' }]);
+        expect(state.tasks.get('task_1')).toMatchObject({ projectId: 'p1', key: 'WEB-1', labelIds: ['label_a'] });
+        expect(state.tasks.get('task_1')).not.toHaveProperty('parentId');
+        expect(state.backendExtras.get('task_2')?.revision).toBe(3);
+        expect(state.status).toBe('ready');
+        expect(source.folderNames.get('folder_1')).toBe('website');
+        expect(source.assignees).toEqual([{ id: 'user_max', name: 'Max' }]);
+    });
+
+    it('turns a live claim into the working chip of the card', async () => {
+        await setup();
+        tasks = [
+            task(1, { claim: { id: 'cl', taskId: 'task_1', state: 'accepted' } as BackendTask['claim'], revision: 2 }),
+        ];
+        revision = 2;
+        await source.refresh();
+
+        expect(state.claimRunsByTask.get('task_1')?.[0]).toMatchObject({ status: 'running', id: 'claim:cl' });
+    });
+
+    it('follows a claim and new comments that move the Space but not the task', async () => {
+        await setup();
+
+        const held = state.tasks.get('task_1');
+        const comments = state.commentsRevision('task_1');
+
+        tasks = [
+            { ...tasks[0], claim: { id: 'cl', taskId: 'task_1', state: 'pending' } as BackendTask['claim'] },
+            tasks[1],
+        ];
+        revision = 2;
+        await source.refresh();
+
+        expect(state.claimRunsByTask.get('task_1')?.[0]).toMatchObject({ status: 'queued' });
+        expect(state.tasks.get('task_1')).toBe(held);
+        expect(state.commentsRevision('task_1')).toBeGreaterThan(comments);
+    });
+
+    it('takes no task, label or comment event of the daemon while the Space is on a backend', async () => {
+        await setup();
+
+        const local = task(7);
+        const before = state.commentsRevision('task_1');
+
+        state.applyEvent({
+            cursor: 10,
+            data: { type: 'task.upserted', task: { ...local, projectId: 'p1' } as never },
+        } as never);
+        state.applyEvent({ cursor: 11, data: { type: 'task.deleted', taskId: 'task_1' } } as never);
+        state.applyEvent({
+            cursor: 12,
+            data: {
+                type: 'task.label.upserted',
+                label: { id: 'l_local', name: 'Local', color: '#000', projectId: 'p1' },
+            },
+        } as never);
+        state.applyEvent({
+            cursor: 13,
+            data: { type: 'task.comment.deleted', taskId: 'task_1', commentId: 'c' },
+        } as never);
+
+        expect([...state.tasks.keys()]).toEqual(['task_1', 'task_2']);
+        expect(state.labels.map(label => label.id)).toEqual(['label_a']);
+        expect(state.commentsRevision('task_1')).toBe(before);
+    });
+
+    it('reads the comments of a task from its detail', async () => {
+        await setup();
+
+        const { comments, total } = await source.comments('task_1');
+
+        expect(total).toBe(1);
+        expect(comments[0]).toMatchObject({ id: 'c1', body: 'Hello', author: { kind: 'user' } });
+    });
+});
+
+describe('BackendTaskSource polling', () => {
+    it('reads the board again only when the revision moves, and keeps the tasks that did not change', async () => {
+        await setup();
+
+        const unchanged = state.tasks.get('task_2');
+        const changed = state.tasks.get('task_1');
+        const stop = source.watch();
+
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+        expect(calls('GET', `${SPACE}/revision`)).toHaveLength(1);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(1);
+
+        tasks = [task(1, { title: 'Renamed', revision: 2 }), task(2, { revision: 3 })];
+        revision = 2;
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(2);
+        expect(state.tasks.get('task_1')?.title).toBe('Renamed');
+        expect(state.tasks.get('task_1')).not.toBe(changed);
+        expect(state.tasks.get('task_2')).toBe(unchanged);
+
+        stop();
+    });
+
+    it('stops when the last watcher leaves, and while the window is hidden', async () => {
+        await setup();
+
+        const stop = source.watch();
+        const stopAgain = source.watch();
+
+        stop();
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+        expect(calls('GET', `${SPACE}/revision`)).toHaveLength(1);
+
+        visibility('hidden');
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3);
+        expect(calls('GET', `${SPACE}/revision`)).toHaveLength(1);
+
+        visibility('visible');
+        await flush();
+        expect(calls('GET', `${SPACE}/revision`)).toHaveLength(2);
+
+        stopAgain();
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3);
+        expect(calls('GET', `${SPACE}/revision`)).toHaveLength(2);
+    });
+
+    it('does not start again when a poll ends after the source was disposed and its watcher left', async () => {
+        await setup();
+
+        const stop = source.watch();
+        let answer: (() => void) | undefined;
+
+        bridge.request.mockImplementationOnce(
+            () => new Promise(resolve => (answer = () => resolve(ok({ revision: 1 }))))
+        );
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+        source.dispose();
+        stop();
+        answer?.();
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3);
+
+        expect(calls('GET', `${SPACE}/revision`)).toHaveLength(1);
+    });
+
+    it('clears a failed read when the board answers again at the same revision', async () => {
+        await setup();
+
+        bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: 'internal', message: 'Server error' });
+        await source.poll();
+        expect(source.unavailable).toBe('Server error');
+
+        await source.poll();
+        expect(source.unavailable).toBeUndefined();
+    });
+
+    it('does not let a board read that began before a write take the write back', async () => {
+        await setup();
+
+        let answer: (() => void) | undefined;
+        const stale = board();
+
+        bridge.request.mockImplementationOnce(() => new Promise(resolve => (answer = () => resolve(ok(stale)))));
+
+        const reading = source.refresh();
+
+        await source.command({ type: 'task.update', taskId: 'task_1', title: 'Fresh' });
+        answer?.();
+        await reading;
+        await flush();
+
+        expect(state.tasks.get('task_1')?.title).toBe('Fresh');
+        expect(state.backendExtras.get('task_1')?.revision).toBe(2);
+    });
+
+    it('does not poll after it is disposed', async () => {
+        await setup();
+        source.watch();
+        source.dispose();
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2);
+
+        expect(calls('GET', `${SPACE}/revision`)).toHaveLength(0);
+    });
+});
+
+describe('BackendTaskSource writes', () => {
+    it('creates a task with the status, the parent and the label names', async () => {
+        await setup();
+
+        const result = await source.command({
+            type: 'task.create',
+            projectId: 'p1',
+            title: 'New one',
+            statusId: 'st_todo',
+            parentId: 'task_1',
+            labelIds: ['label_a'],
+        });
+
+        expect(result).toMatchObject({ ok: true, data: { task: { key: 'WEB-3', title: 'New one' } } });
+        expect(calls('POST', `${SPACE}/tasks`)[0][0].body).toEqual({
+            title: 'New one',
+            status: 'st_todo',
+            parent: 'task_1',
+            labels: ['Design'],
+        });
+        expect(state.tasks.has('task_3')).toBe(true);
+        expect(local.command).not.toHaveBeenCalled();
+    });
+
+    it('updates with the revision it holds, and takes the answer in', async () => {
+        await setup();
+
+        const result = await source.command({
+            type: 'task.update',
+            taskId: 'task_1',
+            statusId: 'st_done',
+            title: 'Done it',
+            parentId: null,
+            dependsOn: ['task_2'],
+            labelIds: [],
+        });
+
+        expect(result.ok).toBe(true);
+        expect(calls('PATCH', `${SPACE}/tasks/task_1`)[0][0].body).toEqual({
+            title: 'Done it',
+            status: 'st_done',
+            parent: null,
+            dependsOn: ['task_2'],
+            labels: [],
+            expectedRevision: 1,
+        });
+        expect(state.backendExtras.get('task_1')?.revision).toBe(2);
+        expect(state.tasks.get('task_1')?.title).toBe('Done it');
+    });
+
+    it('adds a comment and sets the assignee', async () => {
+        await setup();
+
+        const added = await source.command({ type: 'task.comment.add', taskId: 'task_1', body: 'New' });
+
+        expect(added).toMatchObject({ ok: true, data: { comment: { id: 'c2', body: 'New' } } });
+        expect(calls('POST', `${SPACE}/tasks/task_1/comments`)[0][0].body).toEqual({ body: 'New' });
+
+        await source.assign('task_1', 'user_max');
+        expect(calls('PATCH', `${SPACE}/tasks/task_1`)[0][0].body).toEqual({
+            assigneeUserId: 'user_max',
+            expectedRevision: 1,
+        });
+    });
+
+    it('re-reads the board and says the task changed meanwhile on a conflict', async () => {
+        await setup();
+
+        const before = calls('GET', `${SPACE}/tasks`).length;
+        const result = await source.command({ type: 'task.update', taskId: 'task_2', title: 'Mine' });
+
+        expect(result).toMatchObject({ ok: false, error: { code: 'conflict', message: CHANGED_MEANWHILE } });
+
+        await flush();
+        expect(calls('GET', `${SPACE}/tasks`).length).toBe(before + 1);
+    });
+
+    it('archives with the cancel flag, takes the archived task off the board and reads the batch back', async () => {
+        await setup();
+
+        const result = await source.command({ type: 'task.archive', taskId: 'task_1', cancel: true });
+
+        expect(result).toMatchObject({ ok: true, data: { archived: ['task_1'], canceled: [] } });
+        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)[0][0].body).toEqual({ cancel: true });
+        expect(state.tasks.has('task_1')).toBe(false);
+        expect(state.archivedKnown.get('task_1')).toMatchObject({ archivedAt: 9 });
+
+        await source.command({ type: 'task.archive', taskId: 'task_1' });
+        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)[1][0].body).toEqual({});
+        expect(local.command).not.toHaveBeenCalled();
+    });
+
+    it('restores an archived task to the board', async () => {
+        await setup();
+        await source.command({ type: 'task.archive', taskId: 'task_1' });
+
+        const result = await source.command({ type: 'task.unarchive', taskId: 'task_1' });
+
+        expect(result).toMatchObject({ ok: true, data: { restored: ['task_1'] } });
+        expect(calls('POST', `${SPACE}/tasks/task_1/unarchive`)).toHaveLength(1);
+        expect(state.tasks.has('task_1')).toBe(true);
+        expect(state.archivedKnown.has('task_1')).toBe(false);
+    });
+
+    it('says what the backend says when a claim refuses an archive or a delete', async () => {
+        await setup();
+
+        for (const type of ['task.archive', 'task.delete'] as const) {
+            const result = await source.command({ type, taskId: 'task_2' });
+
+            expect(result).toMatchObject({
+                ok: false,
+                error: { code: 'conflict', message: 'A machine works on this task' },
+            });
+        }
+
+        expect(state.tasks.has('task_2')).toBe(true);
+    });
+
+    it('deletes a task and takes it off the board', async () => {
+        await setup();
+
+        const result = await source.command({ type: 'task.delete', taskId: 'task_1' });
+
+        expect(result).toMatchObject({ ok: true, data: { taskId: 'task_1' } });
+        expect(calls('DELETE', `${SPACE}/tasks/task_1`)).toHaveLength(1);
+        expect(state.tasks.has('task_1')).toBe(false);
+    });
+
+    it('edits and deletes a comment, and counts the change for the comments view', async () => {
+        await setup();
+
+        const before = state.commentsRevision('task_1');
+        const edited = await source.command({
+            type: 'task.comment.edit',
+            taskId: 'task_1',
+            commentId: 'c1',
+            body: 'Changed',
+        });
+
+        expect(edited).toMatchObject({ ok: true, data: { comment: { id: 'c1', body: 'Changed', editedAt: 7 } } });
+        expect(calls('PATCH', `${SPACE}/tasks/task_1/comments/c1`)[0][0].body).toEqual({ body: 'Changed' });
+
+        const removed = await source.command({ type: 'task.comment.delete', taskId: 'task_1', commentId: 'c1' });
+
+        expect(removed).toMatchObject({ ok: true, data: { taskId: 'task_1', commentId: 'c1' } });
+        expect(calls('DELETE', `${SPACE}/tasks/task_1/comments/c1`)).toHaveLength(1);
+        expect(state.commentsRevision('task_1')).toBe(before + 2);
+    });
+
+    it('makes, changes and deletes labels of the Space', async () => {
+        await setup();
+
+        const created = await source.command({ type: 'task.label.create', projectId: 'p1', name: 'Bug' });
+
+        expect(created).toMatchObject({ ok: true, data: { label: { id: 'label_b', name: 'Bug' } } });
+        expect(calls('POST', `${SPACE}/labels`)[0][0].body).toEqual({ name: 'Bug' });
+        expect(state.labels.map(label => label.id)).toEqual(['label_a', 'label_b']);
+
+        await source.command({ type: 'task.label.create', projectId: 'p1', name: 'Blue', color: '#000000' });
+        expect(calls('POST', `${SPACE}/labels`)[1][0].body).toEqual({ name: 'Blue', color: '#000000' });
+
+        await source.command({ type: 'task.label.update', labelId: 'label_a', name: 'Visual' });
+        expect(calls('PATCH', `${SPACE}/labels/label_a`)[0][0].body).toEqual({ name: 'Visual' });
+        expect(state.labels.find(label => label.id === 'label_a')?.name).toBe('Visual');
+
+        const removed = await source.command({ type: 'task.label.delete', labelId: 'label_a' });
+
+        expect(removed).toMatchObject({ ok: true, data: { labelId: 'label_a' } });
+        expect(calls('DELETE', `${SPACE}/labels/label_a`)).toHaveLength(1);
+        expect(state.labels.some(label => label.id === 'label_a')).toBe(false);
+    });
+
+    it('pages the archive and lists the tasks of a chat, archived ones included', async () => {
+        await setup();
+
+        const first = await source.archivePage({ limit: 2 });
+
+        expect(first.tasks.map(item => item.id)).toEqual(['task_9']);
+        expect(first.tasks[0]).toMatchObject({ archivedAt: 4 });
+        expect(first).not.toHaveProperty('nextCursor');
+
+        const next = await source.archivePage({ limit: 2, cursor: 'cur_1' });
+
+        expect(next.nextCursor).toBe('cur_2');
+
+        const linked = await source.chatTasks('chat_1');
+
+        expect(linked.map(item => [item.id, item.archivedAt])).toEqual([
+            ['task_1', 3],
+            ['task_2', undefined],
+        ]);
+    });
+
+    it('turns on what has a route, and leaves start, places, references and Linear off with a reason', async () => {
+        await setup();
+
+        for (const capability of ['archive', 'delete', 'commentEdit', 'labelAdmin', 'chatTasks'] as const)
+            expect(source.supports(capability)).toBe(true);
+
+        for (const capability of ['start', 'location', 'external'] as const) {
+            expect(source.supports(capability)).toBe(false);
+            expect(source.whyNot(capability)).toBeTruthy();
+            expect(source.whyNot(capability)).not.toMatch(/\.$/);
+        }
+
+        expect(source.whyNot('external')).toBe('Linear sync is not available for tasks of a shared Space');
+
+        const writes = bridge.request.mock.calls.length;
+
+        for (const input of [
+            { type: 'task.start', taskId: 'task_1' },
+            { type: 'task.location.add', taskId: 'task_1', chatId: 'c', path: '/x' },
+            { type: 'task.location.update', taskId: 'task_1', locationId: 'l', path: '/x' },
+            { type: 'task.location.remove', taskId: 'task_1', locationId: 'l' },
+        ] as const) {
+            expect(await source.command(input as never)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+        }
+
+        expect(bridge.request.mock.calls.length).toBe(writes);
+    });
+
+    it('names comment authors: You for this connection only, members by name, agents with their machine', async () => {
+        await setup();
+        tasks = [tasks[0], tasks[1]];
+        bridge.request.mockImplementationOnce(async () => ok({ ...board() }));
+        await source.refresh();
+        await flush();
+
+        source.commentAuthors.set('own', { kind: 'user', userId: 'user_max' });
+        source.commentAuthors.set('other', { kind: 'user', userId: 'user_ana' });
+        source.commentAuthors.set('agent', { kind: 'agent', machineId: 'machine_mac', ownerUserId: 'user_ana' });
+        source.commentAuthors.set('lost', { kind: 'agent', machineId: 'machine_gone', ownerUserId: 'user_ana' });
+        source.assignees = [
+            { id: 'user_max', name: 'Max' },
+            { id: 'user_ana', name: 'Ana' },
+        ];
+
+        expect(source.authorLabel('own')).toBe('You');
+        expect(source.authorLabel('other')).toBe('Ana');
+        expect(source.authorLabel('agent')).toBe('Agent on Studio Mac');
+        expect(source.authorLabel('lost')).toBe('Agent');
+        expect(source.isOwnComment('own')).toBe(true);
+        expect(source.isOwnComment('other')).toBe(false);
+        expect(source.isOwnComment('agent')).toBe(false);
+    });
+});
+
+describe('BackendTaskSource unreachable backend', () => {
+    it('keeps the last board, says why, refuses writes, and recovers with the connection', async () => {
+        await setup();
+
+        const down = { ...TEAM_BACKEND, status: 'unreachable' as const, detail: 'The connection timed out' };
+
+        bridge.send([down]);
+        backends.apply([down]);
+
+        expect(source.unavailable).toBe("Can't reach Design team: The connection timed out");
+        expect(state.tasks.size).toBe(2);
+
+        const writes = bridge.request.mock.calls.length;
+        const result = await source.command({ type: 'task.update', taskId: 'task_1', title: 'X' });
+
+        expect(result).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+        expect(bridge.request.mock.calls.length).toBe(writes);
+
+        tasks = [task(1, { title: 'Back', revision: 9 })];
+        revision = 9;
+        backends.apply([TEAM_BACKEND]);
+        await flush();
+
+        expect(source.unavailable).toBeUndefined();
+        expect(state.tasks.get('task_1')?.title).toBe('Back');
+    });
+
+    it('reports a refused credential and a failed board read', async () => {
+        await setup();
+
+        backends.apply([{ ...TEAM_BACKEND, status: 'unauthorized' }]);
+        expect(source.unavailable).toBe('Design team refused the credential');
+
+        backends.apply([TEAM_BACKEND]);
+        bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: 'internal', message: 'Server error' });
+        await source.refresh();
+
+        expect(source.unavailable).toBe('Server error');
+        expect(state.tasks.size).toBe(2);
+    });
+});

@@ -1,5 +1,8 @@
 import { makeAutoObservable, observable, observableRef, reaction, runInAction } from 'mobx';
 
+import { prepareLocalSpace } from '../features/backends/backendActions';
+import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
+import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
@@ -18,6 +21,7 @@ import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 
 import type { AgentInfo, ClowdyEvent, CommandResult, Project, ProjectId } from '@clowdy/protocol';
 import type { CommandInput, CommunicationStatus, FeedStatus, Transport } from '../daemon/transport';
+import type { Backends } from '../features/backends/backendsStore';
 
 /** How long the feed must stay down before the person is told. A reconnect inside this time is invisible. */
 export const BANNER_DELAY_MS = 3000;
@@ -56,6 +60,9 @@ export interface RootStoreOptions {
     activityEvent?: (event: ClowdyEvent, root: RootStore) => void;
     /** Selections every project's window starts with (fixtures mode reads them from the page URL). */
     initialUi?: InitialProjectUi;
+    /** The collaboration backends: a project of this computer linked to a backend Space shows that Space's tasks. */
+    backends?: Backends;
+    canonicalLocalSpaces?: boolean;
 }
 
 /** The app's state: the daemon connection, the project list, and the loaded projects. */
@@ -64,6 +71,76 @@ export class RootStore {
     phase: RootPhase = 'loading';
     loadError = '';
     projects: Project[] = [];
+    sharedSpaces: SharedSpace[] = [];
+    #sharedRead = 0;
+    #sharedReading: Promise<void> | undefined;
+    get navigationProjects(): Project[] {
+        return [...this.projects, ...this.sharedSpaces.map(choice => this.sharedProject(choice))];
+    }
+
+    sharedProject(choice: SharedSpace): Project {
+        return {
+            id: keyOf(choice),
+            name: choice.space.name,
+            folders: [],
+            taskPrefix: '',
+            settings: {},
+            createdAt: 0,
+            position: 0,
+        };
+    }
+
+    refreshSharedSpaces(replace = false): Promise<void> {
+        const backends = this.#backends;
+        if (!backends) return Promise.resolve();
+        if (this.#sharedReading && !replace) return this.#sharedReading;
+        const current = this.sharedSpaces.filter(
+            ({ connection, space }) =>
+                backends.connected.some(
+                    c =>
+                        c.id === connection.id &&
+                        c.backendId === connection.backendId &&
+                        c.user?.id === connection.user?.id
+                ) &&
+                !backends.worker.links.some(
+                    link => link.backendId === connection.backendId && link.spaceId === space.id
+                )
+        );
+        if (current.length !== this.sharedSpaces.length) this.#applySharedSpaces(current);
+        const read = ++this.#sharedRead;
+        const pending = readSharedSpaces(backends)
+            .then(({ spaces }) => {
+                if (read === this.#sharedRead && !this.disposed) runInAction(() => this.#applySharedSpaces(spaces));
+            })
+            .finally(() => {
+                if (this.#sharedReading === pending) this.#sharedReading = undefined;
+            });
+        this.#sharedReading = pending;
+        return pending;
+    }
+
+    #applySharedSpaces(spaces: SharedSpace[]): void {
+        this.sharedSpaces = spaces;
+        for (const state of this.#states.values()) {
+            if (state.backendOnly && !spaces.some(choice => keyOf(choice) === state.id)) {
+                state.forgetBackendData();
+                this.#states.delete(state.id);
+                this.ui.forgetProject(state.id);
+            }
+        }
+        if (this.selectedProjectId && !this.navigationProjects.some(project => project.id === this.selectedProjectId)) {
+            this.selectedProjectId = null;
+            const first = this.navigationProjects[0];
+            if (first) this.selectProject(first.id, { instant: true });
+        } else if (
+            this.phase === 'ready' &&
+            !this.selectedProjectId &&
+            this.projects.length === 0 &&
+            this.sharedSpaces[0]
+        ) {
+            this.selectProject(keyOf(this.sharedSpaces[0]), { instant: true });
+        }
+    }
     selectedProjectId: ProjectId | null = null;
     syncStatus: SyncStatus = 'connected';
     /** True once the feed has been down for `BANNER_DELAY_MS`. */
@@ -110,12 +187,23 @@ export class RootStore {
     #feedCursor = 0;
     disposed = false;
     readonly #disposeCallbacks = new Set<() => void>();
+    readonly #backends: Backends | undefined;
+    readonly #canonicalLocalSpaces: boolean;
     #spaceSwitch: ((apply: () => void) => void) | undefined;
 
     constructor(
         readonly transport: Transport,
-        { storage = browserStorage(), notify, initialUi, activityEvent }: RootStoreOptions = {}
+        {
+            storage = browserStorage(),
+            notify,
+            initialUi,
+            activityEvent,
+            backends,
+            canonicalLocalSpaces = false,
+        }: RootStoreOptions = {}
     ) {
+        this.#backends = backends;
+        this.#canonicalLocalSpaces = canonicalLocalSpaces;
         this.#storage = storage;
         this.#notify = notify;
         this.#activityEvent = activityEvent;
@@ -255,7 +343,7 @@ export class RootStore {
     }
 
     prepareProject(projectId: ProjectId): ProjectState | undefined {
-        const project = this.projects.find(candidate => candidate.id === projectId);
+        const project = this.navigationProjects.find(candidate => candidate.id === projectId);
 
         if (!project) return;
 
@@ -263,7 +351,26 @@ export class RootStore {
             const state = new ProjectState(this.transport, project);
 
             this.#states.set(projectId, state);
-            void state.load();
+            const choice = this.sharedSpaces.find(choice => keyOf(choice) === projectId);
+            if (choice && this.#backends) {
+                state.backendOnly = true;
+                state.useSource(
+                    new BackendTaskSource(
+                        {
+                            backendId: choice.connection.backendId!,
+                            spaceId: choice.space.id,
+                            uiProjectId: state.id,
+                            connectionId: choice.connection.id,
+                            userId: choice.connection.user?.id,
+                        },
+                        this.#backends
+                    )
+                );
+                state.status = 'ready';
+            } else {
+                this.#syncSource(state);
+                void state.load();
+            }
         }
 
         return this.#states.get(projectId);
@@ -278,9 +385,15 @@ export class RootStore {
         projectId: ProjectId,
         { instant = false, after }: { instant?: boolean; after?: () => void } = {}
     ): void {
-        if (!this.prepareProject(projectId)) return;
+        const state = this.prepareProject(projectId);
+        if (!state) return;
+        if (state.backendOnly && state.source) {
+            state.source.loaded = false;
+            void state.source.refresh();
+        }
 
         const apply = () => {
+            if (this.#states.get(projectId) !== state) return;
             runInAction(() => {
                 this.selectedProjectId = projectId;
             });
@@ -344,8 +457,91 @@ export class RootStore {
         }
     }
 
-    /** Sends a command. A daemon that cannot be reached comes back as an `unavailable` result, like any refusal. */
+    /**
+     * Gives the project the tasks of its backend Space when it is linked to one, and takes them away when it no longer is. The source is keyed by the backend and the
+     * Space; the project's own id is only what the window shows them under.
+     */
+    #syncSource(state: ProjectState): void {
+        if (state.backendOnly) return;
+        const link = this.#backends?.linkOf(state.id);
+        const current = state.source;
+
+        if (link && current?.target.backendId === link.backendId && current.target.spaceId === link.spaceId) return;
+
+        if (!link && !current) return;
+
+        state.useSource(
+            link && this.#backends
+                ? new BackendTaskSource(
+                      { backendId: link.backendId, spaceId: link.spaceId, uiProjectId: state.id },
+                      this.#backends
+                  )
+                : undefined
+        );
+    }
+
+    /** Follows the links of the projects to backend Spaces: they arrive after the window starts, and change when the person links or unlinks a Space. */
+    watchLinks(): () => void {
+        const backends = this.#backends;
+
+        if (!backends) return () => undefined;
+
+        return reaction(
+            () => JSON.stringify([backends.worker.links, backends.connected.map(c => [c.id, c.backendId, c.user?.id])]),
+            () => {
+                this.#states.forEach(state => this.#syncSource(state));
+                void this.refreshSharedSpaces(true);
+            },
+            { fireImmediately: true }
+        );
+    }
+
+    /** The project that holds the task or the label a task command names, when it has a backend source. */
+    #sourceStateOf(input: CommandInput): ProjectState | undefined {
+        const fields = input as { projectId?: string; taskId?: string; labelId?: string };
+        const byProject = fields.projectId ? this.#states.get(fields.projectId) : undefined;
+
+        if (byProject) return byProject.source ? byProject : undefined;
+
+        for (const state of this.#states.values()) {
+            if (!state.source || state.backendOnly) continue;
+
+            if (fields.taskId && state.taskById(fields.taskId)) return state;
+
+            if (fields.labelId && state.labels.some(label => label.id === fields.labelId)) return state;
+        }
+
+        return undefined;
+    }
+
+    /** Sends a command. A daemon that cannot be reached comes back as an `unavailable` result, like any refusal. A task command of a backend Space goes to the backend, never to the daemon. */
+    async commandForProject(project: ProjectState, input: CommandInput): Promise<CommandResult> {
+        if (this.#states.get(project.id) !== project && project.backendOnly)
+            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+        if (project.source && isTaskCommand(input)) return project.source.command(input);
+        if (project.backendOnly)
+            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+        return this.#commandLocal(input);
+    }
+
     async command(input: CommandInput): Promise<CommandResult> {
+        if (
+            isTaskCommand(input) &&
+            'projectId' in input &&
+            typeof input.projectId === 'string' &&
+            input.projectId.startsWith('[\"')
+        )
+            return { ok: false, requestId: 'unsent', error: { code: 'unavailable', message: 'Space unavailable' } };
+        if (isTaskCommand(input)) {
+            const state = this.#sourceStateOf(input);
+
+            if (state?.source) return state.source.command(input);
+        }
+
+        return this.#commandLocal(input);
+    }
+
+    async #commandLocal(input: CommandInput): Promise<CommandResult> {
         try {
             return await this.transport.command(input);
         } catch (error) {
@@ -369,8 +565,37 @@ export class RootStore {
         input: { name?: string; folders: string[] },
         { select = true }: { select?: boolean } = {}
     ): Promise<CommandResult<AddedProject>> {
+        let backend: { backendId: string; spaceId: string } | undefined;
+        const known =
+            input.folders.length > 0 &&
+            this.projects.find(
+                project =>
+                    project.folders.length === input.folders.length &&
+                    project.folders.every(folder => input.folders.includes(folder.path))
+            );
+        if (this.#canonicalLocalSpaces && this.#backends?.available && known) {
+            if (select) this.selectProject(known.id);
+            return { ok: true, requestId: 'existing', data: { project: known, existing: true } };
+        }
+        if (this.#canonicalLocalSpaces && this.#backends?.available) {
+            try {
+                const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
+                if (!name) throw new Error('Enter a Space name');
+                backend = await prepareLocalSpace(this.#backends, name);
+            } catch (error) {
+                return {
+                    ok: false,
+                    requestId: 'unsent',
+                    error: {
+                        code: 'unavailable',
+                        message: error instanceof Error ? error.message : 'Local backend unavailable',
+                    },
+                };
+            }
+        }
         const result = await this.command({
             type: 'project.add',
+            ...(backend && { backend }),
             ...(input.name && { name: input.name }),
             ...(input.folders.length > 0 && { folders: input.folders }),
         });
@@ -378,6 +603,7 @@ export class RootStore {
         if (!result.ok) return result;
 
         const { project, existing } = result.data as { project: Project; existing?: boolean };
+        if (backend) await this.#backends?.refreshWorker();
 
         try {
             const { projects } = await this.transport.getRootSnapshot();
@@ -434,6 +660,7 @@ export class RootStore {
         this.#activityRefreshId++;
         clearTimeout(this.#activityRetryTimer);
         this.activity.dispose();
+        this.#states.forEach(state => state.source?.dispose());
         this.history.dispose();
         this.#unsubscribe?.();
         this.#unsubscribeCommunication?.();
@@ -622,11 +849,14 @@ export class RootStore {
             // A project removed while the feed was away has no snapshot to load.
             runInAction(() => {
                 for (const id of [...this.#states.keys()]) {
-                    if (!snapshot.projects.some(project => project.id === id)) this.#dropProject(id);
+                    if (!this.#states.get(id)?.backendOnly && !snapshot.projects.some(project => project.id === id))
+                        this.#dropProject(id);
                 }
             });
 
-            const loaded = await Promise.all([...this.#states.values()].map(state => state.load()));
+            const loaded = await Promise.all(
+                [...this.#states.values()].filter(state => !state.backendOnly).map(state => state.load())
+            );
 
             if (loaded.includes(false)) throw new Error('A space did not reload');
 

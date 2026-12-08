@@ -35,7 +35,7 @@ export function RemoteBanner() {
                         {status.reason}
                     </Text>
                 </Text>
-                <Button variant="inline" size="xs" onPress={() => root.ui.openSettings('environments')}>
+                <Button variant="inline" size="xs" onPress={() => root.ui.openSettings('machines')}>
                     Open environments
                 </Button>
             </div>
@@ -48,7 +48,7 @@ export function RemoteBanner() {
                 <Text variant="sm" weight="medium" className={styles.text}>
                     {`${environment.name}: ${failureAdvice(status.failure, environment).title}`}
                 </Text>
-                <Button variant="inline" size="xs" onPress={() => root.ui.openSettings('environments')}>
+                <Button variant="inline" size="xs" onPress={() => root.ui.openSettings('machines')}>
                     Open environments
                 </Button>
             </div>

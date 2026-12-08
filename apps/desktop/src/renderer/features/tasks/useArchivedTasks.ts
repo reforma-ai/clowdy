@@ -4,6 +4,7 @@ import { useProjectState, useRootStore } from '../../stores';
 
 import type { Task } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
+import type { ProjectState } from '../../stores';
 
 /** How many archived tasks a page holds: a "Show more" press loads this many more. The daemon gives at most 100. */
 export const ARCHIVE_PAGE_SIZE = 50;
@@ -26,6 +27,8 @@ export type ArchivedTasks =
           tasks: Task[];
           /** How many the project has in the archive, loaded or not. */
           total: number;
+          /** `total` is the daemon's count. A backend counts no archive: `total` is what is loaded, and a "Show more" may follow. */
+          isTotalKnown: boolean;
           /** More pages follow; `loadMore` reads the next. */
           hasMore: boolean;
           isLoadingMore: boolean;
@@ -38,16 +41,33 @@ interface Loaded {
     tasks: Task[];
     total: number;
     cursor: string | undefined;
+    isTotalKnown: boolean;
+}
+
+/** One page of the archive: the daemon's, or the backend Space's when the project runs on one (which counts no total). */
+async function readPage(
+    transport: Transport,
+    project: ProjectState,
+    page: { limit: number; cursor?: string }
+): Promise<{ tasks: Task[]; total: number; nextCursor?: string; isTotalKnown: boolean }> {
+    if (project.source) {
+        const read = await project.source.archivePage(page);
+
+        return { ...read, total: read.tasks.length, isTotalKnown: false };
+    }
+
+    return { ...(await transport.getArchivedTasks(project.id, page)), isTotalKnown: true };
 }
 
 /** Reads pages from the start until `wanted` tasks are in, or the archive ends. */
-async function readFromStart(transport: Transport, projectId: string, wanted: number): Promise<Loaded> {
+async function readFromStart(transport: Transport, project: ProjectState, wanted: number): Promise<Loaded> {
     const tasks: Task[] = [];
     let total = 0;
     let cursor: string | undefined;
+    let isTotalKnown = true;
 
     do {
-        const page = await transport.getArchivedTasks(projectId, {
+        const page = await readPage(transport, project, {
             limit: Math.min(MAX_READ, Math.max(wanted - tasks.length, 1)),
             cursor,
         });
@@ -55,9 +75,10 @@ async function readFromStart(transport: Transport, projectId: string, wanted: nu
         tasks.push(...page.tasks);
         total = page.total;
         cursor = page.nextCursor;
+        isTotalKnown = page.isTotalKnown;
     } while (cursor !== undefined && tasks.length < wanted);
 
-    return { tasks, total, cursor };
+    return { tasks, total: isTotalKnown ? total : tasks.length, cursor, isTotalKnown };
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -75,7 +96,8 @@ export function useArchivedTasks(pageSize = ARCHIVE_PAGE_SIZE): {
 } {
     const { transport } = useRootStore();
     const project = useProjectState();
-    const { archiveRevision } = project;
+    // The store the archive is read from: a Space linked or unlinked meanwhile reads the other one.
+    const { archiveRevision, source } = project;
     const [state, setState] = useState<ArchivedTasks>({ status: 'loading' });
     const [attempt, setAttempt] = useState(0);
     // What the latest render shows, which `loadMore` and the next reload read; `generation` drops the answer of a read that a newer reload has overtaken.
@@ -88,6 +110,7 @@ export function useArchivedTasks(pageSize = ARCHIVE_PAGE_SIZE): {
             status: 'ready',
             tasks: loaded.tasks,
             total: loaded.total,
+            isTotalKnown: loaded.isTotalKnown,
             hasMore: loaded.cursor !== undefined,
             isLoadingMore: false,
             ...extra,
@@ -99,7 +122,7 @@ export function useArchivedTasks(pageSize = ARCHIVE_PAGE_SIZE): {
         const isReload = shown.current !== undefined;
         const timer = setTimeout(
             () => {
-                readFromStart(transport, project.id, Math.max(pageSize, shown.current?.tasks.length ?? 0)).then(
+                readFromStart(transport, project, Math.max(pageSize, shown.current?.tasks.length ?? 0)).then(
                     loaded => {
                         if (mine !== generation.current) return;
 
@@ -124,7 +147,7 @@ export function useArchivedTasks(pageSize = ARCHIVE_PAGE_SIZE): {
         );
 
         return () => clearTimeout(timer);
-    }, [transport, project, pageSize, archiveRevision, attempt]);
+    }, [transport, project, source, pageSize, archiveRevision, attempt]);
 
     const loadMore = () => {
         const loaded = shown.current;
@@ -136,18 +159,21 @@ export function useArchivedTasks(pageSize = ARCHIVE_PAGE_SIZE): {
         setState(current =>
             current.status === 'ready' ? { ...current, isLoadingMore: true, moreFailed: undefined } : current
         );
-        transport.getArchivedTasks(project.id, { limit: Math.min(MAX_READ, pageSize), cursor: loaded.cursor }).then(
+        readPage(transport, project, { limit: Math.min(MAX_READ, pageSize), cursor: loaded.cursor }).then(
             page => {
                 // A reload came in meanwhile and brought the list up to date, this page included or not.
                 if (mine !== generation.current) return;
 
                 const known = new Set(loaded.tasks.map(task => task.id));
 
+                const tasks = [...loaded.tasks, ...page.tasks.filter(task => !known.has(task.id))];
+
                 project.rememberArchived(page.tasks);
                 show({
-                    tasks: [...loaded.tasks, ...page.tasks.filter(task => !known.has(task.id))],
-                    total: page.total,
+                    tasks,
+                    total: page.isTotalKnown ? page.total : tasks.length,
                     cursor: page.nextCursor,
+                    isTotalKnown: page.isTotalKnown,
                 });
             },
             error => {

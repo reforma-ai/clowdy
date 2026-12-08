@@ -39,7 +39,7 @@ export function SidePanelRail() {
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
     const tabs = useRef<HTMLElement>(null);
     const changes = useChangesSummary();
-    const sideChats = root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
+    const sideChats = available && root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
     useFileDragHover(
         element => {
             const button = element.closest<HTMLElement>('[data-drag-hover-key]');

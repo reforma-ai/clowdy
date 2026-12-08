@@ -368,7 +368,7 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
                 throw invalid(`The folder ${folder.path} is missing`);
             }
 
-            const repository = await readRepository(folder);
+            const repository = await readRepository(folder, choice.mode === 'new' ? choice.base : undefined);
 
             return () => {
                 const chat = makeChat(services, command, repository);

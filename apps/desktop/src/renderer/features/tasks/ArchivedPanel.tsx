@@ -142,11 +142,12 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                     )}
                 </Section>
 
-                <LocationsSection task={task} />
+                {!project.source && <LocationsSection task={task} />}
 
                 <ReferencesSection
                     references={task.references ?? []}
-                    folders={project.project.folders}
+                    folders={project.source ? project.referenceFolders : project.project.folders}
+                    canOpen={!project.source}
                     isReadOnly
                     onOpen={reference => void nav.openReference(reference)}
                     onAdd={() => undefined}

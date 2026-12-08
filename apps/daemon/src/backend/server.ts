@@ -1,0 +1,771 @@
+import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+
+import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
+import { isLoopbackHost } from '../http/guard';
+import { BackendChats } from './chats';
+import { BackendGitHub } from './github';
+import { EphemeralGitChannel } from './githubChannel';
+import { createTeamPullRequest } from './githubOperations';
+import { BackendMachines } from './machines';
+import { BackendSettingsService } from './settings';
+import { BackendError, type BackendStore } from './store';
+import { BackendTasks } from './tasks';
+
+import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
+import type { ServerWebSocket } from 'bun';
+import type { TeamGitHubIssuer } from './github';
+import type { BackendExecution } from './tasks';
+
+const STATUS = { unauthorized: 401, forbidden: 403, invalid: 400, not_found: 404, conflict: 409 } as const;
+
+type Body = Record<string, unknown>;
+type Route = (context: {
+    actor: BackendPrincipal;
+    params: string[];
+    body: Body;
+    query: URLSearchParams;
+    execution: BackendExecution;
+}) => unknown;
+
+/** An execution ID header: short printable text, since it is stored with claims, locations and authorship. */
+function header(request: Request, name: string): string | undefined {
+    const value = request.headers.get(name);
+    if (!value) return undefined;
+    if (value.length > 200 || !/^[\x21-\x7e]+$/.test(value))
+        throw new BackendError('invalid', `${name} is not a valid ID`);
+    return value;
+}
+
+export interface BackendServeOptions {
+    port?: number;
+    githubIssuer?: TeamGitHubIssuer;
+    /** `127.0.0.1` unless set. Any other address needs `tls`. */
+    hostname?: string;
+    /** PEM certificate chain and key: required to listen beyond loopback. */
+    tls?: { cert: string; key: string };
+    /** Host names (no port) that requests may be addressed to besides loopback names; the hostname is one of them. */
+    allowedHosts?: string[];
+}
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
+interface WorkerSocketData {
+    machineId: string;
+    ready: boolean;
+    git?: EphemeralGitChannel;
+}
+
+/** Keeps the live connection of each machine and puts its requests on it. */
+class WorkerHub {
+    readonly sockets = new Map<string, ServerWebSocket<WorkerSocketData>>();
+    constructor(
+        private readonly machines: BackendMachines,
+        private readonly chats: BackendChats
+    ) {}
+
+    online = (machineId: string) => this.sockets.get(machineId)?.data.ready === true;
+
+    send(socket: ServerWebSocket<WorkerSocketData>, message: BackendServerMessage): boolean {
+        // 0: dropped because the connection is closing; -1 (queued) and a byte count both mean it is on its way.
+        return socket.send(JSON.stringify(message)) !== 0;
+    }
+
+    flush(machineId: string): void {
+        const socket = this.sockets.get(machineId);
+        if (!socket?.data.ready) return;
+        for (const envelope of this.machines.outgoing(machineId)) {
+            if (!this.send(socket, envelope)) return;
+            this.machines.delivered(machineId, envelope.id);
+        }
+    }
+
+    open(socket: ServerWebSocket<WorkerSocketData>): void {
+        // One connection per machine: a newer one replaces the older, which may be a half-open leftover.
+        this.sockets.get(socket.data.machineId)?.data.git?.disconnect();
+        this.sockets.get(socket.data.machineId)?.close(4000, 'Replaced by a newer connection');
+        this.sockets.set(socket.data.machineId, socket);
+    }
+
+    close(socket: ServerWebSocket<WorkerSocketData>): void {
+        socket.data.git?.disconnect();
+        if (this.sockets.get(socket.data.machineId) === socket) this.sockets.delete(socket.data.machineId);
+    }
+
+    disconnect(machineId: string): void {
+        this.sockets.get(machineId)?.data.git?.disconnect();
+        this.sockets.get(machineId)?.close(4001, 'The machine was removed');
+        this.sockets.delete(machineId);
+    }
+
+    message(socket: ServerWebSocket<WorkerSocketData>, backendId: string, raw: string | Buffer): void {
+        const { machineId } = socket.data;
+        if (this.sockets.get(machineId) !== socket) return;
+        let message: BackendWorkerMessage | import('./githubChannel').EphemeralGitResponse;
+        try {
+            message = JSON.parse(String(raw));
+        } catch {
+            socket.close(4002, 'Invalid message');
+            return;
+        }
+        if (!message || typeof message !== 'object' || typeof message.type !== 'string') {
+            socket.close(4002, 'Invalid message');
+            return;
+        }
+        if (message.type === 'hello') {
+            this.machines.hello(machineId, message);
+            socket.data.ready = true;
+            socket.data.git?.disconnect();
+            socket.data.git = new EphemeralGitChannel(
+                { backendId, machineId },
+                message => socket.send(JSON.stringify(message)) !== 0
+            );
+            this.send(socket, { type: 'welcome', backendId, machineId });
+            this.flush(machineId);
+            return;
+        }
+        const transcript = message.type === 'transcript' && Number.isInteger(message.seq);
+        if (!socket.data.ready || (!transcript && typeof (message as { id?: unknown }).id !== 'string')) {
+            socket.close(4002, 'Invalid message');
+            return;
+        }
+        if (message.type === 'github.git.result') {
+            socket.data.git?.receive(message);
+            return;
+        }
+        this.machines.seen(machineId);
+        if (message.type === 'ack') this.machines.ack(machineId, message.id, message.state, message.reason);
+        else if (message.type === 'result') {
+            this.machines.result(machineId, message);
+            this.send(socket, { type: 'result-ack', id: message.id });
+        } else if (message.type === 'transcript') {
+            this.chats.ingest(machineId, message.chatId, message.entry);
+            this.send(socket, { type: 'transcript-ack', seq: message.seq });
+        }
+    }
+}
+
+/**
+ * Loopback over plain HTTP by default. Listening on another address needs TLS: worker and client credentials then travel
+ * encrypted, and requests must name an allowed host.
+ */
+export function startBackend(store: BackendStore, options: BackendServeOptions | number = {}) {
+    const {
+        port = 0,
+        hostname = '127.0.0.1',
+        tls,
+        allowedHosts = [],
+        githubIssuer,
+    } = typeof options === 'number' ? { port: options } : options;
+    if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
+    if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
+        throw new Error('A backend on every address needs the host names it is reached by');
+    const hosts = new Set(
+        [...allowedHosts, ...(LOOPBACK.has(hostname) ? [] : [hostname])].map(host => host.toLowerCase())
+    );
+    const hostAllowed = (host: string | null) => {
+        if (isLoopbackHost(host)) return true;
+        if (!host) return false;
+        const name = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.replace(/:\d+$/, '');
+        return hosts.has(name.toLowerCase());
+    };
+    const github = new BackendGitHub(store);
+    const tasks = new BackendTasks(store);
+    const settings = new BackendSettingsService(store);
+    const machines = new BackendMachines(store);
+    const chats = new BackendChats(store, machines, tasks);
+    const hub = new WorkerHub(machines, chats);
+    /** A chat route that made a machine request puts it on the machine's connection at once. */
+    const machineOf = (chatId: string) =>
+        (store.db.query('SELECT machineId FROM chats WHERE id=?').get(chatId) as { machineId: string }).machineId;
+    const routes: [method: string, pattern: RegExp, route: Route][] = [
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/github\/execute$/,
+            async ({ actor, params: [spaceId], body }) => {
+                if (!githubIssuer || actor.kind !== 'client') throw new BackendError('forbidden');
+                const { pullRequest, chatId, folderId, ...selection } = body;
+                if (typeof chatId !== 'string' || typeof folderId !== 'string') throw new BackendError('invalid');
+                const validateTarget = () => {
+                    const { chat } = chats.get(actor, spaceId, chatId);
+                    if (
+                        chat.machineId !== selection.machineId ||
+                        chat.folderId !== folderId ||
+                        (selection.operation !== 'clone' && chat.state !== 'ready') ||
+                        chat.state === 'failed'
+                    )
+                        throw new BackendError('forbidden');
+                    const folder = chats.folders(actor, spaceId).find(folder => folder.id === folderId);
+                    const remote = folder?.git?.url;
+                    const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
+                    if (!repository || `${repository.owner}/${repository.name}`.toLowerCase() !== selection.repository)
+                        throw new BackendError('forbidden');
+                };
+                validateTarget();
+                const lease = github.authorize(actor, spaceId, selection);
+                const worker = { backendId: store.backendId, kind: 'worker' as const, machineId: lease.machineId };
+                if (lease.operation === 'create_pull_request') {
+                    if (
+                        !pullRequest ||
+                        typeof pullRequest !== 'object' ||
+                        Array.isArray(pullRequest) ||
+                        Object.keys(pullRequest).some(key => !['title', 'body', 'head', 'base'].includes(key)) ||
+                        !['title', 'body', 'head', 'base'].every(
+                            key => typeof (pullRequest as Record<string, unknown>)[key] === 'string'
+                        )
+                    )
+                        throw new BackendError('invalid');
+                    validateTarget();
+                    await createTeamPullRequest(
+                        github,
+                        githubIssuer,
+                        worker,
+                        lease.authorization,
+                        pullRequest as { title: string; body: string; head: string; base: string },
+                        undefined,
+                        validateTarget
+                    );
+                } else {
+                    if (pullRequest !== undefined) throw new BackendError('invalid');
+                    const socket = hub.sockets.get(lease.machineId);
+                    if (!socket?.data.ready || !socket.data.git)
+                        throw new BackendError('conflict', 'The machine is offline');
+                    const channel = socket.data.git;
+                    await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
+                        validateTarget();
+                        if (context.operation === 'create_pull_request' || hub.sockets.get(lease.machineId) !== socket)
+                            throw new BackendError('forbidden');
+                        return channel.execute(
+                            {
+                                backendId: store.backendId,
+                                machineId: lease.machineId,
+                                spaceId,
+                                chatId,
+                                folderId,
+                                actorUserId: actor.userId,
+                                repository: context.repository,
+                                operation: context.operation,
+                            },
+                            token
+                        );
+                    });
+                }
+                return { ok: true };
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/github\/installations$/,
+            ({ actor, body }) => {
+                if (
+                    Object.keys(body).some(key => !['installationId', 'teamId'].includes(key)) ||
+                    !(body.teamId === null || typeof body.teamId === 'string')
+                )
+                    throw new BackendError('invalid');
+                github.bindInstallation(actor, body.installationId as number, body.teamId);
+                return { ok: true };
+            },
+        ],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/github$/, ({ actor, params: [space] }) => github.get(actor, space)],
+        [
+            'PUT',
+            /^\/v1\/spaces\/([^/]+)\/github$/,
+            ({ actor, params: [space], body }) => github.put(actor, space, body),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/github\/authorizations$/,
+            ({ actor, params: [space], body }) => github.authorize(actor, space, body),
+        ],
+        ['GET', /^\/v1\/settings\/user$/, ({ actor }) => settings.get(actor, 'user')],
+        ['PUT', /^\/v1\/settings\/user$/, ({ actor, body }) => settings.put(actor, 'user', undefined, body)],
+        ['GET', /^\/v1\/teams\/([^/]+)\/settings$/, ({ actor, params: [id] }) => settings.get(actor, 'team', id)],
+        [
+            'PUT',
+            /^\/v1\/teams\/([^/]+)\/settings$/,
+            ({ actor, params: [id], body }) => settings.put(actor, 'team', id, body),
+        ],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/settings$/, ({ actor, params: [id] }) => settings.get(actor, 'space', id)],
+        [
+            'PUT',
+            /^\/v1\/spaces\/([^/]+)\/settings$/,
+            ({ actor, params: [id], body }) => settings.put(actor, 'space', id, body),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/settings\/resolved$/,
+            ({ actor, params: [id] }) => settings.resolved(actor, id),
+        ],
+        [
+            'GET',
+            /^\/v1\/identity$/,
+            ({ actor }) => ({ backendId: store.backendId, protocol: BACKEND_PROTOCOL_VERSION, principal: actor }),
+        ],
+        ['GET', /^\/v1\/users$/, ({ actor, query }) => store.users(actor, query.get('teamId') ?? undefined)],
+        ['POST', /^\/v1\/users$/, ({ actor, body }) => store.createUser(actor, body.name as string)],
+        ['GET', /^\/v1\/teams$/, ({ actor }) => store.teams(actor)],
+        ['POST', /^\/v1\/teams$/, ({ actor, body }) => store.createTeam(actor, body.name as string)],
+        ['GET', /^\/v1\/memberships$/, ({ actor, query }) => store.memberships(actor, query.get('teamId') ?? '')],
+        [
+            'POST',
+            /^\/v1\/memberships$/,
+            ({ actor, body }) => {
+                if (typeof body.teamId !== 'string' || typeof body.userId !== 'string')
+                    throw new BackendError('invalid');
+                store.setMembership(actor, body.teamId, body.userId, body.role as 'admin' | 'member' | null);
+                return { ok: true };
+            },
+        ],
+        ['POST', /^\/v1\/pairings$/, ({ actor, body }) => machines.createPairing(actor, body.ownerUserId)],
+        ['GET', /^\/v1\/machines$/, ({ actor }) => machines.list(actor, hub.online)],
+        [
+            'GET',
+            /^\/v1\/machines\/([^/]+)$/,
+            ({ actor, params: [machine] }) => machines.get(actor, machine, hub.online(machine)),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/machines\/([^/]+)$/,
+            ({ actor, params: [machine], body }) => {
+                const view = machines.update(actor, machine, body, hub.online(machine));
+                // Requests of users who lost the machine fail now rather than at the next delivery.
+                hub.flush(machine);
+                return view;
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/machines\/([^/]+)$/,
+            ({ actor, params: [machine] }) => {
+                machines.revoke(actor, machine);
+                hub.disconnect(machine);
+                return { ok: true };
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/machines\/([^/]+)\/spaces$/,
+            ({ actor, params: [machine], body }) => {
+                machines.setSpaceGrant(actor, machine, body.spaceId, body.granted);
+                return { ok: true };
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/machines\/([^/]+)\/requests$/,
+            ({ actor, params: [machine], body }) => {
+                const request = machines.createRequest(actor, machine, body);
+                hub.flush(machine);
+                return machines.getRequest(actor, machine, request.id);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/machines\/([^/]+)\/requests\/([^/]+)$/,
+            ({ actor, params: [machine, request] }) => machines.getRequest(actor, machine, request),
+        ],
+        ['GET', /^\/v1\/spaces$/, ({ actor }) => tasks.spaces(actor)],
+        [
+            'POST',
+            /^\/v1\/spaces$/,
+            ({ actor, body }) => {
+                if (typeof body.teamId !== 'string') throw new BackendError('invalid');
+                return store.createSpace(actor, body.teamId, body.name as string);
+            },
+        ],
+        ['GET', /^\/v1\/spaces\/([^/]+)$/, ({ actor, params: [space] }) => store.space(actor, space)],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/folders$/, ({ actor, params: [space] }) => chats.folders(actor, space)],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/folders$/,
+            ({ actor, params: [space], body }) => chats.createFolder(actor, space, body),
+        ],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/chats$/, ({ actor, params: [space] }) => chats.list(actor, space)],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats$/,
+            async ({ actor, params: [space], body }) => {
+                if (actor.kind !== 'client' || typeof body.machineId !== 'string' || typeof body.commandId !== 'string')
+                    throw new BackendError('invalid');
+                const machineId = body.machineId;
+                const identities = chats.preflightCreate(actor, space, body);
+                const prior = store.db
+                    .query(
+                        "SELECT 1 FROM chat_commands JOIN chats ON chats.id=chat_commands.chatId WHERE chats.spaceId=? AND chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='create'"
+                    )
+                    .get(space, actor.userId, body.commandId);
+                if (prior) return chats.create(actor, space, body);
+                const folders = chats.folders(actor, space);
+                const team = folders
+                    .filter(folder => identities[folder.id] === 'team')
+                    .map(folder => {
+                        const remote = folder.git?.url;
+                        const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
+                        if (!repository) throw new BackendError('forbidden');
+                        const name = `${repository.owner}/${repository.name}`.toLowerCase();
+                        // Authorize every repository before the first clone. No policy failure falls back to personal Git.
+                        const lease = github.authorize(actor, space, {
+                            identity: 'team',
+                            machineId,
+                            repository: name,
+                            operation: 'clone',
+                        });
+                        return { folder, lease };
+                    });
+                const selectedFolderId = body.folderId ?? folders[0]?.id;
+                const selected = team.find(item => item.folder.id === selectedFolderId);
+                const worktree =
+                    body.workspace &&
+                    typeof body.workspace === 'object' &&
+                    (body.workspace as { mode?: unknown }).mode === 'worktree';
+                const fetchLease =
+                    worktree && selected
+                        ? github.authorize(actor, space, {
+                              identity: 'team',
+                              machineId,
+                              repository: selected.lease.repository,
+                              operation: 'fetch',
+                          })
+                        : undefined;
+                if (team.length) {
+                    const socket = hub.sockets.get(machineId);
+                    if (!githubIssuer || !socket?.data.ready || !socket.data.git)
+                        throw new BackendError('conflict', 'Team Git provisioning is unavailable');
+                    const channel = socket.data.git;
+                    for (const { folder, lease } of team) {
+                        const worker = { backendId: store.backendId, kind: 'worker' as const, machineId };
+                        await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
+                            if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
+                            chats.initialIdentities(actor, space, machineId, identities);
+                            const current = chats.folders(actor, space).find(item => item.id === folder.id);
+                            if (JSON.stringify(current?.git) !== JSON.stringify(folder.git))
+                                throw new BackendError('conflict');
+                            return channel.execute(
+                                {
+                                    backendId: store.backendId,
+                                    machineId,
+                                    spaceId: space,
+                                    actorUserId: actor.userId,
+                                    chatId: body.commandId as string,
+                                    folderId: folder.id,
+                                    repository: context.repository,
+                                    operation: 'clone',
+                                },
+                                token
+                            );
+                        });
+                    }
+                }
+                if (fetchLease && selected) {
+                    const socket = hub.sockets.get(machineId);
+                    if (!githubIssuer || !socket?.data.ready || !socket.data.git) throw new BackendError('conflict');
+                    const channel = socket.data.git;
+                    const worker = { backendId: store.backendId, kind: 'worker' as const, machineId };
+                    await github.execute(worker, fetchLease.authorization, githubIssuer, (token, context) => {
+                        if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
+                        chats.initialIdentities(actor, space, machineId, identities);
+                        const current = chats.folders(actor, space).find(item => item.id === selected.folder.id);
+                        if (JSON.stringify(current?.git) !== JSON.stringify(selected.folder.git))
+                            throw new BackendError('conflict');
+                        return channel.execute(
+                            {
+                                backendId: store.backendId,
+                                machineId,
+                                spaceId: space,
+                                actorUserId: actor.userId,
+                                chatId: body.commandId as string,
+                                folderId: selected.folder.id,
+                                repository: context.repository,
+                                operation: 'fetch',
+                                initial: true,
+                            },
+                            token
+                        );
+                    });
+                }
+                if (
+                    JSON.stringify(chats.folders(actor, space).map(folder => ({ id: folder.id, git: folder.git }))) !==
+                    JSON.stringify(folders.map(folder => ({ id: folder.id, git: folder.git })))
+                )
+                    throw new BackendError('conflict');
+                // A clone can finish after access was revoked; never enqueue creation under its former authority.
+                for (const { lease } of team)
+                    github.authorize(actor, space, {
+                        identity: 'team',
+                        machineId,
+                        repository: lease.repository,
+                        operation: 'clone',
+                    });
+                if (fetchLease)
+                    github.authorize(actor, space, {
+                        identity: 'team',
+                        machineId,
+                        repository: fetchLease.repository,
+                        operation: 'fetch',
+                    });
+                const created = chats.create(actor, space, body);
+                hub.flush(created.chat.machineId);
+                return created;
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)$/,
+            ({ actor, params: [space, chat] }) => chats.get(actor, space, chat),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/items$/,
+            ({ actor, params: [space, chat], query }) => chats.items(actor, space, chat, query.get('after')),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/messages$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.send(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/cancel$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.cancel(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/responses$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.respond(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/edits$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.edit(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/forks$/,
+            ({ actor, params: [space, chat], body }) => {
+                const forked = chats.fork(actor, space, chat, body);
+                hub.flush(forked.chat.machineId);
+                return forked;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/commands\/([^/]+)\/withdraw$/,
+            ({ actor, params: [space, chat, command] }) => chats.withdraw(actor, space, chat, command),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
+            ({ actor, params: [space, chat], body }) => chats.linkTask(actor, space, chat, body),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
+            ({ actor, params: [space, chat] }) => chats.linkedTasks(actor, space, chat),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/archive$/,
+            ({ actor, params: [space], query }) =>
+                tasks.archived(actor, space, { limit: query.get('limit'), after: query.get('after') }),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/labels$/,
+            ({ actor, params: [space], body }) => tasks.createLabel(actor, space, body),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)\/labels\/([^/]+)$/,
+            ({ actor, params: [space, label], body }) => tasks.updateLabel(actor, space, label, body),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/labels\/([^/]+)$/,
+            ({ actor, params: [space, label] }) => tasks.deleteLabel(actor, space, label),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/,
+            ({ actor, params: [space, task] }) => tasks.remove(actor, space, task),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/archive$/,
+            ({ actor, params: [space, task], body, execution }) => {
+                if (body.cancel !== undefined && typeof body.cancel !== 'boolean') throw new BackendError('invalid');
+                return tasks.archive(actor, space, task, body.cancel === true, execution);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/unarchive$/,
+            ({ actor, params: [space, task] }) => tasks.unarchive(actor, space, task),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/comments\/([^/]+)$/,
+            ({ actor, params: [space, task, comment], body, execution }) =>
+                tasks.editComment(actor, space, task, comment, body.body, execution),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/comments\/([^/]+)$/,
+            ({ actor, params: [space, task, comment], execution }) =>
+                tasks.deleteComment(actor, space, task, comment, execution),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/locations\/([^/]+)$/,
+            ({ actor, params: [space, task, location], body, execution }) =>
+                tasks.updateLocation(actor, space, task, location, body, execution),
+        ],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/assignees$/, ({ actor, params: [space] }) => tasks.assignees(actor, space)],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/revision$/, ({ actor, params: [space] }) => tasks.revision(actor, space)],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/tasks$/, ({ actor, params: [space] }) => tasks.board(actor, space)],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks$/,
+            ({ actor, params: [space], body, execution }) =>
+                tasks.create(actor, space, body as { title: string }, execution),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/,
+            ({ actor, params: [space, task] }) => tasks.detail(actor, space, task),
+        ],
+        [
+            'PATCH',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/,
+            ({ actor, params: [space, task], body, execution }) => tasks.update(actor, space, task, body, execution),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/comments$/,
+            ({ actor, params: [space, task], body, execution }) =>
+                tasks.comment(actor, space, task, body.body, execution),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/claims$/,
+            ({ actor, params: [space, task], execution }) => tasks.claim(actor, space, task, execution),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/claims\/([^/]+)$/,
+            ({ actor, params: [space, claim], body, execution }) =>
+                tasks.settleClaim(actor, space, claim, body.state, body.reason, execution),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/locations$/,
+            ({ actor, params: [space, task], body, execution }) =>
+                tasks.addLocation(actor, space, task, body, execution),
+        ],
+        [
+            'DELETE',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/locations\/([^/]+)$/,
+            ({ actor, params: [space, task, location] }) => {
+                tasks.removeLocation(actor, space, task, location);
+                return { ok: true };
+            },
+        ],
+    ];
+
+    const readBody = async (request: Request): Promise<Body> => {
+        const text = await request.text();
+        if (!text) return {};
+        let body: unknown;
+        try {
+            body = JSON.parse(text);
+        } catch {
+            throw new BackendError('invalid');
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BackendError('invalid');
+        return body as Body;
+    };
+
+    const server = Bun.serve<WorkerSocketData>({
+        hostname,
+        port,
+        ...(tls && { tls }),
+        maxRequestBodySize: 256 * 1024,
+        websocket: {
+            maxPayloadLength: 1024 * 1024,
+            idleTimeout: 60,
+            sendPings: true,
+            open: socket => hub.open(socket),
+            close: socket => hub.close(socket),
+            message: (socket, raw) => {
+                try {
+                    hub.message(socket, store.backendId, raw);
+                } catch (error) {
+                    socket.close(4002, error instanceof BackendError ? error.code : 'Invalid message');
+                }
+            },
+        },
+        async fetch(request, server) {
+            try {
+                if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
+                    throw new BackendError('forbidden');
+                if (request.headers.get('x-clowdy-backend-protocol') !== String(BACKEND_PROTOCOL_VERSION))
+                    return Response.json({ error: 'protocol_mismatch' }, { status: 426 });
+                const url = new URL(request.url);
+                // The only route without a bearer: the one-time code is the credential.
+                if (request.method === 'POST' && url.pathname === '/v1/pair') {
+                    const paired = machines.pair(await readBody(request));
+                    hub.disconnect(paired.machine.id);
+                    return Response.json(paired);
+                }
+                const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
+                if (!token) throw new BackendError('unauthorized');
+                const actor = store.authenticate(token);
+                if (url.pathname === '/v1/worker/connect') {
+                    if (request.method !== 'GET' || actor.kind !== 'worker') throw new BackendError('forbidden');
+                    if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
+                    throw new BackendError('invalid', 'Expected a WebSocket upgrade');
+                }
+                for (const [method, pattern, route] of routes) {
+                    const match = pattern.exec(url.pathname);
+                    if (!match || method !== request.method) continue;
+                    const body =
+                        method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
+                    let params: string[];
+                    try {
+                        params = match.slice(1).map(decodeURIComponent);
+                    } catch {
+                        throw new BackendError('invalid', 'The path is not valid');
+                    }
+                    const execution: BackendExecution = {
+                        chatId: header(request, 'x-clowdy-chat'),
+                        runId: header(request, 'x-clowdy-run'),
+                    };
+                    return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
+                }
+                return Response.json({ error: 'not_found' }, { status: 404 });
+            } catch (error) {
+                if (error instanceof BackendError)
+                    return Response.json(
+                        { error: error.code, ...(error.detail && { message: error.detail }) },
+                        { status: STATUS[error.code] }
+                    );
+                console.error('Backend request failed', error instanceof Error ? error.name : 'unknown');
+                return Response.json({ error: 'internal' }, { status: 500 });
+            }
+        },
+    });
+    return Object.assign(server, { workers: hub });
+}

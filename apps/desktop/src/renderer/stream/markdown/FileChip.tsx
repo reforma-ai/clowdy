@@ -6,7 +6,7 @@ import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popov
 import { Show } from '@clowdy/components/Show';
 import { toast } from '@clowdy/components/Toast';
 import { Folder, Globe } from '@clowdy/icons/14';
-import { useEffect, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 
 import { isWebPage } from '../../../shared/browser';
 import { useOpenFileInBrowser } from '../../features/browser/useOpenFileInBrowser';
@@ -25,6 +25,7 @@ import {
 } from '../../features/openWith';
 import { currentPlace, placeOf } from '../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { StreamLinksContext } from '../StreamLinks';
 import { findChipFiles, useFoundFiles } from './chipFind';
 import { chipLabelFromPath, isDirectoryPath, normalizeChipPath } from './chipPath';
 import { resolveCandidate } from './pathCandidate';
@@ -194,7 +195,19 @@ function OutsideMenu({ path, kind, onClose }: { path: string; kind: OpenTarget['
 }
 
 /** Resolves a chat path in its owning environment before opening it or offering actions. */
-export function FileChip({ path, lines, className }: FileChipProps) {
+export function FileChip(props: FileChipProps) {
+    const { machineContentUnavailable } = use(StreamLinksContext);
+    if (machineContentUnavailable)
+        return (
+            <code>
+                {props.path}
+                {props.lines && `:${props.lines}`}
+            </code>
+        );
+    return <MachineFileChip {...props} />;
+}
+
+function MachineFileChip({ path, lines, className }: FileChipProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();

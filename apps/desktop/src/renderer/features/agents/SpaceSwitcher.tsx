@@ -8,6 +8,8 @@ import { RailItem } from '../../shared/RailItem';
 import { ProjectCard } from '../../shell/ProjectCard';
 import { slotOfProject } from '../../shell/projectSwitch';
 import { useRootStore } from '../../stores';
+import { connectionName } from '../backends/backendsView';
+import { keyOf } from '../backends/sharedSpaceDirectory';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './SpaceSwitcher.module.css';
 
@@ -18,8 +20,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const rail = useRef<HTMLElement>(null);
     const [cardRow, setCardRow] = useState<HTMLElement | null>(null);
     const projects = [
-        ...root.projects.filter(project => project.personal),
-        ...root.projects.filter(project => !project.personal),
+        ...root.navigationProjects.filter(project => project.personal),
+        ...root.navigationProjects.filter(project => !project.personal),
     ];
     // The tabs hold one space and nothing says there can be more: a plus after it opens the place where a space is added.
     const offersAdding = !vertical && !projects.some(project => !project.personal);
@@ -69,8 +71,10 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         root.activity.status === 'ready'
                             ? root.activity.spaces.find(space => space.projectId === project.id)
                             : undefined;
+                    const shared = root.sharedSpaces.find(item => keyOf(item) === project.id);
+                    const name = shared ? `${project.name} — ${connectionName(shared.connection)}` : project.name;
                     const label = [
-                        project.name,
+                        name,
                         activity?.working && 'Agents working',
                         activity?.unread && 'Unseen completed chats',
                         activity?.attention && 'Waiting for you',
@@ -98,7 +102,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                                     }
                                     showLabel={railLabels.shown}
                                     current={project.id === root.selectedProjectId}
-                                    tooltip={null}
+                                    tooltip={shared ? name : null}
                                     onPress={() => root.selectProject(project.id)}
                                 />
                             </div>
@@ -114,7 +118,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                             isPressed={project.id === root.selectedProjectId}
                             aria-label={label}
                             aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
-                            tooltip={project.name}
+                            tooltip={name}
                             tooltipPlacement="bottom"
                             onPress={() => root.selectProject(project.id)}
                         >

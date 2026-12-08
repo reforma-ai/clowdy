@@ -5,14 +5,18 @@
  *   ctl unit <home> <serverDir> <envFile>                          the systemd unit, on stdout
  *   ctl health <dataDir>                                           the daemon's `/v1/health` as `key=value` lines; exit 1 when it does not answer
  *   ctl wait <dataDir> <seconds> [--version v] [--not-pid n]       health, once it answers (as that version, from another process)
- *   ctl backup <dataDir> <destFile>                                `VACUUM INTO` a new file, checked after
+ *   ctl backup <dataDir> <destFile> [--file <name>]                `VACUUM INTO` a new file, checked after (`clowdy.db`, or the backend's `backend.sqlite`)
+ *   ctl backend-unit <home> <serverDir> <envFile>                  the backend role's systemd unit, on stdout
+ *   ctl backend-health <dataDir>                                   the backend role's `endpoint.json`, once its process answers on that URL
+ *   ctl backend-wait <dataDir> <seconds> [--not-pid n]             the same, polled
  *
- * It reads `daemon.json` for the port and never prints the token.
+ * It reads `daemon.json` for the port and never prints the token; for the backend it reads `endpoint.json` only and sends no credential.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
-import { renderUnit } from './unit';
+import { renderBackendUnit, renderUnit } from './unit';
 
 /** What `GET /v1/health` answers (`Health` in `packages/protocol`), the part this helper reads. */
 export interface HealthInfo {
@@ -32,7 +36,110 @@ export interface HealthWanted {
 const USAGE = `Usage: ctl unit <home> <serverDir> <envFile>
        ctl health <dataDir>
        ctl wait <dataDir> <seconds> [--version <v>] [--not-pid <pid>]
-       ctl backup <dataDir> <destFile>`;
+       ctl backup <dataDir> <destFile> [--file <name>]
+       ctl backend-unit <home> <serverDir> <envFile>
+       ctl backend-health <dataDir>
+       ctl backend-wait <dataDir> <seconds> [--not-pid <pid>]`;
+
+/** What the backend role publishes in `endpoint.json` (`src/backend/main.ts`); it holds no credential. */
+export interface BackendHealth {
+    backendId: string;
+    pid: number;
+    port: number;
+    url: string;
+}
+
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+
+        return true;
+    } catch (error) {
+        // EPERM: the process exists, it is another account's.
+        return (error as NodeJS.ErrnoException).code === 'EPERM';
+    }
+}
+
+/**
+ * One look at the backend role: its `endpoint.json`, a live process, and an answer from the URL the record names. The request carries no
+ * bearer, so it is refused (401) by a backend that is up; nothing secret leaves the host even when the URL is not this process. A
+ * self-signed certificate is not checked for the same reason: the answer proves a listener, the pid proves the process.
+ */
+export async function checkBackendHealth(
+    dataDir: string,
+    timeoutMs = 3000
+): Promise<BackendHealth | { problem: string }> {
+    const file = join(dataDir, 'endpoint.json');
+    let record: Partial<BackendHealth>;
+
+    try {
+        record = JSON.parse(readFileSync(file, 'utf8')) as Partial<BackendHealth>;
+    } catch {
+        return { problem: `no readable ${file}: the backend is not running` };
+    }
+
+    const { backendId, pid, port, url } = record;
+
+    if (
+        typeof backendId !== 'string' ||
+        typeof url !== 'string' ||
+        !Number.isInteger(pid) ||
+        !Number.isInteger(port) ||
+        !/^https?:\/\//.test(url)
+    )
+        return { problem: `${file} is not a backend record` };
+
+    if (!alive(pid as number)) return { problem: `the backend process ${pid} of ${file} is not running` };
+
+    try {
+        const response = await fetch(new URL('/v1/identity', url), {
+            headers: { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) },
+            signal: AbortSignal.timeout(timeoutMs),
+            tls: { rejectUnauthorized: false },
+        } as RequestInit);
+        const body = (await response.json().catch(() => ({}))) as { error?: unknown };
+
+        // A backend of another protocol version (the release that runs this helper may be the older one of an upgrade) answers 426.
+        const known =
+            (response.status === 401 && body.error === 'unauthorized') ||
+            (response.status === 426 && body.error === 'protocol_mismatch');
+
+        if (!known) return { problem: `${url} does not answer like a Clowdy backend (HTTP ${response.status})` };
+    } catch (error) {
+        return { problem: `the backend does not answer at ${url} (${(error as Error).message})` };
+    }
+
+    return { backendId, pid: pid as number, port: port as number, url };
+}
+
+export function formatBackendHealth(health: BackendHealth): string {
+    return `${[
+        `backendId=${health.backendId.replace(/[\r\n]/g, ' ')}`,
+        `pid=${health.pid}`,
+        `port=${health.port}`,
+        `url=${health.url.replace(/[\r\n]/g, ' ')}`,
+    ].join('\n')}\n`;
+}
+
+/** Polls until the backend answers, from a process other than `notPid` when given, for at most `seconds`. */
+export async function waitBackendHealthy(
+    dataDir: string,
+    seconds: number,
+    notPid?: number
+): Promise<BackendHealth | { problem: string }> {
+    const deadline = Date.now() + seconds * 1000;
+
+    for (;;) {
+        let last = await checkBackendHealth(dataDir, 2000);
+
+        if (!('problem' in last) && notPid !== undefined && last.pid === notPid)
+            last = { problem: `the backend answers as the old process ${notPid}, not yet as a new one` };
+
+        if (!('problem' in last) || Date.now() >= deadline) return last;
+
+        await Bun.sleep(500);
+    }
+}
 
 /** The daemon's port from `daemon.json`, or why there is none. The token in the file is never read out of this function. */
 export function readPort(dataDir: string): { port: number; pid: number } | { problem: string } {
@@ -148,10 +255,12 @@ export async function waitHealthy(
  * which a plain file copy of a WAL database cannot promise. Written beside `dest` and renamed, then opened and checked, so a half-written or
  * damaged file never has the final name. Mode 0600: it holds the person's chats.
  */
-export async function backupDatabase(dataDir: string, dest: string): Promise<void> {
+export async function backupDatabase(dataDir: string, dest: string, file = 'clowdy.db'): Promise<void> {
     // `bun:sqlite` is loaded here, not at the top: the unit and health commands run where it is not needed.
     const { Database } = await import('bun:sqlite');
-    const source = join(dataDir, 'clowdy.db');
+    if (file !== 'clowdy.db' && file !== 'backend.sqlite') throw new Error(`not a Clowdy database: ${file}`);
+
+    const source = join(dataDir, file);
 
     if (!existsSync(source)) throw new Error(`no database at ${source}`);
 
@@ -234,6 +343,38 @@ export async function main(argv: string[]): Promise<number> {
 
             return 0;
         }
+        case 'backend-unit': {
+            const [home, serverDir, envFile] = args;
+
+            if (!home || !serverDir || !envFile) break;
+
+            process.stdout.write(renderBackendUnit({ home, serverDir, envFile }));
+
+            return 0;
+        }
+        case 'backend-health':
+        case 'backend-wait': {
+            const [dataDir, seconds] = args;
+            const limit = command === 'backend-wait' ? Number(seconds) : 0;
+
+            if (!dataDir || !Number.isFinite(limit) || limit < 0) break;
+
+            const notPid = flag(args, '--not-pid');
+            const health =
+                command === 'backend-wait'
+                    ? await waitBackendHealthy(dataDir, limit, notPid === undefined ? undefined : Number(notPid))
+                    : await checkBackendHealth(dataDir);
+
+            if ('problem' in health) {
+                console.error(health.problem);
+
+                return 1;
+            }
+
+            process.stdout.write(formatBackendHealth(health));
+
+            return 0;
+        }
         case 'health': {
             const [dataDir] = args;
 
@@ -279,7 +420,7 @@ export async function main(argv: string[]): Promise<number> {
             if (!dataDir || !dest) break;
 
             try {
-                await backupDatabase(dataDir, dest);
+                await backupDatabase(dataDir, dest, flag(args, '--file'));
             } catch (error) {
                 console.error(`backup failed: ${(error as Error).message}`);
 

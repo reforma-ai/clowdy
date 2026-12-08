@@ -1,0 +1,184 @@
+import { Button } from '@clowdy/components/Button';
+import { openConfirmModal } from '@clowdy/components/modals';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
+import { EditPen, Laptop, Plus, Server, Trash } from '@clowdy/icons/14';
+import { useState } from 'react';
+
+import { reasonOf } from '../remote/remoteActions';
+import { openAddBackendDialog, openRenameBackendDialog } from './BackendDialog';
+import styles from './Backends.module.css';
+import { backends } from './backendsStore';
+import { connectionName, connectionStatus } from './backendsView';
+import { RowTitle } from './RowTitle';
+import { Waiting } from './Waiting';
+
+import type { BackendConnection, BackendsBridge } from '../../../shared/backends';
+
+const DESCRIPTION = 'Manage backends for shared Spaces and tasks';
+
+/** Add backend, the main action of the Backends page: the window puts it at the end of the title's line. Nothing where the app has no backends. */
+export function AddBackendButton() {
+    const { bridge } = backends;
+
+    if (!bridge) return null;
+
+    return (
+        <Button variant="filled" color="contrast" size="sm" onPress={() => openAddBackendDialog(bridge)}>
+            <Plus />
+            Add backend
+        </Button>
+    );
+}
+
+/** Asks, then forgets the connection and its credential on this computer; the backend and its data stay. */
+function removeBackend(bridge: BackendsBridge, connection: BackendConnection): void {
+    openConfirmModal({
+        title: `Remove ${connection.name}?`,
+        message: 'Clowdy forgets this backend and its credential on this computer. Its data stays on the backend.',
+        confirmLabel: 'Remove backend',
+        destructive: true,
+        errorIn: 'dialog',
+        onConfirm: async () => {
+            try {
+                await bridge.remove(connection.id);
+            } catch (error) {
+                throw new Error(reasonOf(error));
+            }
+        },
+    });
+}
+
+function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection: BackendConnection }) {
+    const [retrying, setRetrying] = useState(false);
+    const status = connectionStatus(connection);
+    const local = connection.kind === 'local';
+    const name = connectionName(connection);
+    const retry = async () => {
+        setRetrying(true);
+
+        try {
+            await bridge.retry(connection.id);
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setRetrying(false);
+        }
+    };
+
+    return (
+        <SettingsLayout.Card as="section" aria-label={name}>
+            <SettingsLayout.Row
+                title={
+                    <RowTitle
+                        icon={local ? <Laptop /> : <Server />}
+                        name={name}
+                        chips={[{ label: status.label, tone: status.tone }]}
+                    />
+                }
+                description={
+                    <span className={styles.address}>
+                        {connection.url}
+                        {connection.user && ` as ${connection.user.name}`}
+                        {status.detail && (
+                            <Text
+                                variant="sm"
+                                color={connection.status === 'unavailable' ? 'secondary' : 'danger'}
+                                role="status"
+                            >
+                                {': '}
+                                {status.detail}
+                            </Text>
+                        )}
+                    </span>
+                }
+            >
+                <div className={styles.actions}>
+                    {connection.status !== 'connected' && connection.status !== 'starting' && (
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            isPending={retrying}
+                            onPress={() => void retry()}
+                        >
+                            Retry
+                        </Button>
+                    )}
+                    {!local && (
+                        <>
+                            <Button
+                                variant="filling"
+                                color="secondary"
+                                size="sm"
+                                iconOnly
+                                aria-label={`Rename ${connection.name}`}
+                                tooltip="Rename"
+                                onPress={() => openRenameBackendDialog(bridge, connection)}
+                            >
+                                <EditPen />
+                            </Button>
+                            <Button
+                                variant="filling"
+                                color="secondary"
+                                size="sm"
+                                iconOnly
+                                aria-label={`Remove ${connection.name}`}
+                                tooltip="Remove"
+                                onPress={() => removeBackend(bridge, connection)}
+                            >
+                                <Trash />
+                            </Button>
+                        </>
+                    )}
+                </div>
+            </SettingsLayout.Row>
+        </SettingsLayout.Card>
+    );
+}
+
+/**
+ * Settings > Backends: every collaboration backend this app is connected to. The one on this computer is always there and cannot be
+ * removed; the others are self-hosted ones the person added with a member credential.
+ */
+export function BackendsPage() {
+    const { bridge, loaded, readFailed, connections } = backends;
+
+    if (!bridge) {
+        return (
+            <SettingsLayout.Page description={DESCRIPTION}>
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Backends are unavailable"
+                        description="This version of Clowdy can't connect to a backend"
+                    />
+                </SettingsLayout.Card>
+            </SettingsLayout.Page>
+        );
+    }
+
+    if (!loaded) {
+        return (
+            <SettingsLayout.Page description={DESCRIPTION}>
+                {readFailed ? (
+                    <Text variant="sm" color="danger" role="alert">
+                        Couldn't read the backends
+                    </Text>
+                ) : (
+                    <Waiting />
+                )}
+            </SettingsLayout.Page>
+        );
+    }
+
+    return (
+        <SettingsLayout.Page description={DESCRIPTION}>
+            <div className={styles.list}>
+                {connections.map(connection => (
+                    <BackendRow key={connection.id} bridge={bridge} connection={connection} />
+                ))}
+            </div>
+        </SettingsLayout.Page>
+    );
+}

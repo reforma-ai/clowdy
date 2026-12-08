@@ -9,6 +9,8 @@ import { useRef, useState } from 'react';
 
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
+import { SpaceBackendSection } from '../../backends';
+import { LinkedPreferences } from '../../backends/LinkedPreferences';
 import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
 import styles from './ProjectDetail.module.css';
@@ -48,6 +50,10 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
             <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
 
             <WorktreesSection project={project} />
+
+            {!project.personal && <SpaceBackendSection projectId={project.id} projectName={project.name} />}
+
+            <LinkedPreferences projectId={project.id} />
 
             {!project.personal && (
                 <SettingsLayout.Section title="Danger zone">

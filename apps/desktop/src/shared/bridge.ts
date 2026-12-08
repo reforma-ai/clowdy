@@ -1,5 +1,6 @@
 import type { Theme } from '@clowdy/constants';
 import type { AnnotationSurfaceBridge } from './annotationSurface';
+import type { BackendsBridge } from './backends';
 import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
 import type { BrowserAnnotationCommand, BrowserAnnotationEvent, BrowserAnnotationResult } from './browserAnnotation';
 import type { DownloadNotice, DownloadPreferences } from './browserDownloads';
@@ -339,6 +340,8 @@ export interface DesktopBridge {
     onDaemonChange: (listener: (daemon: { url: string; token: string }) => void) => () => void;
     /** Remote environments: a Clowdy daemon on a Linux host, reached through SSH. Absent where the app cannot connect to one. */
     remote?: RemoteBridge;
+    /** The collaboration backends this app is connected to, the one on this computer included. Main keeps every credential. */
+    backends?: BackendsBridge;
     /** Asks the person for one or more folders with the system dialog. Resolves an empty list when they cancel. */
     chooseDirectories: () => Promise<string[]>;
     saveMarkdown?: (filename: string, content: string) => Promise<boolean>;

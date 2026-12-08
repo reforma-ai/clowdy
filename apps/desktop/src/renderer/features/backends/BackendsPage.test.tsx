@@ -1,0 +1,232 @@
+// @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { buttonNamed, press, settle, type, watching } from '../remote/testing';
+import { AddBackendButton, BackendsPage } from './BackendsPage';
+import { Backends } from './backendsStore';
+import { DOWN, LOCAL, type MockBackends, mockBackends, TEAM_BACKEND } from './testing';
+
+import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const confirm = vi.hoisted(() => vi.fn());
+const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn(), success: vi.fn() }));
+const shared = vi.hoisted(() => ({ store: undefined as unknown }));
+
+vi.mock('@clowdy/components/modals', async importOriginal => ({
+    ...(await importOriginal<typeof import('@clowdy/components/modals')>()),
+    openConfirmModal: confirm,
+}));
+vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
+// The page reads the window's one store: the tests hand it one of their own.
+vi.mock('./backendsStore', async importOriginal => {
+    const actual = await importOriginal<typeof import('./backendsStore')>();
+    const store = new actual.Backends();
+
+    shared.store = store;
+
+    return { ...actual, backends: store };
+});
+
+const store = () => shared.store as Backends;
+// The babel plugin that makes the app's components observers does not run under Vitest: each part that reads the store is wrapped here.
+const Add = watching(AddBackendButton);
+const List = watching(BackendsPage);
+const Page = () => (
+    <>
+        <Add />
+        <List />
+    </>
+);
+
+let container: HTMLDivElement;
+let root: Root;
+let stop: () => void;
+
+async function draw(bridge: MockBackends | undefined) {
+    const started = store().start(bridge);
+
+    stop = started.stop;
+    await started.loaded;
+    act(() => root.render(<Page />));
+    await settle();
+}
+
+const row = (name: string) => container.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
+const text = (node: Element | null | undefined) => node?.textContent ?? '';
+const field = (label: string) => document.body.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+
+beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    confirm.mockReset();
+    toasts.error.mockReset();
+
+    const create = Modal.create.bind(Modal);
+
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+});
+
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+    act(() => root.unmount());
+    stop?.();
+    container.remove();
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+});
+
+describe('Backends page', () => {
+    it('says backends are unavailable where the app has no bridge', async () => {
+        await draw(undefined);
+
+        expect(text(container)).toContain('Backends are unavailable');
+        expect(buttonNamed(container, 'Add backend')).toBeUndefined();
+    });
+
+    it('lists each connection with its address, status in words and the member it acts as', async () => {
+        await draw(mockBackends([LOCAL, TEAM_BACKEND, DOWN]));
+
+        expect(text(row('This computer'))).toContain('Connected');
+        expect(text(row('This computer'))).toContain('http://127.0.0.1:4777 as Max');
+        expect(text(row('Design team'))).toContain('https://backend.example:8443 as Max');
+        expect(text(row('Old server'))).toContain("Can't reach it");
+        expect(text(row('Old server'))).toContain('The connection timed out');
+    });
+
+    it('cannot remove or rename This computer, and offers Retry only when a connection is not up', async () => {
+        await draw(mockBackends([LOCAL, DOWN]));
+
+        expect(buttonNamed(row('This computer'), 'Remove This computer')).toBeUndefined();
+        expect(buttonNamed(row('This computer'), 'Retry')).toBeUndefined();
+        expect(buttonNamed(row('Old server'), 'Retry')).toBeDefined();
+    });
+
+    it('checks a connection again on Retry', async () => {
+        const bridge = mockBackends([DOWN]);
+
+        await draw(bridge);
+        await press(buttonNamed(row('Old server'), 'Retry'));
+
+        expect(bridge.retry).toHaveBeenCalledWith('down');
+    });
+
+    it('follows a change of the list', async () => {
+        const bridge = mockBackends([LOCAL]);
+
+        await draw(bridge);
+        act(() => bridge.send([LOCAL, TEAM_BACKEND]));
+        await settle();
+
+        expect(row('Design team')).not.toBeNull();
+    });
+
+    it('asks before it forgets a backend, and says what stays', async () => {
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND]);
+
+        await draw(bridge);
+        await press(buttonNamed(row('Design team'), 'Remove Design team'));
+
+        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+
+        expect(options.title).toBe('Remove Design team?');
+        expect(options.message).toContain('Its data stays on the backend');
+        expect(bridge.remove).not.toHaveBeenCalled();
+
+        await options.onConfirm();
+
+        expect(bridge.remove).toHaveBeenCalledWith('team');
+    });
+
+    it('renames a remote connection', async () => {
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND]);
+
+        await draw(bridge);
+        await press(buttonNamed(row('Design team'), 'Rename Design team'));
+        await settle();
+        await type(field('Name'), 'Studio');
+        await press(document.body.querySelector('button[type="submit"]'));
+
+        expect(bridge.rename).toHaveBeenCalledWith('team', 'Studio');
+    });
+});
+
+describe('Add backend', () => {
+    const open = async (bridge = mockBackends([LOCAL])) => {
+        await draw(bridge);
+        await press(buttonNamed(container, 'Add backend'));
+        await settle();
+
+        return bridge;
+    };
+    const submit = () => press(document.body.querySelector('button[type="submit"]'));
+
+    it('masks the credential and asks for the address and the credential before it sends anything', async () => {
+        const bridge = await open();
+
+        expect(field('Member credential').getAttribute('type')).toBe('password');
+
+        await submit();
+
+        expect(text(document.body)).toContain('Enter the backend address');
+        expect(text(document.body)).toContain('Enter the member credential');
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+    });
+
+    it('sends the trimmed address, the credential and the certificate authority', async () => {
+        const bridge = await open();
+
+        await type(field('Name'), 'Team');
+        await type(field('URL'), ' https://backend.example:8443/ ');
+        await type(field('Member credential'), 'secret');
+        await act(async () => {
+            const area = field('Certificate authority') as unknown as HTMLTextAreaElement;
+
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '-----PEM-----');
+            area.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await submit();
+
+        expect(bridge.addRemote).toHaveBeenCalledWith({
+            name: 'Team',
+            url: 'https://backend.example:8443',
+            token: 'secret',
+            ca: '-----PEM-----',
+        });
+    });
+
+    it('names the connection after its host when no name is given, and sends no authority', async () => {
+        const bridge = await open();
+
+        await type(field('URL'), 'https://backend.example:8443');
+        await type(field('Member credential'), 'secret');
+        await submit();
+
+        expect(bridge.addRemote).toHaveBeenCalledWith({
+            name: 'backend.example:8443',
+            url: 'https://backend.example:8443',
+            token: 'secret',
+        });
+    });
+
+    it('shows the reason the main process refused with, inline, and keeps the form open', async () => {
+        const bridge = await open();
+
+        bridge.addRemote.mockRejectedValueOnce(
+            new Error("Error invoking remote method 'desktop:backends-add-remote': Error: Credential refused")
+        );
+        await type(field('URL'), 'https://backend.example');
+        await type(field('Member credential'), 'secret');
+        await submit();
+
+        const alerts = [...document.body.querySelectorAll('[role="alert"]')].map(node => node.textContent);
+
+        expect(alerts).toContain('Credential refused');
+        expect(Modal.opened).toHaveLength(1);
+    });
+});

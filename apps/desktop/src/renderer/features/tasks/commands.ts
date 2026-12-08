@@ -7,8 +7,12 @@ import type { CommandInput } from '../../daemon/transport';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 
 /** Sends a command. A refusal is shown to the person and also returned, for a caller that has more to undo. */
-export async function sendCommand(root: RootStore, input: CommandInput): Promise<CommandResult> {
-    const result = await root.command(input);
+export async function sendCommand(
+    root: RootStore,
+    input: CommandInput,
+    project?: ProjectState
+): Promise<CommandResult> {
+    const result = project ? await root.commandForProject(project, input) : await root.command(input);
 
     if (!result.ok) toast.error({ message: result.error.message });
 
@@ -20,10 +24,15 @@ export async function sendCommand(root: RootStore, input: CommandInput): Promise
  * A refusal does not stop the rest. The refusals are reported once, in one toast that says how many failed and why the first did,
  * because a bulk action over twenty tasks must not put twenty toasts on the screen.
  */
-export async function sendEach(root: RootStore, inputs: readonly CommandInput[]): Promise<CommandResult[]> {
+export async function sendEach(
+    root: RootStore,
+    inputs: readonly CommandInput[],
+    project?: ProjectState
+): Promise<CommandResult[]> {
     const results: CommandResult[] = [];
 
-    for (const input of inputs) results.push(await root.command(input));
+    for (const input of inputs)
+        results.push(project ? await root.commandForProject(project, input) : await root.command(input));
 
     const refused = results.flatMap(result => (result.ok ? [] : [result.error.message]));
 
@@ -58,6 +67,13 @@ export function startTask(project: ProjectState, ui: ProjectUi, taskId: TaskId):
     const task = project.tasks.get(taskId);
 
     if (!task) return false;
+
+    // The chat of a task of a shared Space is started on a machine of the backend, which the chat slice brings.
+    if (project.source && !project.source.supports('start')) {
+        toast.error({ message: project.source.whyNot('start')! });
+
+        return false;
+    }
 
     ui.openTaskDraft(task.id, taskDraftDoc(task), { mode: 'new' });
 

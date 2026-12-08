@@ -9,8 +9,6 @@ import styles from './EnvironmentsPage.module.css';
 import { remoteEnvironments } from './remoteStore';
 import { reopeningSettings } from './reopenSettings';
 
-const DESCRIPTION = 'Run Clowdy on a Linux server you control, and pick up your chats and work from any computer';
-
 /** Add environment, the main action of the Environments page: the window puts it at the end of the title's line. Nothing where the app cannot connect to a server. */
 export function AddEnvironmentButton() {
     const { bridge } = remoteEnvironments;
@@ -25,39 +23,8 @@ export function AddEnvironmentButton() {
             onPress={() => openEnvironmentDialog({ bridge: reopeningSettings(bridge) })}
         >
             <Plus />
-            Add remote server
+            Add machine
         </Button>
-    );
-}
-
-function ServerSetup() {
-    return (
-        <SettingsLayout.Section title="Set up a server" description="The server keeps working when this app is closed">
-            <SettingsLayout.Card>
-                <SettingsLayout.Block className={styles.step}>
-                    <Text variant="sm" color="secondary">
-                        Connect to a Linux server over SSH and install Clowdy from the app, or set it up manually for a
-                        direct connection on a trusted network. The server needs glibc, systemd, tar and git. SSH needs
-                        a key that works without a prompt.
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        Install and sign in to your coding agent separately on the server
-                    </Text>
-                    <Text as="div" variant="sm">
-                        <Button
-                            variant="inline"
-                            color="primary"
-                            size="sm"
-                            href="https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install"
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            Manual server setup guide
-                        </Button>
-                    </Text>
-                </SettingsLayout.Block>
-            </SettingsLayout.Card>
-        </SettingsLayout.Section>
     );
 }
 
@@ -70,24 +37,24 @@ export function EnvironmentsPage() {
 
     if (!bridge) {
         return (
-            <SettingsLayout.Page description={DESCRIPTION}>
+            <>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Remote environments are unavailable"
                         description="This version of Clowdy can't connect to a server"
                     />
                 </SettingsLayout.Card>
-            </SettingsLayout.Page>
+            </>
         );
     }
 
     if (!state) {
         return (
-            <SettingsLayout.Page description={DESCRIPTION}>
+            <>
                 <Text variant="sm" color="secondary" role="status">
                     {readFailed ? "Couldn't read the environments" : 'Loading…'}
                 </Text>
-            </SettingsLayout.Page>
+            </>
         );
     }
 
@@ -95,10 +62,10 @@ export function EnvironmentsPage() {
     const reopening = reopeningSettings(bridge);
 
     return (
-        <SettingsLayout.Page description={DESCRIPTION}>
+        <>
             <SettingsLayout.Section
-                title="Environments"
-                description="Use one environment at a time. Connect to remote servers over SSH or directly."
+                title="Direct connections"
+                description="Switch between this computer and remote servers"
             >
                 <div className={styles.list}>
                     <LocalCard isActive={state.activeId === null} />
@@ -117,7 +84,6 @@ export function EnvironmentsPage() {
                     ))}
                 </div>
             </SettingsLayout.Section>
-            <ServerSetup />
-        </SettingsLayout.Page>
+        </>
     );
 }

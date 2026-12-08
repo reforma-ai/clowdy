@@ -116,6 +116,28 @@ function commit(path: string, file = 'work.txt', message = 'Work'): void {
     git(path, 'commit', '-q', '-m', message);
 }
 
+test('creates a worktree from a verified non-HEAD full commit and refuses an unknown commit', async () => {
+    const { h, repo, project, start } = await setup();
+    const base = git(repo, 'rev-parse', 'HEAD');
+    commit(repo, 'later.txt', 'Later commit');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    expect(head).not.toBe(base);
+    // A branch that looks like the commit must not retarget the immutable base
+    git(repo, 'branch', base, head);
+    const chat = await start({ mode: 'new', base });
+    const record = getWorkspace(h.store.db, chat.workspace!.id)!;
+    expect(record.base).toBe(base);
+    expect(git(record.path, 'rev-parse', 'HEAD')).toBe(base);
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head);
+    const result = await executeCommandAsync(h.daemon.services, {
+        requestId: 'unknown-commit-base',
+        type: 'chat.create',
+        projectId: project.id,
+        workspace: { mode: 'new', base: '0'.repeat(40) },
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: 'invalid' } });
+});
+
 test('creates a named checkout over HTTP, using the configured base and sharing it with a later chat', async () => {
     const { h, repo, project, at, rows, start } = await setup();
     const folderId = project.folders[0].id;

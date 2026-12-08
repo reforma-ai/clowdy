@@ -23,6 +23,7 @@ import {
     type WebContents,
 } from 'electron';
 
+import { BACKEND_CHANNELS } from '../shared/backends';
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { parseDownloadPreferences } from '../shared/browserDownloads';
@@ -38,6 +39,7 @@ import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
+import { createBackendService } from './backends';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import { attachAnnotationSurface, registerAnnotationSurfaceIpc } from './browser/annotationSurface';
 import { BrowserViews } from './browser/browser';
@@ -670,6 +672,23 @@ function start(): void {
             return undefined;
         });
         const context = currentContext(runtime);
+        // The collaboration backends: saved remote ones now, the local one once the daemon is looked for (below).
+        const backends = await createBackendService({
+            dir: path.join(app.getPath('userData'), 'backends'),
+            runtime,
+            bundleVersion: bundle.dir && bundle.version > 0 ? String(bundle.version) : undefined,
+            daemon: context,
+            remoteActive: () => remote.source() !== 'local',
+            storage: safeStorage,
+            log: message => console.info(`[backends] ${message}`),
+        });
+
+        backends.onChange(connections =>
+            BrowserWindow.getAllWindows()
+                .filter(window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin))
+                .forEach(window => window.webContents.send(BACKEND_CHANNELS.changed, connections))
+        );
+
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const nativeComputer = new NativeComputer();
         const browserControl = new BrowserControl(
@@ -813,6 +832,7 @@ function start(): void {
             writeClipboardFiles: clipboardFiles.write,
             pasteClipboardFiles: clipboardFiles.paste,
             remote,
+            backends,
         });
 
         /**
@@ -854,6 +874,9 @@ function start(): void {
         const remoteSettled = remote.launch(REMOTE_LAUNCH_TIMEOUT_MS);
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
+
+        // In the background: the window does not wait for the local backend, and a failure only shows in its connection.
+        void backends.start();
 
         if (
             !(await settleAtLaunch(remote, await remoteSettled, {

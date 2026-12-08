@@ -1,0 +1,79 @@
+@reference '@clowdy/styles/rulesets';
+
+.list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+/* Keep names and statuses readable when the settings pane is narrow. */
+.title {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs) var(--spacing-md);
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.address {
+    overflow-wrap: anywhere;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+}
+
+.form {
+    gap: var(--spacing-lg);
+}
+
+.code {
+    @ruleset typography-text-code-sm;
+
+    letter-spacing: 0.08em;
+}
+
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.waiting {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.machineActions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    max-width: 100%;
+}
+
+.machineActions > :first-child {
+    width: 9rem;
+    min-width: 0;
+}
+
+.machineActions > :last-child {
+    flex-shrink: 0;
+}

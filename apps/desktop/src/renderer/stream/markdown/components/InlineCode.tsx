@@ -29,7 +29,7 @@ type StreamdownInlineCodeProps = ComponentProps<'code'> & ExtraProps;
 /** Inline backtick code: a chat, task, project path or skill becomes a chip if it can be resolved. */
 export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const { children, ...rest } = sanitizeStreamdownProps(props);
-    const { taskOfKey, skillOfName, chatOfId } = use(StreamLinksContext);
+    const { taskOfKey, skillOfName, chatOfId, machineContentUnavailable } = use(StreamLinksContext);
     const attachments = use(AttachmentReferences);
     const annotations = use(AnnotationReferences);
     const text = children?.toString() ?? '';
@@ -92,6 +92,13 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
             </ClipboardChip>
         );
     }
+
+    if (machineContentUnavailable)
+        return (
+            <code data-streamdown="inline-code" {...rest}>
+                {children}
+            </code>
+        );
 
     const path = normalizeFileReferencePath(text);
 
