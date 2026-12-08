@@ -19,7 +19,9 @@ const fixture = (
 ).fixture;
 const state = new Map<string, AnnotationDraftState>();
 const read = (owner: string) => state.get(owner) ?? { revision: 0, annotations: [] };
-const image = { id: 'fixture-image', name: 'fixture.png', mediaType: 'image/png', size: 1 };
+// Each capture pin holds its own uploaded image, as in the daemon, so a changed selection stores a fresh screenshot.
+const uploads = new Map<string, { id: string; name: string; mediaType: string; size: number }>();
+(window as unknown as { fixtureState: unknown }).fixtureState = { state, uploads };
 const transport = {
     getAnnotationDraftState: async (_project: string, owner: string) => read(owner),
     replaceAnnotationDraftState: async (_project: string, owner: string, next: AnnotationDraftState) => {
@@ -28,7 +30,12 @@ const transport = {
         return value;
     },
     acquireAnnotationCapture: async () => undefined,
-    getAnnotationCapture: async () => image,
+    getAnnotationCapture: async (_project: string, _owner: string, pin: string) => uploads.get(pin) ?? null,
+    uploadAnnotationImage: async (_project: string, _owner: string, pin: string, file: File) => {
+        const image = { id: `image-${pin}`, name: file.name, mediaType: file.type, size: file.size };
+        uploads.set(pin, image);
+        return image;
+    },
     releaseAnnotationCapture: async () => undefined,
 } as unknown as Transport;
 const subscribe = (listener: (event: BrowserAnnotationEvent) => void) => {
