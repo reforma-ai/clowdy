@@ -42,13 +42,13 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **This stage:** Extract a Bun/TypeScript backend role with its own SQLite store, lifecycle and versioned wire contract. Define backend-scoped user, team, membership, Space, logical folder, machine and execution IDs. Persist users, teams and memberships as first-class backend entities. Bootstrap a default user and personal team automatically, and provide an authenticated local administrative CLI to create/list users and teams and manage memberships. Issue distinct credentials for each provisioned user; use generated credentials and explicit pairing for non-loopback peers. Do not implement public signup, password recovery, or a login UI. Separate client and worker identities and enforce ownership at the service boundary, not just in UI.
 
-- [ ] Complete
-  - [ ] A fresh backend automatically creates one real user and personal team with stable persisted IDs
-  - [ ] An administrator can provision at least two distinct users, create a team and add/remove members; each user has independent identity and access
-  - [ ] Provisioned users can be listed for task assignment and membership changes revoke access
-  - [ ] A local backend starts without sign-in and survives client exit
-  - [ ] Two backend instances have independent identities and data; deny cross-Space and cross-team access
-  - [ ] Backend and worker launch independently with no provider dependency in backend
+- [x] Complete
+  - [x] A fresh backend automatically creates one real user and personal team with stable persisted IDs
+  - [x] An administrator can provision at least two distinct users, create a team and add/remove members; each user has independent identity and access
+  - [x] Provisioned users can be listed for task assignment and membership changes revoke access
+  - [x] A local backend starts without sign-in and survives client exit
+  - [x] Two backend instances have independent identities and data; deny cross-Space and cross-team access
+  - [x] Backend and worker launch independently with no provider dependency in backend
 
 **Read**
 
@@ -65,7 +65,7 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** A backend bootstraps a real default user, supports provisioning two independent users and team memberships through the administrative CLI, and validates member access; a local backend starts without sign-in and survives client exit; Two backend instances have independent identities and data; deny cross-Space and cross-team access; Backend and worker launch independently with no provider dependency in backend.
 **Verify:** Contract and SQLite integration tests (bun test in apps/daemon); independent process startup and isolation fixture.
-**Commits:** None yet.
+**Commits:** `b738e7121` — independent backend and identity store; checked: 5 focused tests / 27 assertions passed, daemon typecheck, backend/admin build and scoped Biome passed in stage worker. Remote worker pairing and startup smoke remain Stage 3/9; desktop integration Stage 7. Independent review fixed bootstrap and request-boundary issues.
 
 ## Stage 2 — Centralize Spaces, tasks and agent task tools
 
