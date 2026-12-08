@@ -59,16 +59,37 @@ it('saves profile edits and archive with the stable ID in the exact Space', asyn
         { spaceId: 'space-a', profile: { ...profile, name: 'Editor', archived: true } },
     ]);
 });
-it('allows ordinary members to inspect instructions without editing', async () => {
-    vi.stubGlobal('fetch', async () => Response.json([profile]));
+it.each([
+    ['ordinary members', false, false, 'Only Organization administrators can change them.'],
+    ['administrators of an archived Space', true, true, 'Restore this Space to change them.'],
+])('lets %s read a profile as text with no way to change it', async (_who, admin, archived, reason) => {
+    const writes: string[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init?.method === 'POST') writes.push(path);
+        return Response.json([{ ...profile, instructions: 'Draft copy\nKeep it short' }]);
+    });
     const host = await mount(
-        <AiProfiles spaceId="space-a" admin={false} archived={false} session={session} refresh={() => {}} />
+        <AiProfiles spaceId="space-a" admin={admin} archived={archived} session={session} refresh={() => {}} />
     );
     await act(async () => host.querySelector<HTMLElement>('[role="row"]')!.click());
+    const details = [...host.querySelectorAll('dt')].map(term => [term.textContent, term.nextSibling?.textContent]);
+    const buttons = [...host.querySelectorAll('button')].map(button => button.textContent);
     expect({
-        instructions: host.querySelector('textarea')?.value,
-        editable: [...host.querySelectorAll('input,textarea')].some(input => !(input as HTMLInputElement).disabled),
-    }).toEqual({ instructions: 'Draft copy', editable: false });
+        details,
+        fields: host.querySelectorAll('input,textarea').length,
+        reason: host.textContent?.includes(reason),
+        buttons,
+        writes,
+    }).toEqual({
+        details: [
+            ['Role', 'Marketing'],
+            ['Instructions', 'Draft copy\nKeep it short'],
+        ],
+        fields: 0,
+        reason: true,
+        buttons: ['Close'],
+        writes: [],
+    });
 });
 it('locks editing after a refused save until access is refreshed', async () => {
     const refresh = vi.fn();

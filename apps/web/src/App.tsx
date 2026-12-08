@@ -433,31 +433,43 @@ function AccessList({
     pending: boolean;
     revoke: (id: string) => void;
 }) {
+    // This browser first, then the rest by when they end, latest first. IDs are never shown or read out:
+    // the end time is what tells the other entries apart.
+    const ends = (item: Access) => item.expiresAt ?? Number.MAX_SAFE_INTEGER;
+    const sorted = [...items].sort((a, b) => Number(!!b.current) - Number(!!a.current) || ends(b) - ends(a));
     return (
         <SettingsLayout.Card>
             <div className={adminStyles.list}>
                 <GridList aria-label={kind} keyboardNavigationBehavior="tab" renderEmptyState={() => empty}>
-                    {items.map(item => (
-                        <GridListItem
-                            key={item.id}
-                            id={item.id}
-                            textValue={kind}
-                            text={kind}
-                            stacked
-                            description={item.expiresAt ? `Until ${formatTime(item.expiresAt)}` : 'No expiry'}
-                            endAffix={
-                                <Button
-                                    variant="bordered"
-                                    size="sm"
-                                    isDisabled={pending}
-                                    aria-label={`Revoke ${item.id}`}
-                                    onPress={() => revoke(item.id)}
-                                >
-                                    Revoke
-                                </Button>
-                            }
-                        />
-                    ))}
+                    {sorted.map(item => {
+                        const name = item.current ? 'This browser' : kind;
+                        const until = item.expiresAt ? formatTime(item.expiresAt) : null;
+                        return (
+                            <GridListItem
+                                key={item.id}
+                                id={item.id}
+                                textValue={name}
+                                text={name}
+                                stacked
+                                description={until ? `Until ${until}` : 'No expiry'}
+                                endAffix={
+                                    <Button
+                                        variant="bordered"
+                                        size="sm"
+                                        isDisabled={pending}
+                                        aria-label={
+                                            item.current
+                                                ? 'Revoke this browser'
+                                                : `Revoke ${kind.toLowerCase()} ${until ? `until ${until}` : 'with no expiry'}`
+                                        }
+                                        onPress={() => revoke(item.id)}
+                                    >
+                                        Revoke
+                                    </Button>
+                                }
+                            />
+                        );
+                    })}
                 </GridList>
             </div>
         </SettingsLayout.Card>

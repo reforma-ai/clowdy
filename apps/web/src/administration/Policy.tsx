@@ -202,11 +202,7 @@ export function Policy({
                             onChange={value => change('branchPrefix', value || undefined)}
                         />
                     </SettingsLayout.Row>
-                    <SettingsLayout.Row
-                        title="Pull request attribution"
-                        description="Include Clowdy attribution on commits and pull requests"
-                        controlWidth="14rem"
-                    >
+                    <SettingsLayout.Row title="Clowdy attribution" description="Default: On" controlWidth="14rem">
                         <Choice
                             unset={unset}
                             disabled={disabled}
@@ -254,7 +250,7 @@ export function Policy({
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         title="Delegation"
-                        description="Default: workflows on, reduce usage at 80%, stop at 100%"
+                        description={`Default: ${delegationValue({})}`}
                         controlWidth="14rem"
                     >
                         <Choice
@@ -274,7 +270,7 @@ export function Policy({
                                     onChange={value => change('delegation', { ...delegation, clowdyWorkflows: value })}
                                 />
                             </SettingsLayout.Row>
-                            <SettingsLayout.Row title="Reduce model usage at" controlWidth="14rem">
+                            <SettingsLayout.Row title="Reduce usage at" controlWidth="14rem">
                                 <Input
                                     type="number"
                                     suffix="%"
@@ -285,7 +281,7 @@ export function Policy({
                                     onChange={value => change('delegation', { ...delegation, reduceUsageAt: value })}
                                 />
                             </SettingsLayout.Row>
-                            <SettingsLayout.Row title="Stop model usage at" controlWidth="14rem">
+                            <SettingsLayout.Row title="Stop usage at" controlWidth="14rem">
                                 <Input
                                     type="number"
                                     suffix="%"
@@ -363,14 +359,17 @@ const SOURCES: Record<string, string> = {
 };
 const settingNames = {
     branchPrefix: 'Branch prefix',
-    pullRequestAttribution: 'Pull request attribution',
+    pullRequestAttribution: 'Clowdy attribution',
     archiveRetention: 'Delete archived chats',
     delegation: 'Delegation',
 };
 function settingValue(key: keyof BackendSettings, value: BackendSettings[keyof BackendSettings]) {
     if (key === 'pullRequestAttribution') return value ? 'On' : 'Off';
     if (key === 'archiveRetention') return value === 'never' ? 'Never' : `${value} days`;
-    if (typeof value === 'object')
-        return `Workflows ${value.clowdyWorkflows === false ? 'off' : 'on'}, reduce usage at ${value.reduceUsageAt ?? 80}%, stop at ${value.stopUsageAt ?? 100}%`;
+    if (typeof value === 'object') return delegationValue(value);
     return String(value ?? 'Default');
+}
+/** Delegation in a line, in the words the desktop uses for it too: `Workflows on, reduce at 80%, stop at 100%`. */
+function delegationValue(value: NonNullable<BackendSettings['delegation']>) {
+    return `Workflows ${value.clowdyWorkflows === false ? 'off' : 'on'}, reduce at ${value.reduceUsageAt ?? 80}%, stop at ${value.stopUsageAt ?? 100}%`;
 }

@@ -208,6 +208,8 @@ function PreferenceCard({
     const retention = (value: BackendSettings['archiveRetention']) =>
         value === 'never' ? 'Never' : `${value ?? 30} days`;
     const boolKey = (value: boolean | undefined) => (value === undefined ? 'inherit' : value ? 'on' : 'off');
+    // Nothing lies under personal preferences: unset there means the default, as on the web pages.
+    const unset = scope === 'user' ? 'Default' : 'Inherited';
     return (
         <SettingsLayout.Section
             title={
@@ -232,7 +234,7 @@ function PreferenceCard({
                         size="sm"
                         variant="bordered"
                         value={draft ?? branch ?? ''}
-                        placeholder="Inherited"
+                        placeholder={unset}
                         isDisabled={disabled}
                         isInvalid={!!problem}
                         maxLength={500}
@@ -249,7 +251,7 @@ function PreferenceCard({
                     />
                 </SettingsLayout.Row>
                 <SettingsLayout.Row
-                    title="PR attribution"
+                    title="Clowdy attribution"
                     controlWidth="12rem"
                     description={description(
                         'pullRequestAttribution',
@@ -257,6 +259,7 @@ function PreferenceCard({
                     )}
                 >
                     <Choice
+                        unset={unset}
                         disabled={disabled}
                         selected={boolKey(values.pullRequestAttribution)}
                         items={yesNo}
@@ -269,6 +272,7 @@ function PreferenceCard({
                     description={description('archiveRetention', retention(data.values.archiveRetention))}
                 >
                     <Choice
+                        unset={unset}
                         disabled={disabled}
                         selected={String(values.archiveRetention ?? 'inherit')}
                         items={[
@@ -304,10 +308,11 @@ function PreferenceCard({
                     controlWidth="12rem"
                     description={description(
                         'delegation',
-                        `Workflows ${effectiveDelegation?.clowdyWorkflows === false ? 'off' : 'on'}, usage ${effectiveDelegation?.reduceUsageAt ?? 80}–${effectiveDelegation?.stopUsageAt ?? 100}%`
+                        `Workflows ${effectiveDelegation?.clowdyWorkflows === false ? 'off' : 'on'}, reduce at ${effectiveDelegation?.reduceUsageAt ?? 80}%, stop at ${effectiveDelegation?.stopUsageAt ?? 100}%`
                     )}
                 >
                     <Choice
+                        unset={unset}
                         disabled={disabled}
                         selected={delegation === undefined ? 'inherit' : 'override'}
                         items={[{ id: 'override', label: 'Override' }]}
@@ -324,7 +329,7 @@ function PreferenceCard({
                                 onChange={enabled => change('delegation', { ...delegation, clowdyWorkflows: enabled })}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Reduce model usage at" controlWidth="12rem">
+                        <SettingsLayout.Row title="Reduce usage at" controlWidth="12rem">
                             <Input
                                 type="number"
                                 size="sm"
@@ -343,7 +348,7 @@ function PreferenceCard({
                                 }}
                             />
                         </SettingsLayout.Row>
-                        <SettingsLayout.Row title="Stop model usage at" controlWidth="12rem">
+                        <SettingsLayout.Row title="Stop usage at" controlWidth="12rem">
                             <Input
                                 type="number"
                                 size="sm"
@@ -370,11 +375,14 @@ function PreferenceCard({
 }
 
 function Choice({
+    unset,
     selected,
     disabled,
     items,
     onChange,
 }: {
+    /** The name of the choice that sets nothing here. */
+    unset: string;
     selected: string;
     disabled: boolean;
     items: { id: string; label: string }[];
@@ -385,7 +393,7 @@ function Choice({
             size="sm"
             isDisabled={disabled}
             selectedKey={selected}
-            items={[{ id: 'inherit', label: 'Inherited' }, ...items]}
+            items={[{ id: 'inherit', label: unset }, ...items]}
             onSelectionChange={(key: unknown) => {
                 if (typeof key === 'string') onChange(key);
             }}

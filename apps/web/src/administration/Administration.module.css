@@ -27,6 +27,11 @@
     overflow-wrap: anywhere;
 }
 
+/* The pages as a menu, for a narrow page only. */
+.pages {
+    display: none;
+}
+
 .identity {
     display: flex;
     flex-direction: column;
@@ -107,6 +112,27 @@
     user-select: text;
 }
 
+/* What the person can read but not change: each name over its value, long text kept as it was written. */
+.details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    margin: 0;
+}
+
+.details > div {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+}
+
+.details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    user-select: text;
+}
+
 /* The rows of a list inside a card reach the card's edges with their hover plates, not the card's text inset. */
 .list {
     padding: var(--spacing-xs);
@@ -119,16 +145,44 @@
         align-content: start;
     }
 
+    /* The sidebar folds into a header: the name and host on one line, the Organization and the page side by side
+       under them, lined up with the page's content. Who is signed in is on Your account. */
     .sidebar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--spacing-md);
+        padding: var(--spacing-lg) var(--spacing-xl);
         border-right: none;
         border-bottom: 1px solid var(--color-surface-border);
-        gap: var(--spacing-sm);
-        padding: var(--spacing-md) var(--spacing-sm);
     }
 
+    .inset {
+        grid-column: 1 / -1;
+        flex-direction: row;
+        align-items: baseline;
+        gap: var(--spacing-md);
+        padding: 0;
+        min-width: 0;
+    }
+
+    .origin {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .pages {
+        display: flex;
+    }
+
+    /* Without an Organization the page menu takes the whole row. */
+    .inset + .pages {
+        grid-column: 1 / -1;
+    }
+
+    .navigation,
     .identity {
-        margin-top: 0;
-        padding-top: 0;
+        display: none;
     }
 
     .content {

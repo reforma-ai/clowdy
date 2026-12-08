@@ -740,7 +740,8 @@ export interface BackendAuthRoutes {
     'POST /auth/setup': { body: { token: string; login: string; password: string }; response: { ok: true } };
     'GET /auth/session': { response: BackendBrowserSession };
     'POST /auth/logout': { response: { ok: true } };
-    'GET /auth/sessions': { response: { id: string; expiresAt: number }[] };
+    /** `current` is the session the request was made with. */
+    'GET /auth/sessions': { response: { id: string; expiresAt: number; current: boolean }[] };
     'POST /auth/revoke': { body: { id: string }; response: { ok: true } };
     'POST /auth/revoke-all': { response: { ok: true } };
     'GET /auth/credentials': { response: { id: string; expiresAt: number | null }[] };

@@ -100,6 +100,10 @@ export function Administration({
             : undefined;
     const title =
         active === 'space' ? (space?.name ?? 'Space') : (items.find(item => item.id === active)?.name ?? 'Spaces');
+    // On a Space's page, Spaces is already the chosen page: choosing it again goes back to the list.
+    const pageKey = active === 'space' ? 'overview' : active;
+    const back = (id: string) =>
+        active === 'space' && id === 'overview' ? () => navigate(org?.id ?? '', id) : undefined;
     return (
         <div className={styles.shell}>
             <aside className={styles.sidebar}>
@@ -114,6 +118,7 @@ export function Administration({
                         {data.organizations.length > 0 && (
                             <Select
                                 aria-label="Organization"
+                                className={styles.organization}
                                 selectedKey={org?.id ?? null}
                                 onSelectionChange={(key: unknown) => navigate(String(key), 'overview')}
                                 items={data.organizations}
@@ -125,11 +130,26 @@ export function Administration({
                                 )}
                             </Select>
                         )}
+                        {/* A narrow page has no room for the list: the same pages are a menu beside the Organization. */}
+                        <Select
+                            aria-label="Page"
+                            className={styles.pages}
+                            selectedKey={pageKey}
+                            onSelectionChange={(key: unknown) => navigate(org?.id ?? '', String(key))}
+                            items={items}
+                        >
+                            {item => (
+                                <ListBoxItem id={item.id} textValue={item.name} onPress={back(item.id)}>
+                                    {item.name}
+                                </ListBoxItem>
+                            )}
+                        </Select>
                         <ListBox
                             aria-label="Administration"
+                            className={styles.navigation}
                             size="md"
                             selectionMode="single"
-                            selectedKeys={[active === 'space' ? 'overview' : active]}
+                            selectedKeys={[pageKey]}
                             disallowEmptySelection
                         >
                             {items.map(item => (

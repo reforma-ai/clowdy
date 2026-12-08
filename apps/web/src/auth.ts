@@ -8,6 +8,8 @@ export interface Session {
 export interface Access {
     id: string;
     expiresAt: number | null;
+    /** The browser session this page is signed in with (browser sessions only). */
+    current?: boolean;
 }
 export function readEntry(location: Pick<Location, 'href'>, history: Pick<History, 'replaceState'>) {
     const url = new URL(location.href);
