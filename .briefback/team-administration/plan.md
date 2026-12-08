@@ -28,14 +28,16 @@ Each Organization contains Spaces, human memberships, shared policy and permitte
 
 ## Review checkpoints
 
-Independent Claude Opus 5.5 review of revision `84526a369` found that the direction is sound, but the human sign-in model must be settled before authentication or invitation implementation. The review also identified database upgrade, bootstrap recovery, browser boundary and package delivery gaps. The following changes are reflected below; this is a plan review, not authorization to implement.
+Claude Opus 5.5 reviewed the initial web administration plan and the revised multi-Organization model. The second review confirmed the account/membership/Space distinction and the All/Selected Spaces proposal. It identified an unsafe downgrade if scope is added without a schema version change, inconsistent membership checks, a dependency cycle between invitations and sign-in, and unnecessary MVP desktop cutover work. The plan below incorporates those findings without authorizing implementation.
 
-**Pending product decisions:**
+**Product decisions to confirm before the affected stages start:**
 
-- Sign-in and account recovery: compare invite-only accounts with password, administrator-issued one-time sign-in, or passkeys. Choose a self-hosted workflow that does not require email infrastructure and works for repeat login without surprising the user.
-- Confirm whether additional organization creation must be in web MVP or can stay with explicit server provisioning. The latter avoids adding a separate browser-wide administrator role just for organization creation.
-- Confirm restricting shared Space creation and AI profile editing to Organization administrators. This changes existing member permissions. Confirm the proposed All Spaces vs Selected Spaces membership model before implementation.
-- Confirm the default local backend does not expose an admin website. Retain native local controls; shared administration opens the registered remote backend. Removing existing web-equivalent native controls requires parity and explicit confirmation.
+1. **Sign-in:** Opus recommends an individual password and an administrator-issued invitation/setup or recovery link, without mandatory email delivery. Alternatives are administrator-issued one-time sign-in codes for every login or passkeys. Choose before implementing account sign-in.
+2. **Organization creation:** recommend server CLI provisioning and first administrator invitation in the self-hosted MVP. Defer human server-wide web administration and web Organization creation to a separate cloud decision.
+3. **Space and AI profile administration:** recommend Organization administrators alone create Spaces and manage shared AI profiles. This changes existing member write permissions; local Personal administrator behavior stays intact. Confirm this alongside All/Selected Spaces.
+4. **Database upgrade:** recommend preserving populated databases with a versioned upgrade and backup, refusing older binaries that cannot enforce the new access scope. Do not allow an old binary to silently treat Selected Spaces as All Spaces. Confirm the data-preserving upgrade policy before the foundation stage.
+
+**MVP default:** retain existing native shared editors and add web Manage links. Keep the default local backend free of a required web site or human sign-in. Review any later desktop cutover separately.
 
 ## Product layout
 
@@ -53,18 +55,18 @@ The web frontend is a single product surface, served by a configured collaborati
 
 - Browser sign-in belongs to the selected backend. A desktop Sign in action opens the system browser; successful sign-in returns the user to the app. The same account can use the browser independently. This is a human authentication flow, separate from the daemon's machine enrollment.
 - Organization and Space access are separate from account authentication. Names are display labels, not identities.
-- Preserve initial self-hosted human administrator provisioning on the server. MVP is invitation-only; use the backend's own sign-in without a mandatory external identity provider or email delivery service. Settle the exact sign-in and account recovery UX before implementing Stage 3. Public sign-up, SSO and cloud billing are later work.
-- Keep explicitly provisioned backend administrator, organization administrator and organization member roles. Backend administrators create organizations. Organization administrators manage their own organization only. Ordinary members see their permitted organizations and Spaces; organization and Space mutations are authorized by the backend.
+- Preserve initial self-hosted human administrator provisioning on the server. MVP is invitation-only; use the backend's own sign-in without a mandatory external identity provider or email delivery service. Settle the exact sign-in and account recovery UX before implementing Stage 2. Public sign-up, SSO and cloud billing are later work.
+- Server CLI authority provisions Organizations and their initial administrators under the recommended MVP scope. Organization administrators manage their own Organization only. A separate human server-wide administrator role is deferred unless the provisioning decision changes. Ordinary members see their permitted organizations and Spaces; organization and Space mutations are authorized by the backend.
 - Never export the server administrative credential to a browser or desktop renderer. Browser sessions and the desktop's protected account credential remain distinct from machine credentials. No credentials in navigation URLs or logs.
 - A solo default local installation still starts and works without an account setup or browser login. Preserve its existing local AI profile and Space controls. Do not expose local data publicly or bypass authentication for an optional web session. Shared Spaces use the web admin for management, and their normal native task/chat experience remains unchanged.
 
 ### Shared administration
 
 - Invitations are explicit, individual and revocable. Organization membership removal takes effect at the backend and preserves historical attribution.
-- Shared AI member profiles retain their stable identity, name, role, instructions and archive controls (`CLO-667`). Organization administrators manage profiles; ordinary members may read and assign eligible profiles. No assignment starts an execution.
+- Shared AI member profiles retain their stable identity, name, role, instructions and archive controls (`CLO-667`). Subject to the permissions decision, Organization administrators manage profiles; ordinary members may read and assign eligible profiles. No assignment starts an execution.
 - Shared Space archive hides it from normal navigation, preserves historical collaboration records and permits explicit restoration. Existing local Space behavior is unaffected.
 - Organization policy has one edit surface on the organization web page. Space overrides and individual preferences remain separate scopes. The app may show effective settings where useful.
-- Machines are independently managed. The web admin may display machines already shared with the organization; do not add remote execution or general machine controls as part of this plan.
+- Machines remain independently managed. Machine management and new execution controls are outside this plan.
 - Keep the visual language consistent with Clowdy: straightforward navigation, shared tokens and components where browser-compatible, compact cards and lists, short labels and ideally no more than two text lines per row.
 
 ## Out of scope
@@ -82,51 +84,65 @@ Production cloud hosting, public registration, billing, SSO, mobile or web chat 
 
 ## Execution order
 
-Stage 1 defines the administrative identity and role contract; Stage 1b defines the Space access scope and applies it to existing authorization checks. Stages 1 and 1b share the backend domain; sequence their writes and agree the contract first. The initial browser asset/package smoke in Stage 4 is ready early and can proceed alongside Stage 1. Settle the sign-in contract in Stage 3 before Stage 2 implements invitation acceptance; use one writer for shared identity/session files. Stage 4 organization screens can use fixtures against the agreed contract. Stages 5–6 extend the shared Space and AI profile services and compose into the web app. Stage 7 replaces duplicate shared admin surfaces only after web parity. Stage 8 integrates the completed slices. Tracker tasks remain independently actionable; the prerequisites here govern integration without workers waiting for tracker status changes.
+The independent package smoke can proceed first. The identity and Space access foundation shares one data upgrade and one backend contract. Sign-in foundations precede invitation acceptance; invitations precede the complete Organization screens. The web Space and AI profile pages then extend the same shell. Native Manage links come after the web destinations exist. Integrated acceptance runs last. The tracker dependencies reflect this order.
 
-## Stage 1 — Administrative identity and authorization
+## Stage 0 — Web asset delivery smoke
 
-**Tasks:** `CLO-671`.
+**Tasks:** `CLO-680`.
 **Depends on:** None.
 
 - [ ] Complete
-  - [ ] Define human backend-admin entitlement and organization-scoped roles using existing identities; separate server bootstrap and provisioning from human sessions.
-  - [ ] Add organization create/rename, role-aware directory reads and organization membership metadata. Protect the final organization administrator against accidental removal/demotion.
-  - [ ] Enforce the role contract on the backend, with consistent access denial and no cross-organization writes. Both native and web administration must use the same domain rules.
-  - [ ] Preserve existing v9 databases with additive schema changes. Test opening a populated pre-change database and preserving existing identity, Space, tasks and profiles. A schema version bump or data reset is a separate decision.
-  - [ ] Specify first human administrator provisioning, the existing default Local user/Personal records, account disablement and server-side recovery if all human administrators lose access. An administrator account and server CLI authority are distinct.
+  - [ ] Build a harmless browser page using browser-compatible Clowdy components and styles.
+  - [ ] Include and serve the assets in a disposable packaged Linux backend, and document the supported browser access and certificate trust prerequisites. Default solo local installation does not require a web administration site.
 
-**Read / files:** `apps/daemon/src/backend/{store,server,admin}.ts`, `packages/protocol/src/backend.ts`, backend identity and settings tests. Extend the existing service rather than adding a second identity store.
-
-**Done when:** Disposable two-organization fixtures prove authorized management, denied cross-organization changes and ordinary member writes, no machine administrative privileges, and usable bootstrap.
-**Verify:** Focused daemon identity/authorization tests, protocol and daemon typechecks.
+**Read / files:** `packages/{components,styles,icons}`, backend package/build scripts and server documentation. Create a minimal web feature under `apps/`.
+**Done when:** The packaged backend serves the page in a standalone browser without Electron or authenticated data.
+**Verify:** Disposable Linux package/browser smoke.
 **Commits:** None yet.
 
-## Stage 1b — Organization membership and Space access
+## Stage 1 — Administrative identity, data upgrade and Space access
 
-**Tasks:** `CLO-679`.
-**Depends on:** Stage 1's membership and role contract; confirm the proposed access policy first.
+**Tasks:** `CLO-671`, `CLO-679`.
+**Depends on:** Confirm the Organization provisioning, Space permissions and database upgrade decisions.
 
 - [ ] Complete
-  - [ ] Preserve current Organization IDs and existing access when adding the All Spaces / Selected Spaces membership scope to a populated v9 database. Existing members retain All Spaces by default.
-  - [ ] Implement one consistent server-side Space visibility/eligibility check. Review existing directory, task, chat history, folder, settings, AI profile and integration consumers. Existing machine grants and integration permissions may only further restrict access; do not add execution capabilities.
-  - [ ] Access changes invalidate stale desktop/browser listings and remove a user's eligibility for new assignments in Spaces they no longer have access to; preserve historical attribution and data elsewhere.
-  - [ ] Verify membership and Space grants independently with two Organizations on one backend and a second backend. Test a single human in both Organizations with different scopes, explicit selected access, future Space visibility, and revocation without losing unrelated membership.
+  - [ ] Define backend accounts, Organization roles and memberships, initial administrator provisioning, account disablement and CLI recovery. Protect the final Organization administrator, including concurrent administrative changes. Keep server provisioning authority distinct.
+  - [ ] Preserve identities, existing Spaces, tasks and profiles while introducing versioned access scope. Under the recommended upgrade, migrate populated v9 data with a recoverable backup and reject incompatible old binaries. Existing members retain All Spaces by default. Verify upgrade, failure and downgrade behavior before relying on the new schema.
+  - [ ] Use one server-side authorization policy for Organization roles and Space visibility/eligibility; review all consumers of current membership checks, including task assignees, chat privacy, folders, settings, AI profiles and existing integration grants. Organization administrators do not acquire access to another user's private chats merely through their role.
+  - [ ] Restrict directory and eligible-assignee results to permitted Spaces; preserve historical attribution. Revocation takes effect for subsequent access, invalidates stale client listings and removes obsolete assignment eligibility and existing related grants/claims as applicable. Do not introduce new execution capabilities.
+  - [ ] Record administrative membership, role and scope changes for audit and apply the same rules to all clients.
 
-**Read / files:** `apps/daemon/src/backend/store.ts` (`assertTeam`, `spaceFor`, `spaces`, current `teamId`), `tasks.ts` (assignees), `settings.ts`, existing `machines.ts`, `github.ts` and chat access checks. `packages/protocol/src/backend.ts`, desktop `sharedSpaceDirectory.ts`, `taskSource.ts` and Space navigation. Keep authorization centralized; no new command types, machine control or generic relay.
-
-**Done when:** After a membership change, only the expected Organization and Space data are listed/readable and assignable. All Spaces includes newly created Spaces, Selected Spaces does not. Existing v9 data and other Organization membership survive, and prior grants cannot widen the new human access scope.
-**Verify:** Disposable same-backend two-Organization fixtures, backend and UI scope/revocation tests, existing populated schema check.
+**Read / files:** `apps/daemon/src/backend/{store,server,admin,tasks,settings,chats,machines,github}.ts`, `packages/protocol/src/backend.ts`, desktop `sharedSpaceDirectory.ts`, `taskSource.ts` and Space navigation. One writer for the schema and authorization contract.
+**Done when:** A disposable populated v9 fixture preserves data through the agreed upgrade, and two Organizations on one backend demonstrate independent roles and Space visibility, immediate revocation, private chat isolation, final-admin protection and no cross-Organization access or assignment. Selected Space access is not widened by older binaries or existing grants.
+**Verify:** Focused backend and desktop scope/authorization tests, populated upgrade and compatibility tests, protocol and daemon typechecks.
 **Commits:** None yet.
 
-## Stage 2 — People and invitations
+## Stage 2 — Browser authentication and desktop sign-in
+
+**Tasks:** `CLO-678`.
+**Depends on:** Stage 1 and the confirmed sign-in decision. Implement the account and session foundation before invitation acceptance; desktop sign-in uses that foundation without depending on invitation UI.
+
+- [ ] Complete
+  - [ ] Implement the confirmed invitation-only sign-in and recovery model with explicit initial administrator provisioning and account setup for existing token-only users.
+  - [ ] Implement browser sessions with a dedicated authenticated browser boundary, confidential credential storage, logout, expiry, individual session revocation, revoke-all and backend isolation. Resolve browser session scope for multiple backends on loopback hosts; include CSRF protection where applicable. Keep the session model and API architecture in one reviewed contract. Existing account credentials must respect disabled accounts and revocation. Record session lifecycle events. Do not broaden existing native or worker API exposure to browser origins.
+  - [ ] Preserve user-provided content as text, use a restrictive CSP, test origin/host isolation and denial of cross-backend or unauthorized administrative requests.
+  - [ ] Desktop launches the selected backend's sign-in in the system browser and returns to the app after the user completes sign-in. Bind the result to the intended backend, keep account credentials in existing protected storage and handle cancel/expiry cleanly.
+  - [ ] Preserve automatic solo local startup without user-visible sign-in, existing native authorization and independent machine enrollment. No production signup or hosted identity integration yet.
+
+**Read / files:** `apps/daemon/src/backend/{server,store,main,admin}.ts`, `apps/desktop/src/main/backends/`, `apps/desktop/src/shared/backends.ts`, native external-link handling and protocol types. Add dedicated browser-auth code under the backend feature; keep Electron integration in main.
+
+**Done when:** A disposable provisioned human can sign in to a backend through the browser, connect the desktop and sign out; invitation acceptance follows in Stage 3. Unauthenticated or other-backend sessions cannot read or change private data.
+**Verify:** Focused browser-session and desktop sign-in lifecycle, denial and cancellation fixtures. Keep test accounts and credentials disposable.
+**Commits:** None yet.
+
+## Stage 3 — People and invitations
 
 **Tasks:** `CLO-672`.
-**Depends on:** Stages 1 and 1b and the settled Stage 3 sign-in contract. Invitation acceptance follows the authentication primitive; no concurrent writes to shared identity/session files.
+**Depends on:** Stages 1 and 2. Invitation acceptance follows the authentication primitive; no concurrent writes to shared identity/session files.
 
 - [ ] Complete
   - [ ] Organization admins list members, invite a person, change roles, revoke outstanding invitations and remove membership.
-  - [ ] Invitations establish individual account access and Organization membership with the selected role and Space scope. They expire and can be withdrawn. Existing accounts and repeated acceptance behave consistently. No public registration or shared login.
+  - [ ] Invitations establish individual account access and Organization membership with the selected role and Space scope. They expire and can be withdrawn. Existing accounts accept invitations into the intended Organization without exposing unrelated accounts. Record invitation and membership lifecycle changes. No public registration or shared login.
   - [ ] Membership removal immediately removes organization access and assignment eligibility. Preserve historical attribution.
 
 **Read / files:** `apps/daemon/src/backend/{store,server,admin}.ts`, `packages/protocol/src/backend.ts`; coordinate with the human authentication feature.
@@ -135,52 +151,33 @@ Stage 1 defines the administrative identity and role contract; Stage 1b defines 
 **Verify:** Focused backend membership/invitation fixtures with disposable accounts.
 **Commits:** None yet.
 
-## Stage 3 — Browser authentication and desktop sign-in
-
-**Tasks:** `CLO-678`.
-**Depends on:** Stage 1's human principal contract; coordinate Stage 2 for invitations.
-
-- [ ] Complete
-  - [ ] Define a concise invitation-only sign-in and account recovery experience for self-hosted backend users; initial administrator provisioning remains explicit.
-  - [ ] Implement browser sessions with a dedicated authenticated browser boundary, confidential credential storage, logout, expiry, individual session revocation, revoke-all and backend isolation. Resolve browser session scope for multiple backends on loopback hosts; include CSRF protection where applicable. Keep the session model and API architecture in one reviewed contract. Do not broaden existing native or worker API exposure to browser origins.
-  - [ ] Preserve user-provided content as text, use a restrictive CSP, test origin/host isolation and denial of cross-backend or unauthorized administrative requests.
-  - [ ] Desktop launches the selected backend's sign-in in the system browser and returns to the app after the user completes sign-in. Bind the result to the intended backend, keep account credentials in existing protected storage and handle cancel/expiry cleanly.
-  - [ ] Preserve automatic solo local startup without user-visible sign-in, existing native authorization and independent machine enrollment. No production signup or hosted identity integration yet.
-
-**Read / files:** `apps/daemon/src/backend/{server,store,main,admin}.ts`, `apps/desktop/src/main/backends/`, `apps/desktop/src/shared/backends.ts`, native external-link handling and protocol types. Add dedicated browser-auth code under the backend feature; keep Electron integration in main.
-
-**Done when:** A disposable invited human can sign in to a backend through the browser, use authorized web administration, connect the desktop and sign out. Unauthenticated or other-backend sessions cannot read or change private data.
-**Verify:** Focused browser-session and desktop sign-in lifecycle, denial and cancellation fixtures. Keep test accounts and credentials disposable.
-**Commits:** None yet.
-
 ## Stage 4 — Backend-hosted web administration and organization UI
 
 **Tasks:** `CLO-675`.
-**Depends on:** Stage 1's API contract and Stage 3's authenticated browser contract; Stage 2 provides invitation operations. Fixture UI can start earlier.
+**Depends on:** Stages 0, 1, 2 and 3. Fixture UI can start earlier.
 
 - [ ] Complete
-  - [ ] **Early package smoke:** prove a minimal browser page can be built with browser-compatible Clowdy styling, served by a disposable backend and included in the Linux package. Establish whether the common backend artifact needs to include assets on default local installs. Do this before full organization screens, using a harmless page and no authenticated data. Document supported browser access and certificate trust for self-hosted backends (browser trust is separate from desktop certificate pinning). No separate web server deployment.
-  - [ ] Build the administration shell with organization navigation, account identity and sign-in/out after the initial delivery check. Do not add an empty server settings page.
+  - [ ] Build the administration shell with organization navigation, account identity and sign-in/out after Stage 0. Do not add an empty server settings page.
   - [ ] Organization detail shows name, people, roles, invitations, All/Selected Space access and organization policy. Reuse settings semantics and browser-compatible design components. Only administrators see invitation management and administrative controls. Shared machine information is deferred.
-  - [ ] Organization creation is available to a provisioned backend administrator; ordinary users see their permitted organizations. Handle loading, offline/error and changed membership without stale private data.
+  - [ ] Users see their permitted Organizations; initial Organization creation follows the confirmed provisioning decision. Handle loading, unavailable state and changed membership without stale private data.
   - [ ] Design for a browser first: responsive layout, existing design tokens. No separate desktop Organizations screen or dedicated machine page in the web MVP.
 
 **Read / files:** Existing UI in `apps/desktop/src/renderer/features/backends/{BackendsPage.tsx,SharedPreferences.tsx}` and `packages/{components,styles,icons}`. Create a web app/feature under `apps/` and update backend static asset delivery and package build scripts; keep collaboration APIs in the backend.
 
-**Done when:** A organization administrator can manage people and policy in a standalone browser with no desktop running; members see appropriate read-only information. The same frontend build runs on an isolated self-hosted backend.
+**Done when:** An Organization administrator can manage people and policy in a standalone browser with no desktop running; members see appropriate read-only information. The same frontend build runs on an isolated self-hosted backend.
 **Verify:** Browser component and integration tests, visual review at desktop/narrow sizes and both themes, package asset smoke.
 **Commits:** None yet.
 
 ## Stage 5 — Shared Space web administration
 
 **Tasks:** `CLO-676`.
-**Depends on:** Stages 1 and 1b for authorization, Stage 4 for web shell integration. Domain work can proceed independently.
+**Depends on:** Stages 1 and 4. Domain work can proceed independently.
 
 - [ ] Complete
   - [ ] Subject to the reviewed permissions decision, organization admin creates a backend-only Space, renames, archives and restores it in the web interface. Organization association is explicit and stable; no local folder is needed.
   - [ ] Shared Space web settings expose Space overrides and effective organization policy. Personal backend preferences live on the account page. Do not create a second policy store.
   - [ ] Hide archived Spaces from ordinary desktop navigation while keeping historical records and restore controls under the same authorization rules. No cross-organization access or cross-backend moves.
-  - [ ] Keep the existing native Space folder and worktree behavior intact. Stage 7 removes duplicated shared admin controls after parity.
+  - [ ] Keep the existing native Space folder and worktree behavior intact. Existing native shared editors remain available in MVP.
 
 **Read / files:** `apps/daemon/src/backend/{store,server}.ts`, `packages/protocol/src/backend.ts`, `apps/desktop/src/renderer/features/backends/{sharedSpaceDirectory.ts,SpaceBackendDialog.tsx,SharedPreferences.tsx}` and existing Space navigation. New shared Space page belongs in the web administration app.
 
@@ -191,12 +188,12 @@ Stage 1 defines the administrative identity and role contract; Stage 1b defines 
 ## Stage 6 — Shared AI member web administration
 
 **Tasks:** `CLO-673`.
-**Depends on:** Stages 1 and 1b for roles and Space visibility, Stage 4 for web shell integration; domain work is independent of Stages 2–3 and 5.
+**Depends on:** Stages 1 and 5; compose AI profiles into the existing Space web page.
 
 - [ ] Complete
   - [ ] Reuse `CLO-667` profile model and stable IDs. The shared Space web page provides create, edit, archive/restore with name, role and instructions. Subject to the reviewed permissions decision, backend enforces organization-admin writes; local user keeps local profile editing.
   - [ ] Members can read eligible profiles and assign tasks in the existing native Tasks UI. Profile changes refresh the picker and existing board/list labels. Archived profiles remain historical only.
-  - [ ] Move shared profile management out of desktop after browser parity in Stage 7. Assignment remains a data operation, with no automatic execution.
+  - [ ] Preserve existing native shared profile editing under the same permissions. Assignment remains a data operation, with no automatic execution.
 
 **Read / files:** `apps/daemon/src/backend/tasks.ts`, `apps/desktop/src/renderer/features/settings/projects/AiMembersSection.tsx`, `apps/desktop/src/renderer/features/tasks/taskAssignees.ts`, `packages/protocol/src/{backend,domain}.ts`; new web Space member section.
 
@@ -207,12 +204,12 @@ Stage 1 defines the administrative identity and role contract; Stage 1b defines 
 ## Stage 7 — Separate desktop settings from backend administration
 
 **Tasks:** `CLO-677`.
-**Depends on:** Stages 3–6 for integration parity; links and presentation can be developed independently against fixtures.
+**Depends on:** Stages 4–6 for web destinations; links and presentation can be developed independently against fixtures.
 
 - [ ] Complete
   - [ ] Keep application preferences, machine-local settings, provider configuration, folder mapping and worktree settings in desktop. Backends Settings remains about connection status and selected account.
   - [ ] Add Manage backend and Manage Space actions that open the exact backend's authenticated browser page using a verified, registered backend origin. Links identify the backend and Space without including account credentials.
-  - [ ] **Separate cutover:** after web parity and explicit confirmation, remove duplicate shared organization, Space and AI-profile editing controls from desktop. Keep shared value summaries and web navigation. Preserve local solo settings and everyday task assignment, Space navigation and chats.
+  - [ ] Preserve existing native shared editors, local solo settings, everyday task assignment, Space navigation and chats. Removing native editors is a separate product decision outside MVP.
   - [ ] Make backend selection, offline/unavailable status and sign-in clear; do not route same-named Spaces to the wrong backend. No separate Organizations section in native Settings.
 
 **Read / files:** `apps/desktop/src/renderer/features/backends/{BackendsPage.tsx,SharedPreferences.tsx,LinkedPreferences.tsx}`, `apps/desktop/src/renderer/features/settings/projects/{ProjectsPage,ProjectDetail,AiMembersSection}.tsx`, `apps/desktop/src/renderer/features/settings/SettingsWindow.tsx`, desktop main/bridge external URL handling.
@@ -224,11 +221,11 @@ Stage 1 defines the administrative identity and role contract; Stage 1b defines 
 ## Stage 8 — Integrated acceptance and self-hosted onboarding guide
 
 **Tasks:** `CLO-674`.
-**Depends on:** Stages 1, 1b and 2–7.
+**Depends on:** Stages 0–7.
 
 - [ ] Complete
-  - [ ] Disposable packaged Linux backend serves the admin web and sign-in independently of the desktop. Initialize an administrator, sign in, configure a organization, invite another person, create a shared Space, adjust policy, add a Marketing AI member and assign a task in the desktop. Remove membership and verify access is denied.
-  - [ ] Verify browser and desktop sign-in/logout, account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, existing populated v9 upgrade, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
+  - [ ] Disposable packaged Linux backend serves the admin web and sign-in independently of the desktop. Initialize an administrator, sign in, configure an Organization, invite another person, create a shared Space, adjust policy, add a Marketing AI member and assign a task in the desktop. Remove membership and verify access is denied.
+  - [ ] Verify browser and desktop sign-in/logout, account/session revocation, separate backends and multiple Organizations on the same backend, a single account in more than one Organization, same-named Spaces, All/Selected access and ordinary member/admin boundaries, the agreed populated database upgrade and refusal of incompatible older binaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
   - [ ] Visually review organization and Space pages, authentication and native Manage links. Verify packaged service assets and record platform coverage separately.
   - [ ] Document a short self-hosted setup flow in the existing server guide. Distinguish initial provisioning, web administration and desktop sign-in. Record verified and unsupported behavior.
 
