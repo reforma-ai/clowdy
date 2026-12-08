@@ -10,7 +10,17 @@ import { WorkerChats } from '../src/backend/worker/chats';
 import { pairWithBackend } from '../src/backend/worker/pair';
 import { runsOfChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
-import { cleanTempDirs, GateEngine, gateEngines, makeRepo, restartHarness, startHarness, tempDir } from './helpers';
+import {
+    cleanTempDirs,
+    GateEngine,
+    gateEngines,
+    latch,
+    makeRepo,
+    restartHarness,
+    ScriptEngine,
+    startHarness,
+    tempDir,
+} from './helpers';
 
 import type {
     BackendChat,
@@ -21,7 +31,10 @@ import type {
     BackendTask,
     BackendTaskBoard,
 } from '@clowdy/protocol';
-import type { Harness } from './helpers';
+import type { AgentEngine } from '../src/engine/types';
+import type { Harness, Script } from './helpers';
+
+const engineMap = (engine: AgentEngine) => new Map([['fake', engine]]) as ReturnType<typeof gateEngines>;
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -52,7 +65,7 @@ function localUserTexts(harness: Harness, localChatId: string): string[] {
  * One disposable backend; Alice's machine A (shared with the team, a gate engine the test releases) and Bob's personal
  * machine B (the scripted fake engine), each a real daemon with its own data and workspaces folders.
  */
-async function fixture() {
+async function fixture(engineA: AgentEngine = new GateEngine()) {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-chats-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
     let store = new BackendStore(directory);
@@ -90,8 +103,8 @@ async function fixture() {
         })
     ).body;
 
-    const gate = new GateEngine();
-    let a = await startHarness({}, { engines: gateEngines(gate), backendWorker: WORKER });
+    const gate = engineA as GateEngine;
+    let a = await startHarness({}, { engines: engineMap(engineA), backendWorker: WORKER });
     const b = await startHarness({}, { backendWorker: WORKER });
     cleanup.push(() => a.stop());
     cleanup.push(() => b.stop());
@@ -156,11 +169,11 @@ async function fixture() {
             return store;
         },
         /** Stops machine A's daemon, then starts it again on the same data with a fresh gate engine. */
-        async restartA(between: () => Promise<void>) {
+        async restartA<E extends AgentEngine = GateEngine>(between: () => Promise<void>, engine?: E) {
             await a.stop();
             await between();
-            const fresh = new GateEngine();
-            a = await restartHarness(a, { engines: gateEngines(fresh), backendWorker: WORKER });
+            const fresh = (engine ?? new GateEngine()) as E;
+            a = await restartHarness(a, { engines: engineMap(fresh), backendWorker: WORKER });
             cleanup.push(() => a.stop());
             return fresh;
         },
@@ -480,4 +493,186 @@ test('starting a task binds its claim to the exact chat and machine, and refuses
             .query('SELECT state FROM task_claims WHERE taskId=? AND chatId=?')
             .get(pending.id, failing.body.chat.id)
     ).toEqual({ state: 'failed' });
+}, 90_000);
+
+/** An agent that can fork and edit: every turn says `answer <n>` with a rewind point; a prompt with `hold` waits for the test and takes steers. */
+function forkingEngine(hold: ReturnType<typeof latch>) {
+    const script: Script = async function* (turn) {
+        yield { type: 'session', sessionId: turn.options.resumeSessionId ?? `s${turn.number}` };
+        if (turn.options.prompt.includes('hold')) await turn.hold(hold);
+        yield { type: 'text', delta: `answer ${turn.number}`, done: false };
+        yield { type: 'text', delta: '', done: true, messageId: `m${turn.number}` };
+        yield { type: 'done', result: `answer ${turn.number}` };
+    };
+    const engine = new ScriptEngine(script);
+    engine.canFork = true;
+    engine.steerAnswer = () => true;
+    return engine;
+}
+
+test('steer, small attachments, edits, forks and withdrawals use the daemon commands; an undelivered command never lets a later one skip it', async () => {
+    const hold = latch();
+    const engine = forkingEngine(hold);
+    const f = await fixture(engine);
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'c1',
+        machineId: f.machineA.id,
+        text: 'please hold',
+    });
+    const chatId = created.body.chat.id as string;
+    const path = (rest: string) => `spaces/${f.space.id}/chats/${chatId}/${rest}`;
+    await until(async () => engine.turns.length === 1, 'first turn');
+
+    // A steer reaches the running turn.
+    const steer = await f.api(f.bob.credential.token, 'POST', path('messages'), {
+        commandId: 's1',
+        text: 'steer this way',
+        mode: 'steer',
+    });
+    expect(steer.status).toBe(200);
+    await until(async () => engine.steered.some(text => text.includes('steer this way')), 'steered');
+    hold.release();
+
+    // Small files travel inline and become the daemon's own attachments; larger ones are refused as unsupported.
+    const attached = await f.api(f.alice.token, 'POST', path('messages'), {
+        commandId: 'f1',
+        text: 'see file',
+        attachments: [{ name: 'note.txt', mediaType: 'text/plain', data: Buffer.from('hello').toString('base64') }],
+    });
+    expect(attached.status).toBe(200);
+    const big = await f.api(f.alice.token, 'POST', path('messages'), {
+        commandId: 'f2',
+        text: 'too big',
+        attachments: [{ name: 'big.bin', data: Buffer.alloc(50 * 1024).toString('base64') }],
+    });
+    expect(big.status).toBe(400);
+    expect(big.body.message).toContain('unsupported');
+    const withFile = await until(async () => {
+        const rows = (await f.itemsOf(f.alice.token, chatId)).items;
+        return rows.find(row => row.item?.body.kind === 'user' && row.item.body.text === 'see file');
+    }, 'message with a file');
+    expect((withFile.item?.body as { attachments?: { name: string }[] }).attachments?.[0]?.name).toBe('note.txt');
+    await until(async () => engine.turns.length >= 2, 'file turn');
+
+    // Only its sender edits a message; the edit rewrites the history from there with tombstones.
+    const first = await until(async () => {
+        const rows = (await f.itemsOf(f.alice.token, chatId)).items;
+        return rows.find(row => row.item?.body.kind === 'user' && row.item.body.text === 'please hold');
+    }, 'first message');
+    expect(first.actorUserId).toBe(f.aliceUser.id);
+    const forbidden = await f.api(f.bob.credential.token, 'POST', path('edits'), {
+        commandId: 'e0',
+        itemId: first.itemId,
+        text: 'hijack',
+    });
+    expect(forbidden.status).toBe(403);
+    await until(
+        async () => (await f.chatOf(f.alice.token, chatId)).chat.runStatus === 'succeeded',
+        'chat at rest before the edit'
+    );
+    const edit = await f.api(f.alice.token, 'POST', path('edits'), {
+        commandId: 'e1',
+        itemId: first.itemId,
+        text: 'rewritten start',
+    });
+    expect(edit.status).toBe(200);
+    const rewritten = await until(async () => {
+        const rows = (await f.itemsOf(f.alice.token, chatId)).items;
+        const fresh = rows.find(row => row.item?.body.kind === 'user' && row.item.body.text === 'rewritten start');
+        return fresh && rows.find(row => row.itemId === first.itemId)?.item === null && { rows, fresh };
+    }, 'edit applied');
+    expect(rewritten.fresh.actorUserId).toBe(f.aliceUser.id);
+    expect(rewritten.rows.some(row => row.item?.body.kind === 'user' && row.item.body.text === 'see file')).toBe(false);
+
+    // Bob forks at the newest answer: a chat of his on the same machine.
+    const answer = await until(async () => {
+        const rows = (await f.itemsOf(f.bob.credential.token, chatId)).items;
+        return rows.find(row => row.item?.body.kind === 'assistant' && row.item.canFork);
+    }, 'answer to fork at');
+    const forked = await f.api(f.bob.credential.token, 'POST', path('forks'), {
+        commandId: 'k1',
+        itemId: answer.itemId,
+        visibility: 'private',
+    });
+    expect(forked.status).toBe(200);
+    const forkId = forked.body.chat.id as string;
+    expect(forked.body.chat).toMatchObject({ creatorUserId: f.bob.user.id, machineId: f.machineA.id });
+    await until(async () => (await f.chatOf(f.bob.credential.token, forkId)).chat.state === 'ready', 'fork ready');
+    await until(async () => (await f.itemsOf(f.bob.credential.token, forkId)).items.length > 0, 'fork history');
+    expect((await f.api(f.alice.token, 'GET', `spaces/${f.space.id}/chats/${forkId}`)).status).toBe(404);
+
+    // While the machine is away: a withdrawn command holds nothing back, but one that cannot be delivered fails the later ones.
+    const send = (token: string, commandId: string, text: string) =>
+        f.api(token, 'POST', path('messages'), { commandId, text });
+    const local = f.localChat(f.a, chatId) as string;
+    const next = forkingEngine(latch());
+    await f.restartA(async () => {
+        await until(
+            async () =>
+                !(await f.api<BackendMachineView>(f.alice.token, 'GET', `machines/${f.machineA.id}`)).body.online,
+            'machine offline'
+        );
+        await send(f.alice.token, 'w1', 'withdrawn one');
+        const withdrawn = await f.api(f.alice.token, 'POST', path('commands/w1/withdraw'));
+        expect(withdrawn.body).toMatchObject({ state: 'failed', error: 'Withdrawn by its sender' });
+        expect((await f.api(f.bob.credential.token, 'POST', path('commands/w1/withdraw'))).status).toBe(404);
+        await send(f.alice.token, 'w2', 'kept one');
+        await send(f.bob.credential.token, 'b1', 'from bob');
+        await send(f.alice.token, 'a1', 'after bob');
+        // Bob loses the machine before his message could go.
+        await f.api(f.alice.token, 'PATCH', `machines/${f.machineA.id}`, { allowedUserIds: [f.aliceUser.id] });
+    }, next);
+    const states = await until(async () => {
+        const { commands } = await f.chatOf(f.alice.token, chatId);
+        const byId = Object.fromEntries(commands.map(command => [command.id, command]));
+        return byId.w2?.state === 'completed' && byId.a1?.state === 'failed' && byId;
+    }, 'commands settled after the restart');
+    expect(states.b1).toMatchObject({ state: 'failed', error: 'Access to the machine was revoked' });
+    expect(states.a1).toMatchObject({ state: 'failed', error: 'An earlier message of this chat was not delivered' });
+    expect(states.w1).toMatchObject({ state: 'failed', error: 'Withdrawn by its sender' });
+    const texts = localUserTexts(f.a, local);
+    expect(texts.filter(text => text === 'kept one')).toHaveLength(1);
+    expect(texts.some(text => ['withdrawn one', 'from bob', 'after bob'].includes(text))).toBe(false);
+    // A message written after the failure goes out normally.
+    await send(f.alice.token, 'a2', 'written later');
+    await until(async () => localUserTexts(f.a, local).includes('written later'), 'later message delivered');
+}, 90_000);
+
+test('a linked Space project follows the Space archive retention, other projects the local choice', async () => {
+    const f = await fixture();
+    // The Space keeps archived chats 3 days; the machine's own choice stays the default 30.
+    const current = (await f.api(f.alice.token, 'GET', `spaces/${f.space.id}/settings`)).body;
+    expect(
+        (
+            await f.api(f.alice.token, 'PUT', `spaces/${f.space.id}/settings`, {
+                values: { ...current.values, archiveRetention: 3 },
+                revision: current.revision,
+            })
+        ).status
+    ).toBe(200);
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'r1',
+        machineId: f.machineA.id,
+        text: 'old work',
+    });
+    const chatId = created.body.chat.id as string;
+    await until(async () => f.gate.isStarted('old work'), 'turn');
+    f.gate.release('old work');
+    await until(async () => (await f.chatOf(f.alice.token, chatId)).chat.runStatus === 'succeeded', 'turn done');
+    const routed = f.localChat(f.a, chatId) as string;
+    const project = f.a.openRepo('local');
+    const { chat: own } = f.a.ok('chat.create', { projectId: project.id });
+    const fiveDaysAgo = Date.now() - 5 * 24 * 3600_000;
+    for (const id of [routed, own.id]) {
+        f.a.ok('chat.setArchived', { chatId: id, archived: true });
+        f.a.store.db.run('UPDATE chats SET archived_at=? WHERE id=?', [fiveDaysAgo, id]);
+    }
+    const exists = (id: string) => !!f.a.store.db.query('SELECT 1 FROM chats WHERE id=?').get(id);
+    await until(async () => {
+        await f.a.daemon.services.archiveRetention.sweep();
+        return !exists(routed);
+    }, 'routed chat swept under the Space policy');
+    expect(exists(own.id)).toBe(true);
+    // The backend history stays: the machine's local copy is what retention removes.
+    expect((await f.itemsOf(f.alice.token, chatId)).items.length).toBeGreaterThan(0);
 }, 90_000);

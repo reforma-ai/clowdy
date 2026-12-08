@@ -325,6 +325,29 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
         [
             'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/edits$/,
+            ({ actor, params: [space, chat], body }) => {
+                const command = chats.edit(actor, space, chat, body);
+                hub.flush(machineOf(chat));
+                return command;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/forks$/,
+            ({ actor, params: [space, chat], body }) => {
+                const forked = chats.fork(actor, space, chat, body);
+                hub.flush(forked.chat.machineId);
+                return forked;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/commands\/([^/]+)\/withdraw$/,
+            ({ actor, params: [space, chat, command] }) => chats.withdraw(actor, space, chat, command),
+        ],
+        [
+            'POST',
             /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
             ({ actor, params: [space, chat], body }) => chats.linkTask(actor, space, chat, body),
         ],

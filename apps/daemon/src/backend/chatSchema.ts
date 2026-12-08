@@ -15,7 +15,7 @@ export const CHAT_SCHEMA = `
     CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
     CREATE TABLE IF NOT EXISTS chat_commands (
         chatId TEXT NOT NULL REFERENCES chats(id), actorUserId TEXT NOT NULL REFERENCES users(id), id TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN ('create','send','cancel')), text TEXT, requestId TEXT NOT NULL, createdAt INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('create','send','cancel','edit','fork')), text TEXT, requestId TEXT NOT NULL, createdAt INTEGER NOT NULL,
         PRIMARY KEY(chatId, actorUserId, id));
     CREATE TABLE IF NOT EXISTS chat_items (
         chatId TEXT NOT NULL REFERENCES chats(id), itemId TEXT NOT NULL, runId TEXT NOT NULL, itemSeq INTEGER NOT NULL,

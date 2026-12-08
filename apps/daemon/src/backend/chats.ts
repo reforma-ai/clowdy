@@ -1,7 +1,11 @@
+import { BACKEND_CHAT_ATTACHMENT_BYTES } from '@clowdy/protocol';
+
+import { REVOKED, UNDELIVERED_EARLIER } from './machines';
 import { BackendError, nameOf } from './store';
 
 import type {
     BackendChat,
+    BackendChatAttachmentUpload,
     BackendChatCommand,
     BackendChatItem,
     BackendChatWorkspace,
@@ -58,6 +62,30 @@ function messageText(value: unknown): string {
         throw invalid(`The message must be text up to ${MAX_TEXT} characters`);
     return value;
 }
+/** Small files a routed message carries inline; anything larger is refused rather than relayed. */
+function attachmentsOf(value: unknown): BackendChatAttachmentUpload[] | undefined {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value) || !value.length || value.length > 10) throw invalid('attachments must be 1 to 10 files');
+    let total = 0;
+    const files = value.map(file => {
+        const { name, mediaType, data } = (file ?? {}) as Record<string, unknown>;
+        if (typeof name !== 'string' || !name.trim() || name.length > 200 || name.includes('\0'))
+            throw invalid('An attachment needs a name');
+        if (mediaType !== undefined && (typeof mediaType !== 'string' || mediaType.length > 200))
+            throw invalid('An attachment media type is text');
+        if (typeof data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(data))
+            throw invalid('Attachment data is base64');
+        total += Buffer.from(data, 'base64').length;
+        return { name, ...(mediaType !== undefined && { mediaType }), data };
+    });
+    if (total > BACKEND_CHAT_ATTACHMENT_BYTES)
+        throw new BackendError(
+            'invalid',
+            `unsupported: files over ${BACKEND_CHAT_ATTACHMENT_BYTES / 1024} KB in total cannot be routed to a machine`
+        );
+    return files;
+}
+
 function workspaceOf(value: unknown): BackendChatWorkspace {
     if (value === undefined) return { mode: 'root' };
     const choice = value as BackendChatWorkspace;
@@ -376,22 +404,7 @@ export class BackendChats {
                     createdAt: now,
                     updatedAt: now,
                 };
-                this.db.run('INSERT INTO chats VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
-                    row.id,
-                    row.spaceId,
-                    row.machineId,
-                    row.visibility,
-                    row.creatorUserId,
-                    row.title,
-                    row.folderId,
-                    row.workspace,
-                    row.state,
-                    row.error,
-                    row.runStatus,
-                    row.seq,
-                    row.createdAt,
-                    row.updatedAt,
-                ]);
+                this.insertChat(row);
                 if (task) {
                     this.db.run('INSERT INTO chat_tasks VALUES (?,?)', [row.id, task.id]);
                     // Durable intent bound to exactly this machine and chat; it settles with the creation.
@@ -419,6 +432,30 @@ export class BackendChats {
             .immediate();
     }
 
+    private insertChat(row: ChatRow): void {
+        this.db.run('INSERT INTO chats VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+            row.id,
+            row.spaceId,
+            row.machineId,
+            row.visibility,
+            row.creatorUserId,
+            row.title,
+            row.folderId,
+            row.workspace,
+            row.state,
+            row.error,
+            row.runStatus,
+            row.seq,
+            row.createdAt,
+            row.updatedAt,
+        ]);
+    }
+
+    private requireUsable(chatId: string): void {
+        const current = this.db.query('SELECT state FROM chats WHERE id=?').get(chatId) as { state: string };
+        if (current.state === 'failed') throw new BackendError('conflict', 'The chat could not be created');
+    }
+
     private createText(row: ChatRow): string | null {
         return (
             (
@@ -432,14 +469,118 @@ export class BackendChats {
     send(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
         const commandId = printable(body.commandId, 'commandId');
+        const attachments = attachmentsOf(body.attachments);
+        const text = attachments && body.text === '' ? '' : messageText(body.text);
+        if (body.mode !== undefined && body.mode !== 'queue' && body.mode !== 'steer')
+            throw invalid("mode is 'queue' or 'steer'");
+        const mode = (body.mode as 'queue' | 'steer' | undefined) ?? 'queue';
+        return this.db
+            .transaction(() => {
+                this.requireUsable(chatId);
+                return this.route(
+                    row,
+                    actor,
+                    userId,
+                    commandId,
+                    'send',
+                    { text, mode, ...(attachments && { attachments }) },
+                    text
+                );
+            })
+            .immediate();
+    }
+
+    /** Rewrites the chat from one of the caller's own messages, as the daemon's `chat.edit` does. */
+    edit(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
+        const { row, userId } = this.readRow(actor, spaceId, chatId);
+        const commandId = printable(body.commandId, 'commandId');
+        const itemId = printable(body.itemId, 'itemId');
         const text = messageText(body.text);
         return this.db
             .transaction(() => {
-                const current = this.db.query('SELECT state FROM chats WHERE id=?').get(chatId) as { state: string };
-                if (current.state === 'failed') throw new BackendError('conflict', 'The chat could not be created');
-                return this.route(row, actor, userId, commandId, 'send', { text }, text);
+                this.requireUsable(chatId);
+                const item = this.db
+                    .query('SELECT body, actorUserId FROM chat_items WHERE chatId=? AND itemId=?')
+                    .get(chatId, itemId) as { body: string | null; actorUserId: string | null } | null;
+                if (!item?.body || (JSON.parse(item.body) as StreamItem).body.kind !== 'user')
+                    throw new BackendError('not_found', 'Message not found');
+                if (item.actorUserId !== userId) throw new BackendError('forbidden', 'Only its sender edits a message');
+                return this.route(row, actor, userId, commandId, 'edit', { itemId, text }, text);
             })
             .immediate();
+    }
+
+    /** A new chat of the caller's on the same machine, with the conversation up to `itemId` (the daemon's `chat.fork`). */
+    fork(
+        actor: BackendPrincipal,
+        spaceId: string,
+        chatId: string,
+        body: Record<string, unknown>
+    ): { chat: BackendChat; command: BackendChatCommand } {
+        const { row: source, userId } = this.readRow(actor, spaceId, chatId);
+        const commandId = printable(body.commandId, 'commandId');
+        const itemId = printable(body.itemId, 'itemId');
+        const visibility = body.visibility ?? source.visibility;
+        if (visibility !== 'private' && visibility !== 'team') throw invalid("visibility is 'private' or 'team'");
+        const title = body.title === undefined ? `${source.title} (fork)`.slice(0, 200) : nameOf(body.title as string);
+        return this.db
+            .transaction(() => {
+                const prior = this.db
+                    .query(
+                        `SELECT chats.* FROM chat_commands JOIN chats ON chats.id=chat_commands.chatId
+                        WHERE chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='fork' AND chats.spaceId=?`
+                    )
+                    .get(userId, commandId, spaceId) as ChatRow | null;
+                const text = `${chatId}:${itemId}`;
+                if (prior)
+                    return {
+                        chat: this.chat(prior),
+                        command: this.route(prior, actor, userId, commandId, 'fork', {}, text),
+                    };
+                this.requireUsable(chatId);
+                const item = this.db
+                    .query('SELECT body FROM chat_items WHERE chatId=? AND itemId=?')
+                    .get(chatId, itemId) as { body: string | null } | null;
+                if (!item?.body) throw new BackendError('not_found', 'Message not found');
+                const now = Date.now();
+                const row: ChatRow = {
+                    ...source,
+                    id: newId('cht'),
+                    visibility,
+                    creatorUserId: userId,
+                    title,
+                    state: 'pending',
+                    error: null,
+                    runStatus: null,
+                    seq: 0,
+                    createdAt: now,
+                    updatedAt: now,
+                };
+                this.insertChat(row);
+                // The command's text names the source and the message, so a retry with another one is a conflict.
+                const command = this.route(
+                    row,
+                    actor,
+                    userId,
+                    commandId,
+                    'fork',
+                    { sourceChatId: chatId, itemId },
+                    text
+                );
+                return { chat: this.chat(row), command };
+            })
+            .immediate();
+    }
+
+    /** Its sender takes back a command that has not reached the machine. */
+    withdraw(actor: BackendPrincipal, spaceId: string, chatId: string, commandId: string): BackendChatCommand {
+        const { row, userId } = this.readRow(actor, spaceId, chatId);
+        const command = this.db
+            .query('SELECT * FROM chat_commands WHERE chatId=? AND actorUserId=? AND id=?')
+            .get(chatId, userId, commandId) as CommandRow | null;
+        if (!command) throw new BackendError('not_found', 'Command not found');
+        this.machines.withdraw(actor, row.machineId, command.requestId);
+        return this.command(command, row.machineId);
     }
 
     cancel(
@@ -466,10 +607,20 @@ export class BackendChats {
      * task claim made with it is accepted or failed. Idempotent; runs after every request change and before chat reads.
      */
     reconcile(): void {
+        // No silent skip: a command that never reached the machine fails the later pending commands of its chat that were
+        // written before it failed. A withdrawal is the sender's own choice and holds nothing back.
+        this.db.run(
+            `UPDATE machine_requests SET state='failed', error=?, updatedAt=? WHERE state='pending' AND chatId IS NOT NULL
+            AND op IN ('chat.create','chat.send','chat.edit','chat.fork') AND EXISTS (SELECT 1 FROM machine_requests e
+                WHERE e.machineId=machine_requests.machineId AND e.chatId=machine_requests.chatId AND e.seq<machine_requests.seq
+                AND e.op!='chat.cancel' AND e.updatedAt>=machine_requests.createdAt
+                AND (e.state='expired' OR (e.state='failed' AND e.error IN (?,?))))`,
+            [UNDELIVERED_EARLIER, Date.now(), REVOKED, UNDELIVERED_EARLIER]
+        );
         const rows = this.db
             .query(
                 `SELECT chats.id, chats.spaceId, machine_requests.state, machine_requests.error FROM chats
-                JOIN chat_commands ON chat_commands.chatId=chats.id AND chat_commands.kind='create'
+                JOIN chat_commands ON chat_commands.chatId=chats.id AND chat_commands.kind IN ('create','fork')
                 JOIN machine_requests ON machine_requests.machineId=chats.machineId
                     AND machine_requests.requesterUserId=chat_commands.actorUserId AND machine_requests.id=chat_commands.requestId
                 WHERE chats.state='pending' AND machine_requests.state IN ('completed','failed','expired')`

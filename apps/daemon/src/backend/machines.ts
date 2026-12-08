@@ -64,6 +64,11 @@ function printable(value: unknown, what: string, max = 200): string {
 function optionalId(value: unknown, what: string): string | null {
     return value === undefined || value === null ? null : printable(value, what);
 }
+/** Reasons a request never reached its machine; a chat command after one of them is not delivered either (except a withdrawal). */
+export const REVOKED = 'Access to the machine was revoked';
+export const MACHINE_REMOVED = 'The machine was removed';
+export const UNDELIVERED_EARLIER = 'An earlier message of this chat was not delivered';
+export const WITHDRAWN = 'Withdrawn by its sender';
 const isOp = (op: unknown): op is BackendMachineOp => typeof op === 'string' && Object.hasOwn(BACKEND_MACHINE_OPS, op);
 
 /**
@@ -306,7 +311,7 @@ export class BackendMachines {
                 for (const { spaceId } of spaces) this.releaseClaims(machineId, spaceId, now);
                 this.db.run('DELETE FROM machine_grants WHERE machineId=?', [machineId]);
                 this.db.run(
-                    `UPDATE machine_requests SET state='failed', error='The machine was removed', updatedAt=?
+                    `UPDATE machine_requests SET state='failed', error='${MACHINE_REMOVED}', updatedAt=?
                     WHERE machineId=? AND state IN ('pending','delivered','accepted')`,
                     [now, machineId]
                 );
@@ -494,12 +499,23 @@ export class BackendMachines {
             .all(machineId) as RequestRow[];
         const envelopes: BackendRequestEnvelope[] = [];
         let failed = false;
+        // A chat whose earlier command could not go out: its later commands must not overtake it.
+        const held = new Set<string>();
         for (const row of rows) {
-            if (this.allowed(machine, row.requesterUserId, row.op, row.spaceId)) {
-                this.db.run(
-                    "UPDATE machine_requests SET state='failed', error='Access to the machine was revoked', updatedAt=? WHERE seq=?",
-                    [Date.now(), row.seq]
-                );
+            const chatOp = row.chatId && BACKEND_MACHINE_OPS[row.op].access === 'chat';
+            const error =
+                chatOp && held.has(row.chatId as string)
+                    ? UNDELIVERED_EARLIER
+                    : this.allowed(machine, row.requesterUserId, row.op, row.spaceId)
+                      ? REVOKED
+                      : null;
+            if (error) {
+                this.db.run("UPDATE machine_requests SET state='failed', error=?, updatedAt=? WHERE seq=?", [
+                    error,
+                    Date.now(),
+                    row.seq,
+                ]);
+                if (chatOp && row.op !== 'chat.cancel') held.add(row.chatId as string);
                 failed = true;
                 continue;
             }
@@ -521,6 +537,18 @@ export class BackendMachines {
         }
         if (failed) this.onSettled();
         return envelopes;
+    }
+
+    /** The requester takes back a request that was never put on a connection. */
+    withdraw(actor: BackendPrincipal, machineId: string, requestId: string): void {
+        const userId = this.client(actor);
+        const { changes } = this.db.run(
+            "UPDATE machine_requests SET state='failed', error=?, updatedAt=? WHERE machineId=? AND requesterUserId=? AND id=? AND state='pending'",
+            [WITHDRAWN, Date.now(), machineId, userId, requestId]
+        );
+        if (!changes)
+            throw new BackendError('conflict', 'Only a command that has not reached the machine can be withdrawn');
+        this.onSettled();
     }
 
     delivered(machineId: string, wireId: string): void {
