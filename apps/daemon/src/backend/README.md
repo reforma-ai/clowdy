@@ -56,3 +56,23 @@ bun src/backend/worker/main.ts   # the machine role alone; the daemon runs the s
 **Not in this stage.** Desktop UI for pairing, sharing and the machine list (Stage 7); task and chat operations over the request channel (Stages 4 and 5); push of request results to clients (clients poll `GET /v1/machines/:id/requests/:requestId`); certificate issuance and rotation; rate limiting of `POST /v1/pair` (codes have 128 random bits).
 
 Later stages compose `BackendStore` and its separate database for tasks, machine grants, transcripts and settings. Existing execution services remain in the execution daemon until their stages replace the callers. The desktop's automatic launch of both roles belongs to Stage 7.
+
+## Scoped settings (Stage 6)
+
+`BackendSettingsRoutes` defines the shared API. `GET /v1/settings/user` reads the caller's preferences; `GET /v1/teams/:team/settings` and `GET /v1/spaces/:space/settings` read the named scope. `PUT` at each path replaces `{ values, revision }`; use the last read revision (zero for an empty scope). A stale revision returns `409`; omit a key to remove its override. Unknown keys are rejected rather than silently synchronized.
+
+`GET /v1/spaces/:space/settings/resolved` returns values, their sources and the three source documents. Precedence is defaults, member preferences, Space overrides, team policy, in that order. Each setting is atomic: delegation profiles and pools replace as one validated document, preserving existing role, threshold and snapshot semantics rather than combining incompatible profiles. Members may edit only their own preferences. Only a current team admin may change team or Space settings. A granted worker reads resolved settings for its owner; it cannot change preferences or policy. Membership and machine grants are checked on every read.
+
+Existing settings are classified as follows:
+
+| Scope | Settings |
+| --- | --- |
+| Device UI | Theme, scale, window/layout, navigation, composer drafts and notification presentation stay on the desktop |
+| Backend user, team policy, Space override | Branch prefix, PR attribution, delegation roles/model pool preferences and archive retention |
+| Worker configuration | Physical paths, clone mappings, thread/process/concurrency limits, installed providers/models, agent configuration, provider quota observations and per-machine model selection |
+| Worker security | Browser enablement/site access, filesystem/tool permissions and local credential use remain worker-local |
+| Private local state | Provider/GitHub tokens, backend memberships and pinned CAs, native provider sessions, recovery, retention sweep/emptying markers and event purge state |
+
+Model IDs in a delegation pool express preferences; they do not install models, copy provider credentials or assert availability on another machine. Workers still select from their own provider inventory and quotas. Backend credentials are namespaced by backend and principal; worker pairing credentials remain one membership per backend in the private worker store. This stage adds no credential transfer or fallback between accounts.
+
+`worker/settings.ts: settingsForProject(dataDir, projectId)` is the execution integration hook. It resolves a linked project's backend settings using that machine's scoped membership, reads fresh on each call, and fails on denial or outage; only an unlinked project returns `undefined` for existing local behavior. It does not overwrite local `app_settings`. Stage 5 must consume it when preparing linked executions (and apply archive retention to backend history); Stage 7 must use the scoped routes for settings UI. Existing unlinked delegation/provider behavior is unchanged. Existing runtime consumers are not yet switched to this hook.

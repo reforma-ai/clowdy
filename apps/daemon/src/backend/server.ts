@@ -2,6 +2,7 @@ import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { isLoopbackHost } from '../http/guard';
 import { BackendMachines } from './machines';
+import { BackendSettingsService } from './settings';
 import { BackendError, type BackendStore } from './store';
 import { BackendTasks } from './tasks';
 
@@ -139,9 +140,29 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         return hosts.has(name.toLowerCase());
     };
     const tasks = new BackendTasks(store);
+    const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
     const hub = new WorkerHub(machines);
     const routes: [method: string, pattern: RegExp, route: Route][] = [
+        ['GET', /^\/v1\/settings\/user$/, ({ actor }) => settings.get(actor, 'user')],
+        ['PUT', /^\/v1\/settings\/user$/, ({ actor, body }) => settings.put(actor, 'user', undefined, body)],
+        ['GET', /^\/v1\/teams\/([^/]+)\/settings$/, ({ actor, params: [id] }) => settings.get(actor, 'team', id)],
+        [
+            'PUT',
+            /^\/v1\/teams\/([^/]+)\/settings$/,
+            ({ actor, params: [id], body }) => settings.put(actor, 'team', id, body),
+        ],
+        ['GET', /^\/v1\/spaces\/([^/]+)\/settings$/, ({ actor, params: [id] }) => settings.get(actor, 'space', id)],
+        [
+            'PUT',
+            /^\/v1\/spaces\/([^/]+)\/settings$/,
+            ({ actor, params: [id], body }) => settings.put(actor, 'space', id, body),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/settings\/resolved$/,
+            ({ actor, params: [id] }) => settings.resolved(actor, id),
+        ],
         [
             'GET',
             /^\/v1\/identity$/,
@@ -328,7 +349,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 for (const [method, pattern, route] of routes) {
                     const match = pattern.exec(url.pathname);
                     if (!match || method !== request.method) continue;
-                    const body = method === 'POST' || method === 'PATCH' ? await readBody(request) : {};
+                    const body =
+                        method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
                     let params: string[];
                     try {
                         params = match.slice(1).map(decodeURIComponent);

@@ -16,7 +16,7 @@ import type {
 } from '@clowdy/protocol';
 
 /** Raised when a table changes; an older database is refused rather than migrated. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict';
@@ -67,6 +67,9 @@ export class BackendStore {
         `);
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);
+        this.db.exec(
+            'CREATE TABLE IF NOT EXISTS scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
+        );
         this.db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
         this.backendId = this.db
             .transaction(() => {
