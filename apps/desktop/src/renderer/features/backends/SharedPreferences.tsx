@@ -10,6 +10,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { backends } from './backendsStore';
+import { ManageAdministration } from './ManageAdministration';
 import { keyOf } from './sharedSpaceDirectory';
 import { Waiting } from './Waiting';
 
@@ -128,6 +129,33 @@ function Preferences({ choice }: { choice: SharedSpace }) {
 
     return (
         <SettingsLayout.Page>
+            {backends.bridge && (
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Web administration"
+                        description={
+                            connection.kind === 'local'
+                                ? 'Use the settings on this computer'
+                                : `${connection.name}, ${space.name}`
+                        }
+                    >
+                        <ManageAdministration
+                            bridge={backends.bridge}
+                            connectionId={connection.id}
+                            scope={{ organizationId: space.teamId, spaceId: space.id }}
+                            label="Manage Space"
+                            disabled={connection.kind === 'local'}
+                        />
+                        <ManageAdministration
+                            bridge={backends.bridge}
+                            connectionId={connection.id}
+                            scope={{ organizationId: space.teamId }}
+                            label="Manage Organization"
+                            disabled={connection.kind === 'local'}
+                        />
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            )}
             {error && (
                 <Text variant="sm" role="alert" color="danger">
                     {error}

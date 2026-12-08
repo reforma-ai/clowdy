@@ -7,6 +7,7 @@ function setup(trusted: boolean) {
     const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
     const service = {
         list: vi.fn(async () => []),
+        openAdministration: vi.fn(),
         addRemote: vi.fn(),
         rename: vi.fn(),
         leave: vi.fn(),
@@ -88,4 +89,14 @@ describe('backends IPC', () => {
         expect(service.signOut).toHaveBeenCalledWith('a');
         expect(service.cancelSignIn).toHaveBeenCalledOnce();
     });
+});
+
+test('administration accepts only registered connection IDs and typed scope fields', () => {
+    const { handlers, service } = setup(true);
+    const open = handlers.get(BACKEND_CHANNELS.openAdministration)!;
+    expect(() => open({}, { url: 'https://evil.test' })).toThrow();
+    expect(() => open({}, 'a', { organizationId: 1 })).toThrow();
+    expect(() => open({}, 'a', { organizationId: 'org', spaceId: null })).toThrow();
+    open({}, 'a', { organizationId: 'org', spaceId: 'same', url: 'https://evil.test', token: 'secret' });
+    expect(service.openAdministration).toHaveBeenCalledWith('a', { organizationId: 'org', spaceId: 'same' });
 });

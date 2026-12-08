@@ -85,6 +85,7 @@ export function mockBackends(connections: BackendConnection[], routes: Record<st
     const signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     const bridge = {
         list: vi.fn(async () => connections),
+        openAdministration: vi.fn(async () => undefined),
         addRemote: vi.fn(async (input: { name: string; url: string }) => ({ ...TEAM_BACKEND, ...input })),
         rename: vi.fn(async (id: string, name: string) => ({ ...TEAM_BACKEND, id, name })),
         remove: vi.fn(async () => undefined),

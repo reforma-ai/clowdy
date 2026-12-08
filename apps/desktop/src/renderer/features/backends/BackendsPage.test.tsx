@@ -82,6 +82,15 @@ afterEach(async () => {
 });
 
 describe('Backends page', () => {
+    it('opens only the selected connected remote backend and disables local and offline administration', async () => {
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND, DOWN]);
+        await draw(bridge);
+        expect(buttonNamed(row('This computer'), 'Manage backend')?.disabled).toBe(true);
+        expect(buttonNamed(row('Old server'), 'Manage backend')?.disabled).toBe(true);
+        await press(buttonNamed(row('Design team'), 'Manage backend')!);
+        expect(bridge.openAdministration).toHaveBeenCalledWith(TEAM_BACKEND.id, undefined);
+    });
+
     it('says backends are unavailable where the app has no bridge', async () => {
         await draw(undefined);
 

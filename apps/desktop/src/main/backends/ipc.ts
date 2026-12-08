@@ -88,6 +88,27 @@ export function registerBackendsIpc(
     assertTrusted: (event: IpcMainInvokeEvent) => void,
     service: BackendsBridge
 ): void {
+    ipcMain.handle(BACKEND_CHANNELS.openAdministration, (event, id: unknown, scope: unknown) => {
+        assertTrusted(event);
+        if (
+            scope !== undefined &&
+            (typeof scope !== 'object' ||
+                scope === null ||
+                !('organizationId' in scope) ||
+                !isText(scope.organizationId, 100) ||
+                ('spaceId' in scope && !isText(scope.spaceId, 100)))
+        )
+            throw new BackendInputError('The administration scope is not valid');
+        return service.openAdministration(
+            parseId(id),
+            scope === undefined
+                ? undefined
+                : {
+                      organizationId: (scope as { organizationId: string }).organizationId,
+                      ...('spaceId' in scope ? { spaceId: (scope as { spaceId: string }).spaceId } : {}),
+                  }
+        );
+    });
     ipcMain.handle(BACKEND_CHANNELS.list, event => {
         assertTrusted(event);
 
