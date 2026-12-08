@@ -96,7 +96,7 @@ describe('browser annotation session boundary', () => {
     it('suspends from the window while hovering and restores the current cursor on release', async () => {
         const { controller, contents, target, execute, notify } = fixture();
         await controller.command({ type: 'start', ...scope }, target);
-        expect(controller.spaceFromWindow(contents)).toBe(true);
+        expect(controller.spaceFromWindow(contents, 400)).toBe(true);
         expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 40, y: 50 }, 1)).toBe(false);
         expect(controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 40, y: 50 }, 1)).toBe(false);
         expect(controller.space(contents, false)).toBe(true);
@@ -107,7 +107,36 @@ describe('browser annotation session boundary', () => {
             input: { held: false, point: { x: 20, y: 25, visualScale: 0.5 } },
         });
         await controller.command({ type: 'editor', ...scope }, target);
-        expect(controller.spaceFromWindow(contents)).toBe(false);
+        expect(controller.spaceFromWindow(contents, 400)).toBe(false);
+    });
+
+    it('releases a window Space tap the page never saw, and keeps a hold its auto-repeat confirmed', async () => {
+        const { controller, contents, target, notify } = fixture();
+        await controller.command({ type: 'start', ...scope }, target);
+        vi.useFakeTimers();
+        try {
+            const suspended = () => notify.mock.calls.map(([event]) => event.result.suspended);
+            expect(controller.spaceFromWindow(contents, 400)).toBe(true);
+            vi.advanceTimersByTime(399);
+            expect(suspended()).toEqual([true]);
+            vi.advanceTimersByTime(1);
+            expect(suspended()).toEqual([true, false]);
+
+            expect(controller.spaceFromWindow(contents, 400)).toBe(true);
+            // The first auto-repeat reaches the page, which will now see the release itself.
+            expect(controller.space(contents, true)).toBe(true);
+            vi.advanceTimersByTime(1000);
+            expect(suspended()).toEqual([true, false, true]);
+            expect(controller.space(contents, false)).toBe(true);
+            expect(suspended()).toEqual([true, false, true, false]);
+
+            expect(controller.spaceFromWindow(contents, 400)).toBe(true);
+            controller.stop();
+            vi.advanceTimersByTime(1000);
+            expect(suspended()).toEqual([true, false, true, false, true]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('keeps a delayed capture bound to its originating draft when only the chat changes', async () => {

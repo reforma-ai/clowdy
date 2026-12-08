@@ -249,7 +249,7 @@ async function checkRealComposer() {
         if (input.code === 'Space' || input.key === ' ') {
             keyEvents.push({ source: 'parent', type: input.type, code: input.code });
             if (input.type === 'keyUp') controller.space(contents, false);
-            else if (controller.spaceFromWindow(contents)) {
+            else if (controller.spaceFromWindow(contents, 1170)) {
                 if (!contents.isFocused()) contents.focus();
                 event.preventDefault();
             }
@@ -1008,6 +1008,24 @@ app.whenReady().then(async () => {
         await command('stop');
         assert.equal(await contents.executeJavaScript('getSelection().toString()'), ordinary);
         await command('start');
+        // Main only watches Space, as the browser does: a press it handled would lose its release in Chromium.
+        // The guest keeps the key from the site instead.
+        const watchSpace = (_event, input) => {
+            if (input.code === 'Space') controller.space(contents, input.type === 'keyDown');
+        };
+        contents.on('before-input-event', watchSpace);
+        await contents.executeJavaScript(
+            'window.siteSpace=0;document.addEventListener("keydown",e=>{if(e.code==="Space")siteSpace++})'
+        );
+        await command('poll');
+        contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.equal((await command('poll')).suspended, true);
+        contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.equal((await command('poll')).suspended, false);
+        assert.equal(await contents.executeJavaScript('window.siteSpace'), 0);
+        contents.removeListener('before-input-event', watchSpace);
         await contents.executeJavaScript('getSelection().removeAllRanges()');
         await command('dismiss');
         await contents.executeJavaScript('document.body.append(document.createElement("div"))');

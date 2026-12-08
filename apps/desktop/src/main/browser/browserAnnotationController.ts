@@ -28,6 +28,7 @@ type Session = {
     captured: Map<number, BrowserAnnotation['target']>;
     markers: Set<string>;
     suspended?: boolean;
+    unconfirmedSpace?: ReturnType<typeof setTimeout>;
     dragging?: boolean;
     moveQueued?: boolean;
     markerHover?: NonNullable<BrowserAnnotationResult['markerHover']>;
@@ -275,7 +276,12 @@ export class BrowserAnnotationController {
         return !session.suspended && (phase !== 'move' || !!drag);
     }
 
-    spaceFromWindow(contents: WebContents): boolean {
+    /**
+     * Space pressed while the app window has the keyboard. The caller moves the keyboard into the page, where
+     * macOS delivers the release only after a press the page saw: an auto-repeat confirms the hold, and a tap
+     * released before the first repeat is released after `releaseAfter` ms instead.
+     */
+    spaceFromWindow(contents: WebContents, releaseAfter: number): boolean {
         const session = this.#session;
         if (
             !session ||
@@ -285,12 +291,19 @@ export class BrowserAnnotationController {
             !session.pointerPosition?.()
         )
             return false;
-        return this.space(contents, true);
+        if (!this.space(contents, true)) return false;
+        const timer = setTimeout(() => {
+            if (this.#session === session && session.unconfirmedSpace === timer) this.space(contents, false);
+        }, releaseAfter);
+        session.unconfirmedSpace = timer;
+        return true;
     }
 
     space(contents: WebContents, down: boolean): boolean {
         const session = this.#session;
         if (!session || session.contents !== contents || !session.valid()) return false;
+        clearTimeout(session.unconfirmedSpace);
+        session.unconfirmedSpace = undefined;
         if (session.editor) return true;
         if (session.suspended !== down) {
             session.suspended = down;
@@ -320,6 +333,7 @@ export class BrowserAnnotationController {
         const session = this.#session;
         this.#session = undefined;
         if (session) {
+            clearTimeout(session.unconfirmedSpace);
             this.#tail = this.#tail
                 .catch(() => undefined)
                 .then(() => this.#run(session, annotationGuestScript('stop')))

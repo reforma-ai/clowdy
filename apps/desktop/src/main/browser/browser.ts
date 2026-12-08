@@ -1,5 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { clipboard, dialog, Menu, nativeTheme, screen, shell, View, WebContentsView, webContents } from 'electron';
+import {
+    clipboard,
+    dialog,
+    Menu,
+    nativeTheme,
+    screen,
+    shell,
+    systemPreferences,
+    View,
+    WebContentsView,
+    webContents,
+} from 'electron';
 
 import { IPC_CHANNELS } from '../../shared/bridge';
 import { localFileUrl } from '../../shared/browser';
@@ -57,6 +68,15 @@ interface Tab {
 function withoutFragment(url: string): string {
     const hash = url.indexOf('#');
     return hash === -1 ? url : url.slice(0, hash);
+}
+
+/**
+ * How long a held key waits for its first auto-repeat, with room for the event to arrive. macOS keeps the
+ * delay in 15 ms ticks; an unset value counts as the slower end of its range, and other systems allow up to 1 s.
+ */
+function firstKeyRepeatDelay(): number {
+    const ticks = process.platform === 'darwin' ? systemPreferences.getUserDefault('InitialKeyRepeat', 'integer') : 0;
+    return (process.platform === 'darwin' ? (ticks > 0 ? Math.min(ticks, 120) : 68) * 15 : 1000) + 150;
 }
 
 const BROWSER_RADIUS = 12;
@@ -600,14 +620,14 @@ export class BrowserViews {
             this.#annotations.space(contents, false);
         });
         contents.on('before-input-event', (event, input) => {
+            // Comments only watch Space here: Chromium drops the release of a press handled in this event,
+            // so the comment script in the page keeps the key from the site instead.
             if (
                 (input.code === 'Space' || input.key === ' ') &&
                 (input.type === 'keyUp' || (!input.meta && !input.control && !input.alt)) &&
                 this.#annotations.space(contents, input.type === 'keyDown')
-            ) {
-                event.preventDefault();
+            )
                 return;
-            }
             this.onAgentInput?.(contents);
             if (input.type !== 'keyDown') return;
             const modifier = process.platform === 'darwin' ? input.meta : input.control;
@@ -906,7 +926,7 @@ export class BrowserViews {
     annotationSpaceFromWindow(): boolean {
         const tab = this.#tabs.find(item => item.id === this.#selected);
         const contents = tab?.view.webContents;
-        if (!contents || !this.#annotations.spaceFromWindow(contents)) return false;
+        if (!contents || !this.#annotations.spaceFromWindow(contents, firstKeyRepeatDelay())) return false;
         // Move keyboard focus before a page click can split the held key across two views.
         if (!contents.isFocused()) contents.focus();
         return true;
