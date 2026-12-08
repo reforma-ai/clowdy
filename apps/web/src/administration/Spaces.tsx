@@ -54,7 +54,7 @@ export function Spaces({
             refresh();
         } catch {
             if (!alive.current) return;
-            setError('Couldn’t create the Space. Refresh to check your access');
+            setError('Couldn’t create the Space. Refresh to check your access.');
         } finally {
             lock.current = false;
             if (alive.current) setPending(false);
@@ -87,7 +87,6 @@ export function Spaces({
                                     id={space.id}
                                     textValue={space.name}
                                     text={space.name}
-                                    onAction={() => open(space.id)}
                                     endAffix={
                                         <Button variant="bordered" size="sm" onPress={() => open(space.id)}>
                                             {admin ? 'Manage' : 'View'}
@@ -170,7 +169,7 @@ export function SpacePage({
             if (alive.current) refresh();
         } catch {
             if (!alive.current) return;
-            setError('The Space changed or your access was removed. Refresh before editing');
+            setError('The Space changed or your access was removed. Refresh before editing.');
         } finally {
             lock.current = false;
             if (alive.current) setPending(false);

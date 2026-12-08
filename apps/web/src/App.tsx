@@ -86,6 +86,7 @@ export function App() {
         } finally {
             busy.current = false;
             setPending(false);
+            setLoaded(true);
             if (recheck.current) {
                 recheck.current = false;
                 void run(refresh);
@@ -101,7 +102,7 @@ export function App() {
         else void run(refresh);
     }, []);
     useEffect(() => {
-        void run(refresh).finally(() => setLoaded(true));
+        void run(refresh);
         const revalidate = accountChanged;
         window.addEventListener('storage', revalidate);
         window.addEventListener('focus', revalidate);
@@ -160,9 +161,10 @@ export function App() {
         return (
             <AuthCard title={finished.title}>
                 <Text>{finished.message}</Text>
+                {feedback}
                 <div className={authStyles.actions}>
                     <Button fullWidth onPress={() => setFinished(null)}>
-                        {session ? 'Continue to administration' : 'Continue'}
+                        Continue
                     </Button>
                 </div>
             </AuthCard>
@@ -180,7 +182,7 @@ export function App() {
                 accepted={organization => {
                     setInvitation('');
                     entry.invitation = '';
-                    setFinished({ title: `You joined ${organization}`, message: 'Its Spaces are now in Clowdy' });
+                    setFinished({ title: `You joined ${organization}`, message: 'Its Spaces now appear in Clowdy' });
                 }}
                 dismiss={() => {
                     setInvitation('');
@@ -295,7 +297,7 @@ export function App() {
                             } catch (cause) {
                                 // 409: wrong code, missing request, or five wrong codes dropped it. The session is fine.
                                 if (cause instanceof AuthError && cause.status === 409)
-                                    throw new AuthError(0, 'Wrong code or expired request. Check the code in Clowdy');
+                                    throw new AuthError(0, 'Wrong code or expired request. Check the code in Clowdy.');
                                 throw cause;
                             }
                             setDesktop(null);

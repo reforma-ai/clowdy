@@ -145,7 +145,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                             connectionId={connection.id}
                             label="Manage backend"
                             disabled={connection.status !== 'connected'}
-                            disabledReason={signedOut ? 'Sign in first' : 'Available when the backend is connected'}
+                            disabledReason={needsSignIn ? 'Sign in first' : 'Available when the backend is connected'}
                         />
                     )}
                     {signingIn && (

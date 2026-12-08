@@ -111,8 +111,8 @@ export function Policy({
                 setValues({});
                 setError(
                     cause instanceof AuthError && cause.status === 409
-                        ? 'These settings changed in another session. Refresh before editing'
-                        : 'Couldn’t save these settings. Refresh to check your access'
+                        ? 'These settings changed in another session. Refresh before editing.'
+                        : 'Couldn’t save these settings. Refresh to check your access.'
                 );
             }
         } finally {
@@ -141,6 +141,8 @@ export function Policy({
                 Loading settings…
             </Text>
         );
+    // Nothing lies under personal preferences: unset there means the default.
+    const unset = personal ? 'Default' : 'Inherited';
     const scope = personal
         ? 'Used wherever your Organization and Spaces set nothing'
         : spaceId
@@ -194,7 +196,7 @@ export function Policy({
                         <Input
                             type="text"
                             value={values.branchPrefix ?? ''}
-                            placeholder="Inherited"
+                            placeholder={unset}
                             maxLength={500}
                             isDisabled={disabled}
                             onChange={value => change('branchPrefix', value || undefined)}
@@ -206,6 +208,7 @@ export function Policy({
                         controlWidth="14rem"
                     >
                         <Choice
+                            unset={unset}
                             disabled={disabled}
                             selected={
                                 values.pullRequestAttribution === undefined
@@ -227,6 +230,7 @@ export function Policy({
                         controlWidth="14rem"
                     >
                         <Choice
+                            unset={unset}
                             disabled={disabled}
                             selected={String(values.archiveRetention ?? 'default')}
                             items={[
@@ -254,6 +258,7 @@ export function Policy({
                         controlWidth="14rem"
                     >
                         <Choice
+                            unset={unset}
                             disabled={disabled}
                             selected={delegation ? 'override' : 'default'}
                             items={[{ id: 'override', name: 'Override' }]}
@@ -325,11 +330,14 @@ export function Policy({
     );
 }
 function Choice({
+    unset,
     selected,
     disabled,
     items,
     change,
 }: {
+    /** The name of the choice that sets nothing here. */
+    unset: string;
     selected: string;
     disabled: boolean;
     items: { id: string; name: string }[];
@@ -340,7 +348,7 @@ function Choice({
             selectedKey={selected}
             isDisabled={disabled}
             onSelectionChange={(key: unknown) => change(String(key))}
-            items={[{ id: 'default', name: 'Inherited' }, ...items]}
+            items={[{ id: 'default', name: unset }, ...items]}
         >
             {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
         </Select>

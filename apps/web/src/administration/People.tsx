@@ -18,7 +18,7 @@ type Scope = { role: 'admin' | 'member'; spaceAccess: 'all' | 'selected'; spaceI
 const defaults: Scope = { role: 'member', spaceAccess: 'all' };
 
 /** What a role and its Space access come to, in a few words: `Member, 2 Spaces`. */
-export function scopeSummary({ role, spaceAccess, spaceIds }: Scope) {
+function scopeSummary({ role, spaceAccess, spaceIds }: Scope) {
     if (role === 'admin') return 'Administrator';
     if (spaceAccess === 'all') return 'Member, all Spaces';
     const count = spaceIds?.length ?? 0;
@@ -173,7 +173,7 @@ export function People({
             if (generation !== epoch.current) return;
             setData(undefined);
             setLink('');
-            setError('Couldn’t update people. Refresh to check your access');
+            setError('Couldn’t update people. Refresh to check your access.');
         } finally {
             lock.current = false;
             setPending(false);

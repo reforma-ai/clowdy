@@ -122,7 +122,7 @@ it('says a wrong code is wrong and keeps the browser signed in', async () => {
             ?.click();
     });
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-        'Wrong code or expired request. Check the code in Clowdy'
+        'Wrong code or expired request. Check the code in Clowdy.'
     );
     expect(host.textContent).toContain('Authorize Clowdy desktop?');
     expect(window.localStorage.getItem('clowdy-session-proof')).toBe('kept-proof');

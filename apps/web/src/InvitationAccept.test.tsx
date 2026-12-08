@@ -11,7 +11,7 @@ afterEach(() => {
     document.body.innerHTML = '';
     window.localStorage.clear();
 });
-async function render(signedIn: boolean, reject = false) {
+async function render(signedIn: boolean, reject = false, conflict = false) {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const calls: { path: string; body: unknown; csrf: string | null }[] = [];
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -20,7 +20,7 @@ async function render(signedIn: boolean, reject = false) {
             body: JSON.parse(init.body as string),
             csrf: new Headers(init.headers).get('x-clowdy-csrf'),
         });
-        return reject
+        return reject || (conflict && path.endsWith('/accept'))
             ? Response.json({}, { status: 409 })
             : Response.json(
                   path.endsWith('/inspect')
@@ -35,6 +35,7 @@ async function render(signedIn: boolean, reject = false) {
     });
     const accepted = vi.fn();
     const refresh = vi.fn();
+    const failures: string[] = [];
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
@@ -50,7 +51,12 @@ async function render(signedIn: boolean, reject = false) {
                 pending={false}
                 feedback={null}
                 run={async action => {
-                    await action();
+                    try {
+                        await action();
+                    } catch (cause) {
+                        if (!conflict) throw cause;
+                        failures.push((cause as Error).message);
+                    }
                 }}
                 refresh={refresh}
                 accepted={accepted}
@@ -72,7 +78,7 @@ async function render(signedIn: boolean, reject = false) {
             field.dispatchEvent(new Event('input', { bubbles: true }));
         });
     }
-    return { host, calls, press, input, accepted, refresh };
+    return { host, calls, press, input, accepted, refresh, failures };
 }
 it('accepts only after explicit consent as the authenticated account with CSRF', async () => {
     const flow = await render(true);
@@ -125,4 +131,13 @@ it('signs into an existing identity before offering explicit acceptance', async 
     expect(flow.calls.map(call => call.path)).toEqual(['/auth/invitations/inspect', '/auth/login']);
     expect(flow.accepted).not.toHaveBeenCalled();
     expect(flow.refresh).toHaveBeenCalledOnce();
+});
+
+it('explains a refused acceptance instead of blaming the connection', async () => {
+    const flow = await render(true, false, true);
+    await flow.press('Accept invitation');
+    expect({ accepted: flow.accepted.mock.calls.length, failures: flow.failures }).toEqual({
+        accepted: 0,
+        failures: ['This account is already in <img src=x>, or the invitation is no longer valid'],
+    });
 });

@@ -3,7 +3,7 @@ import { Text } from '@clowdy/components/Text';
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { AuthCard, AuthField, authStyles } from './AuthCard';
-import { auth, type Session } from './auth';
+import { AuthError, auth, type Session } from './auth';
 
 interface Invitation {
     organization: { id: string; name: string };
@@ -113,7 +113,17 @@ export function InvitationAccept({
                         isPending={pending}
                         onPress={() =>
                             void run(async () => {
-                                await auth('invitations/accept', { token }, session.csrf);
+                                try {
+                                    await auth('invitations/accept', { token }, session.csrf);
+                                } catch (cause) {
+                                    // 409: the account is already a member, or the invitation was used, withdrawn or expired meanwhile.
+                                    if (cause instanceof AuthError && cause.status === 409)
+                                        throw new AuthError(
+                                            0,
+                                            `This account is already in ${organization}, or the invitation is no longer valid`
+                                        );
+                                    throw cause;
+                                }
                                 accepted(organization);
                                 await refresh();
                             })

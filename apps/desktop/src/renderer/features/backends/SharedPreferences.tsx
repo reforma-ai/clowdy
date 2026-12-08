@@ -172,7 +172,7 @@ function Preferences({ choice }: { choice: SharedSpace }) {
     );
 }
 
-const SOURCE = { default: 'Default', user: 'Your preference', space: 'Space', team: 'Organization policy' };
+const SOURCE = { default: 'Default', user: 'Your preference', space: 'Space preference', team: 'Organization policy' };
 
 function PreferenceCard({
     scope,

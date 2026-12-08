@@ -102,7 +102,7 @@ export function AiProfiles({
             ) : error ? (
                 <div className={styles.state}>
                     <Text role="alert" color="danger">
-                        Couldn’t load or save AI members. Refresh to check your access
+                        Couldn’t load or save AI members. Refresh to check your access.
                     </Text>
                     <div>
                         <Button variant="bordered" size="sm" onPress={refresh}>
@@ -133,7 +133,7 @@ export function AiProfiles({
                 <SettingsLayout.Card>
                     <SettingsLayout.Block className={styles.form}>
                         <Text as="h3" variant="heading-5">
-                            {existing ? draft.name || 'AI member' : 'New AI member'}
+                            {profiles.find(item => item.id === draft.id)?.name ?? 'New AI member'}
                         </Text>
                         <FormField layout="vertical">
                             <FormField.Label>Name</FormField.Label>
