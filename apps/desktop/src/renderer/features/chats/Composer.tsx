@@ -88,6 +88,7 @@ import {
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
 import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
+import { MachinePicker } from './MachinePicker';
 import { MentionChip } from './MentionChip';
 import { ModelPicker, ModelPickerOff } from './ModelPicker';
 import { openMessage } from './messageNavigation';
@@ -1701,6 +1702,7 @@ export function Composer({
                         )
                     }
                 >
+                    {!chat && <MachinePicker />}
                     {controls}
                 </ChatControls>
             )}
