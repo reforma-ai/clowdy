@@ -220,19 +220,19 @@ The independent package smoke can proceed first. The identity and Space access f
 **Tasks:** `CLO-677`.
 **Depends on:** Stages 4–6 for web destinations; links and presentation can be developed independently against fixtures.
 
-- [ ] Complete
-  - [ ] Keep application preferences, machine-local settings, provider configuration, folder mapping and worktree settings in desktop. Backends Settings remains about connection status and selected account.
-  - [ ] Add Manage backend and Manage Space actions that open the exact backend's authenticated browser page using a verified, registered backend origin. Links identify the backend and Space without including account credentials.
-  - [ ] Preserve existing native shared editors, local solo settings, everyday task assignment, Space navigation and chats. Removing native editors is a separate product decision outside MVP.
-  - [ ] Make backend selection, offline/unavailable status and sign-in clear; do not route same-named Spaces to the wrong backend. No separate Organizations section in native Settings.
+- [x] Complete
+  - [x] Keep application preferences, machine-local settings, provider configuration, folder mapping and worktree settings in desktop. Backends Settings remains about connection status and selected account.
+  - [x] Add Manage backend and Manage Space actions that open the exact backend's authenticated browser page using a verified, registered backend origin. Links identify the backend and Space without including account credentials.
+  - [x] Preserve existing native shared editors, local solo settings, everyday task assignment, Space navigation and chats. Removing native editors is a separate product decision outside MVP.
+  - [x] Make backend selection, offline/unavailable status and sign-in clear; do not route same-named Spaces to the wrong backend. No separate Organizations section in native Settings.
 
 **Read / files:** `apps/desktop/src/renderer/features/backends/{BackendsPage.tsx,SharedPreferences.tsx,LinkedPreferences.tsx}`, `apps/desktop/src/renderer/features/settings/projects/{ProjectsPage,ProjectDetail,AiMembersSection}.tsx`, `apps/desktop/src/renderer/features/settings/SettingsWindow.tsx`, desktop main/bridge external URL handling.
 
 **Done when:** The user can tell which settings belong to the current machine/application and open the correct backend/Space admin. A solo local installation needs no additional setup, and switching backends does not overwrite other settings.
 **Verify:** Desktop settings/bridge tests, hidden Electron navigation review for same-named Spaces and unavailable backend.
-**Commits (partial; Electron visual acceptance open):** `627e6a198` registered administration navigation; `8b224e5ca` web availability verification; integrated at `89bf04acb`.
+**Commits:** `627e6a198` registered administration navigation; `8b224e5ca` web availability verification; integrated at `89bf04acb`; `73c5e5476` visual acceptance and renderer setup guidance integrated at `dca0e1410`.
 
-**Checks:** Independently reviewed. Integrated candidate `89bf04acb`: seven focused desktop suites, 103 tests and desktop typecheck passed (exit 0). Hidden Electron Backends Settings rendered, but the shared Space Settings fixture fails before rendering with React lazy initializer error. Both Vite and built fixture reproduced it. See `stage7-desktop-checks.md`. Need to distinguish fixture versus product defect, resolve it and verify the actual shared Space navigation. OS browser delivery, TLS and Windows remain unverified.
+**Checks:** Independently reviewed. Integrated candidate `89bf04acb`: seven focused desktop suites, 103 tests and desktop typecheck passed (exit 0). Opus reproduced the earlier shared Settings failure only when Vite starts from the repository root. From `apps/desktop` (as production and ordinary development builds already do), hidden Electron rendered same-named local/shared Spaces and opened exact Manage Space and Organization routes through the fixture bridge, with native editors intact. Inspected screenshots at representative widths and themes. On `bf84cb48f`, 103 focused tests and desktop typecheck passed (exit 0); documentation-only integration at `dca0e1410`. See `stage7-desktop-checks.md`. Actual OS browser delivery, TLS and Windows remain final acceptance gaps.
 
 ## Stage 8 — Integrated acceptance and self-hosted onboarding guide
 
