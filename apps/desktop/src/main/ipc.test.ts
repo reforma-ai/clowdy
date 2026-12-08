@@ -698,3 +698,27 @@ describe('the files on the clipboard', () => {
         expect(pasteClipboardFiles).not.toHaveBeenCalled();
     });
 });
+
+test.each(['localDirectStatus', 'localDirectInterfaces', 'enableLocalDirectAccess', 'rotateLocalDirectKey'] as const)(
+    'incoming access %s refuses foreign pages and child frames',
+    async name => {
+        const action = vi
+            .fn()
+            .mockResolvedValue(
+                name === 'enableLocalDirectAccess'
+                    ? { host: '192.168.1.2', port: 4747, key: 'a'.repeat(64) }
+                    : name === 'rotateLocalDirectKey'
+                      ? { key: 'b'.repeat(64) }
+                      : name === 'localDirectStatus'
+                        ? { status: 'off' }
+                        : []
+            );
+        const handler = register({ [name]: action }).handlers.get(IPC_CHANNELS[name])!;
+        expect(() => handler(callFrom({ url: 'https://example.com' }), { host: '192.168.1.2', port: 4747 })).toThrow();
+        expect(() => handler(callFrom({ url: `${TRUSTED}/` }, {}), { host: '192.168.1.2', port: 4747 })).toThrow();
+        expect(action).not.toHaveBeenCalled();
+        const answer = await handler(callFrom({ url: `${TRUSTED}/` }), { host: '192.168.1.2', port: 4747 });
+        if (name === 'localDirectStatus') expect(answer).toEqual({ status: 'off' });
+        if (name === 'enableLocalDirectAccess' || name === 'rotateLocalDirectKey') expect(answer).toHaveProperty('key');
+    }
+);

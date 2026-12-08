@@ -212,6 +212,10 @@ const desktop: DesktopBridge = {
     saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,
     backends,
+    localDirectStatus: () => ipcRenderer.invoke(IPC_CHANNELS.localDirectStatus),
+    localDirectInterfaces: () => ipcRenderer.invoke(IPC_CHANNELS.localDirectInterfaces),
+    enableLocalDirectAccess: input => ipcRenderer.invoke(IPC_CHANNELS.enableLocalDirectAccess, input),
+    rotateLocalDirectKey: () => ipcRenderer.invoke(IPC_CHANNELS.rotateLocalDirectKey),
     localDirectAddress: () => ipcRenderer.invoke(IPC_CHANNELS.localDirectAddress),
     revokeLocalDirectAccess: () => ipcRenderer.invoke(IPC_CHANNELS.revokeLocalDirectAccess),
     onDaemonChange: listener => {

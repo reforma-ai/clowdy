@@ -243,7 +243,7 @@ function EnvironmentForm({
                         Use Tailscale or a similar private network when your machines are on different networks
                     </Text>
                     <Field
-                        label="Server token"
+                        label="API key"
                         placeholder="64 hexadecimal characters"
                         type="password"
                         value={token}
@@ -251,8 +251,8 @@ function EnvironmentForm({
                         onBlur={() => undefined}
                         description={
                             environment
-                                ? 'Leave blank to keep the token. Enter it again when changing the host or port.'
-                                : 'Enter the token from your server'
+                                ? 'Leave blank to keep the API key. Enter it again when changing the host or port.'
+                                : 'Enter the API key from the other computer'
                         }
                     />
                 </>

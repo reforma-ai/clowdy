@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { CopyButton } from '@clowdy/components/CopyButton';
 import { FormField } from '@clowdy/components/FormField';
 import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
@@ -11,12 +10,13 @@ import { toast } from '@clowdy/components/Toast';
 import { Sliders } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { CardRow } from '../../shared/CardRow';
 import { reasonOf } from '../remote/remoteActions';
 import { shareMachine, unpairMachine } from './backendActions';
 import { machineDescription } from './backendsView';
+import { LocalConnectionDetails } from './LocalConnectionDetails';
 
 import type { BackendMachineView, BackendTeam } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
@@ -191,87 +191,5 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
                 </Button>
             )}
         </DialogLayout>
-    );
-}
-
-function LocalConnectionDetails() {
-    const [address, setAddress] = useState<{ host: string; port: number } | null>();
-    const [loading, setLoading] = useState(true);
-    const revoke = window.desktop?.revokeLocalDirectAccess;
-
-    useEffect(() => {
-        let active = true;
-        const read = window.desktop?.localDirectAddress;
-        void (async () => {
-            try {
-                const value = await read?.();
-                if (active) setAddress(value);
-            } catch {
-                if (active) setAddress(undefined);
-            } finally {
-                if (active) setLoading(false);
-            }
-        })();
-        return () => {
-            active = false;
-        };
-    }, []);
-
-    const disable = () =>
-        openConfirmModal({
-            title: 'Turn off remote access?',
-            message: 'Connected devices will lose access to this computer',
-            confirmLabel: 'Turn off',
-            destructive: true,
-            errorIn: 'dialog',
-            onConfirm: async () => {
-                if (!revoke) throw new Error('Remote access settings are unavailable');
-                await revoke();
-                setAddress(null);
-            },
-        });
-
-    return (
-        <>
-            <FormField layout="vertical">
-                <FormField.Label>Connection</FormField.Label>
-                <Text variant="sm" color="secondary">
-                    {loading
-                        ? 'Checking connection…'
-                        : address
-                          ? 'Direct access enabled'
-                          : address === null
-                            ? 'Remote access is off'
-                            : 'Connection status unavailable'}
-                </Text>
-            </FormField>
-            {address && (
-                <>
-                    <FormField layout="vertical">
-                        <FormField.Label>Host</FormField.Label>
-                        <div className="flex items-center justify-between gap-2">
-                            <Text variant="sm" select="all">
-                                {address.host}
-                            </Text>
-                            <CopyButton size="xs" value={address.host} aria-label="Copy host" />
-                        </div>
-                    </FormField>
-                    <FormField layout="vertical">
-                        <FormField.Label>Port</FormField.Label>
-                        <div className="flex items-center justify-between gap-2">
-                            <Text variant="sm" select="all">
-                                {address.port}
-                            </Text>
-                            <CopyButton size="xs" value={String(address.port)} aria-label="Copy port" />
-                        </div>
-                    </FormField>
-                    {revoke && (
-                        <Button variant="filled" color="secondary" onPress={disable}>
-                            Turn off remote access
-                        </Button>
-                    )}
-                </>
-            )}
-        </>
     );
 }

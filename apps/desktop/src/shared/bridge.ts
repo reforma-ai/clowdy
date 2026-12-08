@@ -1,4 +1,5 @@
 import type { Theme } from '@clowdy/constants';
+import type { LocalDirectStatus } from '@clowdy/protocol';
 import type { AnnotationSurfaceBridge } from './annotationSurface';
 import type { BackendsBridge } from './backends';
 import type { BrowserCommand, BrowserImportProfile, BrowserImportResult, BrowserState } from './browser';
@@ -48,6 +49,10 @@ export const IPC_CHANNELS = {
     saveMarkdown: 'desktop:save-markdown',
     /** Synchronous (`sendSync`): the preload needs the answer before the page's scripts run. */
     getDaemon: 'desktop:get-daemon',
+    localDirectStatus: 'desktop:localDirectStatus',
+    localDirectInterfaces: 'desktop:localDirectInterfaces',
+    enableLocalDirectAccess: 'desktop:enableLocalDirectAccess',
+    rotateLocalDirectKey: 'desktop:rotateLocalDirectKey',
     localDirectAddress: 'desktop:local-direct-address',
     revokeLocalDirectAccess: 'desktop:revoke-local-direct-access',
     /** Main to renderer: the daemon was replaced and listens elsewhere now. */
@@ -339,6 +344,13 @@ export interface DesktopBridge {
     /** Where the daemon listens and the token it wants. Set when the page loads and a daemon answers; unset otherwise (reload to look again). */
     daemon?: { url: string; token: string };
     /** The existing direct listener on this computer, or null when disabled. Undefined when unknown. */
+    localDirectStatus?: () => Promise<LocalDirectStatus>;
+    localDirectInterfaces?: () => Promise<{ name: string; address: string }[]>;
+    enableLocalDirectAccess?: (input: {
+        host: string;
+        port: number;
+    }) => Promise<{ host: string; port: number; key: string }>;
+    rotateLocalDirectKey?: () => Promise<{ key: string }>;
     localDirectAddress?: () => Promise<{ host: string; port: number } | null | undefined>;
     /** Revokes the credential of an existing local direct listener. */
     revokeLocalDirectAccess?: () => Promise<void>;

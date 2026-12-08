@@ -36,7 +36,7 @@ describe('Add environment', () => {
     it('offers direct connection with a masked token and saves its target', async () => {
         const bridge = mockBridge(stateOf(null));
         await open({ bridge }, true);
-        expect(field('Server token').type).toBe('password');
+        expect(field('API key').type).toBe('password');
         expect(field('Identity file')).toBeNull();
         const guide = document.body.querySelector<HTMLAnchorElement>(
             'a[href$="#direct-connections-on-a-trusted-network"]'
@@ -46,7 +46,7 @@ describe('Add environment', () => {
         await type(field('Port'), '8080');
         await submit();
         expect(errors()).toContain('Enter the server token');
-        await type(field('Server token'), 'a'.repeat(64));
+        await type(field('API key'), 'a'.repeat(64));
         await submit();
         expect(bridge.save).toHaveBeenCalledWith({
             id: undefined,
@@ -65,7 +65,7 @@ describe('Add environment', () => {
         const bridge = mockBridge(stateOf(null));
         await open({ bridge }, true);
         await type(field('Host'), '10.1.2.3');
-        await type(field('Server token'), token);
+        await type(field('API key'), token);
         await submit();
         expect(errors()).toContain(message);
         expect(bridge.save).not.toHaveBeenCalled();
@@ -218,7 +218,7 @@ describe('Edit environment', () => {
         await submit();
         expect(bridge.save).not.toHaveBeenCalled();
         expect(errors()).toContain('Enter the server token');
-        await type(field('Server token'), 'b'.repeat(64));
+        await type(field('API key'), 'b'.repeat(64));
         await submit();
         expect(bridge.save).toHaveBeenCalledWith({
             id: environment.id,
