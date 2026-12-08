@@ -41,12 +41,29 @@ not isolated by this service; they must not be used on behalf of another member.
 
 ## Remaining execution and UI work
 
-No production installation issuer is configured in this slice. The current
-personal user-token App adapter cannot mint installation tokens and must not be
-reused as a team credential. Deployment needs an explicitly configured backend
-App signer/issuer, administrative CLI or HTTP provisioning for the existing
-`bindInstallation(admin, installationId, teamId | null)` service method, and real granted/denied
-repository validation. No real account operations were attempted.
+`GitHubInstallationIssuer` now implements the backend-only signer/issuer. It uses
+RS256 App JWTs, verifies installation/app identity, requests one repository ID and
+only operation permissions, verifies the token's reported repository/permissions,
+checks the repository name/ID through REST, and revokes the token after use.
+Local installation binding is checked again after asynchronous issuance. Failed
+revocation is reported as failure even if the operation completed; do not replay
+writes automatically. GitHub tokens still have their upstream expiry if revocation
+fails. No reusable token is cached. Workflow-file writes and administration operations
+are not granted; GitHub policy and branch protection remain authoritative.
+
+Trusted composition can call `configuredGitHubIssuer(store)` using
+`CLOWDY_BACKEND_GITHUB_APP_ID` and `CLOWDY_BACKEND_GITHUB_PRIVATE_KEY` (PEM file path).
+The key file must be private on POSIX. These settings are backend deployment
+configuration, never client settings or worker environment. The factory is a
+composition hook; the current backend entry point has no routed Git handler to
+attach it to yet. No key or real installation was configured in this worktree.
+
+Administrative provisioning uses the existing local backend admin CLI:
+`github-installation-bind <installation-id> <team-id>` or
+`github-installation-revoke <installation-id>`. The corresponding admin-only route
+is `POST /v1/github/installations` with `{installationId, teamId}`; `teamId: null`
+revokes. Binding records explicit backend administrator trust after external
+installation approval; it does not install or modify anything on GitHub.
 
 Worker routing must carry the requesting member and operation authorization to a
 trusted executor, redeem through this hook, bind Git/REST calls to exactly the
@@ -55,6 +72,21 @@ logs, environments and agent context. Reuse the existing hardened Git transport
 and PR APIs; do not add a generic token endpoint or an arbitrary shell callback.
 The lease is an authorization boundary for trusted built-in operations, not an
 arbitrary-agent shell sandbox.
+
+`executeTeamGit` and `TeamGitMachineExecutor` in `backend/githubExecution.ts` define
+the machine-side handoff: only clone/fetch/push, backend-authorized machine and
+repository, no generic command or path supplied by another member. The routing
+layer must resolve the Space's machine-local mapping, bind the execution request
+to the authenticated worker/session and current requesting member, and carry
+credentials through an authenticated, ephemeral private channel. Do not place
+tokens in the existing durable worker request/result tables or event stream.
+There is no credential-delivery protocol implemented by this slice. Reject
+execution until that private channel exists; do not route through ambient native
+Git. Reuse `GitHubGitTransport` with an operation-scoped token adapter, reject
+account-token requests, assert exact repository on every repository-token request,
+force explicit App transport, and retain its config/helper/remote hardening.
+PR REST execution can remain backend-side using the same issuer callback, with
+explicit repository and PR arguments checked by the built-in handler.
 
 Stage 7/Changes must expose explicit personal/team selection, load grant metadata,
 request authorization for each team operation and show denied/unavailable errors
@@ -69,3 +101,15 @@ and secret-error regressions. Focused GitHub/settings suites: 14 tests, 63 asser
 passed. Existing native Git/PR suites: 97 tests, 361 assertions passed. Daemon and
 protocol typechecks, scoped Biome and whitespace checks passed. No live fixture
 was configured or used; full suite and desktop flow were not run.
+
+Issuer mock integration checks cover JWT signatures, narrowed requests, wrong App,
+repository ID/name mismatch, excess permissions, mid-issuance revocation, token
+revocation failure and admin-only HTTP provisioning. No real GitHub operations.
+API behavior was checked against [GitHub installation token documentation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app)
+and [GitHub App REST endpoints](https://docs.github.com/en/rest/apps/apps).
+
+Follow-up `eb1ebb8b`: independent review fixed expiry before callback. Final combined
+issuer/authorization/settings run passed 26 tests and 216 assertions; daemon
+typecheck, scoped Biome and whitespace checks passed. The typed machine hook has
+no direct execution test because the private machine channel is not implemented.
+Live GitHub behavior remains a Review gap, not completed acceptance.
