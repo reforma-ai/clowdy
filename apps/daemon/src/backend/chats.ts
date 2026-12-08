@@ -340,6 +340,58 @@ export class BackendChats {
         return this.command(command, row.machineId);
     }
 
+    /** Every Git folder needs an explicit identity before any machine work is queued. */
+    initialIdentities(
+        actor: BackendPrincipal,
+        spaceId: string,
+        machineId: string,
+        raw: unknown
+    ): Record<string, 'team' | 'personal'> {
+        const { userId } = this.member(actor, spaceId);
+        const machine = this.machines.get(actor, machineId, false);
+        const folders = this.foldersOf(spaceId).filter(folder => folder.git);
+        if (raw === undefined && folders.length === 0) return {};
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+            throw invalid('Choose an identity for every Git folder');
+        const values = raw as Record<string, unknown>;
+        if (
+            Object.keys(values).length !== folders.length ||
+            folders.some(folder => !Object.hasOwn(values, folder.id)) ||
+            Object.values(values).some(value => value !== 'team' && value !== 'personal')
+        )
+            throw invalid('Choose an identity for every Git folder');
+        if (Object.values(values).includes('personal') && machine.ownerUserId !== userId)
+            throw new BackendError('forbidden');
+        return values as Record<string, 'team' | 'personal'>;
+    }
+
+    preflightCreate(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>) {
+        printable(body.commandId, 'commandId');
+        const machineId = printable(body.machineId, 'machineId');
+        const identities = this.initialIdentities(actor, spaceId, machineId, body.gitIdentities);
+        if (body.visibility !== undefined && !['private', 'team'].includes(body.visibility as string))
+            throw invalid('Invalid visibility');
+        const workspace = workspaceOf(body.workspace);
+        const folders = this.foldersOf(spaceId);
+        const folderId = body.folderId === undefined ? folders[0]?.id : printable(body.folderId, 'folderId');
+        const folder = folders.find(item => item.id === folderId);
+        if (!folder) throw new BackendError('not_found');
+        if (workspace.mode === 'worktree' && !folder.git) throw invalid('A worktree needs a Git folder');
+        if (body.text !== undefined) messageText(body.text);
+        if (body.title !== undefined) nameOf(body.title as string);
+        if (body.taskId !== undefined) {
+            const taskId = printable(body.taskId, 'taskId');
+            this.tasks.prepare(actor, spaceId);
+            const prior = this.db
+                .query(
+                    "SELECT 1 FROM chat_commands JOIN chats ON chats.id=chat_commands.chatId WHERE chats.spaceId=? AND chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='create'"
+                )
+                .get(spaceId, actor.kind === 'client' ? actor.userId : '', body.commandId as string);
+            if (!prior) this.tasks.startable(spaceId, taskId);
+        }
+        return identities;
+    }
+
     create(
         actor: BackendPrincipal,
         spaceId: string,
@@ -348,6 +400,7 @@ export class BackendChats {
         const { space, userId } = this.member(actor, spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const machineId = printable(body.machineId, 'machineId');
+        const gitIdentities = this.initialIdentities(actor, spaceId, machineId, body.gitIdentities);
         const visibility = body.visibility ?? 'team';
         if (visibility !== 'private' && visibility !== 'team') throw invalid("visibility is 'private' or 'team'");
         const workspace = workspaceOf(body.workspace);
@@ -370,6 +423,16 @@ export class BackendChats {
                     )
                     .get(userId, commandId, spaceId) as ChatRow | null;
                 if (prior) {
+                    const request = this.db
+                        .query('SELECT payload FROM machine_requests WHERE id=?')
+                        .get(`chat:${prior.id}:${commandId}`) as { payload: string } | null;
+                    const original = request && JSON.parse(request.payload).gitIdentities;
+                    if (
+                        !original ||
+                        Object.keys(gitIdentities).some(key => original[key] !== gitIdentities[key]) ||
+                        Object.keys(original).length !== Object.keys(gitIdentities).length
+                    )
+                        throw new BackendError('conflict', 'The command ID was used for another identity');
                     if (
                         prior.machineId !== machineId ||
                         prior.visibility !== visibility ||
@@ -421,6 +484,7 @@ export class BackendChats {
                     commandId,
                     'create',
                     {
+                        gitIdentities,
                         spaceName: space.name,
                         title,
                         folders: folders.map(item => ({ id: item.id, ...(item.git && { git: item.git }) })),

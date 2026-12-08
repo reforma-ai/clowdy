@@ -10,6 +10,7 @@ import { requireChat } from '../../domain/chats';
 import { requireProject } from '../../domain/projects';
 import { WorkspaceProvisioner } from '../../workspace-provisioning';
 import { settingsForProject } from './settings';
+import { teamWorktreeBase } from './teamBase';
 
 import type {
     ArchiveRetention,
@@ -34,6 +35,7 @@ interface CreatePayload {
     folderId: string;
     workspace: BackendChatWorkspace;
     text?: string;
+    gitIdentities?: Record<string, 'team' | 'personal'>;
 }
 
 const realpath = (path: string) => {
@@ -186,6 +188,22 @@ export class WorkerChats {
     ): Promise<void> {
         if (!payload || !Array.isArray(payload.folders) || typeof payload.folderId !== 'string')
             throw new Error('The chat has no folders');
+        const identities = payload.gitIdentities;
+        const gitFolders = payload.folders.filter(folder => folder.git);
+        if (gitFolders.length && (!identities || typeof identities !== 'object' || Array.isArray(identities)))
+            throw new Error('Choose a Git identity for every repository');
+        if (identities && Object.keys(identities).some(id => !gitFolders.some(folder => folder.id === id)))
+            throw new Error('Unknown Git identity folder');
+        const links = this.store.folderLinks(backendId, spaceId);
+        for (const folder of gitFolders) {
+            const identity = identities?.[folder.id];
+            if (identity !== 'team' && identity !== 'personal')
+                throw new Error('Choose a Git identity for every repository');
+            if (identity === 'personal' && !context.actor.owner)
+                throw new Error('Personal Git requires the machine owner');
+            if (identity === 'team' && !links.some(link => link.folderId === folder.id))
+                throw new Error('Team repository must be provisioned through scoped Git access');
+        }
         // One preparation per Space at a time: the provisioner refuses a second one on the same folder as busy.
         const key = `${backendId}:${spaceId}`;
         const turn = (this.spaces.get(key) ?? Promise.resolve())
@@ -204,7 +222,11 @@ export class WorkerChats {
             const settings = await settingsForProject(this.services.config.dataDir, projectId).catch(() => undefined);
             workspace = {
                 mode: 'new',
-                ...(payload.workspace.base && { base: payload.workspace.base }),
+                ...(payload.gitIdentities?.[payload.folderId] === 'team'
+                    ? { base: await teamWorktreeBase(folder.path, payload.workspace.base) }
+                    : payload.workspace.base
+                      ? { base: payload.workspace.base }
+                      : {}),
                 ...(settings?.values.branchPrefix && { branchPrefix: settings.values.branchPrefix }),
             };
         }
@@ -227,15 +249,22 @@ export class WorkerChats {
     /** Provisions every Space folder and the local project; returns the local folder of the chat. */
     private async prepare(backendId: string, spaceId: string, payload: CreatePayload) {
         // Folder definitions come from the backend's records; physical roots only from this machine's own configuration.
-        const prepared = await new WorkspaceProvisioner(
-            this.managedRoot,
-            this.store.folderLinks(backendId, spaceId)
-        ).prepare({
-            backendId,
-            spaceId,
-            folders: payload.folders,
-            workspace: { mode: 'root' },
-        });
+        const prepared = [];
+        for (const folder of payload.folders) {
+            const denyClone =
+                payload.gitIdentities?.[folder.id] === 'team'
+                    ? async () => {
+                          throw new Error('Team repository must be provisioned through scoped Git access');
+                      }
+                    : undefined;
+            prepared.push(
+                ...(await new WorkspaceProvisioner(
+                    this.managedRoot,
+                    this.store.folderLinks(backendId, spaceId),
+                    denyClone
+                ).prepare({ backendId, spaceId, folders: [folder], workspace: { mode: 'root' } }))
+            );
+        }
         const projectId = await this.project(
             backendId,
             spaceId,

@@ -1,0 +1,187 @@
+import { randomUUID } from 'node:crypto';
+
+import { BackendError } from './store';
+
+export interface EphemeralGitScope {
+    backendId: string;
+    machineId: string;
+    spaceId: string;
+    chatId: string;
+    folderId: string;
+    actorUserId: string;
+    repository: string;
+    operation: 'clone' | 'fetch' | 'push';
+    /** Backend-only pre-chat fetch into the explicitly mapped portable folder */
+    initial?: true;
+}
+export interface EphemeralGitRequest extends EphemeralGitScope {
+    type: 'github.git';
+    id: string;
+    token: string;
+}
+export interface EphemeralGitResponse {
+    type: 'github.git.result';
+    id: string;
+    ok: boolean;
+}
+interface Pending {
+    resolve(): void;
+    reject(error: BackendError): void;
+    timer: ReturnType<typeof setTimeout>;
+}
+const refused = () => new BackendError('forbidden', 'Team Git operation failed');
+const text = (value: unknown) =>
+    typeof value === 'string' && value.length > 0 && value.length <= 200 && /^[\x21-\x7e]+$/.test(value);
+function validScope(input: EphemeralGitScope): boolean {
+    return (
+        [input.backendId, input.machineId, input.spaceId, input.chatId, input.folderId, input.actorUserId].every(
+            text
+        ) &&
+        typeof input.repository === 'string' &&
+        /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(input.repository) &&
+        !['.', '..'].includes(input.repository.split('/')[1]) &&
+        ['clone', 'fetch', 'push'].includes(input.operation) &&
+        (input.initial === undefined || (input.initial === true && input.operation === 'fetch'))
+    );
+}
+/** One already-authenticated socket session. Never persist send payloads, queue offline, retry, or copy them into durable envelopes. */
+export class EphemeralGitChannel {
+    private readonly pending = new Map<string, Pending>();
+    private closed = false;
+    constructor(
+        private readonly scope: { backendId: string; machineId: string },
+        private readonly send: (message: EphemeralGitRequest) => boolean,
+        private readonly timeoutMs = 60_000
+    ) {
+        if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120_000) throw new BackendError('invalid');
+    }
+    execute(scope: EphemeralGitScope, token: string): Promise<void> {
+        if (
+            this.closed ||
+            this.pending.size >= 16 ||
+            !validScope(scope) ||
+            scope.backendId !== this.scope.backendId ||
+            scope.machineId !== this.scope.machineId ||
+            typeof token !== 'string' ||
+            !token ||
+            token.length > 16_384
+        )
+            return Promise.reject(refused());
+        const id = randomUUID();
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this.pending.delete(id);
+                reject(refused());
+            }, this.timeoutMs);
+            this.pending.set(id, { resolve, reject, timer });
+            try {
+                if (!this.send({ type: 'github.git', id, ...scope, token })) this.fail(id);
+            } catch {
+                this.fail(id);
+            }
+        });
+    }
+    /** Dispatch only from the very socket this object belongs to; a replacement socket gets a new channel. */
+    receive(message: unknown): void {
+        if (!message || typeof message !== 'object') return;
+        const data = message as Record<string, unknown>;
+        if (
+            data.type !== 'github.git.result' ||
+            typeof data.id !== 'string' ||
+            typeof data.ok !== 'boolean' ||
+            Object.keys(data).some(key => !['type', 'id', 'ok'].includes(key))
+        )
+            return;
+        const pending = this.pending.get(data.id);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        this.pending.delete(data.id);
+        if (data.ok) pending.resolve();
+        else pending.reject(refused());
+    }
+    private fail(id: string): void {
+        const pending = this.pending.get(id);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        this.pending.delete(id);
+        pending.reject(refused());
+    }
+    disconnect(): void {
+        this.closed = true;
+        for (const id of this.pending.keys()) this.fail(id);
+    }
+}
+/**
+ * Socket-local worker receiver. Resolve checks current actor/Space access and exact repository mapping on this machine.
+ * The returned built-in operation alone may receive the token; never pass it to a generic WorkerOp or receipt/outbox.
+ */
+export class EphemeralGitReceiver {
+    private readonly seen = new Set<string>();
+    private readonly stop = new AbortController();
+    constructor(
+        private readonly scope: { backendId: string; machineId: string },
+        private readonly resolve: (
+            scope: EphemeralGitScope
+        ) => Promise<(token: string, signal: AbortSignal) => Promise<void>>,
+        private readonly send: (response: EphemeralGitResponse) => void
+    ) {}
+    async receive(message: unknown): Promise<void> {
+        if (this.stop.signal.aborted || !message || typeof message !== 'object') return;
+        const input = message as EphemeralGitRequest;
+        if (
+            input.type !== 'github.git' ||
+            !text(input.id) ||
+            !validScope(input) ||
+            input.backendId !== this.scope.backendId ||
+            input.machineId !== this.scope.machineId ||
+            typeof input.token !== 'string' ||
+            !input.token ||
+            input.token.length > 16_384 ||
+            Object.keys(input).some(
+                key =>
+                    ![
+                        'type',
+                        'id',
+                        'backendId',
+                        'machineId',
+                        'spaceId',
+                        'chatId',
+                        'folderId',
+                        'actorUserId',
+                        'repository',
+                        'operation',
+                        'token',
+                        'initial',
+                    ].includes(key)
+            )
+        )
+            return;
+        // Retain IDs for the lifetime of the socket; never replay writes, even after a failed result or timeout.
+        if (this.seen.has(input.id) || this.seen.size >= 1024) return;
+        this.seen.add(input.id);
+        let ok = false;
+        try {
+            const { backendId, machineId, spaceId, chatId, folderId, actorUserId, repository, operation } = input;
+            const run = await this.resolve({
+                backendId,
+                machineId,
+                spaceId,
+                chatId,
+                folderId,
+                actorUserId,
+                repository,
+                operation,
+                ...(input.initial && { initial: true as const }),
+            });
+            this.stop.signal.throwIfAborted();
+            await run(input.token, this.stop.signal);
+            ok = true;
+        } catch {
+            /* Only fixed status is allowed onto the socket; errors may contain credentials. */
+        }
+        if (!this.stop.signal.aborted) this.send({ type: 'github.git.result', id: input.id, ok });
+    }
+    disconnect(): void {
+        this.stop.abort();
+    }
+}

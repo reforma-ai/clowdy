@@ -253,6 +253,8 @@ export interface BackendChatRoutes {
         body: {
             commandId: string;
             machineId: BackendMachineId;
+            /** Required for each Git folder; personal is permitted only on the requesting member's own machine. */
+            gitIdentities?: Record<BackendFolderId, 'team' | 'personal'>;
             visibility?: 'private' | 'team';
             title?: string;
             folderId?: BackendFolderId;

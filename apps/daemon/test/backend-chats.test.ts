@@ -77,7 +77,12 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
         server.stop(true);
         store.close();
     });
-    const api = async <T = any>(token: string, method: string, path: string, body?: unknown) => {
+    const api = async <T = any>(
+        token: string,
+        method: string,
+        path: string,
+        body?: unknown
+    ): Promise<{ status: number; body: T }> => {
         const response = await fetch(`${url}/v1/${path}`, {
             method,
             headers: {
@@ -85,7 +90,14 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
                 'x-clowdy-backend-protocol': '1',
                 'content-type': 'application/json',
             },
-            body: body === undefined ? undefined : JSON.stringify(body),
+            body:
+                body === undefined
+                    ? undefined
+                    : JSON.stringify(
+                          method === 'POST' && /\/chats$/.test(path)
+                              ? { gitIdentities: { [folder.id]: 'personal' }, ...(body as object) }
+                              : body
+                      ),
         });
         return { status: response.status, body: (await response.json()) as T };
     };
@@ -216,7 +228,7 @@ test('two members continue one team chat on its machine, in order, without dupli
                 text: 'first from alice',
             })
         ).status
-    ).toBe(409);
+    ).toBe(404);
 
     await until(async () => (await f.chatOf(f.alice.token, chatId)).chat.state === 'ready', 'chat ready');
     await until(async () => f.gate.isStarted('first from alice'), 'first turn');
@@ -440,6 +452,7 @@ test('starting a task binds its claim to the exact chat and machine, and refuses
         );
     expect((await board())?.claim).toMatchObject({ state: 'pending', chatId, machineId: f.machineA.id });
     await until(async () => (await board())?.claim?.state === 'accepted', 'claim accepted');
+    expect((await start('s1', task.key)).body.chat.id).toBe(chatId);
     // The agent of that chat claiming the task again gets the chat's own claim back, not a conflict.
     const token = workerStoreFor(f.a.config.dataDir).membership(f.store.backendId)?.token as string;
     const again = await fetch(`${f.url}/v1/spaces/${f.space.id}/tasks/${task.key}/claims`, {

@@ -2,6 +2,7 @@ import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, write
 import { join, resolve } from 'node:path';
 
 import { acquireLock } from '../instance';
+import { configuredGitHubIssuer } from './githubExecution';
 import { startBackend } from './server';
 import { BackendStore } from './store';
 
@@ -48,6 +49,7 @@ try {
         hostname,
         ...(cert && key && { tls: { cert: readFileSync(cert, 'utf8'), key: readFileSync(key, 'utf8') } }),
         allowedHosts,
+        githubIssuer: configuredGitHubIssuer(store),
     });
     const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;
     const url = `${cert ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${server.port}`;

@@ -1,8 +1,11 @@
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
+import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { isLoopbackHost } from '../http/guard';
 import { BackendChats } from './chats';
 import { BackendGitHub } from './github';
+import { EphemeralGitChannel } from './githubChannel';
+import { createTeamPullRequest } from './githubOperations';
 import { BackendMachines } from './machines';
 import { BackendSettingsService } from './settings';
 import { BackendError, type BackendStore } from './store';
@@ -10,6 +13,7 @@ import { BackendTasks } from './tasks';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
 import type { ServerWebSocket } from 'bun';
+import type { TeamGitHubIssuer } from './github';
 import type { BackendExecution } from './tasks';
 
 const STATUS = { unauthorized: 401, forbidden: 403, invalid: 400, not_found: 404, conflict: 409 } as const;
@@ -34,6 +38,7 @@ function header(request: Request, name: string): string | undefined {
 
 export interface BackendServeOptions {
     port?: number;
+    githubIssuer?: TeamGitHubIssuer;
     /** `127.0.0.1` unless set. Any other address needs `tls`. */
     hostname?: string;
     /** PEM certificate chain and key: required to listen beyond loopback. */
@@ -46,6 +51,7 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 interface WorkerSocketData {
     machineId: string;
     ready: boolean;
+    git?: EphemeralGitChannel;
 }
 
 /** Keeps the live connection of each machine and puts its requests on it. */
@@ -74,15 +80,18 @@ class WorkerHub {
 
     open(socket: ServerWebSocket<WorkerSocketData>): void {
         // One connection per machine: a newer one replaces the older, which may be a half-open leftover.
+        this.sockets.get(socket.data.machineId)?.data.git?.disconnect();
         this.sockets.get(socket.data.machineId)?.close(4000, 'Replaced by a newer connection');
         this.sockets.set(socket.data.machineId, socket);
     }
 
     close(socket: ServerWebSocket<WorkerSocketData>): void {
+        socket.data.git?.disconnect();
         if (this.sockets.get(socket.data.machineId) === socket) this.sockets.delete(socket.data.machineId);
     }
 
     disconnect(machineId: string): void {
+        this.sockets.get(machineId)?.data.git?.disconnect();
         this.sockets.get(machineId)?.close(4001, 'The machine was removed');
         this.sockets.delete(machineId);
     }
@@ -90,7 +99,7 @@ class WorkerHub {
     message(socket: ServerWebSocket<WorkerSocketData>, backendId: string, raw: string | Buffer): void {
         const { machineId } = socket.data;
         if (this.sockets.get(machineId) !== socket) return;
-        let message: BackendWorkerMessage;
+        let message: BackendWorkerMessage | import('./githubChannel').EphemeralGitResponse;
         try {
             message = JSON.parse(String(raw));
         } catch {
@@ -104,6 +113,11 @@ class WorkerHub {
         if (message.type === 'hello') {
             this.machines.hello(machineId, message);
             socket.data.ready = true;
+            socket.data.git?.disconnect();
+            socket.data.git = new EphemeralGitChannel(
+                { backendId, machineId },
+                message => socket.send(JSON.stringify(message)) !== 0
+            );
             this.send(socket, { type: 'welcome', backendId, machineId });
             this.flush(machineId);
             return;
@@ -111,6 +125,10 @@ class WorkerHub {
         const transcript = message.type === 'transcript' && Number.isInteger(message.seq);
         if (!socket.data.ready || (!transcript && typeof (message as { id?: unknown }).id !== 'string')) {
             socket.close(4002, 'Invalid message');
+            return;
+        }
+        if (message.type === 'github.git.result') {
+            socket.data.git?.receive(message);
             return;
         }
         this.machines.seen(machineId);
@@ -135,6 +153,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         hostname = '127.0.0.1',
         tls,
         allowedHosts = [],
+        githubIssuer,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
@@ -158,6 +177,80 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const machineOf = (chatId: string) =>
         (store.db.query('SELECT machineId FROM chats WHERE id=?').get(chatId) as { machineId: string }).machineId;
     const routes: [method: string, pattern: RegExp, route: Route][] = [
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/github\/execute$/,
+            async ({ actor, params: [spaceId], body }) => {
+                if (!githubIssuer || actor.kind !== 'client') throw new BackendError('forbidden');
+                const { pullRequest, chatId, folderId, ...selection } = body;
+                if (typeof chatId !== 'string' || typeof folderId !== 'string') throw new BackendError('invalid');
+                const validateTarget = () => {
+                    const { chat } = chats.get(actor, spaceId, chatId);
+                    if (
+                        chat.machineId !== selection.machineId ||
+                        chat.folderId !== folderId ||
+                        (selection.operation !== 'clone' && chat.state !== 'ready') ||
+                        chat.state === 'failed'
+                    )
+                        throw new BackendError('forbidden');
+                    const folder = chats.folders(actor, spaceId).find(folder => folder.id === folderId);
+                    const remote = folder?.git?.url;
+                    const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
+                    if (!repository || `${repository.owner}/${repository.name}`.toLowerCase() !== selection.repository)
+                        throw new BackendError('forbidden');
+                };
+                validateTarget();
+                const lease = github.authorize(actor, spaceId, selection);
+                const worker = { backendId: store.backendId, kind: 'worker' as const, machineId: lease.machineId };
+                if (lease.operation === 'create_pull_request') {
+                    if (
+                        !pullRequest ||
+                        typeof pullRequest !== 'object' ||
+                        Array.isArray(pullRequest) ||
+                        Object.keys(pullRequest).some(key => !['title', 'body', 'head', 'base'].includes(key)) ||
+                        !['title', 'body', 'head', 'base'].every(
+                            key => typeof (pullRequest as Record<string, unknown>)[key] === 'string'
+                        )
+                    )
+                        throw new BackendError('invalid');
+                    validateTarget();
+                    await createTeamPullRequest(
+                        github,
+                        githubIssuer,
+                        worker,
+                        lease.authorization,
+                        pullRequest as { title: string; body: string; head: string; base: string },
+                        undefined,
+                        validateTarget
+                    );
+                } else {
+                    if (pullRequest !== undefined) throw new BackendError('invalid');
+                    const socket = hub.sockets.get(lease.machineId);
+                    if (!socket?.data.ready || !socket.data.git)
+                        throw new BackendError('conflict', 'The machine is offline');
+                    const channel = socket.data.git;
+                    await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
+                        validateTarget();
+                        if (context.operation === 'create_pull_request' || hub.sockets.get(lease.machineId) !== socket)
+                            throw new BackendError('forbidden');
+                        return channel.execute(
+                            {
+                                backendId: store.backendId,
+                                machineId: lease.machineId,
+                                spaceId,
+                                chatId,
+                                folderId,
+                                actorUserId: actor.userId,
+                                repository: context.repository,
+                                operation: context.operation,
+                            },
+                            token
+                        );
+                    });
+                }
+                return { ok: true };
+            },
+        ],
         [
             'POST',
             /^\/v1\/github\/installations$/,
@@ -289,7 +382,125 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/chats$/,
-            ({ actor, params: [space], body }) => {
+            async ({ actor, params: [space], body }) => {
+                if (actor.kind !== 'client' || typeof body.machineId !== 'string' || typeof body.commandId !== 'string')
+                    throw new BackendError('invalid');
+                const machineId = body.machineId;
+                const identities = chats.preflightCreate(actor, space, body);
+                const prior = store.db
+                    .query(
+                        "SELECT 1 FROM chat_commands JOIN chats ON chats.id=chat_commands.chatId WHERE chats.spaceId=? AND chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='create'"
+                    )
+                    .get(space, actor.userId, body.commandId);
+                if (prior) return chats.create(actor, space, body);
+                const folders = chats.folders(actor, space);
+                const team = folders
+                    .filter(folder => identities[folder.id] === 'team')
+                    .map(folder => {
+                        const remote = folder.git?.url;
+                        const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
+                        if (!repository) throw new BackendError('forbidden');
+                        const name = `${repository.owner}/${repository.name}`.toLowerCase();
+                        // Authorize every repository before the first clone. No policy failure falls back to personal Git.
+                        const lease = github.authorize(actor, space, {
+                            identity: 'team',
+                            machineId,
+                            repository: name,
+                            operation: 'clone',
+                        });
+                        return { folder, lease };
+                    });
+                const selectedFolderId = body.folderId ?? folders[0]?.id;
+                const selected = team.find(item => item.folder.id === selectedFolderId);
+                const worktree =
+                    body.workspace &&
+                    typeof body.workspace === 'object' &&
+                    (body.workspace as { mode?: unknown }).mode === 'worktree';
+                const fetchLease =
+                    worktree && selected
+                        ? github.authorize(actor, space, {
+                              identity: 'team',
+                              machineId,
+                              repository: selected.lease.repository,
+                              operation: 'fetch',
+                          })
+                        : undefined;
+                if (team.length) {
+                    const socket = hub.sockets.get(machineId);
+                    if (!githubIssuer || !socket?.data.ready || !socket.data.git)
+                        throw new BackendError('conflict', 'Team Git provisioning is unavailable');
+                    const channel = socket.data.git;
+                    for (const { folder, lease } of team) {
+                        const worker = { backendId: store.backendId, kind: 'worker' as const, machineId };
+                        await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
+                            if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
+                            chats.initialIdentities(actor, space, machineId, identities);
+                            const current = chats.folders(actor, space).find(item => item.id === folder.id);
+                            if (JSON.stringify(current?.git) !== JSON.stringify(folder.git))
+                                throw new BackendError('conflict');
+                            return channel.execute(
+                                {
+                                    backendId: store.backendId,
+                                    machineId,
+                                    spaceId: space,
+                                    actorUserId: actor.userId,
+                                    chatId: body.commandId as string,
+                                    folderId: folder.id,
+                                    repository: context.repository,
+                                    operation: 'clone',
+                                },
+                                token
+                            );
+                        });
+                    }
+                }
+                if (fetchLease && selected) {
+                    const socket = hub.sockets.get(machineId);
+                    if (!githubIssuer || !socket?.data.ready || !socket.data.git) throw new BackendError('conflict');
+                    const channel = socket.data.git;
+                    const worker = { backendId: store.backendId, kind: 'worker' as const, machineId };
+                    await github.execute(worker, fetchLease.authorization, githubIssuer, (token, context) => {
+                        if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
+                        chats.initialIdentities(actor, space, machineId, identities);
+                        const current = chats.folders(actor, space).find(item => item.id === selected.folder.id);
+                        if (JSON.stringify(current?.git) !== JSON.stringify(selected.folder.git))
+                            throw new BackendError('conflict');
+                        return channel.execute(
+                            {
+                                backendId: store.backendId,
+                                machineId,
+                                spaceId: space,
+                                actorUserId: actor.userId,
+                                chatId: body.commandId as string,
+                                folderId: selected.folder.id,
+                                repository: context.repository,
+                                operation: 'fetch',
+                                initial: true,
+                            },
+                            token
+                        );
+                    });
+                }
+                if (
+                    JSON.stringify(chats.folders(actor, space).map(folder => ({ id: folder.id, git: folder.git }))) !==
+                    JSON.stringify(folders.map(folder => ({ id: folder.id, git: folder.git })))
+                )
+                    throw new BackendError('conflict');
+                // A clone can finish after access was revoked; never enqueue creation under its former authority.
+                for (const { lease } of team)
+                    github.authorize(actor, space, {
+                        identity: 'team',
+                        machineId,
+                        repository: lease.repository,
+                        operation: 'clone',
+                    });
+                if (fetchLease)
+                    github.authorize(actor, space, {
+                        identity: 'team',
+                        machineId,
+                        repository: fetchLease.repository,
+                        operation: 'fetch',
+                    });
                 const created = chats.create(actor, space, body);
                 hub.flush(created.chat.machineId);
                 return created;
@@ -533,7 +744,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         chatId: header(request, 'x-clowdy-chat'),
                         runId: header(request, 'x-clowdy-run'),
                     };
-                    return Response.json(route({ actor, params, body, query: url.searchParams, execution }));
+                    return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
                 }
                 return Response.json({ error: 'not_found' }, { status: 404 });
             } catch (error) {

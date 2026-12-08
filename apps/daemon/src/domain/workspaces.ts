@@ -329,6 +329,8 @@ export interface RepositoryFacts {
     head?: Head;
     /** The branches by ref, local (`refs/heads/…`) and the remotes' (`refs/remotes/…`). */
     refs: ReadonlySet<string>;
+    /** An explicitly requested full commit ID, verified locally before the creation transaction. */
+    verifiedBaseCommit?: string;
     /** The base of a worktree whose choice names none, as `baseOf` says it. */
     base?: string;
     /** The worktrees `git worktree list` names: an existing one a chat picks has to be one of them. */
@@ -361,7 +363,11 @@ async function readHead(path: string): Promise<Head | undefined> {
 }
 
 /** Reads `RepositoryFacts` of the folder with the async git. */
-export async function readRepository(folder: ProjectFolder): Promise<RepositoryFacts> {
+export async function readRepository(folder: ProjectFolder, requestedBase?: string): Promise<RepositoryFacts> {
+    const verifiedBaseCommit =
+        requestedBase && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(requestedBase)
+            ? await gitLine(folder.path, ['rev-parse', '--verify', '--end-of-options', `${requestedBase}^{commit}`])
+            : undefined;
     const [top, head, refs, base, worktrees] = await Promise.all([
         gitLine(folder.path, ['rev-parse', '--show-toplevel']),
         readHead(folder.path),
@@ -375,6 +381,8 @@ export async function readRepository(folder: ProjectFolder): Promise<RepositoryF
         root: top !== undefined && samePlace(top, folder.path),
         ...(head && { head }),
         refs: parseRefs(refs ?? ''),
+        ...(verifiedBaseCommit &&
+            verifiedBaseCommit.toLowerCase() === requestedBase?.toLowerCase() && { verifiedBaseCommit }),
         ...(base !== undefined && { base }),
         worktrees: parseWorktrees(worktrees ?? ''),
     };
@@ -416,7 +424,7 @@ const baseRefs = (base: string): [ref: string, remote: boolean][] => [
 ];
 
 /** A base that is a commit's hash (the short one a detached HEAD gives). */
-const isHash = (text: string): boolean => /^[0-9a-f]{7,40}$/i.test(text);
+const isHash = (text: string): boolean => /^(?:[0-9a-f]{7,40}|[0-9a-f]{64})$/i.test(text);
 
 /** What a base names: the commit, and whether it is a remote's branch (which a worktree fetches first). */
 interface ResolvedBase {
@@ -429,6 +437,7 @@ function hasBase(repository: RepositoryFacts, base: string): boolean {
     const { head } = repository;
 
     return (
+        repository.verifiedBaseCommit?.toLowerCase() === base.toLowerCase() ||
         baseRefs(base).some(([ref]) => repository.refs.has(ref)) ||
         (isHash(base) && head?.detached === true && head.commit.startsWith(base.toLowerCase()))
     );
@@ -436,6 +445,12 @@ function hasBase(repository: RepositoryFacts, base: string): boolean {
 
 /** A base resolved in the repository when the worktree is made. A hash is any commit of it: it was checked when the chat was made. */
 async function resolveBase(folder: string, base: string): Promise<ResolvedBase | undefined> {
+    if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(base)) {
+        const commit = (
+            await gitOutput(folder, ['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`])
+        )?.trim();
+        return commit?.toLowerCase() === base.toLowerCase() ? { commit, remote: false } : undefined;
+    }
     for (const [ref, remote] of baseRefs(base)) {
         const found = (await gitOutput(folder, ['show-ref', '--verify', '--hash', ref]))?.trim();
 
@@ -543,7 +558,17 @@ export async function createStandaloneWorktree(
             try {
                 await mustGit(
                     root,
-                    ['-c', 'core.longpaths=true', 'worktree', 'add', '-b', branch, '--', path, start.commit],
+                    [
+                        '-c',
+                        'core.longpaths=true',
+                        'worktree',
+                        'add',
+                        '-b',
+                        branch,
+                        '--',
+                        path,
+                        `${start.commit}^{commit}`,
+                    ],
                     { log },
                     ADD_TIMEOUT_MS,
                     'create the worktree'
@@ -1337,7 +1362,7 @@ export async function ensureWorktree(options: EnsureWorktreeOptions): Promise<'t
                 'core.longpaths=true',
                 'worktree',
                 'add',
-                ...(commit ? ['-b', branch, path, commit] : [path, branch]),
+                ...(commit ? ['-b', branch, path, `${commit}^{commit}`] : [path, branch]),
             ],
             options,
             ADD_TIMEOUT_MS,
