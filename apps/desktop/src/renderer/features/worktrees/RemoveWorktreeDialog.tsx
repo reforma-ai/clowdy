@@ -3,7 +3,6 @@ import { Box } from '@clowdy/components/Box';
 import { For } from '@clowdy/components/For';
 import { ConfirmModalContent, openFormDialog } from '@clowdy/components/modals';
 import { Show } from '@clowdy/components/Show';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
@@ -14,7 +13,6 @@ import { useEffect, useId, useState } from 'react';
 import { PathText } from '../../shared/PathText';
 import { worktreeLabel } from '../agents/workspaceChoice';
 import { worktreeKey } from '../agents/worktreeCards';
-import styles from './RemoveWorktreeDialog.module.css';
 import {
     affectedChats,
     deleteSwitchLabel,
@@ -70,7 +68,6 @@ interface RemoveMessageProps {
     affected: readonly Chat[];
     outsideUnarchived: number;
     locked: boolean;
-    checking: boolean;
     readFailure?: string;
 }
 
@@ -87,7 +84,6 @@ function RemoveMessage({
     affected,
     outsideUnarchived,
     locked,
-    checking,
     readFailure,
 }: RemoveMessageProps) {
     const { deleteBranch, disposition } = choice;
@@ -114,12 +110,9 @@ function RemoveMessage({
                     </For>
                 </Box>
             )}
-            {(summary || checking) && (
+            {summary && (
                 <Text variant="sm" color={disposition === 'delete' ? 'warning' : 'secondary'}>
                     {summary}
-                    {checking && (
-                        <Spinner size="xs" aria-label="Updating" className={summary ? styles.tail : undefined} />
-                    )}
                 </Text>
             )}
 
@@ -251,11 +244,10 @@ function ReadRemoval({ target, targetKey }: { target: WorktreeTarget; targetKey:
                     affected={chats?.affected ?? []}
                     outsideUnarchived={chats?.outsideUnarchived ?? 0}
                     locked={false}
-                    checking={!read && !readFailure}
                     readFailure={readFailure}
                 />
             }
-            confirmLabel={plan.confirmLabel}
+            confirmLabel={!read && !readFailure ? 'Checking worktree…' : plan.confirmLabel}
             destructive
             // Cancel takes the focus, and Enter in the dialog's body does not remove: only a press on the red button does.
             initialFocus="cancel"
