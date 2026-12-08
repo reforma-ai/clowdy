@@ -128,19 +128,21 @@ it.each([
     ['Revoke desktop-credential', '/auth/credential-revoke'],
     ['Confirm revoke all access', '/auth/revoke-all'],
 ])('performs the requested access operation: %s', async (label, path) => {
-    window.history.replaceState(null, '', '/');
+    window.history.replaceState(null, '', '/?page=account');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const writes: string[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
         if (init.method === 'POST') writes.push(url);
         return Response.json(
-            url === '/auth/session'
-                ? { backendId: 'backend', userId: 'account', csrf: 'proof', expiresAt: 1 }
-                : url === '/auth/sessions'
-                  ? [{ id: 'browser-session', expiresAt: 1 }]
-                  : url === '/auth/credentials'
-                    ? [{ id: 'desktop-credential', expiresAt: null }]
-                    : { ok: true }
+            url === '/auth/directory'
+                ? { account: { id: 'account', name: 'Account' }, organizations: [], spaces: [] }
+                : url === '/auth/session'
+                  ? { backendId: 'backend', userId: 'account', csrf: 'proof', expiresAt: 1 }
+                  : url === '/auth/sessions'
+                    ? [{ id: 'browser-session', expiresAt: 1 }]
+                    : url === '/auth/credentials'
+                      ? [{ id: 'desktop-credential', expiresAt: null }]
+                      : { ok: true }
         );
     });
     const { App } = await import('./App');
@@ -168,4 +170,37 @@ it.each([
     }
     await press(label);
     expect(writes).toEqual([path]);
+});
+
+it('does not restore stale account data after a storage change during refresh', async () => {
+    window.history.replaceState(null, '', '/?page=account');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let finishSessions!: (value: Response) => void;
+    let sessionReads = 0;
+    vi.stubGlobal('fetch', async (url: string) => {
+        if (url === '/auth/session') {
+            sessionReads++;
+            return sessionReads === 1
+                ? Response.json({ backendId: 'backend', userId: 'old-account', csrf: 'old', expiresAt: 1 })
+                : Response.json({ error: 'unauthorized' }, { status: 401 });
+        }
+        if (url === '/auth/sessions')
+            return new Promise<Response>(resolve => {
+                finishSessions = resolve;
+            });
+        return Response.json([]);
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: 'clowdy-session-proof' })));
+    await act(async () => finishSessions(Response.json([{ id: 'private-session', expiresAt: 1 }])));
+    expect({
+        sessionReads,
+        oldData: host.textContent?.includes('old-account') || host.textContent?.includes('private-session'),
+        passwordField: host.querySelector('input[type="password"]') !== null,
+    }).toEqual({ sessionReads: 2, oldData: false, passwordField: true });
 });

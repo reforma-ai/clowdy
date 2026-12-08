@@ -1,0 +1,62 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { Administration } from './Administration';
+
+let dispose = () => {};
+afterEach(() => {
+    dispose();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+});
+const session = { backendId: 'backend', userId: 'person', csrf: 'csrf', expiresAt: 1 };
+const directory = {
+    account: { id: 'person', name: 'Person' },
+    organizations: [{ id: 'org', name: 'Organization', role: 'member' }],
+    spaces: [{ id: 'space', teamId: 'org', name: 'Authorized Space' }],
+};
+async function render() {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () =>
+        root.render(
+            <Administration session={session} account={<div data-testid="account" />} onAccountChange={() => {}} />
+        )
+    );
+    return host;
+}
+it('ordinary members cannot open administration controls through a direct people link', async () => {
+    window.history.replaceState(null, '', '/?organization=org&page=people');
+    const reads: string[] = [];
+    vi.stubGlobal('fetch', async (path: string) => {
+        reads.push(path);
+        return Response.json(directory);
+    });
+    const host = await render();
+    expect({
+        reads,
+        mutations: host.querySelectorAll('form').length,
+        spaces: host.textContent?.includes('Authorized Space'),
+    }).toEqual({ reads: ['/auth/directory'], mutations: 0, spaces: true });
+});
+it('an account mismatch hides the directory and requests account revalidation', async () => {
+    window.history.replaceState(null, '', '/');
+    const changed = vi.fn();
+    vi.stubGlobal('fetch', async () =>
+        Response.json({ ...directory, account: { id: 'different', name: 'Other account' } })
+    );
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<Administration session={session} account={null} onAccountChange={changed} />));
+    expect({
+        changed: changed.mock.calls.length,
+        leaked: host.textContent?.includes('Other account') || host.textContent?.includes('Authorized Space'),
+    }).toEqual({ changed: 1, leaked: false });
+});
