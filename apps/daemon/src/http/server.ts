@@ -32,7 +32,7 @@ export interface ServerOptions {
     heartbeatMs?: number;
     /** Stops the daemon after the response to `POST /v1/shutdown` went out. */
     shutdown(): void;
-    direct?: { host: string; port: number };
+    direct?: { host: string; port: number; token?: string };
 }
 
 function decode(segment: string): string {
@@ -53,6 +53,7 @@ export function startServer({
     direct,
 }: ServerOptions): Server<SocketData> {
     const { config } = services;
+    const token = direct?.token ?? config.token;
     const context = {
         services,
         version,
@@ -88,7 +89,7 @@ export function startServer({
             });
         }
 
-        if ((!match.open || direct) && !tokenMatches(request.headers.get('authorization'), config.token)) {
+        if ((!match.open || direct) && !tokenMatches(request.headers.get('authorization'), token)) {
             return unauthorized();
         }
 
@@ -139,15 +140,15 @@ export function startServer({
         // A terminal's stream is a WebSocket, which a page opens without CORS and without headers: the token comes as a subprotocol, and the origin was checked above.
         const pathname = new URL(request.url).pathname;
         if (isFsWatchSocket(request, pathname))
-            return openFsWatchSocket(request, socketServer as Server<FsWatchSocketData>, services, heartbeatMs);
+            return openFsWatchSocket(request, socketServer as Server<FsWatchSocketData>, services, token, heartbeatMs);
         if (pathname === '/v1/browser/control' && request.method === 'GET') {
             if (origin !== null) return forbidden('Browser control requires a desktop connection');
             const offered = request.headers.get('sec-websocket-protocol');
-            const token = tokenFromTerminalProtocols(offered);
+            const offeredToken = tokenFromTerminalProtocols(offered);
             if (
                 !tokenMatches(
-                    token === undefined ? request.headers.get('authorization') : `Bearer ${token}`,
-                    config.token
+                    offeredToken === undefined ? request.headers.get('authorization') : `Bearer ${offeredToken}`,
+                    token
                 )
             )
                 return unauthorized();
@@ -167,7 +168,7 @@ export function startServer({
                 request,
                 socketServer as Server<TerminalSocketData>,
                 services.terminals,
-                config.token,
+                token,
                 streamId
             );
         }
@@ -198,7 +199,7 @@ export function startServer({
         // protocol it speaks and not whether a path exists. A browser preflight carries no bearer and was answered above.
         let response: Response;
 
-        if (direct && !tokenMatches(request.headers.get('authorization'), config.token)) {
+        if (direct && !tokenMatches(request.headers.get('authorization'), token)) {
             response = unauthorized();
         } else if (protocolMismatch(request.headers.get(PROTOCOL_HEADER))) {
             response = failure('invalid', `This daemon speaks protocol major ${PROTOCOL_VERSION}`, {

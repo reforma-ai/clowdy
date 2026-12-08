@@ -30,6 +30,51 @@ test('direct configuration requires a specific address, fixed port and persisten
         expect(() => loadConfig(env)).toThrow();
 });
 
+test('an explicit direct credential is separate from the local credential', () => {
+    const env = { CLOWDY_DIRECT_HOST: '127.0.0.1', CLOWDY_DIRECT_PORT: '4321' };
+    const directToken = 'b'.repeat(64);
+    const config = loadConfig({ ...env, CLOWDY_DIRECT_TOKEN: directToken });
+    expect(config.direct).toEqual({ host: '127.0.0.1', port: 4321, token: directToken });
+    expect(config.token).not.toBe(directToken);
+    expect(() => loadConfig({ ...env, CLOWDY_TOKEN: directToken, CLOWDY_DIRECT_TOKEN: directToken })).toThrow();
+    expect(() => loadConfig({ ...env, CLOWDY_TOKEN: token, CLOWDY_DIRECT_TOKEN: 'invalid' })).toThrow();
+    expect(() => loadConfig({ CLOWDY_DIRECT_TOKEN: directToken })).toThrow();
+});
+
+test('separate credentials cannot authenticate on the other listener', async () => {
+    const reserve = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const port = reserve.port as number;
+    await reserve.stop(true);
+    const directToken = 'b'.repeat(64);
+    let h = await startHarness({ token, direct: { host: '127.0.0.1', port, token: directToken } });
+    const directUrl = `http://127.0.0.1:${port}`;
+    const status = async (url: string, value: string) =>
+        (await fetch(`${url}/v1/snapshot`, { headers: { authorization: `Bearer ${value}` } })).status;
+    try {
+        expect(await status(h.url, token)).toBe(200);
+        expect(await status(h.url, directToken)).toBe(401);
+        expect(await status(directUrl, token)).toBe(401);
+        expect(await status(directUrl, directToken)).toBe(200);
+        for (const route of [
+            '/v1/browser/control',
+            '/v1/projects/missing/fs/watch-socket',
+            '/v1/terminals/missing/stream',
+        ]) {
+            expect(
+                (await fetch(`${directUrl}${route}`, { headers: { authorization: `Bearer ${token}` } })).status
+            ).toBe(401);
+        }
+        const replacement = 'c'.repeat(64);
+        await h.stop();
+        h = await restartHarness(h, {}, { direct: { host: '127.0.0.1', port, token: replacement } });
+        expect(await status(directUrl, directToken)).toBe(401);
+        expect(await status(directUrl, replacement)).toBe(200);
+        expect(await status(h.url, token)).toBe(200);
+    } finally {
+        await h.stop();
+    }
+});
+
 test('direct and loopback coexist and rotation rejects the old token after restart', async () => {
     const reserve = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
     const port = reserve.port as number;

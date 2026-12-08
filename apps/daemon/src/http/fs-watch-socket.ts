@@ -26,17 +26,13 @@ export async function openFsWatchSocket(
     request: Request,
     server: Server<FsWatchSocketData>,
     services: Services,
+    token: string,
     heartbeatMs?: number
 ): Promise<Response | undefined> {
     const offered = request.headers.get('sec-websocket-protocol');
     const bearer = tokenFromTerminalProtocols(offered);
 
-    if (
-        !tokenMatches(
-            bearer === undefined ? request.headers.get('authorization') : `Bearer ${bearer}`,
-            services.config.token
-        )
-    )
+    if (!tokenMatches(bearer === undefined ? request.headers.get('authorization') : `Bearer ${bearer}`, token))
         return unauthorized();
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
         return failure('invalid', 'Expected a WebSocket');
