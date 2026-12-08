@@ -1,5 +1,8 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// The gate receives its Electron dependencies below; importing the binary is unnecessary.
+vi.mock('electron', () => ({}));
 
 import { BrowserSessionGate } from './session-gate';
 

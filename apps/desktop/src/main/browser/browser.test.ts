@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -267,7 +269,7 @@ describe('a file of this computer in the address bar', () => {
 });
 
 describe('opening a tab outside the app', () => {
-    const system = (real: string | null = '/Users/dev/app/page.html'): ExternalOpener & { calls: string[] } => {
+    const system = (real: string | null = resolve('page.html')): ExternalOpener & { calls: string[] } => {
         const calls: string[] = [];
 
         return {
@@ -305,10 +307,11 @@ describe('opening a tab outside the app', () => {
         await openTabExternally('https://example.com/a', web);
         expect(web.calls).toEqual(['url https://example.com/a']);
 
-        const file = system('/Users/dev/app/my app/page.html');
+        const path = resolve('my app', 'page.html');
+        const file = system(path);
 
-        await openTabExternally('file:///Users/dev/app/my%20app/page.html', file);
-        expect(file.calls).toEqual(['path /Users/dev/app/my app/page.html']);
+        await openTabExternally(pathToFileURL(path).href, file);
+        expect(file.calls).toEqual([`path ${path}`]);
     });
 
     it('refuses what is not a web page, a file that is gone, and a link that leads to something else', async () => {
@@ -319,16 +322,16 @@ describe('opening a tab outside the app', () => {
         };
 
         expect(await refused('file:///Applications/Calculator.app', system())).toEqual([]);
-        expect(await refused('file:///Users/dev/app/page.html', system(null))).toEqual([]);
+        expect(await refused(pathToFileURL(resolve('page.html')).href, system(null))).toEqual([]);
         // A page.html that is a link to a program: its real path is not a web page.
-        expect(await refused('file:///Users/dev/app/page.html', system('/usr/local/bin/tool'))).toEqual([]);
+        expect(await refused(pathToFileURL(resolve('page.html')).href, system(resolve('tool.exe')))).toEqual([]);
         expect(await refused('javascript:alert(1)', system())).toEqual([]);
     });
 
     it('reports the failure the system gives', async () => {
         const failing = { ...system(), openPath: async () => 'No application knows how to open it' };
 
-        await expect(openTabExternally('file:///Users/dev/app/page.html', failing)).rejects.toThrow(
+        await expect(openTabExternally(pathToFileURL(resolve('page.html')).href, failing)).rejects.toThrow(
             'No application knows how to open it'
         );
     });
