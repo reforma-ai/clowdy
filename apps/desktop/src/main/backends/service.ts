@@ -605,6 +605,56 @@ export class BackendService implements BackendsBridge {
             this.#log(`The backend did not confirm revoking ${what}; it stays valid until it expires`);
     }
 
+    async openAdministration(id: string, scope?: { organizationId: string; spaceId?: string }): Promise<void> {
+        const connection = this.#connections().find(value => value.id === id);
+        if (!connection || connection.status !== 'connected' || !connection.backendId)
+            throw new BackendInputError('Backend administration unavailable: connect the backend first');
+        if (connection.kind === 'local')
+            throw new BackendInputError('This computer uses native settings; web administration is unavailable');
+        const resolved = await this.#target(id);
+        if ('failure' in resolved) throw new BackendInputError('Backend administration unavailable');
+        const identity = await this.#identity(resolved.target);
+        if (identity.backendId !== connection.backendId)
+            throw new BackendInputError('This address now answers as another backend');
+        if (identity.principal.kind !== 'client' || identity.principal.userId !== connection.user?.id)
+            throw new BackendInputError('The backend answered as another account');
+        const url = new URL(checkBackendUrl(resolved.target.url));
+        url.pathname = '/';
+        url.search = '';
+        url.hash = '';
+        if (scope) {
+            const response = await this.#call(resolved.target, {
+                method: 'GET',
+                path: scope.spaceId ? `/v1/spaces/${encodeURIComponent(scope.spaceId)}` : '/v1/teams',
+            });
+            if (!response.ok) throw new BackendInputError('Administration unavailable for this scope');
+            if (scope.spaceId) {
+                const space = response.body as { id?: string; teamId?: string } | null;
+                if (space?.id !== scope.spaceId || space.teamId !== scope.organizationId)
+                    throw new BackendInputError('The Space does not belong to this Organization');
+            } else if (
+                !Array.isArray(response.body) ||
+                !response.body.some(
+                    team => team !== null && typeof team === 'object' && team.id === scope.organizationId
+                )
+            ) {
+                throw new BackendInputError('Organization administration unavailable');
+            }
+            url.searchParams.set('organization', scope.organizationId);
+            url.searchParams.set('page', scope.spaceId ? 'space' : 'overview');
+            if (scope.spaceId) url.searchParams.set('space', scope.spaceId);
+        }
+        // A connection removed or signed out during verification must not launch a stale destination.
+        const current = this.#connections().find(value => value.id === id);
+        if (
+            current?.status !== 'connected' ||
+            current.backendId !== connection.backendId ||
+            current.user?.id !== connection.user?.id
+        )
+            throw new BackendInputError('Backend connection changed');
+        await this.#openBrowser(url.toString());
+    }
+
     // ---- state
 
     #connections(): BackendConnection[] {

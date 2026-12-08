@@ -54,6 +54,7 @@ const remote: RemoteBridge = {
 
 const backends: BackendsBridge = {
     list: () => ipcRenderer.invoke(BACKEND_CHANNELS.list),
+    openAdministration: (id, scope) => ipcRenderer.invoke(BACKEND_CHANNELS.openAdministration, id, scope),
     addRemote: input => ipcRenderer.invoke(BACKEND_CHANNELS.addRemote, input),
     rename: (id, name) => ipcRenderer.invoke(BACKEND_CHANNELS.rename, id, name),
     leave: id => ipcRenderer.invoke(BACKEND_CHANNELS.leave, id),

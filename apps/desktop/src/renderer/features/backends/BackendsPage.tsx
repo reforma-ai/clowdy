@@ -11,6 +11,7 @@ import { openAddBackendDialog, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
 import { connectionName, connectionStatus } from './backendsView';
+import { ManageAdministration } from './ManageAdministration';
 import { RowTitle } from './RowTitle';
 import { SignInWaiting } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
@@ -18,7 +19,7 @@ import { Waiting } from './Waiting';
 
 import type { BackendConnection, BackendsBridge } from '../../../shared/backends';
 
-const DESCRIPTION = 'Manage backends for shared Spaces and tasks';
+const DESCRIPTION = 'Connect to backends and manage sign-in on this computer';
 
 /** Add backend, the main action of the Backends page: the window puts it at the end of the title's line. Nothing where the app has no backends. */
 export function AddBackendButton() {
@@ -123,6 +124,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                     <span className={styles.address}>
                         {connection.url}
                         {connection.user && ` as ${connection.user.name}`}
+                        {local && ' — Settings on this computer'}
                         {status.detail && (
                             <Text
                                 variant="sm"
@@ -137,6 +139,12 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                 }
             >
                 <div className={styles.actions}>
+                    <ManageAdministration
+                        bridge={bridge}
+                        connectionId={connection.id}
+                        label="Manage backend"
+                        disabled={local || connection.status !== 'connected'}
+                    />
                     {signingIn && (
                         <SignInWaiting
                             code={pending?.connectionId === connection.id ? pending.verificationCode : undefined}

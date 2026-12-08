@@ -110,6 +110,8 @@ export type BackendResponse<T = unknown> =
 /** `window.desktop.backends`. */
 export interface BackendsBridge {
     list: () => Promise<BackendConnection[]>;
+    /** Opens only the registered backend origin after checking identity and the requested scope */
+    openAdministration: (connectionId: string, scope?: { organizationId: string; spaceId?: string }) => Promise<void>;
     /** Checks the URL and the credential (`GET /v1/identity` must name a client), then saves the connection. Rejects with a message. */
     addRemote: (input: BackendRemoteInput) => Promise<BackendConnection>;
     rename: (id: string, name: string) => Promise<BackendConnection>;
@@ -160,6 +162,7 @@ export interface BackendsBridge {
 
 export const BACKEND_CHANNELS = {
     list: 'desktop:backends-list',
+    openAdministration: 'desktop:backends-open-administration',
     addRemote: 'desktop:backends-add-remote',
     rename: 'desktop:backends-rename',
     leave: 'desktop:backends-leave',

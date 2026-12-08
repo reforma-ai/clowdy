@@ -70,6 +70,8 @@ async function fakeBackend(backendId = 'remote-backend'): Promise<Fake> {
                     { id: 'u1', name: 'Alice' },
                 ]);
 
+            if (request.url === '/v1/spaces/same') return send(200, { id: 'same', teamId: 'org', name: 'Same' });
+            if (request.url === '/v1/teams') return send(200, [{ id: 'org', name: 'Same' }]);
             if (request.url === '/v1/redirect') {
                 response.writeHead(302, { location: 'http://127.0.0.1:1/' });
 
@@ -137,7 +139,11 @@ async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeD
 
     await store.load();
 
+    const opened: string[] = [];
     const instance = new BackendService({
+        openBrowser: async url => {
+            opened.push(url);
+        },
         store,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         daemon: async () => daemon.call,
@@ -158,7 +164,7 @@ async function service(local?: Fake, result?: LocalBackendResult, daemon = fakeD
                 : { kind: 'unavailable', detail: 'This version has no local backend yet' }),
     });
 
-    return { instance, store };
+    return { instance, store, opened };
 }
 
 describe('checkBackendPath', () => {
@@ -582,4 +588,63 @@ describe('BackendService', () => {
             expect(down.store.get(second.id)).toBeDefined();
         });
     });
+});
+
+describe('registered administration navigation', () => {
+    test('opens each same-named backend at its own registered origin without credentials', async () => {
+        const first = await backend('first');
+        const second = await backend('second');
+        const { instance, opened } = await service();
+        const a = await instance.addRemote({ name: 'Same', url: first.url, token: CLIENT });
+        const b = await instance.addRemote({ name: 'Same', url: second.url, token: CLIENT });
+        await instance.openAdministration(b.id);
+        await instance.openAdministration(a.id);
+        expect(opened).toEqual([second.url + '/', first.url + '/']);
+        expect(opened.join()).not.toContain(CLIENT);
+        await expect(instance.openAdministration('https://evil.test')).rejects.toThrow();
+    });
+
+    test('checks Space and Organization IDs and refuses changed backend identity and denied scope', async () => {
+        const fake = await backend();
+        const { instance, opened } = await service();
+        const connection = await instance.addRemote({ name: 'Same', url: fake.url, token: CLIENT });
+        await instance.openAdministration(connection.id, { organizationId: 'org', spaceId: 'same' });
+        await instance.openAdministration(connection.id, { organizationId: 'org' });
+        expect(opened.splice(0)).toEqual([
+            fake.url + '/?organization=org&page=space&space=same',
+            fake.url + '/?organization=org&page=overview',
+        ]);
+        // Identity is rechecked for each action; a refusal never opens a browser.
+        fake.answer = { status: 401, body: { error: 'unauthorized' } };
+        await expect(instance.openAdministration(connection.id)).rejects.toThrow();
+        fake.answer = {
+            status: 200,
+            body: { backendId: 'other', protocol: 1, principal: { kind: 'client', userId: 'u1' } },
+        };
+        await expect(instance.openAdministration(connection.id)).rejects.toThrow('another backend');
+        fake.answer = {
+            status: 200,
+            body: { backendId: 'remote-backend', protocol: 1, principal: { kind: 'client', userId: 'other' } },
+        };
+        await expect(instance.openAdministration(connection.id)).rejects.toThrow('another account');
+        fake.answer = undefined;
+        await expect(
+            instance.openAdministration(connection.id, { organizationId: 'wrong', spaceId: 'same' })
+        ).rejects.toThrow();
+        expect(opened).toEqual([]);
+    });
+
+    test('local unavailable backend never opens administration', async () => {
+        const { instance, opened } = await service();
+        await expect(instance.openAdministration('local')).rejects.toThrow('unavailable');
+        expect(opened).toEqual([]);
+    });
+});
+
+test('connected local backend keeps administration in native settings', async () => {
+    const local = await backend('local-backend');
+    const { instance, opened } = await service(local);
+    await instance.start();
+    await expect(instance.openAdministration('local')).rejects.toThrow('native settings');
+    expect(opened).toEqual([]);
 });

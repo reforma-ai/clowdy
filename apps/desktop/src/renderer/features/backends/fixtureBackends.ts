@@ -481,6 +481,9 @@ export function fixtureBackends(): BackendsBridge {
 
     return {
         list: async () => connections,
+        openAdministration: async () => {
+            throw new Error('Web administration is unavailable in fixtures');
+        },
         addRemote: async input => {
             const added: BackendConnection = {
                 id: `backend_${connections.length}`,
