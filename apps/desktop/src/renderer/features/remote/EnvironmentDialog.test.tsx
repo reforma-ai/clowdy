@@ -36,7 +36,7 @@ describe('Add environment', () => {
     it('offers direct connection with a masked token and saves its target', async () => {
         const bridge = mockBridge(stateOf(null));
         await open({ bridge }, true);
-        expect(field('API key').type).toBe('password');
+        expect(field('Access token').type).toBe('password');
         expect(field('Identity file')).toBeNull();
         const guide = document.body.querySelector<HTMLAnchorElement>(
             'a[href$="#direct-connections-on-a-trusted-network"]'
@@ -45,8 +45,8 @@ describe('Add environment', () => {
         await type(field('Host'), '10.1.2.3');
         await type(field('Port'), '8080');
         await submit();
-        expect(errors()).toContain('Enter the server token');
-        await type(field('API key'), 'a'.repeat(64));
+        expect(errors()).toContain('Enter the access token');
+        await type(field('Access token'), 'a'.repeat(64));
         await submit();
         expect(bridge.save).toHaveBeenCalledWith({
             id: undefined,
@@ -59,13 +59,13 @@ describe('Add environment', () => {
     });
 
     it.each([
-        ['', 'Enter the port and server token'],
+        ['', 'Enter the port and access token'],
         ['a'.repeat(64), 'Enter the port'],
     ])('identifies missing direct fields', async (token, message) => {
         const bridge = mockBridge(stateOf(null));
         await open({ bridge }, true);
         await type(field('Host'), '10.1.2.3');
-        await type(field('API key'), token);
+        await type(field('Access token'), token);
         await submit();
         expect(errors()).toContain(message);
         expect(bridge.save).not.toHaveBeenCalled();
@@ -217,8 +217,8 @@ describe('Edit environment', () => {
         await type(field('Host'), '127.0.0.2');
         await submit();
         expect(bridge.save).not.toHaveBeenCalled();
-        expect(errors()).toContain('Enter the server token');
-        await type(field('API key'), 'b'.repeat(64));
+        expect(errors()).toContain('Enter the access token');
+        await type(field('Access token'), 'b'.repeat(64));
         await submit();
         expect(bridge.save).toHaveBeenCalledWith({
             id: environment.id,

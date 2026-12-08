@@ -79,7 +79,7 @@ test('rotation waits for confirmation and shows only the new key', async () => {
         localDirectStatus: async () => ({ status: 'on', host: '192.168.1.2', port: 4747 }),
         rotateLocalDirectKey: rotate,
     });
-    await press(buttonNamed(document.body, 'Rotate key'));
+    await press(buttonNamed(document.body, 'Rotate token'));
     expect(rotate).not.toHaveBeenCalled();
     const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
     expect(options.destructive).toBe(true);
@@ -103,7 +103,7 @@ test('a failed bind reports the reason and allows turning access off', async () 
 
 test('environment-managed access is read only', async () => {
     await draw({ localDirectStatus: async () => ({ status: 'managed-by-env', host: '192.168.1.2', port: 4747 }) });
-    expect(buttonNamed(document.body, 'Rotate key')).toBeUndefined();
+    expect(buttonNamed(document.body, 'Rotate token')).toBeUndefined();
     expect(buttonNamed(document.body, 'Turn on incoming access')).toBeUndefined();
     expect(buttonNamed(document.body, 'Turn off')).toBeUndefined();
     expect(document.body.textContent).toContain('Managed by server configuration');

@@ -51,11 +51,11 @@ export function LocalConnectionDetails() {
 
     const change = (rotate: boolean) =>
         openConfirmModal({
-            title: rotate ? 'Rotate API key?' : 'Turn off incoming access?',
+            title: rotate ? 'Rotate access token?' : 'Turn off incoming access?',
             message: rotate
-                ? 'Connected devices will lose access until they use the new API key'
+                ? 'Connected devices will lose access until they use the new access token'
                 : 'Connected devices will lose access to this computer',
-            confirmLabel: rotate ? 'Rotate key' : 'Turn off',
+            confirmLabel: rotate ? 'Rotate token' : 'Turn off',
             destructive: true,
             errorIn: 'dialog',
             onConfirm: async () => {
@@ -122,9 +122,9 @@ export function LocalConnectionDetails() {
             )}
             {key && (
                 <div data-testid="direct-key">
-                    <Detail label="API key" value={key} />
+                    <Detail label="Access token" value={key} />
                     <Text variant="sm" color="secondary">
-                        This API key will not be shown again
+                        This access token will not be shown again
                     </Text>
                     <Button size="sm" variant="filling" color="secondary" onPress={() => setKey(undefined)}>
                         Dismiss key
@@ -139,7 +139,7 @@ export function LocalConnectionDetails() {
             {(status?.status === 'on' || status?.status === 'failed') && (
                 <>
                     <Button variant="filling" color="secondary" isDisabled={busy} onPress={() => change(true)}>
-                        Rotate key
+                        Rotate token
                     </Button>
                     <Button variant="filling" color="danger" isDisabled={busy} onPress={() => change(false)}>
                         Turn off

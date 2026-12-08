@@ -4,11 +4,11 @@
 
 ## Product decision
 
-Use an API key for MVP authentication. Individual client accounts and pairing invitations can wait. Remote access is opt-in and local operation remains private by default. Rotating a key must invalidate the previous credential without changing the local daemon credential or deleting any data.
+Use an access token for MVP authentication. Individual client accounts and pairing invitations can wait. Remote access is opt-in and local operation remains private by default. Rotating a key must invalidate the previous credential without changing the local daemon credential or deleting any data.
 
 ## Product flow
 
-The local machine's Settings dialog has a Connection section below Access. It reports whether remote access is off, enabled, or unknown. For an existing listener, it shows the address and port with copy actions. Incoming access uses plain HTTP on a trusted network (LAN, Tailscale or VPN), with full daemon access through one API key. TLS, scoped access, device pairing and shared backend membership are outside this MVP.
+The local machine's Settings dialog has a Connection section below Access. It reports whether remote access is off, enabled, or unknown. For an existing listener, it shows the address and port with copy actions. Incoming access uses plain HTTP on a trusted network (LAN, Tailscale or VPN), with full daemon access through one access token. TLS, scoped access, device pairing and shared backend membership are outside this MVP.
 
 Add machine opens Direct first. Use the existing terminology and private-network guidance. Keep identity, transport protection, and permissions separate from the collaboration backend's membership.
 
@@ -24,7 +24,7 @@ The existing configured direct listener retains its previous behavior when no de
 
 ## Stage 2 — Machine settings (CLO-664)
 
-- [x] Read the local daemon's incoming access status without exposing its API key; return a new key only from trusted enable and rotate calls.
+- [x] Read the local daemon's incoming access status without exposing its access token; return a new key only from trusted enable and rotate calls.
 - [x] Show status and copyable host and port only for an existing listener.
 - [x] Turn off an existing listener after local confirmation.
 - [x] Desktop activation and key management.
@@ -41,7 +41,7 @@ The existing configured direct listener retains its previous behavior when no de
 ## Implementation sequence (CLO-663, CLO-664)
 
 1. Daemon: persist the selected address, port and key digest; expose lifecycle routes only through authenticated loopback; preserve environment configuration precedence
-2. Desktop: trusted IPC and local interface enumeration; Connection controls and one-time API key display; shared Direct terminology
+2. Desktop: trusted IPC and local interface enumeration; Connection controls and one-time access token display; shared Direct terminology
 3. Acceptance: disposable daemon through the desktop Direct client, focused tests, typechecks and scoped Biome; independent review, then daemon, desktop and docs commits
 
 ## Checks
@@ -56,10 +56,10 @@ On macOS arm64, the desktop connection, proxy, secret-storage, service, daemon p
 
 ### Runtime lifecycle update (CLO-663, CLO-664)
 
-Daemon slice `081b90fd0` implements authenticated loopback-only status, enable, rotate and revoke routes. Desktop settings persist host, port and a SHA-256 digest in `app_settings`; the daemon returns a generated 64-character API key only from enable or rotate. Rotation and disable close existing connections. Environment configuration wins and is read-only in desktop settings.
+Daemon slice `081b90fd0` implements authenticated loopback-only status, enable, rotate and revoke routes. Desktop settings persist host, port and a SHA-256 digest in `app_settings`; the daemon returns a generated 64-character access token only from enable or rotate. Rotation and disable close existing connections. Environment configuration wins and is read-only in desktop settings.
 
 On macOS arm64, `bun test test/direct.test.ts test/direct-client.test.ts --timeout 20000` passed (exit 0, 9 tests, 107 assertions), daemon `bun run typecheck` passed (exit 0), and Biome on changed daemon/protocol files passed (exit 0). The Direct client integration test uses the actual desktop `DirectConnection` and proxy against a disposable daemon: issued key connects, old key receives 401 after rotation, replacement connects, enabled state survives restart, disable closes the port and off remains off after restart. Bind failure and environment-managed refusal are covered separately. Independent review prompted shutdown race guards and bounded request-body parsing.
 
-Desktop slice `bb4bfabe0` adds interface selection, trusted IPC, one-time API key display and destructive confirmation for rotation and disable. Add machine → Direct uses the same API key term. Four focused Vitest suites (`ipc.test.ts`, `MachinesPage.test.tsx`, `LocalConnectionDetails.test.tsx`, `EnvironmentDialog.test.tsx`) passed 70 tests (exit 0); desktop typecheck and scoped Biome passed (exit 0 each). Independent review found no remaining blocking findings.
+Desktop slice `bb4bfabe0` adds interface selection, trusted IPC, one-time access token display and destructive confirmation for rotation and disable. Add machine → Direct uses the same access token term. Four focused Vitest suites (`ipc.test.ts`, `MachinesPage.test.tsx`, `LocalConnectionDetails.test.tsx`, `EnvironmentDialog.test.tsx`) passed 70 tests (exit 0); desktop typecheck and scoped Biome passed (exit 0 each). Independent review found no remaining blocking findings.
 
 Hidden Electron rendered off, on, failed and environment-managed Connection states in disposable profiles (exit 0 each). Screenshots are `/tmp/clowdy-direct-off.png` (34,797 bytes), `/tmp/clowdy-direct-on.png` (50,336 bytes), `/tmp/clowdy-direct-failed.png` (51,403 bytes), and `/tmp/clowdy-direct-managed-by-env.png` (50,372 bytes), all 1200 × 1400. Images were not inspected. Temporary fixtures and the dedicated Vite process were removed. Physical interaction, two installed desktops, Windows, and visual image acceptance remain unverified. The full suite was not run. No running installation or application data was touched.

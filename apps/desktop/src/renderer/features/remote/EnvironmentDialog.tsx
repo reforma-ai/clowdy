@@ -140,10 +140,10 @@ function EnvironmentForm({
         if (direct && (missingPort || missingToken)) {
             setFailure(
                 missingPort && missingToken
-                    ? 'Enter the port and server token'
+                    ? 'Enter the port and access token'
                     : missingPort
                       ? 'Enter the port'
-                      : 'Enter the server token'
+                      : 'Enter the access token'
             );
             return;
         }
@@ -243,7 +243,7 @@ function EnvironmentForm({
                         Use Tailscale or a similar private network when your machines are on different networks
                     </Text>
                     <Field
-                        label="API key"
+                        label="Access token"
                         placeholder="64 hexadecimal characters"
                         type="password"
                         value={token}
@@ -251,8 +251,8 @@ function EnvironmentForm({
                         onBlur={() => undefined}
                         description={
                             environment
-                                ? 'Leave blank to keep the API key. Enter it again when changing the host or port.'
-                                : 'Enter the API key from the other computer'
+                                ? 'Leave blank to keep the access token. Enter it again when changing the host or port.'
+                                : 'Enter the access token from the other computer'
                         }
                     />
                 </>

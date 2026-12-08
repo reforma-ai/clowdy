@@ -177,13 +177,13 @@ An agent that has an API key variable can also use it: put it in `~/.config/clow
 
 ## Direct connections on a trusted network
 
-Direct access is optional and off by default. Use SSH for a new Linux installation. On a desktop host, open Settings → Machines → this computer → Connection and choose **Turn on incoming access**. Pick a local interface address and port (desktop default: `4747`), then copy the API key shown after enabling. On another desktop, choose Add machine → Direct and enter the host, port and API key.
+Direct access is optional and off by default. Use SSH for a new Linux installation. On a desktop host, open Settings → Machines → this computer → Connection and choose **Turn on incoming access**. Pick a local interface address and port (desktop default: `4747`), then copy the access token shown after enabling. On another desktop, choose Add machine → Direct and enter the host, port and access token.
 
-The desktop shows the API key only after enabling or rotating it. The daemon stores its SHA-256 digest, never the key itself. If you lose the key, choose **Rotate key** and update your clients. Rotation disconnects existing clients immediately. **Turn off** closes the listener and its connections and removes the stored key digest; enabling again creates a new key. These changes take effect without restarting the daemon. The chosen address, port and digest persist across daemon restarts; a bind failure appears in Connection settings and leaves local access available.
+The desktop shows the access token only after enabling or rotating it. The daemon stores its SHA-256 digest, never the token itself. If you lose the token, choose **Rotate token** and update your clients. Rotation disconnects existing clients immediately. **Turn off** closes the listener and its connections and removes the stored token digest; enabling again creates a new token. These changes take effect without restarting the daemon. The chosen address, port and digest persist across daemon restarts; a bind failure appears in Connection settings and leaves local access available.
 
 A listener configured through environment variables is managed by the server configuration. Desktop settings show its address but cannot enable, rotate or turn it off. The Linux package retains the commands below.
 
-Set up and administer Tailscale, OpenVPN or another trusted network yourself. The daemon does not detect a VPN or encrypt this connection: HTTP and WebSocket traffic, including the API key, is plaintext. Anyone with the API key has full daemon access, including terminals and files. Restrict the network and firewall to trusted clients; do not bind a public interface.
+Set up and administer Tailscale, OpenVPN or another trusted network yourself. The daemon does not detect a VPN or encrypt this connection: HTTP and WebSocket traffic, including the access token, is plaintext. Anyone with the access token has full daemon access, including terminals and files. Restrict the network and firewall to trusted clients; do not bind a public interface.
 
 After installing the package on the host, find the host's IP address on that network and use a fixed unused port. For example, replace the address and port below with your own:
 
@@ -193,11 +193,11 @@ clowdy-server restart
 clowdy-server token-show
 ```
 
-The command creates a random API key (called a token by the server commands) in `~/.config/clowdy/server.env` (mode 0600), or keeps an existing valid token. It refuses a malformed existing token; use `clowdy-server token-rotate` to replace it. `token-show` intentionally prints the secret: copy it securely to the desktop and keep it out of logs and shared terminals. The direct address is `http://<IP>:<port>` (put IPv6 addresses in brackets, as in `http://[fd00::1]:49152`); authenticated HTTP requests use `Authorization: Bearer <token>`. Terminal WebSockets use the existing Clowdy token subprotocol. The Host header must name the configured IP or a loopback host; a local desktop splice can use its own loopback port. The normal loopback endpoint and SSH tunnel remain available. A separately configured direct credential is independent of local access; the server token commands below manage only the legacy shared credential.
+The command creates a random access token in `~/.config/clowdy/server.env` (mode 0600), or keeps an existing valid token. It refuses a malformed existing token; use `clowdy-server token-rotate` to replace it. `token-show` intentionally prints the secret: copy it securely to the desktop and keep it out of logs and shared terminals. The direct address is `http://<IP>:<port>` (put IPv6 addresses in brackets, as in `http://[fd00::1]:49152`); authenticated HTTP requests use `Authorization: Bearer <token>`. Terminal WebSockets use the existing Clowdy token subprotocol. The Host header must name the configured IP or a loopback host; a local desktop splice can use its own loopback port. The normal loopback endpoint and SSH tunnel remain available. A separately configured direct credential is independent of local access; the server token commands below manage only the legacy shared credential.
 
 For a legacy shared credential, run `clowdy-server token-rotate`, then `clowdy-server restart` and securely copy the new token with `clowdy-server token-show`. Existing connections close at restart. To disable direct access, run `clowdy-server direct-disable` and restart. The old token remains for loopback until rotated. These settings commands do not restart the daemon themselves; a restart interrupts active work.
 
-If restart fails, check `clowdy-server logs`: the IP must be assigned to this host and the port must be free. Disable direct access and restart to restore loopback-only operation. With `clowdy-server run`, stop and restart the foreground process instead. The daemon refuses incomplete settings, wildcard addresses, invalid ports and missing or malformed tokens. Direct health requires the API key too.
+If restart fails, check `clowdy-server logs`: the IP must be assigned to this host and the port must be free. Disable direct access and restart to restore loopback-only operation. With `clowdy-server run`, stop and restart the foreground process instead. The daemon refuses incomplete settings, wildcard addresses, invalid ports and missing or malformed tokens. Direct health requires the access token too.
 
 ## Web pages
 
@@ -279,7 +279,7 @@ At integrated revision `a68e715d8`, all three phases passed in Docker on Ubuntu 
 
 ## macOS and Windows
 
-There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network. Open Settings → Machines to inspect this computer. The Connection section shows the listening URL, host and port. Use the Connection section to turn on incoming access and issue an API key, rotate it or turn access off. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
+There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network. Open Settings → Machines to inspect this computer. The Connection section shows the listening URL, host and port. Use the Connection section to turn on incoming access and issue an access token, rotate it or turn access off. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
 
 ```sh
 bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine
