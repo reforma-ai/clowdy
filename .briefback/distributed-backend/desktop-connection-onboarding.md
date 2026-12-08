@@ -17,6 +17,7 @@ Add machine opens Direct first. Use the existing terminology and private-network
 - [x] Separate credentials for the existing direct and loopback listeners when a dedicated direct key is configured.
 - [x] Reject the other listener's credential across HTTP and socket authentication.
 - [x] Check rotation in an isolated fixture.
+- [x] Revoke an existing direct credential locally, close its connections, and preserve revocation across restart. Store the digest only.
 - [ ] Protected transport and desktop credential lifecycle.
 
 The existing configured direct listener retains its previous behavior when no dedicated key is supplied. No new listener or remote operation is enabled by this change. The direct transport still has the daemon's existing broad privileges and relies on an operator-managed trusted network.
@@ -25,6 +26,7 @@ The existing configured direct listener retains its previous behavior when no de
 
 - [x] Read the local daemon's reported direct address, without passing credentials through the new bridge.
 - [x] Show status and copyable host and port only for an existing listener.
+- [x] Turn off an existing listener after local confirmation.
 - [ ] Desktop activation and key management.
 - [ ] Visual acceptance in a running desktop fixture.
 
@@ -37,3 +39,5 @@ The existing configured direct listener retains its previous behavior when no de
 ## Checks
 
 The credential isolation and metadata changes passed 18 daemon tests and 74 desktop tests, both package typechecks, and scoped Biome. The tests use disposable fixtures; they do not establish that two installed desktops can connect. No running installation was changed or restarted.
+
+The revocation follow-up passed 19 daemon tests (129 assertions), 75 desktop tests, both package typechecks and scoped Biome. It verifies that an existing event stream closes, a remote credential cannot reach the local revocation route, and restart does not restore the revoked key. The desktop test verifies the confirmation and trusted-window restriction. Incoming activation and key issuance remain unimplemented.

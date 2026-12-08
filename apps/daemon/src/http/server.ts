@@ -21,6 +21,7 @@ import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
 import type { Services } from '../commands';
 import type { FsWatchSocketData } from './fs-watch-socket';
+import type { Route } from './routes';
 import type { TerminalSocketData } from './terminals';
 
 type SocketData = TerminalSocketData | FsWatchSocketData | { browser: true };
@@ -33,6 +34,8 @@ export interface ServerOptions {
     /** Stops the daemon after the response to `POST /v1/shutdown` went out. */
     shutdown(): void;
     direct?: { host: string; port: number; token?: string };
+    /** Routes reserved for the loopback listener. They are never exposed via Direct. */
+    localRoutes?: Route[];
 }
 
 function decode(segment: string): string {
@@ -51,6 +54,7 @@ export function startServer({
     heartbeatMs,
     shutdown,
     direct,
+    localRoutes,
 }: ServerOptions): Server<SocketData> {
     const { config } = services;
     const token = direct?.token ?? config.token;
@@ -62,7 +66,12 @@ export function startServer({
         shutdown,
         keepOpen: (request: Request) => server.timeout(request, 0),
     };
-    const routes = [...createRoutes(context), ...fsRoutes(context), ...terminalRoutes(context)];
+    const routes = [
+        ...createRoutes(context),
+        ...fsRoutes(context),
+        ...terminalRoutes(context),
+        ...(direct ? [] : (localRoutes ?? [])),
+    ];
 
     async function route(request: Request): Promise<Response> {
         const url = new URL(request.url);

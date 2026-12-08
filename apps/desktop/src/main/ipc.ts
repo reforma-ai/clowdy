@@ -98,6 +98,7 @@ export interface IpcActions {
     /** Where the daemon is, or `undefined` when none answers. */
     getDaemon: () => Promise<DesktopBridge['daemon']>;
     localDirectAddress?: NonNullable<DesktopBridge['localDirectAddress']>;
+    revokeLocalDirectAccess?: NonNullable<DesktopBridge['revokeLocalDirectAccess']>;
     /** The page rendered: an OTA bundle on its first launch stays. */
     ready: () => Promise<void>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
@@ -129,6 +130,7 @@ export function registerIpc(
         setThemeSource,
         getDaemon,
         localDirectAddress,
+        revokeLocalDirectAccess,
         ready,
         restartToUpdate,
         getUpdateStatus,
@@ -145,6 +147,11 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.localDirectAddress, event => {
         assertTrustedSender(event, trustedOrigin);
         return localDirectAddress?.();
+    });
+    ipcMain.handle(IPC_CHANNELS.revokeLocalDirectAccess, event => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!revokeLocalDirectAccess) throw new Error('Remote access settings are unavailable');
+        return revokeLocalDirectAccess();
     });
     ipcMain.handle(IPC_CHANNELS.systemAccessStatus, event => {
         assertTrustedSender(event, trustedOrigin);

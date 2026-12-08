@@ -79,6 +79,16 @@ function callFrom(frame: { url: string } | null, mainFrame: unknown = frame) {
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
+test('only a trusted top frame can revoke this computer’s direct access', async () => {
+    const revoke = vi.fn().mockResolvedValue(undefined);
+    const handler = register({ revokeLocalDirectAccess: revoke }).handlers.get(IPC_CHANNELS.revokeLocalDirectAccess)!;
+    expect(() => handler(callFrom({ url: 'https://example.com' }))).toThrow();
+    expect(() => handler(callFrom({ url: `${TRUSTED}/` }, {}))).toThrow();
+    expect(revoke).not.toHaveBeenCalled();
+    await handler(callFrom({ url: `${TRUSTED}/` }));
+    expect(revoke).toHaveBeenCalledOnce();
+});
+
 describe('daemon communication diagnostics', () => {
     test('logs safe delayed categories once and reports recovery', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

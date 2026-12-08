@@ -823,6 +823,19 @@ function start(): void {
                 return info && daemonAddress(info);
             },
             localDirectAddress: async () => (await attachDaemon(context))?.directAddress,
+            revokeLocalDirectAccess: async () => {
+                const info = await attachDaemon(context);
+                if (!info) throw new Error('Could not reach this computer’s daemon');
+                if (info.directAddress === null) return;
+                if (!info.directAddress) throw new Error('Remote access settings are unavailable');
+                const response = await fetch(`http://127.0.0.1:${info.port}/v1/local/direct/revoke`, {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${info.token}` },
+                    redirect: 'error',
+                    signal: AbortSignal.timeout(5000),
+                });
+                if (response.status !== 204) throw new Error('Could not revoke remote access');
+            },
             ready: () => ota.ready(),
             restartToUpdate: () => ota.restart(),
             getUpdateStatus: () => ({ ...updateStatus }),

@@ -11,6 +11,7 @@ import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { installShimOrWarn } from './cli/shim';
 import { openDatabase } from './db/connection';
+import { isDirectAccessRevoked, revokeDirectAccess } from './db/directAccess';
 import { getPersonalProject, listProjects } from './db/projects';
 import { ensurePersonalProject } from './domain/projects';
 import { createEngines } from './engine';
@@ -370,9 +371,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // Made once startup has got that far; a startup that fails before has none to close.
         let server: ReturnType<typeof startServer> | undefined;
         let directServer: ReturnType<typeof startServer> | undefined;
+        let directClosing: Promise<void> | undefined;
         let backendWorker: BackendWorker | undefined;
         let backendChats: WorkerChats | undefined;
         let removeInfo: (() => void) | undefined;
+        let info: DaemonInfo;
         let unsubscribePower: (() => void) | undefined;
         let stopping: Promise<void> | undefined;
 
@@ -393,6 +396,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // The same for the event log's: a sweep in progress ends between two chunks.
                 await eventLog.stop();
                 await directServer?.stop(true);
+                await directClosing;
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
                 await services.gitClone.stop();
@@ -449,8 +453,27 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             heartbeatMs: options.heartbeatMs,
             // Answer first: stopping closes the connection this request came in on.
             shutdown: () => void setTimeout(() => void stop().then(options.onShutdown), 50),
+            localRoutes: [
+                {
+                    method: 'POST',
+                    pattern: /^\/v1\/local\/direct\/revoke$/,
+                    handle: async () => {
+                        if (stopping) return new Response(null, { status: 503 });
+                        if (!config.direct) return new Response(null, { status: 204 });
+
+                        revokeDirectAccess(store.db, config.direct.token ?? config.token);
+                        const listener = directServer;
+                        directServer = undefined;
+                        if (listener) directClosing = Promise.resolve(listener.stop(true));
+                        info.directAddress = null;
+                        removeInfo = writeDaemonInfo(config.dataDir, info);
+                        await directClosing;
+                        return new Response(null, { status: 204 });
+                    },
+                },
+            ],
         });
-        if (config.direct) {
+        if (config.direct && !isDirectAccessRevoked(store.db, config.direct.token ?? config.token)) {
             directServer = startServer({
                 services,
                 version: VERSION,
@@ -460,13 +483,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 direct: config.direct,
             });
         }
-        const info: DaemonInfo = {
+        info = {
             pid: process.pid,
             port: server.port as number,
             token: config.token,
             protocol: PROTOCOL_VERSION,
             startedAt,
-            directAddress: config.direct ? { host: config.direct.host, port: config.direct.port } : null,
+            directAddress:
+                directServer && config.direct ? { host: config.direct.host, port: config.direct.port } : null,
         };
         removeInfo = writeDaemonInfo(config.dataDir, info);
         // The runs seen at rest since the daemon started: a run that comes to rest has changed its tree as an agent does, outside any request (`treeReadsAfterRest`).

@@ -180,7 +180,11 @@ describe('Machines page', () => {
     });
 
     it('shows copyable connection details for an already configured local listener', async () => {
-        vi.stubGlobal('desktop', { localDirectAddress: async () => ({ host: '192.168.0.2', port: 49152 }) });
+        const revoke = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('desktop', {
+            localDirectAddress: async () => ({ host: '192.168.0.2', port: 49152 }),
+            revokeLocalDirectAccess: revoke,
+        });
         await draw([LOCAL], [MINE], {
             memberships: [{ backendId: LOCAL.backendId!, url: 'u', machineId: MINE.id, pinnedCa: false }],
             links: [],
@@ -191,6 +195,13 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain('49152');
         expect(buttonNamed(document.body, 'Copy host')).toBeDefined();
         expect(buttonNamed(document.body, 'Copy port')).toBeDefined();
+        await press(buttonNamed(document.body, 'Turn off remote access'));
+        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+        expect(revoke).not.toHaveBeenCalled();
+        await act(async () => options.onConfirm());
+        expect(revoke).toHaveBeenCalledOnce();
+        expect(text(document.body)).toContain('Remote access is off');
+        expect(buttonNamed(document.body, 'Copy host')).toBeUndefined();
     });
 
     it('asks before it unpairs, then removes the machine on the backend', async () => {

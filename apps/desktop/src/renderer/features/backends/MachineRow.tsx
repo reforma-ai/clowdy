@@ -197,6 +197,7 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
 function LocalConnectionDetails() {
     const [address, setAddress] = useState<{ host: string; port: number } | null>();
     const [loading, setLoading] = useState(true);
+    const revoke = window.desktop?.revokeLocalDirectAccess;
 
     useEffect(() => {
         let active = true;
@@ -215,6 +216,20 @@ function LocalConnectionDetails() {
             active = false;
         };
     }, []);
+
+    const disable = () =>
+        openConfirmModal({
+            title: 'Turn off remote access?',
+            message: 'Connected devices will lose access to this computer',
+            confirmLabel: 'Turn off',
+            destructive: true,
+            errorIn: 'dialog',
+            onConfirm: async () => {
+                if (!revoke) throw new Error('Remote access settings are unavailable');
+                await revoke();
+                setAddress(null);
+            },
+        });
 
     return (
         <>
@@ -250,6 +265,11 @@ function LocalConnectionDetails() {
                             <CopyButton size="xs" value={String(address.port)} aria-label="Copy port" />
                         </div>
                     </FormField>
+                    {revoke && (
+                        <Button variant="filled" color="secondary" onPress={disable}>
+                            Turn off remote access
+                        </Button>
+                    )}
                 </>
             )}
         </>

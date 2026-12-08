@@ -75,6 +75,45 @@ test('separate credentials cannot authenticate on the other listener', async () 
     }
 });
 
+test('local revocation closes the existing direct listener and persists across restart', async () => {
+    const reserve = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const port = reserve.port as number;
+    await reserve.stop(true);
+    const directToken = 'b'.repeat(64);
+    const directUrl = `http://127.0.0.1:${port}`;
+    const revokePath = '/v1/local/direct/revoke';
+    let h = await startHarness({ token, direct: { host: '127.0.0.1', port, token: directToken } });
+    const auth = (value: string) => ({ authorization: `Bearer ${value}` });
+    const post = (url: string, value: string) => fetch(`${url}${revokePath}`, { method: 'POST', headers: auth(value) });
+    const health = () => fetch(`${directUrl}/v1/health`, { headers: auth(directToken) });
+    try {
+        expect((await health()).status).toBe(200);
+        expect((await post(directUrl, directToken)).status).toBe(404);
+        expect((await post(h.url, directToken)).status).toBe(401);
+        const response = await fetch(`${directUrl}/v1/events`, { headers: auth(directToken) });
+        expect(response.status).toBe(200);
+        expect((await post(h.url, token)).status).toBe(204);
+        const streamClosed = await Promise.race([
+            response.text().then(
+                () => true,
+                () => true
+            ),
+            Bun.sleep(1000).then(() => false),
+        ]);
+        expect(streamClosed).toBe(true);
+        await expect(health()).rejects.toThrow();
+        expect(h.daemon.info.directAddress).toBeNull();
+        expect((await h.fetch('/v1/snapshot')).status).toBe(200);
+        await h.stop();
+        h = await restartHarness(h);
+        await expect(health()).rejects.toThrow();
+        expect(h.daemon.info.directAddress).toBeNull();
+        expect((await h.fetch('/v1/snapshot')).status).toBe(200);
+    } finally {
+        await h.stop();
+    }
+});
+
 test('direct and loopback coexist and rotation rejects the old token after restart', async () => {
     const reserve = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
     const port = reserve.port as number;

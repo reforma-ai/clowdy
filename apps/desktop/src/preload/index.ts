@@ -213,6 +213,7 @@ const desktop: DesktopBridge = {
     remote,
     backends,
     localDirectAddress: () => ipcRenderer.invoke(IPC_CHANNELS.localDirectAddress),
+    revokeLocalDirectAccess: () => ipcRenderer.invoke(IPC_CHANNELS.revokeLocalDirectAccess),
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
             if (
