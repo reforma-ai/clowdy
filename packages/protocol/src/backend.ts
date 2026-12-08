@@ -1,4 +1,4 @@
-import type { BackendSettingsDocument } from './backendSettings';
+import type { BackendResolvedSettings, BackendSettingsDocument } from './backendSettings';
 import type { AiMember, StreamItem, TaskAssignee } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
@@ -57,6 +57,8 @@ export type BackendAuditAction =
     | 'invitation.accepted'
     | 'invitation.revoked'
     | 'invitation.expired'
+    | 'space.created'
+    | 'space.updated'
     | 'organization.created'
     | 'membership.set'
     | 'membership.removed'
@@ -88,6 +90,7 @@ export interface BackendAuditEvent {
     detail: Record<string, unknown>;
 }
 export interface BackendSpace {
+    archivedAt?: number | null;
     id: BackendSpaceId;
     teamId: BackendTeamId;
     name: string;
@@ -679,6 +682,18 @@ export interface BackendBrowserDirectory {
     spaces: BackendSpace[];
 }
 export interface BackendAuthRoutes {
+    'POST /auth/spaces': { body: { teamId: string; name: string }; response: BackendSpace };
+    'POST /auth/spaces/update': {
+        body: { teamId: string; spaceId: string; name?: string; archived?: boolean };
+        response: BackendSpace;
+    };
+    'GET /auth/space-settings': { query: { spaceId: string }; response: BackendResolvedSettings };
+    'POST /auth/space-settings': {
+        body: BackendSettingsDocument & { spaceId: string };
+        response: BackendSettingsDocument;
+    };
+    'GET /auth/preferences': { response: BackendSettingsDocument };
+    'POST /auth/preferences': { body: BackendSettingsDocument; response: BackendSettingsDocument };
     'GET /auth/directory': { response: BackendBrowserDirectory };
     'GET /auth/policy': { query: { teamId: string }; response: BackendSettingsDocument };
     'POST /auth/policy': {

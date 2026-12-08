@@ -112,9 +112,15 @@ export class BackendAuthHttp {
                 return reply({
                     account,
                     organizations: this.auth.store.teams(actor),
-                    spaces: this.auth.store.spaces(actor),
+                    spaces: this.auth.store.spaces(actor, true),
                 });
             }
+            if (path === '/auth/preferences')
+                return reply(new BackendSettingsService(this.auth.store).get(actor, 'user'));
+            if (path === '/auth/space-settings')
+                return reply(
+                    new BackendSettingsService(this.auth.store).resolved(actor, url.searchParams.get('spaceId') ?? '')
+                );
             if (path === '/auth/policy')
                 return reply(
                     new BackendSettingsService(this.auth.store).get(actor, 'team', url.searchParams.get('teamId') ?? '')
@@ -141,6 +147,31 @@ export class BackendAuthHttp {
         } else {
             if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
                 throw new BackendError('forbidden');
+            if (path === '/auth/spaces') {
+                if (Object.keys(body).some(key => !['teamId', 'name'].includes(key))) throw new BackendError('invalid');
+                return reply(this.auth.store.createSpace(actor, string('teamId'), string('name')));
+            }
+            if (path === '/auth/spaces/update') {
+                const { teamId, spaceId, ...changes } = body;
+                return reply(this.auth.store.updateSpace(actor, string('teamId'), string('spaceId'), changes));
+            }
+            if (path === '/auth/preferences' || path === '/auth/space-settings') {
+                const isSpace = path === '/auth/space-settings';
+                if (
+                    Object.keys(body).some(
+                        key => !['values', 'revision', ...(isSpace ? ['spaceId'] : [])].includes(key)
+                    )
+                )
+                    throw new BackendError('invalid');
+                return reply(
+                    new BackendSettingsService(this.auth.store).put(
+                        actor,
+                        isSpace ? 'space' : 'user',
+                        isSpace ? string('spaceId') : undefined,
+                        { values: body.values, revision: body.revision }
+                    )
+                );
+            }
             if (path === '/auth/policy') {
                 if (Object.keys(body).some(key => !['teamId', 'values', 'revision'].includes(key)))
                     throw new BackendError('invalid');

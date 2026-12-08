@@ -125,9 +125,10 @@ export class BackendTasks {
             .immediate();
     }
 
-    private write<T>(spaceId: string, work: () => T): T {
+    private write<T>(spaceId: string, work: () => T, completion = false): T {
         return this.db
             .transaction(() => {
+                if (!completion) this.store.assertSpaceWritable(spaceId);
                 const result = work();
                 this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [spaceId]);
                 return result;
@@ -721,26 +722,30 @@ export class BackendTasks {
             throw invalid('A claim becomes accepted, failed or released');
         const why = reason === undefined ? null : text(reason, 'The reason', 2000).trim() || null;
         if (state === 'failed' && !why) throw invalid('A failed claim needs its reason');
-        return this.write(spaceId, () => {
-            const claim = this.db
-                .query(
-                    'SELECT task_claims.* FROM task_claims JOIN tasks ON tasks.id=task_claims.taskId WHERE task_claims.id=? AND tasks.spaceId=?'
-                )
-                .get(claimId, spaceId) as ClaimRow | null;
-            if (!claim || claim.machineId !== machine.id) throw new BackendError('not_found', 'Claim not found');
-            if (claim.state === state) return this.claimOf(claim, spaceId);
-            if (claim.state === 'failed' || claim.state === 'released')
-                throw new BackendError('conflict', `The claim is already ${claim.state}`);
-            if (state === 'accepted') this.startable(spaceId, claim.taskId);
-            const now = Date.now();
-            this.db.run('UPDATE task_claims SET state=?, reason=?, updatedAt=? WHERE id=?', [
-                state,
-                why,
-                now,
-                claim.id,
-            ]);
-            return this.claimOf({ ...claim, state, reason: why, updatedAt: now }, spaceId);
-        });
+        return this.write(
+            spaceId,
+            () => {
+                const claim = this.db
+                    .query(
+                        'SELECT task_claims.* FROM task_claims JOIN tasks ON tasks.id=task_claims.taskId WHERE task_claims.id=? AND tasks.spaceId=?'
+                    )
+                    .get(claimId, spaceId) as ClaimRow | null;
+                if (!claim || claim.machineId !== machine.id) throw new BackendError('not_found', 'Claim not found');
+                if (claim.state === state) return this.claimOf(claim, spaceId);
+                if (claim.state === 'failed' || claim.state === 'released')
+                    throw new BackendError('conflict', `The claim is already ${claim.state}`);
+                if (state === 'accepted') this.startable(spaceId, claim.taskId);
+                const now = Date.now();
+                this.db.run('UPDATE task_claims SET state=?, reason=?, updatedAt=? WHERE id=?', [
+                    state,
+                    why,
+                    now,
+                    claim.id,
+                ]);
+                return this.claimOf({ ...claim, state, reason: why, updatedAt: now }, spaceId);
+            },
+            state !== 'accepted'
+        );
     }
 
     addLocation(

@@ -150,7 +150,6 @@ export class BackendChats {
     }
 
     createFolder(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>): BackendFolder {
-        this.member(actor, spaceId);
         const name = nameOf(body.name as string);
         let gitUrl: string | null = null;
         if (body.gitUrl !== undefined) {
@@ -166,9 +165,21 @@ export class BackendChats {
                 throw invalid('The Git URL must be a remote without credentials');
             gitUrl = body.gitUrl;
         }
-        const row = { id: newId('fld'), spaceId, name, gitUrl };
-        this.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [row.id, spaceId, name, gitUrl, Date.now()]);
-        return this.folder(row);
+        return this.db
+            .transaction(() => {
+                this.member(actor, spaceId);
+                this.store.assertSpaceWritable(spaceId);
+                const row = { id: newId('fld'), spaceId, name, gitUrl };
+                this.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
+                    row.id,
+                    spaceId,
+                    name,
+                    gitUrl,
+                    Date.now(),
+                ]);
+                return this.folder(row);
+            })
+            .immediate();
     }
 
     // Chats
@@ -378,6 +389,8 @@ export class BackendChats {
     }
 
     preflightCreate(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>) {
+        this.member(actor, spaceId);
+        this.store.assertSpaceWritable(spaceId);
         printable(body.commandId, 'commandId');
         const machineId = printable(body.machineId, 'machineId');
         const identities = this.initialIdentities(actor, spaceId, machineId, body.gitIdentities);
@@ -410,6 +423,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): { chat: BackendChat; command: BackendChatCommand } {
         const { space, userId } = this.member(actor, spaceId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const machineId = printable(body.machineId, 'machineId');
         const gitIdentities = this.initialIdentities(actor, spaceId, machineId, body.gitIdentities);
@@ -562,6 +576,7 @@ export class BackendChats {
 
     send(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const attachments = attachmentsOf(body.attachments);
         const text = attachments && body.text === '' ? '' : messageText(body.text);
@@ -587,6 +602,7 @@ export class BackendChats {
     /** Rewrites the chat from one of the caller's own messages, as the daemon's `chat.edit` does. */
     edit(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
         const text = messageText(body.text);
@@ -641,6 +657,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): { chat: BackendChat; command: BackendChatCommand } {
         const { row: source, userId } = this.readRow(actor, spaceId, chatId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
         const visibility = body.visibility ?? source.visibility;
@@ -724,6 +741,7 @@ export class BackendChats {
         body: Record<string, unknown>
     ): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
+        this.store.assertSpaceWritable(spaceId);
         const commandId = printable(body.commandId, 'commandId');
         const itemId = printable(body.itemId, 'itemId');
         return this.db

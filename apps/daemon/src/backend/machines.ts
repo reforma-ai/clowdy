@@ -410,6 +410,10 @@ export class BackendMachines {
                 .query('SELECT 1 FROM machine_grants WHERE machineId=? AND spaceId=?')
                 .get(machine.id, spaceId);
             if (!granted || !this.store.access.canUseSpace(spaceId, machine.ownerUserId)) return 'forbidden';
+            const space = this.db.query('SELECT archivedAt FROM spaces WHERE id=?').get(spaceId) as {
+                archivedAt: number | null;
+            };
+            if (op !== 'chat.cancel' && space.archivedAt !== null) return 'conflict';
         }
         return null;
     }

@@ -48,6 +48,7 @@ export class BackendSettingsService {
         return this.store.db
             .transaction(() => {
                 const subject = this.subject(actor, scope, id, true);
+                if (scope === 'space') this.store.assertSpaceWritable(subject);
                 if (Object.keys(body).some(key => key !== 'values' && key !== 'revision'))
                     throw new BackendError('invalid');
                 const parsed = backendSettingsSchema.safeParse(body.values);

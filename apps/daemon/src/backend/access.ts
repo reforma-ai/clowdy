@@ -50,7 +50,7 @@ export class BackendAccess {
     spacesOf(userId: string): BackendSpace[] {
         return this.db
             .query(
-                `SELECT spaces.id, spaces.teamId, spaces.name FROM spaces WHERE ${spaceAccessSql('?', 'spaces.id', 'spaces.teamId')} ORDER BY spaces.id`
+                `SELECT spaces.id, spaces.teamId, spaces.name, spaces.archivedAt FROM spaces WHERE ${spaceAccessSql('?', 'spaces.id', 'spaces.teamId')} ORDER BY spaces.id`
             )
             .all(userId) as BackendSpace[];
     }

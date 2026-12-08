@@ -134,15 +134,17 @@ it.each([
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
         if (init.method === 'POST') writes.push(url);
         return Response.json(
-            url === '/auth/directory'
-                ? { account: { id: 'account', name: 'Account' }, organizations: [], spaces: [] }
-                : url === '/auth/session'
-                  ? { backendId: 'backend', userId: 'account', csrf: 'proof', expiresAt: 1 }
-                  : url === '/auth/sessions'
-                    ? [{ id: 'browser-session', expiresAt: 1 }]
-                    : url === '/auth/credentials'
-                      ? [{ id: 'desktop-credential', expiresAt: null }]
-                      : { ok: true }
+            url === '/auth/preferences'
+                ? { values: {}, revision: 0 }
+                : url === '/auth/directory'
+                  ? { account: { id: 'account', name: 'Account' }, organizations: [], spaces: [] }
+                  : url === '/auth/session'
+                    ? { backendId: 'backend', userId: 'account', csrf: 'proof', expiresAt: 1 }
+                    : url === '/auth/sessions'
+                      ? [{ id: 'browser-session', expiresAt: 1 }]
+                      : url === '/auth/credentials'
+                        ? [{ id: 'desktop-credential', expiresAt: null }]
+                        : { ok: true }
         );
     });
     const { App } = await import('./App');
