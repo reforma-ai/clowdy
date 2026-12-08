@@ -18,7 +18,12 @@ function App() {
     const root = useRef<HTMLDivElement>(null);
     const current = useRef<string | undefined>(undefined);
     useEffect(() => {
-        const receive = (next: AnnotationSurfaceModel) => {
+        const receive = (next: AnnotationSurfaceModel | null) => {
+            if (!next) {
+                current.current = undefined;
+                setModel(undefined);
+                return;
+            }
             document.documentElement.classList.toggle('dark', next.dark);
             if (current.current !== next.id) {
                 current.current = next.id;
@@ -52,6 +57,7 @@ function App() {
                 <AnnotationPreviewCard {...model} />
             ) : (
                 <AnnotationComposerCard
+                    key={model.id}
                     model={{ ...model, text }}
                     onAction={action => {
                         if (action.type === 'text') setText(action.text);

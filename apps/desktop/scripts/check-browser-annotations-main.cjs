@@ -288,6 +288,7 @@ async function checkRealComposer() {
             view =>
                 view.webContents &&
                 !view.webContents.isDestroyed() &&
+                view.getVisible() &&
                 view.webContents.getURL().includes('annotation-overlay.html')
         );
     const visibleEditor = async () => {
@@ -493,11 +494,13 @@ async function checkRealComposer() {
         };
         click(80, 40);
         await wait(visibleEditor);
+        const warmEditor = child();
         click(550, 300);
         await wait(async () => !child());
         assert.equal(await contents.executeJavaScript('window.clicks||0'), 0);
         click(80, 40);
         await wait(visibleEditor);
+        assert.equal(child(), warmEditor, 'the editor view is reused after dismissal');
         const typeDraft = async text =>
             child().webContents.executeJavaScript(`(() => {
             const field = document.querySelector('textarea');
@@ -780,6 +783,7 @@ async function checkRealComposer() {
                 view =>
                     view.webContents &&
                     !view.webContents.isDestroyed() &&
+                    view.getVisible() &&
                     view.webContents.getURL().includes('annotation-overlay.html')
             );
         await wait(

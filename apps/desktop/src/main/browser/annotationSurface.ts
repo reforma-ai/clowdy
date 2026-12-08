@@ -27,6 +27,15 @@ type Entry = {
 };
 const entries = new Map<number, { editor: Entry; footer: Entry }>();
 const children = new Map<number, Entry>();
+let warmOptions: { preload: string; offscreen: boolean } | undefined;
+
+function clear(entry: Entry) {
+    entry.model = undefined;
+    entry.bounds = null;
+    entry.focused = false;
+    update(entry);
+    if (entry.ready) entry.view?.webContents.send(ANNOTATION_SURFACE.state, null);
+}
 
 function dispose(entry: Entry) {
     const view = entry.view;
@@ -124,6 +133,9 @@ export function attachAnnotationSurface(parent: BrowserWindow, releaseSpace?: En
 export function setAnnotationSurfacePageVisible(parent: BrowserWindow, visible: boolean) {
     if (parent.isDestroyed() || !parent.webContents) return;
     const slots = entries.get(parent.webContents.id);
+    if (visible && slots && warmOptions && !slots.editor.view) {
+        void create(slots.editor, warmOptions.preload, warmOptions.offscreen).catch(() => undefined);
+    }
     if (slots)
         for (const entry of Object.values(slots)) {
             if (entry.pageVisible !== visible) {
@@ -176,6 +188,7 @@ function validModel(id: string, model: AnnotationSurfaceModel) {
     return (
         model &&
         model.id === id &&
+        (model.origin === undefined || ['left', 'right', 'top', 'bottom'].includes(model.origin)) &&
         (model.preview === undefined || typeof model.preview === 'boolean') &&
         (model.footer === undefined ||
             (model.footer !== null &&
@@ -218,6 +231,7 @@ export function registerAnnotationSurfaceIpc(
     preload = path.join(app.getAppPath(), 'dist/preload/annotationSurface.cjs'),
     offscreen = false
 ) {
+    warmOptions = { preload, offscreen };
     ipc.handle(
         ANNOTATION_SURFACE.set,
         async (event, id: string, model: AnnotationSurfaceModel | null, bounds: BrowserBounds | null) => {
@@ -225,13 +239,13 @@ export function registerAnnotationSurfaceIpc(
             if (!slots || !trusted(event) || typeof id !== 'string' || id.length > 100)
                 throw new Error('Untrusted sender');
             if (model === null) {
-                for (const entry of Object.values(slots)) if (entry.model?.id === id) dispose(entry);
+                for (const entry of Object.values(slots)) if (entry.model?.id === id) clear(entry);
                 return;
             }
             const entry = model.footer ? slots.footer : slots.editor;
             if (!validModel(id, model) || !validBounds(bounds, entry.parent))
                 throw new Error('Invalid annotation surface');
-            if (entry.model && entry.model.id !== id) dispose(entry);
+            if (entry.model && entry.model.id !== id) clear(entry);
             const modelChanged = JSON.stringify(entry.model) !== JSON.stringify(model);
             entry.model = model;
             entry.bounds = bounds;

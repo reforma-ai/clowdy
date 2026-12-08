@@ -11,6 +11,7 @@ export interface AnnotationSurfaceModel {
     id: string;
     text: string;
     preview?: boolean;
+    origin?: 'left' | 'right' | 'top' | 'bottom';
     footer?: { count: number; canDiscard: boolean };
     warning?: number;
     editing: boolean;
@@ -32,6 +33,6 @@ export interface AnnotationSurfaceBridge {
 }
 export interface AnnotationSurfaceChildBridge {
     ready(): Promise<AnnotationSurfaceModel | null>;
-    onState(listener: (model: AnnotationSurfaceModel) => void): () => void;
+    onState(listener: (model: AnnotationSurfaceModel | null) => void): () => void;
     action(id: string, action: AnnotationSurfaceAction): void;
 }
