@@ -56,14 +56,14 @@ clowdy-server roles set daemon,backend    # start the roles added, stop and disa
 
 `install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
 
-The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. A backend database of schema 9 is upgraded to schema 10 at its first start on a newer release, other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
+The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 and 10 upgrade to schema 11 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
 
 The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
 
 Administration and pairing, on the host:
 
 ```sh
-clowdy-server backend admin users                     # also user-create, user-disable, user-enable, credential-reset, audit
+clowdy-server backend admin users                     # also user-create, user-disable, user-enable, account-setup, account-recover, credential-reset, audit
 clowdy-server backend admin org-create <name> <admin-user-id>   # an Organization with its first administrator
 clowdy-server backend admin member-set <org-id> <user-id> member <space-id>,<space-id>   # Selected Spaces; `all` for every Space
 clowdy-server backend admin pairing-create <user-id>  # a one-time code, 10 minutes
@@ -201,18 +201,62 @@ If restart fails, check `clowdy-server logs`: the IP must be assigned to this ho
 
 ## Web pages
 
-The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/` and the files under `/assets/`. In this release there is one static page that says the backend serves web pages. It has no sign-in, reads no data, sets no cookies and calls no API. The desktop app's local backend and a backend run from the sources have no `web/` folder and serve no page; `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points a backend at another build of `apps/web`.
+The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/` and the files under `/assets/`. The page supports individual account setup, recovery, sign-in, session revocation and desktop consent. Organization invitations and administration are later stages. The desktop app's local backend and a backend run from the sources have no `web/` folder and serve no page; `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points a backend at another build of `apps/web`.
 
-Only those files answer, and only to `GET` and `HEAD` from an allowed host. Every other request meets the API's checks as before, so the API still refuses any request from a browser (one with an `Origin`). The pages come with a content security policy that allows only the backend's own files, `no-referrer`, `nosniff` and no framing.
+Only those files answer, and only to `GET` and `HEAD` from an allowed host. The dedicated `/auth/*` boundary accepts same-origin browser requests with its session proof and CSRF protection. Native `/v1/*` routes still refuse browser Origins. The pages come with a content security policy that allows only the backend's own files, `no-referrer`, `nosniff` and no framing.
 
 To open the page:
 
 - **Through SSH**, with the backend on loopback (the default): `ssh -N -L 127.0.0.1:8080:127.0.0.1:<CLOWDY_BACKEND_PORT> me@host` on your computer, then open `http://127.0.0.1:8080/`. The traffic is plain HTTP only inside the tunnel. No certificate is involved.
 - **Directly over TLS**, with `CLOWDY_BACKEND_HOST`, the certificate and `CLOWDY_BACKEND_ALLOWED_HOSTS` set as in Roles: open `https://<name>:<port>/`, where `<name>` is the host's address or a name in `CLOWDY_BACKEND_ALLOWED_HOSTS`. Any other name gets 403. The name must resolve on the browser's computer and on the host, and the certificate's subject alternative names must hold it.
 
-The browser must trust the certificate. Use one from an authority it already trusts (`tailscale cert` gives one for a `ts.net` name), or add your own authority or self-signed certificate to the trust store of the computer that runs the browser: on macOS, Keychain Access with **Always Trust**; on Windows, Trusted Root Certification Authorities; on Linux, the system store or the browser's own (Firefox keeps a store of its own everywhere). Do not click through a certificate warning: later pages will carry a sign-in.
+The browser must trust the certificate. Use one from an authority it already trusts (`tailscale cert` gives one for a `ts.net` name), or add your own authority or self-signed certificate to the trust store of the computer that runs the browser: on macOS, Keychain Access with **Always Trust**; on Windows, Trusted Root Certification Authorities; on Linux, the system store or the browser's own (Firefox keeps a store of its own everywhere). Do not click through a certificate warning: the page carries account credentials.
 
 At the commit that added the pages, the package was built for linux-arm64, installed with the backend role in a Docker Ubuntu 24.04 host (`test-host/host.sh`), upgraded to two later builds, and opened in a separate headless Google Chrome on macOS with a new profile. Through an SSH tunnel to the loopback backend, and over TLS by hostname with a disposable self-signed certificate, the page rendered with the design system's styles and Onest font in light and dark, with no console error, no content policy violation, no cookie and no storage. Without trusting the certificate, Chrome refused the page (`ERR_CERT_AUTHORITY_INVALID`) and curl exited 60. Through the same listener, the API answered 403 to a request with an `Origin`, 401 to one without a credential, and an unknown host name got 403. Not run: x64, other distributions, a Tailscale or public authority certificate, a trust store set up by hand, Safari, Firefox, Windows and Linux browsers.
+
+### Account setup and desktop sign-in
+
+Use the administrative CLI on the backend host; no mail service is required:
+
+```sh
+clowdy-server backend admin user-create Alice
+clowdy-server backend admin org-create Example <user-id>
+clowdy-server backend admin account-setup <user-id>
+```
+
+`user-create` returns the user ID and a member credential. Keep credentials private.
+`org-create` makes that user the first Organization administrator. `account-setup`
+returns a one-use token, valid for 30 minutes. Give the intended person a link to
+`<backend-origin>/#setup=<token>` through a private channel. The page removes the
+fragment immediately and asks for a login and a password of 12–256 characters.
+There is no public registration. Existing token-only users use the same setup path.
+
+For recovery, run `account-recover <user-id>` and deliver the new link in the same
+way. Saving the password consumes the link and revokes existing browser sessions
+and member credentials. Both commands replace outstanding links for that account.
+An administrator can disable an account with `user-disable <user-id>`.
+
+In desktop Settings → Backends, add the backend address and choose browser sign-in.
+Type the code shown in Clowdy into the browser consent form. The browser sends no
+reusable credential through navigation; main stores the returned desktop credential
+in protected storage. Cancelling stops the pending request. Sign out revokes that
+credential; if the backend cannot answer, retry when it is available. Sign out
+before removing a connection when you also want to revoke its credential: Remove
+forgets it locally. Signing in again replaces and revokes the previous credential,
+including a pasted member credential that another device might share.
+
+Browser sessions last seven days; desktop sign-in credentials last 90 days.
+Legacy and CLI-issued member credentials retain their existing lifetime until
+revoked. The web page can revoke individual sessions or credentials, or all account
+access. Machine enrollment remains separate. Local solo startup needs no sign-in.
+
+Stage 2 was checked in Chrome 158 on disposable loopback backends, including two
+backends on the same host, setup/recovery, typed desktop consent and revocation.
+The earlier static-page package/TLS checks above do not establish authenticated TLS
+or packaged schema-11 upgrade coverage. See
+[the authentication contract](../../../.briefback/team-administration/auth-contract.md)
+and [browser lifecycle evidence](../../../.briefback/team-administration/browser-lifecycle-checks.md)
+for current checks and remaining gaps.
 
 ## Where things are
 
