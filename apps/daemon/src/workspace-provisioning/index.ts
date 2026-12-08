@@ -1,0 +1,250 @@
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
+
+import { inheritedEnv } from '../process/env';
+import { runProgram } from '../process/run';
+
+import type { BackendScope } from '@clowdy/protocol';
+
+export interface PortableFolder {
+    id: string;
+    /** No physical path in a portable definition. Local paths are allowed only for fixtures. */
+    git?: { url: string };
+}
+export interface FolderLink extends BackendScope {
+    folderId: string;
+    /** Worker-local configuration, never accepted from a routed execution payload. */
+    rootPath: string;
+}
+export interface ProvisionRequest extends BackendScope {
+    folders: readonly PortableFolder[];
+    workspace: { mode: 'root' } | { mode: 'worktree'; folderId: string; workspaceId: string; base: string };
+}
+export interface ProvisionedFolder {
+    folderId: string;
+    rootPath: string;
+    path: string;
+    source: 'linked' | 'managed';
+    dirty: boolean;
+}
+export class ProvisionError extends Error {
+    constructor(
+        public readonly code: 'invalid' | 'unmapped' | 'busy' | 'conflict' | 'git_failed',
+        message: string
+    ) {
+        super(message);
+        this.name = 'ProvisionError';
+    }
+}
+const key = (...ids: string[]) => createHash('sha256').update(JSON.stringify(ids)).digest('hex');
+async function exists(path: string): Promise<boolean> {
+    try {
+        await lstat(path);
+        return true;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+    }
+}
+function nonempty(value: string): void {
+    if (typeof value !== 'string' || !value.trim() || value.includes('\0'))
+        throw new ProvisionError('invalid', 'A stable nonempty identifier is required');
+}
+
+function validateRequest(value: unknown): asserts value is ProvisionRequest {
+    const request = value as ProvisionRequest | null;
+    if (
+        !request ||
+        typeof request !== 'object' ||
+        !Array.isArray(request.folders) ||
+        !request.workspace ||
+        !['root', 'worktree'].includes(request.workspace.mode)
+    )
+        throw new ProvisionError('invalid', 'Invalid workspace request');
+    nonempty(request.backendId);
+    nonempty(request.spaceId);
+    for (const folder of request.folders) {
+        if (
+            !folder ||
+            typeof folder !== 'object' ||
+            (folder.git !== undefined && (!folder.git || typeof folder.git !== 'object'))
+        )
+            throw new ProvisionError('invalid', 'Invalid folder definition');
+    }
+}
+
+/** Managed paths must never follow a replaced directory or checkout symlink. */
+async function managedDirectory(path: string): Promise<void> {
+    await mkdir(path, { recursive: true });
+    if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path)
+        throw new ProvisionError('conflict', 'A managed directory was replaced');
+}
+
+/** One instance per worker. State lives only below this worker's dedicated managed directory. */
+export class WorkspaceProvisioner {
+    private root: string;
+    constructor(
+        managedRoot: string,
+        private readonly links: readonly FolderLink[] = []
+    ) {
+        if (!isAbsolute(managedRoot)) throw new ProvisionError('invalid', 'Managed root must be absolute');
+        this.root = resolve(managedRoot);
+    }
+
+    private async git(cwd: string, args: string[]): Promise<string> {
+        const result = await runProgram('git', ['-c', 'core.hooksPath=', ...args], {
+            cwd,
+            env: { ...inheritedEnv(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+            timeoutMs: 120_000,
+            untilGone: true,
+            stopSignal: 'SIGTERM',
+        });
+        // Do not expose remote URLs, credentials or Git's raw output in routed errors.
+        if (result.code !== 0 || result.error || result.timedOut)
+            throw new ProvisionError('git_failed', 'Git could not prepare the workspace');
+        return result.stdout.trimEnd();
+    }
+
+    private async locked<T>(id: string, action: () => Promise<T>): Promise<T> {
+        const locks = join(this.root, 'locks');
+        await managedDirectory(locks);
+        const lock = join(locks, id);
+        try {
+            await mkdir(lock);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+                throw new ProvisionError('busy', 'Workspace provisioning is already running');
+            throw error;
+        }
+        try {
+            return await action();
+        } finally {
+            await rm(lock, { recursive: true });
+        }
+    }
+
+    async prepare(request: ProvisionRequest): Promise<ProvisionedFolder[]> {
+        validateRequest(request);
+        await mkdir(this.root, { recursive: true });
+        this.root = await realpath(this.root);
+        nonempty(request.backendId);
+        nonempty(request.spaceId);
+        const ids = new Set<string>();
+        for (const folder of request.folders) {
+            nonempty(folder.id);
+            if (ids.has(folder.id)) throw new ProvisionError('invalid', 'Duplicate folder identity');
+            ids.add(folder.id);
+            if (folder.git) nonempty(folder.git.url);
+        }
+        if (request.workspace.mode === 'worktree') {
+            nonempty(request.workspace.workspaceId);
+            nonempty(request.workspace.base);
+            if (!ids.has(request.workspace.folderId)) throw new ProvisionError('invalid', 'Unknown workspace folder');
+        }
+        const results: ProvisionedFolder[] = [];
+        for (const folder of request.folders) {
+            const id = key(request.backendId, request.spaceId, folder.id);
+            results.push(await this.locked(id, () => this.folder(request, folder, id)));
+        }
+        return results;
+    }
+
+    private async folder(request: ProvisionRequest, folder: PortableFolder, id: string): Promise<ProvisionedFolder> {
+        const links = this.links.filter(
+            link =>
+                link.backendId === request.backendId && link.spaceId === request.spaceId && link.folderId === folder.id
+        );
+        if (links.length > 1) throw new ProvisionError('conflict', 'Multiple roots are linked to this folder');
+        let rootPath: string;
+        const container = join(this.root, 'folders', id);
+        if (links[0]) {
+            if (!isAbsolute(links[0].rootPath)) throw new ProvisionError('invalid', 'Linked root must be absolute');
+            rootPath = await realpath(links[0].rootPath);
+            if (!(await lstat(rootPath)).isDirectory())
+                throw new ProvisionError('invalid', 'Linked root is not a folder');
+        } else {
+            if (!folder.git) throw new ProvisionError('unmapped', 'This folder needs an explicit machine mapping');
+            await managedDirectory(join(this.root, 'folders'));
+            await managedDirectory(container);
+            rootPath = join(container, 'repository');
+            const marker = join(container, 'source.json');
+            if (await exists(rootPath)) {
+                await managedDirectory(rootPath);
+                if (!(await exists(marker)) || (await readFile(marker, 'utf8')) !== JSON.stringify(folder.git))
+                    throw new ProvisionError('conflict', 'The managed checkout has another or unknown source');
+            } else {
+                // Git owns only this fresh destination; no existing checkout is ever cleaned or reset.
+                try {
+                    await this.git(container, ['clone', '--', folder.git.url, rootPath]);
+                } catch (error) {
+                    await rm(rootPath, { recursive: true, force: true });
+                    throw error;
+                }
+                await writeFile(marker, JSON.stringify(folder.git));
+            }
+        }
+        if (folder.git) {
+            const top = await this.git(rootPath, ['rev-parse', '--show-toplevel']);
+            if ((await realpath(top)) !== (await realpath(rootPath)))
+                throw new ProvisionError('conflict', 'The linked path must be a repository root');
+        }
+        let path = rootPath;
+        const choice = request.workspace;
+        if (choice.mode === 'worktree' && choice.folderId === folder.id) {
+            if (!folder.git) throw new ProvisionError('invalid', 'A worktree requires a Git folder');
+            const workspaceKey = key(request.backendId, request.spaceId, folder.id, choice.workspaceId);
+            path = join(this.root, 'worktrees', workspaceKey);
+            const branch = `clowdy/${workspaceKey}`;
+            const listed = await this.git(rootPath, ['worktree', 'list', '--porcelain', '-z']);
+            const registered = listed.split('\0\0').some(entry => {
+                const lines = entry.split('\0');
+                return lines.includes(`worktree ${path}`) && lines.includes(`branch refs/heads/${branch}`);
+            });
+            if (await exists(path)) {
+                await managedDirectory(path);
+                if (!registered) throw new ProvisionError('conflict', 'The workspace path is already occupied');
+            } else {
+                if (registered) throw new ProvisionError('conflict', 'The registered worktree is missing');
+                // Accept a branch or remote branch, never an option or an ambiguous tag.
+                await this.git(rootPath, ['check-ref-format', '--branch', choice.base]);
+                const local = `refs/heads/${choice.base}`;
+                const remote = `refs/remotes/${choice.base}`;
+                const readRef = async (ref: string): Promise<string | undefined> => {
+                    const output = await this.git(rootPath, [
+                        'for-each-ref',
+                        '--format=%(refname)%00%(objectname)',
+                        ref,
+                    ]);
+                    return output
+                        .split('\n')
+                        .find(line => line.startsWith(`${ref}\0`))
+                        ?.split('\0')[1];
+                };
+                let commit = await readRef(local);
+                if (!commit) {
+                    const slash = choice.base.indexOf('/');
+                    if (slash < 1) throw new ProvisionError('invalid', 'The base branch is unavailable');
+                    const remoteName = choice.base.slice(0, slash);
+                    const branchName = choice.base.slice(slash + 1);
+                    await this.git(rootPath, [
+                        'fetch',
+                        '--no-tags',
+                        '--',
+                        remoteName,
+                        `+refs/heads/${branchName}:${remote}`,
+                    ]);
+                    commit = await readRef(remote);
+                }
+                if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit))
+                    throw new ProvisionError('invalid', 'The base branch is unavailable');
+                await managedDirectory(join(this.root, 'worktrees'));
+                await this.git(rootPath, ['worktree', 'add', '-b', branch, '--', path, commit]);
+            }
+        }
+        const dirty = folder.git
+            ? Boolean(await this.git(path, ['status', '--porcelain', '--untracked-files=normal']))
+            : false;
+        return { folderId: folder.id, rootPath, path, source: links.length ? 'linked' : 'managed', dirty };
+    }
+}
