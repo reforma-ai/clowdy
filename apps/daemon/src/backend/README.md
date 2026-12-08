@@ -11,6 +11,8 @@ CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts membe
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts member-remove TEAM_ID USER_ID
 ```
 
+On a Linux host, the server package runs this as the `backend` role, beside or instead of the daemon, with its own service, settings file and data folder, and wraps the CLI below as `clowdy-server backend admin` (`../../server/README.md`, Roles; macOS and Windows hosts are covered there too).
+
 Use a dedicated directory, separate from `CLOWDY_DATA_DIR`. The process generates a default user and personal team, saves their credentials and an administrative credential in `local-credentials.json` (0600), and publishes its listening port in `endpoint.json`. Treat the directory as secret. Additional user credentials are printed once by `user-create`; distribute them privately. The database stores only credential hashes. The CLI authenticates over HTTP; it does not open the database. Client exit does not stop the backend process.
 
 By default the backend binds to `127.0.0.1` over plain HTTP. It rejects browser Origins and Host headers other than loopback names and the allowed hosts below. No universal password, provider runtime, execution filesystem access, or old database import is present. A database made by an earlier schema is refused at start (`PRAGMA user_version`); start on an empty directory.
