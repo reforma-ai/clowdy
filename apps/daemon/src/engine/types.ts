@@ -315,5 +315,5 @@ export interface ToolDefinition {
      */
     cli?: { positional?: readonly string[]; stdin?: string };
     /** Validates `input` and runs the tool. Rejects with an Error whose message the model may read. */
-    execute(input: unknown, signal: AbortSignal): Promise<unknown>;
+    execute(input: unknown, signal: AbortSignal, directQuestion?: boolean): Promise<unknown>;
 }

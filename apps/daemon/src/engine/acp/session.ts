@@ -715,7 +715,11 @@ export class AcpSession implements EngineSession {
                 }
                 if (!ask) throw new Error('Could not show the question: the question tool is unavailable');
                 try {
-                    const result = await ask.execute(JSON.parse(description), AbortSignal.any([signal, withdrawn]));
+                    const result = await ask.execute(
+                        JSON.parse(description),
+                        AbortSignal.any([signal, withdrawn]),
+                        false
+                    );
                     const answer = (result as { answer?: unknown } | undefined)?.answer;
                     if (typeof answer !== 'string') throw new Error('the question returned no answer');
                     return this.access?.deferResult(result) ?? answer;

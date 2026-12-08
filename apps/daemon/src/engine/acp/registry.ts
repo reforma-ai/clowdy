@@ -256,7 +256,13 @@ export class AgentRegistry {
     /** Whether a known ACP agent has been verified to forward form elicitation. */
     questionElicitation(id: string): boolean | undefined {
         const agent = this.spec(id) ?? this.stored.agents.find(candidate => candidate.id === id);
-        return agent === undefined ? undefined : agent.elicitation === true;
+        return agent === undefined
+            ? undefined
+            : agent.elicitation === true &&
+                  !(
+                      id === 'codex' &&
+                      this.permissionPlan(id, this.effectiveOverride(id)).permission.mode === 'agent-full-access'
+                  );
     }
 
     /** Whether Fork and Edit may be offered for chats of the agent (`AgentSpec.fork`); a custom agent has neither. */
@@ -686,7 +692,7 @@ export class AgentRegistry {
             name: spec.name,
             login: spec.login,
             protocol: spec.protocol ?? 'v1',
-            ...(spec.elicitation && { elicitation: true }),
+            ...(this.questionElicitation(spec.id) && { elicitation: true }),
             ...(spec.wakesOnBackgroundEnd && { wakesOnBackgroundEnd: true }),
             sessionMeta: folded?.sessionMeta ?? spec.sessionMeta,
             ...(spec.denyNativeTools && { denyNativeTools: spec.denyNativeTools }),

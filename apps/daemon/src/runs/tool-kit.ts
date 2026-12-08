@@ -27,6 +27,7 @@ export interface ToolDeps {
         | 'workflowCallTimeoutMs'
         | 'systemSkillsDir'
     >;
+    directQuestionDefault?: boolean;
     pauseQuestion?: (
         runId: string,
         question: { title: string; description?: string; options: QuestionOption[]; recommended?: string }
@@ -41,7 +42,7 @@ export function defineTool<Schema extends z.ZodType>(
     name: string,
     description: string,
     schema: Schema,
-    run: (input: z.infer<Schema>, signal: AbortSignal) => Promise<unknown> | unknown,
+    run: (input: z.infer<Schema>, signal: AbortSignal, directQuestion?: boolean) => Promise<unknown> | unknown,
     options: Pick<ToolDefinition, 'cli'> = {}
 ): ToolDefinition {
     return {
@@ -50,14 +51,14 @@ export function defineTool<Schema extends z.ZodType>(
         inputSchema: z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>,
         schema,
         ...(options.cli && { cli: options.cli }),
-        async execute(input, signal) {
+        async execute(input, signal, directQuestion) {
             const parsed = schema.safeParse(input);
 
             if (!parsed.success) {
                 throw new Error(`Invalid input for ${name}: ${z.prettifyError(parsed.error)}`);
             }
 
-            return run(parsed.data, signal);
+            return run(parsed.data, signal, directQuestion);
         },
     };
 }
