@@ -261,7 +261,7 @@ test('Organization administrators manage their own members only and the final ad
 });
 
 test('disabled accounts stop everywhere at once and come back; recovery rotates the credential; changes are audited', async () => {
-    const { store, root, ada, sam, al, acme, web, tasks, machines, worker, machineToken, as } = fixture();
+    const { store, root, ada, sam, al, gil, acme, globex, web, tasks, machines, worker, machineToken, as } = fixture();
     store.setUserDisabled(root, al.user.id, true);
     expect(code(() => store.authenticate(al.credential.token))).toBe('unauthorized');
     expect(tasks.assignees(as(ada), web.id).map(item => item.name)).toEqual(['Ada', 'Sam']);
@@ -308,6 +308,15 @@ test('disabled accounts stop everywhere at once and come back; recovery rotates 
     });
     expect((await get(al.credential.token, `audit?teamId=${acme.id}`)).status).toBe(403);
     expect((await get(ada.credential.token, 'audit')).status).toBe(403);
+    // Ada belongs to Acme and Globex: Globex's administrator sees the reset, but not that Ada is also in Acme.
+    store.resetCredential(root, ada.user.id);
+    const globexEvents = store.auditEvents(as(gil), { teamId: globex.id }).events;
+    expect(globexEvents.at(-1)).toMatchObject({
+        action: 'credential.reset',
+        userId: ada.user.id,
+        detail: { teamIds: [globex.id] },
+    });
+    expect(JSON.stringify(globexEvents)).not.toContain(acme.id);
     const everything = store.auditEvents(root, {});
     expect(everything.events.map(event => event.action)).toContain('credential.reset');
     expect(JSON.stringify(everything)).not.toContain(recovered.credential.token);

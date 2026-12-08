@@ -6,7 +6,7 @@ Run independently of the execution daemon, from `apps/daemon`:
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/main.ts
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts users
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts user-create 'Alice'
-CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts org-create 'Engineering' USER_ID
+CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts org-create 'Engineering' USER_ID
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts member-set ORG_ID USER_ID member [all|SPACE_ID,SPACE_ID]
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts member-remove ORG_ID USER_ID
 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/admin.ts user-disable USER_ID   # user-enable USER_ID

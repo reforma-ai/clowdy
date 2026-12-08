@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { BackendAccess, spaceAccessSql } from './access';
@@ -67,27 +67,33 @@ const V10_TABLES = `
  * Upgrades a v9 database in place. A copy of the v9 file is written first (`backend.v9-<time>.sqlite`, 0600, readable by a v9
  * binary); the change is one transaction, so a failure leaves the v9 database as it was. Existing memberships keep All Spaces.
  */
-function upgradeFromV9(db: Database, directory: string): string {
+function upgradeFromV9(db: Database, directory: string): string | undefined {
     const backup = join(directory, `backend.v9-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
     db.run('VACUUM INTO ?', [backup]);
     chmodSync(backup, 0o600);
-    db.transaction(() => {
-        // Another process may have upgraded meanwhile; the write lock makes this check final.
-        if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 9) return;
-        db.exec(`
+    const upgraded = db
+        .transaction(() => {
+            // Another process may have upgraded meanwhile; the write lock makes this check final.
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 9) return false;
+            db.exec(`
             ALTER TABLE users ADD COLUMN disabledAt INTEGER;
             ALTER TABLE memberships ADD COLUMN spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected'));
             ${V10_TABLES}
         `);
-        db.run('INSERT INTO audit_events (at, actor, action, teamId, userId, detail) VALUES (?,?,?,NULL,NULL,?)', [
-            Date.now(),
-            JSON.stringify({ kind: 'system' }),
-            'backend.upgraded',
-            JSON.stringify({ from: 9, to: SCHEMA_VERSION, backup: basename(backup) }),
-        ]);
-        db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
-    }).immediate();
-    return backup;
+            db.run('INSERT INTO audit_events (at, actor, action, teamId, userId, detail) VALUES (?,?,?,NULL,NULL,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 9, to: SCHEMA_VERSION, backup: basename(backup) }),
+            ]);
+            db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+            return true;
+        })
+        .immediate();
+    if (upgraded) return backup;
+    // Another process upgraded first and keeps its own backup; this copy is not needed.
+    rmSync(backup, { force: true });
+    return undefined;
 }
 
 type MembershipChange = { role: BackendRole; spaceAccess?: BackendSpaceAccess; spaceIds?: string[] } | null;
@@ -506,7 +512,12 @@ export class BackendStore {
             detail: string;
         }[];
         return {
-            events: rows.map(row => ({ ...row, actor: JSON.parse(row.actor), detail: JSON.parse(row.detail) })),
+            events: rows.map(row => {
+                const detail = JSON.parse(row.detail) as Record<string, unknown>;
+                // An Organization's reader learns only its own ID from an account event, not the account's other Organizations.
+                if (options.teamId && Array.isArray(detail.teamIds)) detail.teamIds = [options.teamId];
+                return { ...row, actor: JSON.parse(row.actor), detail };
+            }),
             nextAfter: rows.length === limit ? rows[rows.length - 1]!.seq : null,
         };
     }
