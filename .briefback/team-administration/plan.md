@@ -14,7 +14,7 @@ One backend hosts zero or more Organizations. A human account is an identity on 
 
 Each Organization contains Spaces, human memberships, shared policy and permitted integrations. The current internal `teams`, `memberships` and `spaces.teamId` storage already represents the Organization boundary. Keep existing rows and stable IDs; use Organization in product terminology and the public domain model. Do not introduce another Team hierarchy or reset data merely to rename a concept.
 
-**Proposed MVP access model:**
+**MVP access model:**
 
 - An Organization administrator manages membership and has access to its Spaces. An ordinary member has either **All Spaces** (including new Spaces) or **Selected Spaces** (explicit grants). A selected member cannot discover or read other Spaces. No separate guest role is needed to provide restricted access at MVP.
 - An invitation specifies an Organization, role and permitted Space scope. An existing account accepts it as that account; membership in another Organization is independent. An account can remain signed in after leaving one Organization. Removing its access to one Space or Organization must not remove data or access elsewhere.
@@ -28,14 +28,14 @@ Each Organization contains Spaces, human memberships, shared policy and permitte
 
 ## Review checkpoints
 
-Claude Opus 5.5 reviewed the initial web administration plan and the revised multi-Organization model. The second review confirmed the account/membership/Space distinction and the All/Selected Spaces proposal. It identified an unsafe downgrade if scope is added without a schema version change, inconsistent membership checks, a dependency cycle between invitations and sign-in, and unnecessary MVP desktop cutover work. The plan below incorporates those findings without authorizing implementation.
+Claude Opus 5.5 reviewed the initial web administration plan and the revised multi-Organization model. The second review confirmed the account/membership/Space distinction and the All/Selected Spaces proposal. It identified an unsafe downgrade if scope is added without a schema version change, inconsistent membership checks, a dependency cycle between invitations and sign-in, and unnecessary MVP desktop cutover work. The plan below incorporates those findings. The user approved the reviewed MVP on December 8, 2026.
 
-**Product decisions to confirm before the affected stages start:**
+**Decisions:**
 
-1. **Sign-in:** Opus recommends an individual password and an administrator-issued invitation/setup or recovery link, without mandatory email delivery. Alternatives are administrator-issued one-time sign-in codes for every login or passkeys. Choose before implementing account sign-in.
-2. **Organization creation:** recommend server CLI provisioning and first administrator invitation in the self-hosted MVP. Defer human server-wide web administration and web Organization creation to a separate cloud decision.
-3. **Space and AI profile administration:** recommend Organization administrators alone create Spaces and manage shared AI profiles. This changes existing member write permissions; local Personal administrator behavior stays intact. Confirm this alongside All/Selected Spaces.
-4. **Database upgrade:** recommend preserving populated databases with a versioned upgrade and backup, refusing older binaries that cannot enforce the new access scope. Do not allow an old binary to silently treat Selected Spaces as All Spaces. Confirm the data-preserving upgrade policy before the foundation stage.
+1. **Sign-in:** Use an individual login and password, with administrator-issued one-time setup, invitation and recovery links. No mandatory email infrastructure.
+2. **Organization creation:** Server CLI provisions Organizations and invites the first administrator for self-hosted MVP. Defer server-wide web administration and web Organization creation to the cloud product.
+3. **Space and AI profile administration:** Only Organization administrators can create shared Spaces and manage shared AI profiles. Local Personal administrator behavior stays intact.
+4. **Database upgrade:** Preserve populated databases with a versioned v9-to-v10 upgrade and a recoverable backup. Reject older binaries that cannot enforce the new scope; existing memberships retain All Spaces.
 
 **MVP default:** retain existing native shared editors and add web Manage links. Keep the default local backend free of a required web site or human sign-in. Review any later desktop cutover separately.
 
@@ -55,15 +55,15 @@ The web frontend is a single product surface, served by a configured collaborati
 
 - Browser sign-in belongs to the selected backend. A desktop Sign in action opens the system browser; successful sign-in returns the user to the app. The same account can use the browser independently. This is a human authentication flow, separate from the daemon's machine enrollment.
 - Organization and Space access are separate from account authentication. Names are display labels, not identities.
-- Preserve initial self-hosted human administrator provisioning on the server. MVP is invitation-only; use the backend's own sign-in without a mandatory external identity provider or email delivery service. Settle the exact sign-in and account recovery UX before implementing Stage 2. Public sign-up, SSO and cloud billing are later work.
-- Server CLI authority provisions Organizations and their initial administrators under the recommended MVP scope. Organization administrators manage their own Organization only. A separate human server-wide administrator role is deferred unless the provisioning decision changes. Ordinary members see their permitted organizations and Spaces; organization and Space mutations are authorized by the backend.
+- Preserve initial self-hosted human administrator provisioning on the server. MVP is invitation-only; use the backend's own sign-in without a mandatory external identity provider or email delivery service. Use the confirmed password and one-time link model. Public sign-up, SSO and cloud billing are later work.
+- Server CLI authority provisions Organizations and their initial administrators in the MVP. Organization administrators manage their own Organization only. A separate human server-wide administrator role is deferred unless the provisioning decision changes. Ordinary members see their permitted organizations and Spaces; organization and Space mutations are authorized by the backend.
 - Never export the server administrative credential to a browser or desktop renderer. Browser sessions and the desktop's protected account credential remain distinct from machine credentials. No credentials in navigation URLs or logs.
 - A solo default local installation still starts and works without an account setup or browser login. Preserve its existing local AI profile and Space controls. Do not expose local data publicly or bypass authentication for an optional web session. Shared Spaces use the web admin for management, and their normal native task/chat experience remains unchanged.
 
 ### Shared administration
 
 - Invitations are explicit, individual and revocable. Organization membership removal takes effect at the backend and preserves historical attribution.
-- Shared AI member profiles retain their stable identity, name, role, instructions and archive controls (`CLO-667`). Subject to the permissions decision, Organization administrators manage profiles; ordinary members may read and assign eligible profiles. No assignment starts an execution.
+- Shared AI member profiles retain their stable identity, name, role, instructions and archive controls (`CLO-667`). Organization administrators manage profiles; ordinary members may read and assign eligible profiles. No assignment starts an execution.
 - Shared Space archive hides it from normal navigation, preserves historical collaboration records and permits explicit restoration. Existing local Space behavior is unaffected.
 - Organization policy has one edit surface on the organization web page. Space overrides and individual preferences remain separate scopes. The app may show effective settings where useful.
 - Machines remain independently managed. Machine management and new execution controls are outside this plan.
@@ -103,17 +103,17 @@ The independent package smoke can proceed first. The identity and Space access f
 ## Stage 1 — Administrative identity, data upgrade and Space access
 
 **Tasks:** `CLO-671`, `CLO-679`.
-**Depends on:** Confirm the Organization provisioning, Space permissions and database upgrade decisions.
+**Depends on:** None. Organization provisioning, Space permissions and database upgrade decisions are confirmed.
 
 - [ ] Complete
   - [ ] Define backend accounts, Organization roles and memberships, initial administrator provisioning, account disablement and CLI recovery. Protect the final Organization administrator, including concurrent administrative changes. Keep server provisioning authority distinct.
-  - [ ] Preserve identities, existing Spaces, tasks and profiles while introducing versioned access scope. Under the recommended upgrade, migrate populated v9 data with a recoverable backup and reject incompatible old binaries. Existing members retain All Spaces by default. Verify upgrade, failure and downgrade behavior before relying on the new schema.
+  - [ ] Preserve identities, existing Spaces, tasks and profiles while introducing versioned access scope. Migrate populated v9 data with a recoverable backup and reject incompatible old binaries. Existing members retain All Spaces by default. Verify upgrade, failure and downgrade behavior before relying on the new schema.
   - [ ] Use one server-side authorization policy for Organization roles and Space visibility/eligibility; review all consumers of current membership checks, including task assignees, chat privacy, folders, settings, AI profiles and existing integration grants. Organization administrators do not acquire access to another user's private chats merely through their role.
   - [ ] Restrict directory and eligible-assignee results to permitted Spaces; preserve historical attribution. Revocation takes effect for subsequent access, invalidates stale client listings and removes obsolete assignment eligibility and existing related grants/claims as applicable. Do not introduce new execution capabilities.
   - [ ] Record administrative membership, role and scope changes for audit and apply the same rules to all clients.
 
 **Read / files:** `apps/daemon/src/backend/{store,server,admin,tasks,settings,chats,machines,github}.ts`, `packages/protocol/src/backend.ts`, desktop `sharedSpaceDirectory.ts`, `taskSource.ts` and Space navigation. One writer for the schema and authorization contract.
-**Done when:** A disposable populated v9 fixture preserves data through the agreed upgrade, and two Organizations on one backend demonstrate independent roles and Space visibility, immediate revocation, private chat isolation, final-admin protection and no cross-Organization access or assignment. Selected Space access is not widened by older binaries or existing grants.
+**Done when:** A disposable populated v9 fixture preserves data through the confirmed upgrade, and two Organizations on one backend demonstrate independent roles and Space visibility, immediate revocation, private chat isolation, final-admin protection and no cross-Organization access or assignment. Selected Space access is not widened by older binaries or existing grants.
 **Verify:** Focused backend and desktop scope/authorization tests, populated upgrade and compatibility tests, protocol and daemon typechecks.
 **Commits:** None yet.
 
@@ -174,7 +174,7 @@ The independent package smoke can proceed first. The identity and Space access f
 **Depends on:** Stages 1 and 4. Domain work can proceed independently.
 
 - [ ] Complete
-  - [ ] Subject to the reviewed permissions decision, organization admin creates a backend-only Space, renames, archives and restores it in the web interface. Organization association is explicit and stable; no local folder is needed.
+  - [ ] An Organization administrator creates a backend-only Space, renames, archives and restores it in the web interface. Organization association is explicit and stable; no local folder is needed.
   - [ ] Shared Space web settings expose Space overrides and effective organization policy. Personal backend preferences live on the account page. Do not create a second policy store.
   - [ ] Hide archived Spaces from ordinary desktop navigation while keeping historical records and restore controls under the same authorization rules. No cross-organization access or cross-backend moves.
   - [ ] Keep the existing native Space folder and worktree behavior intact. Existing native shared editors remain available in MVP.
@@ -191,7 +191,7 @@ The independent package smoke can proceed first. The identity and Space access f
 **Depends on:** Stages 1 and 5; compose AI profiles into the existing Space web page.
 
 - [ ] Complete
-  - [ ] Reuse `CLO-667` profile model and stable IDs. The shared Space web page provides create, edit, archive/restore with name, role and instructions. Subject to the reviewed permissions decision, backend enforces organization-admin writes; local user keeps local profile editing.
+  - [ ] Reuse `CLO-667` profile model and stable IDs. The shared Space web page provides create, edit, archive/restore with name, role and instructions. The backend enforces organization-admin writes; local user keeps local profile editing.
   - [ ] Members can read eligible profiles and assign tasks in the existing native Tasks UI. Profile changes refresh the picker and existing board/list labels. Archived profiles remain historical only.
   - [ ] Preserve existing native shared profile editing under the same permissions. Assignment remains a data operation, with no automatic execution.
 
