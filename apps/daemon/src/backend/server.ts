@@ -382,7 +382,83 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/chats$/,
-            ({ actor, params: [space], body }) => {
+            async ({ actor, params: [space], body }) => {
+                if (actor.kind !== 'client' || typeof body.machineId !== 'string' || typeof body.commandId !== 'string')
+                    throw new BackendError('invalid');
+                const machineId = body.machineId;
+                const identities = chats.preflightCreate(actor, space, body);
+                if (
+                    body.workspace &&
+                    typeof body.workspace === 'object' &&
+                    (body.workspace as { mode?: unknown }).mode === 'worktree' &&
+                    Object.values(identities).includes('team')
+                )
+                    throw new BackendError('invalid', 'Team Git worktrees are not supported yet');
+                const prior = store.db
+                    .query(
+                        "SELECT 1 FROM chat_commands JOIN chats ON chats.id=chat_commands.chatId WHERE chats.spaceId=? AND chat_commands.actorUserId=? AND chat_commands.id=? AND chat_commands.kind='create'"
+                    )
+                    .get(space, actor.userId, body.commandId);
+                if (prior) return chats.create(actor, space, body);
+                const folders = chats.folders(actor, space);
+                const team = folders
+                    .filter(folder => identities[folder.id] === 'team')
+                    .map(folder => {
+                        const remote = folder.git?.url;
+                        const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
+                        if (!repository) throw new BackendError('forbidden');
+                        const name = `${repository.owner}/${repository.name}`.toLowerCase();
+                        // Authorize every repository before the first clone. No policy failure falls back to personal Git.
+                        const lease = github.authorize(actor, space, {
+                            identity: 'team',
+                            machineId,
+                            repository: name,
+                            operation: 'clone',
+                        });
+                        return { folder, lease };
+                    });
+                if (team.length) {
+                    const socket = hub.sockets.get(machineId);
+                    if (!githubIssuer || !socket?.data.ready || !socket.data.git)
+                        throw new BackendError('conflict', 'Team Git provisioning is unavailable');
+                    const channel = socket.data.git;
+                    for (const { folder, lease } of team) {
+                        const worker = { backendId: store.backendId, kind: 'worker' as const, machineId };
+                        await github.execute(worker, lease.authorization, githubIssuer, (token, context) => {
+                            if (hub.sockets.get(machineId) !== socket) throw new BackendError('forbidden');
+                            chats.initialIdentities(actor, space, machineId, identities);
+                            const current = chats.folders(actor, space).find(item => item.id === folder.id);
+                            if (JSON.stringify(current?.git) !== JSON.stringify(folder.git))
+                                throw new BackendError('conflict');
+                            return channel.execute(
+                                {
+                                    backendId: store.backendId,
+                                    machineId,
+                                    spaceId: space,
+                                    actorUserId: actor.userId,
+                                    chatId: body.commandId as string,
+                                    folderId: folder.id,
+                                    repository: context.repository,
+                                    operation: 'clone',
+                                },
+                                token
+                            );
+                        });
+                    }
+                }
+                if (
+                    JSON.stringify(chats.folders(actor, space).map(folder => ({ id: folder.id, git: folder.git }))) !==
+                    JSON.stringify(folders.map(folder => ({ id: folder.id, git: folder.git })))
+                )
+                    throw new BackendError('conflict');
+                // A clone can finish after access was revoked; never enqueue creation under its former authority.
+                for (const { lease } of team)
+                    github.authorize(actor, space, {
+                        identity: 'team',
+                        machineId,
+                        repository: lease.repository,
+                        operation: 'clone',
+                    });
                 const created = chats.create(actor, space, body);
                 hub.flush(created.chat.machineId);
                 return created;
