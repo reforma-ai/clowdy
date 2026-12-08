@@ -74,10 +74,15 @@ export function AiProfiles({
     }
     const editable = admin && !archived && !error && !loading;
     const existing = !!draft && profiles.some(item => item.id === draft.id);
+    const readOnly = !admin
+        ? ' Only Organization administrators can change them.'
+        : archived
+          ? ' Restore this Space to change them.'
+          : '';
     return (
         <SettingsLayout.Section
             title="AI members"
-            description="Profiles people can assign tasks to in this Space. They never start work on their own."
+            description={`Profiles people can assign tasks to in this Space. They never start work on their own.${readOnly}`}
             action={
                 editable ? (
                     <div className={styles.end}>
@@ -135,43 +140,67 @@ export function AiProfiles({
                         <Text as="h3" variant="heading-5">
                             {profiles.find(item => item.id === draft.id)?.name ?? 'New AI member'}
                         </Text>
-                        <FormField layout="vertical">
-                            <FormField.Label>Name</FormField.Label>
-                            <Input
-                                type="text"
-                                aria-label="AI member name"
-                                placeholder="Marketing writer"
-                                value={draft.name}
-                                maxLength={100}
-                                isDisabled={!editable || pending}
-                                onChange={name => setDraft({ ...draft, name })}
-                            />
-                        </FormField>
-                        <FormField layout="vertical">
-                            <FormField.Label>Role</FormField.Label>
-                            <FormField.Description>Shown next to the name in task pickers</FormField.Description>
-                            <Input
-                                type="text"
-                                aria-label="AI member role"
-                                placeholder="Marketing"
-                                value={draft.role}
-                                maxLength={100}
-                                isDisabled={!editable || pending}
-                                onChange={role => setDraft({ ...draft, role })}
-                            />
-                        </FormField>
-                        <FormField layout="vertical">
-                            <FormField.Label>Instructions</FormField.Label>
-                            <Textarea
-                                aria-label="AI member instructions"
-                                placeholder="How this member works, what to focus on and what to avoid"
-                                value={draft.instructions}
-                                maxLength={16000}
-                                rows={4}
-                                isDisabled={!editable || pending}
-                                onChange={instructions => setDraft({ ...draft, instructions })}
-                            />
-                        </FormField>
+                        {/* Who cannot change a profile reads it as text: there is no field to type in or save. */}
+                        {!editable ? (
+                            <dl className={styles.details}>
+                                <div>
+                                    <Text as="dt" variant="sm" color="secondary">
+                                        Role
+                                    </Text>
+                                    <Text as="dd">{draft.role}</Text>
+                                </div>
+                                <div>
+                                    <Text as="dt" variant="sm" color="secondary">
+                                        Instructions
+                                    </Text>
+                                    <Text as="dd" color={draft.instructions ? undefined : 'secondary'}>
+                                        {draft.instructions || 'No instructions'}
+                                    </Text>
+                                </div>
+                            </dl>
+                        ) : (
+                            <>
+                                <FormField layout="vertical">
+                                    <FormField.Label>Name</FormField.Label>
+                                    <Input
+                                        type="text"
+                                        aria-label="AI member name"
+                                        placeholder="Marketing writer"
+                                        value={draft.name}
+                                        maxLength={100}
+                                        isDisabled={pending}
+                                        onChange={name => setDraft({ ...draft, name })}
+                                    />
+                                </FormField>
+                                <FormField layout="vertical">
+                                    <FormField.Label>Role</FormField.Label>
+                                    <FormField.Description>
+                                        Shown next to the name in task pickers
+                                    </FormField.Description>
+                                    <Input
+                                        type="text"
+                                        aria-label="AI member role"
+                                        placeholder="Marketing"
+                                        value={draft.role}
+                                        maxLength={100}
+                                        isDisabled={pending}
+                                        onChange={role => setDraft({ ...draft, role })}
+                                    />
+                                </FormField>
+                                <FormField layout="vertical">
+                                    <FormField.Label>Instructions</FormField.Label>
+                                    <Textarea
+                                        aria-label="AI member instructions"
+                                        placeholder="How this member works, what to focus on and what to avoid"
+                                        value={draft.instructions}
+                                        maxLength={16000}
+                                        rows={4}
+                                        isDisabled={pending}
+                                        onChange={instructions => setDraft({ ...draft, instructions })}
+                                    />
+                                </FormField>
+                            </>
+                        )}
                         <div className={styles.actions}>
                             {editable && (
                                 <Button
