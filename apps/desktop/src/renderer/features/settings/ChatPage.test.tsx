@@ -275,7 +275,7 @@ describe('ChatPage', () => {
         expect(container.textContent).not.toContain('Not available in');
     });
 
-    it('leaves out an agent that has a preset of its own, and tells the person where to set one', async () => {
+    it('reports a previously saved provider override', async () => {
         await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
         await act(async () => {
             await store.command({ type: 'agent.update', id: 'cursor', permission: 'ask' });
@@ -285,7 +285,7 @@ describe('ChatPage', () => {
         await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Approve for me'));
 
         expect(container.textContent).not.toContain('Not available in');
-        expect(container.textContent).toContain('Set it for one agent under Advanced on its card');
+        expect(container.textContent).toContain('Saved provider permissions still apply to Cursor');
     });
 
     it('places sleep after all other sections', () => {
