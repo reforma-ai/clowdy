@@ -94,12 +94,7 @@ export class BackendGitHub {
     }
     put(actor: BackendPrincipal, spaceId: string, body: Record<string, unknown>): BackendGitHubGrant {
         const { space } = this.store.spaceFor(actor, spaceId);
-        if (
-            actor.kind !== 'client' ||
-            !this.store.db
-                .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
-                .get(space.teamId, actor.userId)
-        )
+        if (actor.kind !== 'client' || !this.store.access.isAdmin(space.teamId, actor.userId))
             throw new BackendError('forbidden');
         const repository = repositoryOf(body.repository);
         if (

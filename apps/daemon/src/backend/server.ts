@@ -305,18 +305,71 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
         ['GET', /^\/v1\/users$/, ({ actor, query }) => store.users(actor, query.get('teamId') ?? undefined)],
         ['POST', /^\/v1\/users$/, ({ actor, body }) => store.createUser(actor, body.name as string)],
+        [
+            'POST',
+            /^\/v1\/users\/([^/]+)\/state$/,
+            ({ actor, params: [user], body }) => {
+                const view = store.setUserDisabled(actor, user, body.disabled);
+                // The account's machines act for it: their connections close and reconnect is refused until it is enabled.
+                if (view.disabled)
+                    for (const { id } of store.db
+                        .query('SELECT id FROM machines WHERE ownerUserId=? AND revokedAt IS NULL')
+                        .all(user) as { id: string }[])
+                        hub.disconnect(id);
+                return view;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/users\/([^/]+)\/credentials$/,
+            ({ actor, params: [user] }) => store.resetCredential(actor, user),
+        ],
         ['GET', /^\/v1\/teams$/, ({ actor }) => store.teams(actor)],
-        ['POST', /^\/v1\/teams$/, ({ actor, body }) => store.createTeam(actor, body.name as string)],
+        [
+            'POST',
+            /^\/v1\/teams$/,
+            ({ actor, body }) => {
+                // An Organization starts with its first administrator; one without could never be managed.
+                if (typeof body.adminUserId !== 'string')
+                    throw new BackendError('invalid', 'An Organization needs its first administrator');
+                return store.createTeam(actor, body.name as string, body.adminUserId);
+            },
+        ],
         ['GET', /^\/v1\/memberships$/, ({ actor, query }) => store.memberships(actor, query.get('teamId') ?? '')],
         [
             'POST',
             /^\/v1\/memberships$/,
             ({ actor, body }) => {
-                if (typeof body.teamId !== 'string' || typeof body.userId !== 'string')
+                if (
+                    typeof body.teamId !== 'string' ||
+                    typeof body.userId !== 'string' ||
+                    Object.keys(body).some(
+                        key => !['teamId', 'userId', 'role', 'spaceAccess', 'spaceIds'].includes(key)
+                    )
+                )
                     throw new BackendError('invalid');
-                store.setMembership(actor, body.teamId, body.userId, body.role as 'admin' | 'member' | null);
+                store.setMembership(
+                    actor,
+                    body.teamId,
+                    body.userId,
+                    body.role === null
+                        ? null
+                        : ({ role: body.role, spaceAccess: body.spaceAccess, spaceIds: body.spaceIds } as Parameters<
+                              typeof store.setMembership
+                          >[3])
+                );
                 return { ok: true };
             },
+        ],
+        [
+            'GET',
+            /^\/v1\/audit$/,
+            ({ actor, query }) =>
+                store.auditEvents(actor, {
+                    teamId: query.get('teamId'),
+                    after: query.get('after'),
+                    limit: query.get('limit'),
+                }),
         ],
         ['POST', /^\/v1\/pairings$/, ({ actor, body }) => machines.createPairing(actor, body.ownerUserId)],
         ['GET', /^\/v1\/machines$/, ({ actor }) => machines.list(actor, hub.online)],

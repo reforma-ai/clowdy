@@ -20,15 +20,55 @@ export interface BackendExecutionRef extends BackendScope {
 export interface BackendUser {
     id: BackendUserId;
     name: string;
+    /** Server administrator listings only: a disabled account authenticates nowhere and reaches no Organization. */
+    disabled?: boolean;
 }
+/** An Organization (stored as a team; the ID is stable). */
 export interface BackendTeam {
     id: BackendTeamId;
     name: string;
+    /** The caller's role, in a member's own listing. */
+    role?: BackendRole;
 }
+export type BackendRole = 'admin' | 'member';
+/** `all`: every Space of the Organization, including later ones. `selected`: only `spaceIds`. Administrators always have `all`. */
+export type BackendSpaceAccess = 'all' | 'selected';
 export interface BackendMembership {
     teamId: BackendTeamId;
     userId: BackendUserId;
-    role: 'admin' | 'member';
+    role: BackendRole;
+    spaceAccess: BackendSpaceAccess;
+    /** The granted Spaces of a `selected` membership. */
+    spaceIds?: BackendSpaceId[];
+}
+/** A membership change. Omitting `spaceAccess` keeps the current scope (`all` for a new membership). */
+export interface BackendMembershipInput {
+    teamId: BackendTeamId;
+    userId: BackendUserId;
+    role: BackendRole;
+    spaceAccess?: BackendSpaceAccess;
+    spaceIds?: BackendSpaceId[];
+}
+/** Who made an administrative change: the server's administrative credential, an Organization administrator or the backend itself. */
+export type BackendAuditActor = { kind: 'admin' } | { kind: 'user'; userId: BackendUserId } | { kind: 'system' };
+export type BackendAuditAction =
+    | 'organization.created'
+    | 'membership.set'
+    | 'membership.removed'
+    | 'user.created'
+    | 'user.disabled'
+    | 'user.enabled'
+    | 'credential.reset'
+    | 'backend.upgraded';
+/** An administrative change, kept for audit. Never carries credentials. */
+export interface BackendAuditEvent {
+    seq: number;
+    at: number;
+    actor: BackendAuditActor;
+    action: BackendAuditAction;
+    teamId: BackendTeamId | null;
+    userId: BackendUserId | null;
+    detail: Record<string, unknown>;
 }
 export interface BackendSpace {
     id: BackendSpaceId;
@@ -507,15 +547,35 @@ export interface BackendTaskRoutes {
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */
 export interface BackendRoutes {
     'GET /v1/identity': { response: BackendIdentity };
+    /**
+     * Administrator: every account. With `teamId`: an administrator of the Organization sees its active members; another member sees
+     * themself and the active members who share at least one Space with them.
+     */
     'GET /v1/users': { query: { teamId?: BackendTeamId }; response: BackendUser[] };
     'POST /v1/users': { body: { name: string }; response: { user: BackendUser; credential: BackendCredential } };
+    /** Administrator: disable (immediately, everywhere) or enable an account. The final administrator of an Organization stays. */
+    'POST /v1/users/:id/state': { body: { disabled: boolean }; response: BackendUser };
+    /** Administrator, for recovery: revokes every member credential of the account and returns a new one, once. */
+    'POST /v1/users/:id/credentials': { response: { credential: BackendCredential } };
     'GET /v1/teams': { response: BackendTeam[] };
-    'POST /v1/teams': { body: { name: string }; response: BackendTeam };
+    /** Administrator: provisions an Organization with its first administrator. */
+    'POST /v1/teams': { body: { name: string; adminUserId: BackendUserId }; response: BackendTeam };
+    /** Administrator, or an administrator of the Organization. */
     'GET /v1/memberships': { query: { teamId: BackendTeamId }; response: BackendMembership[] };
+    /**
+     * Administrator: adds, changes or removes (`role: null`) a membership. An Organization administrator changes the role and Space
+     * scope of existing members of that Organization, or removes them. Every Organization keeps an active administrator (`conflict`).
+     */
     'POST /v1/memberships': {
-        body: BackendMembership | { teamId: BackendTeamId; userId: BackendUserId; role: null };
+        body: BackendMembershipInput | { teamId: BackendTeamId; userId: BackendUserId; role: null };
         response: { ok: true };
     };
+    /** Administrator: every change, or one Organization's with `teamId`. An Organization administrator: that Organization's. */
+    'GET /v1/audit': {
+        query: { teamId?: BackendTeamId; after?: number; limit?: number };
+        response: { events: BackendAuditEvent[]; nextAfter: number | null };
+    };
+    /** An administrator of the Organization. */
     'POST /v1/spaces': { body: { teamId: BackendTeamId; name: string }; response: BackendSpace };
     'GET /v1/spaces/:id': { response: BackendSpace };
     /** Client: a pairing code for a machine of the caller. Admin: for the user named in `ownerUserId`. */

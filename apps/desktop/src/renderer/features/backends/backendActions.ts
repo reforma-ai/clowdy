@@ -192,7 +192,10 @@ export async function prepareLocalSpace(
     const backendId = connection?.backendId;
     const membership = membershipOn(store.worker.memberships, backendId ?? null);
     if (!connection || !backendId || !membership || store.workerFailed) throw new Error('Local backend unavailable');
-    const teams = await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams');
+    // Only an Organization administrator makes Spaces; an older backend lists no role and lets any member make one.
+    const teams = (await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams')).filter(
+        team => team.role !== 'member'
+    );
     if (teams.length !== 1) throw new Error('Choose an authorized Space in Settings');
     assertCurrentConnection(store, connection);
     const space = await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', {

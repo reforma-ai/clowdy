@@ -898,10 +898,14 @@ export class BackendChats {
      */
     ingest(machineId: string, chatId: unknown, entry: BackendTranscriptEntry): void {
         if (typeof chatId !== 'string' || !entry || typeof entry !== 'object') return;
-        const chat = this.db.query('SELECT id, machineId FROM chats WHERE id=?').get(chatId) as {
-            machineId: string;
-        } | null;
+        const chat = this.db
+            .query(
+                'SELECT chats.machineId, chats.spaceId, machines.ownerUserId FROM chats JOIN machines ON machines.id=chats.machineId WHERE chats.id=?'
+            )
+            .get(chatId) as { machineId: string; spaceId: string; ownerUserId: string } | null;
         if (!chat || chat.machineId !== machineId) return;
+        // The machine writes for its owner: once the owner no longer reaches the Space, nothing more enters its chats.
+        if (!this.store.access.canUseSpace(chat.spaceId, chat.ownerUserId)) return;
         this.db
             .transaction(() => {
                 const next = () => {

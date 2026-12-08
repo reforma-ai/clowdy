@@ -1,23 +1,29 @@
 import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
+import { BackendAccess, spaceAccessSql } from './access';
 import { CHAT_SCHEMA } from './chatSchema';
 import { MACHINE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
 
 import type {
+    BackendAuditAction,
+    BackendAuditActor,
+    BackendAuditEvent,
     BackendCredential,
     BackendMembership,
     BackendPrincipal,
+    BackendRole,
     BackendSpace,
+    BackendSpaceAccess,
     BackendTeam,
     BackendUser,
 } from '@clowdy/protocol';
 
-/** Raised when a table changes; an older database is refused rather than migrated. */
-const SCHEMA_VERSION = 9;
+/** Raised when a table changes. v9 is upgraded in place after a backup; anything else older, or newer, is refused. */
+export const SCHEMA_VERSION = 10;
 const id = () => crypto.randomUUID();
 export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 export type BackendErrorCode = 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict';
@@ -42,30 +48,79 @@ export const nameOf = (name: string) => {
     return name.trim();
 };
 
+/** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
+const CORE_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS identity (id TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, disabledAt INTEGER);
+    CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected')), PRIMARY KEY(teamId,userId));
+    CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
+`;
+/** Tables v10 added; the v9 upgrade creates them without IF NOT EXISTS, so a clash fails the upgrade instead of mixing layouts. */
+const V10_TABLES = `
+    CREATE TABLE membership_spaces (teamId TEXT NOT NULL, userId TEXT NOT NULL, spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(teamId,userId,spaceId), FOREIGN KEY(teamId,userId) REFERENCES memberships(teamId,userId) ON DELETE CASCADE);
+    CREATE TABLE audit_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, teamId TEXT, userId TEXT, detail TEXT NOT NULL);
+`;
+
+/**
+ * Upgrades a v9 database in place. A copy of the v9 file is written first (`backend.v9-<time>.sqlite`, 0600, readable by a v9
+ * binary); the change is one transaction, so a failure leaves the v9 database as it was. Existing memberships keep All Spaces.
+ */
+function upgradeFromV9(db: Database, directory: string): string | undefined {
+    const backup = join(directory, `backend.v9-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+    db.run('VACUUM INTO ?', [backup]);
+    chmodSync(backup, 0o600);
+    const upgraded = db
+        .transaction(() => {
+            // Another process may have upgraded meanwhile; the write lock makes this check final.
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 9) return false;
+            db.exec(`
+            ALTER TABLE users ADD COLUMN disabledAt INTEGER;
+            ALTER TABLE memberships ADD COLUMN spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected'));
+            ${V10_TABLES}
+        `);
+            db.run('INSERT INTO audit_events (at, actor, action, teamId, userId, detail) VALUES (?,?,?,NULL,NULL,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 9, to: SCHEMA_VERSION, backup: basename(backup) }),
+            ]);
+            db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+            return true;
+        })
+        .immediate();
+    if (upgraded) return backup;
+    // Another process upgraded first and keeps its own backup; this copy is not needed.
+    rmSync(backup, { force: true });
+    return undefined;
+}
+
+type MembershipChange = { role: BackendRole; spaceAccess?: BackendSpaceAccess; spaceIds?: string[] } | null;
+
 /** A new database, deliberately unrelated to the execution daemon's database. */
 export class BackendStore {
     readonly db: Database;
     readonly backendId: string;
+    readonly access: BackendAccess;
+    /** The backup written by a v9 upgrade at this start, if one ran. */
+    readonly upgradeBackup?: string;
     constructor(directory: string) {
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         chmodSync(directory, 0o700);
         this.db = new Database(join(directory, 'backend.sqlite'), { create: true });
         this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
-        // No migration of earlier layouts: a database from before the current schema is refused, not converted.
         const version = (this.db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
         const existing = this.db.query("SELECT 1 FROM sqlite_master WHERE name='identity'").get();
-        if (existing && version !== SCHEMA_VERSION)
+        if (existing && version === 9) this.upgradeBackup = upgradeFromV9(this.db, directory);
+        else if (existing && version > SCHEMA_VERSION)
+            throw new Error('The backend database was made by a newer version; run that version or restore its backup');
+        else if (existing && version !== SCHEMA_VERSION)
             throw new Error(
                 'The backend database was made by an earlier version; start the backend on an empty directory'
             );
-        this.db.exec(`
-            CREATE TABLE IF NOT EXISTS identity (id TEXT PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), PRIMARY KEY(teamId,userId));
-            CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL);
-        `);
+        this.db.exec(CORE_SCHEMA);
+        if (!existing) this.db.exec(V10_TABLES);
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);
         this.db.exec(CHAT_SCHEMA);
@@ -73,6 +128,7 @@ export class BackendStore {
             'CREATE TABLE IF NOT EXISTS scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'
         );
         this.db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+        this.access = new BackendAccess(this.db);
         this.backendId = this.db
             .transaction(() => {
                 const existing = this.db.query('SELECT id FROM identity').get() as { id: string } | null;
@@ -89,8 +145,7 @@ export class BackendStore {
                 if (this.db.query('SELECT id FROM users LIMIT 1').get()) return null;
                 const admin = this.issue({ backendId: this.backendId, kind: 'admin' });
                 const user = this.createUser(admin.principal, 'Local user');
-                const team = this.createTeam(admin.principal, 'Personal');
-                this.setMembership(admin.principal, team.id, user.user.id, 'admin');
+                const team = this.createTeam(admin.principal, 'Personal', user.user.id);
                 const bootstrap = { admin, client: user.credential, user: user.user, team };
                 // Persist the local bearer credentials before committing identities. A failed write
                 // rolls back bootstrap, so startup can retry without losing administrative access.
@@ -104,53 +159,133 @@ export class BackendStore {
         this.db.run('INSERT INTO credentials VALUES (?,?)', [digest(token), JSON.stringify(principal)]);
         return { token, principal };
     }
+    /** A disabled account's member credentials stop working at once; enabling the account restores them. */
     authenticate(token: string): BackendPrincipal {
         const row = this.db.query('SELECT principal FROM credentials WHERE hash=?').get(digest(token)) as {
             principal: string;
         } | null;
         if (!row) throw new BackendError('unauthorized');
-        return JSON.parse(row.principal);
+        const principal = JSON.parse(row.principal) as BackendPrincipal;
+        if (principal.kind === 'client' && !this.isActiveUser(principal.userId)) throw new BackendError('unauthorized');
+        // A machine acts for its owner, so a disabled owner's worker credential stops too (and works again on enabling).
+        if (
+            principal.kind === 'worker' &&
+            this.db
+                .query(
+                    'SELECT 1 FROM machines JOIN users ON users.id=machines.ownerUserId WHERE machines.id=? AND users.disabledAt IS NOT NULL'
+                )
+                .get(principal.machineId)
+        )
+            throw new BackendError('unauthorized');
+        return principal;
+    }
+    isActiveUser(userId: string): boolean {
+        return !!this.db.query('SELECT 1 FROM users WHERE id=? AND disabledAt IS NULL').get(userId);
     }
     assertAdmin(actor: BackendPrincipal): void {
         if (actor.backendId !== this.backendId || actor.kind !== 'admin') throw new BackendError('forbidden');
+    }
+    /** The server's administrative credential, or an active administrator of the Organization. */
+    private assertTeamAdmin(actor: BackendPrincipal, teamId: string): void {
+        if (actor.backendId === this.backendId && actor.kind === 'admin') return;
+        if (actor.backendId !== this.backendId || actor.kind !== 'client' || !this.access.isAdmin(teamId, actor.userId))
+            throw new BackendError('forbidden');
+    }
+    private audit(
+        actor: BackendPrincipal,
+        action: BackendAuditAction,
+        teamId: string | null,
+        userId: string | null,
+        detail: Record<string, unknown> = {}
+    ): void {
+        const who: BackendAuditActor =
+            actor.kind === 'client' ? { kind: 'user', userId: actor.userId } : { kind: 'admin' };
+        this.db.run('INSERT INTO audit_events (at, actor, action, teamId, userId, detail) VALUES (?,?,?,?,?,?)', [
+            Date.now(),
+            JSON.stringify(who),
+            action,
+            teamId,
+            userId,
+            JSON.stringify(detail),
+        ]);
     }
     createUser(actor: BackendPrincipal, name: string): { user: BackendUser; credential: BackendCredential } {
         this.assertAdmin(actor);
         return this.db.transaction(() => {
             const user = { id: id(), name: nameOf(name) };
-            this.db.run('INSERT INTO users VALUES (?,?)', [user.id, user.name]);
+            this.db.run('INSERT INTO users (id, name) VALUES (?,?)', [user.id, user.name]);
+            this.audit(actor, 'user.created', null, user.id);
             return { user, credential: this.issue({ backendId: this.backendId, kind: 'client', userId: user.id }) };
         })();
     }
-    createTeam(actor: BackendPrincipal, name: string): BackendTeam {
+    /** Provisions an Organization; with `adminUserId` its first administrator is added in the same write. */
+    createTeam(actor: BackendPrincipal, name: string, adminUserId?: unknown): BackendTeam {
         this.assertAdmin(actor);
-        const team = { id: id(), name: nameOf(name) };
-        this.db.run('INSERT INTO teams VALUES (?,?)', [team.id, team.name]);
-        return team;
+        if (adminUserId !== undefined && typeof adminUserId !== 'string') throw new BackendError('invalid');
+        return this.db
+            .transaction(() => {
+                const team = { id: id(), name: nameOf(name) };
+                this.db.run('INSERT INTO teams VALUES (?,?)', [team.id, team.name]);
+                this.audit(actor, 'organization.created', team.id, null, { name: team.name });
+                if (adminUserId !== undefined) this.setMembership(actor, team.id, adminUserId, { role: 'admin' });
+                return team;
+            })
+            .immediate();
     }
-    setMembership(actor: BackendPrincipal, teamId: string, userId: string, role: 'admin' | 'member' | null): void {
-        this.assertAdmin(actor);
-        if (
-            !this.db.query('SELECT id FROM users WHERE id=?').get(userId) ||
-            !this.db.query('SELECT id FROM teams WHERE id=?').get(teamId)
-        )
-            throw new BackendError('not_found');
-        if (role === null)
-            this.db
-                .transaction(() => {
+    private userRow(userId: string): { id: string; name: string; disabledAt: number | null } {
+        const row = this.db.query('SELECT id, name, disabledAt FROM users WHERE id=?').get(userId) as {
+            id: string;
+            name: string;
+            disabledAt: number | null;
+        } | null;
+        if (!row) throw new BackendError('not_found');
+        return row;
+    }
+    /**
+     * Adds, changes or removes (`null`) a membership. The server administrator does all three; an Organization administrator
+     * changes or removes existing memberships of that Organization only. Space access the change takes away is revoked in the same
+     * write: live claims of the user's machines in those Spaces are released and the machines' grants for them removed. Every
+     * Organization keeps an active administrator; the check runs inside the write lock, so concurrent changes cannot both pass it.
+     */
+    setMembership(
+        actor: BackendPrincipal,
+        teamId: string,
+        userId: string,
+        input: MembershipChange | BackendRole
+    ): void {
+        this.assertTeamAdmin(actor, teamId);
+        const change = typeof input === 'string' ? { role: input } : input;
+        if (change !== null) {
+            if (change.role !== 'admin' && change.role !== 'member') throw new BackendError('invalid');
+            if (change.spaceAccess !== undefined && change.spaceAccess !== 'all' && change.spaceAccess !== 'selected')
+                throw new BackendError('invalid');
+            if (
+                change.spaceIds !== undefined &&
+                (!Array.isArray(change.spaceIds) ||
+                    change.spaceIds.length > 1000 ||
+                    change.spaceIds.some(spaceId => typeof spaceId !== 'string'))
+            )
+                throw new BackendError('invalid');
+            if (change.spaceIds !== undefined && change.spaceAccess !== 'selected')
+                throw new BackendError('invalid', 'spaceIds go with selected Space access');
+        }
+        this.db
+            .transaction(() => {
+                this.userRow(userId);
+                if (!this.db.query('SELECT id FROM teams WHERE id=?').get(teamId)) throw new BackendError('not_found');
+                const current = this.db
+                    .query('SELECT role, spaceAccess FROM memberships WHERE teamId=? AND userId=?')
+                    .get(teamId, userId) as { role: BackendRole; spaceAccess: BackendSpaceAccess } | null;
+                if (!current && actor.kind !== 'admin')
+                    throw new BackendError('forbidden', 'Only the server administrator adds people for now');
+                if (!current && change === null) return;
+                const before = this.access.spaceIdsIn(teamId, userId);
+                const losesAdmin = current?.role === 'admin' && change?.role !== 'admin';
+                if (losesAdmin && this.access.isAdmin(teamId, userId) && this.access.activeAdmins(teamId) <= 1)
+                    throw new BackendError('conflict', 'An Organization keeps at least one administrator');
+                if (change === null) {
                     this.db.run('DELETE FROM memberships WHERE teamId=? AND userId=?', [teamId, userId]);
-                    // The user's machines lose the team's Spaces with the membership: their live claims would block the tasks for good.
-                    this.db.run(
-                        `UPDATE task_claims SET state='released', reason='Machine access revoked', updatedAt=? WHERE state IN ('pending','accepted')
-                    AND machineId IN (SELECT id FROM machines WHERE ownerUserId=?)
-                    AND taskId IN (SELECT tasks.id FROM tasks JOIN spaces ON spaces.id=tasks.spaceId WHERE spaces.teamId=?)`,
-                        [Date.now(), userId, teamId]
-                    );
-                    this.db.run(
-                        'UPDATE task_spaces SET revision=revision+1 WHERE spaceId IN (SELECT id FROM spaces WHERE teamId=?)',
-                        [teamId]
-                    );
-                    // The user's machines stop being shared with the team, and the user loses the team's machines.
+                    // The user's machines stop being shared with the Organization, and the user loses its machines.
                     this.db.run('UPDATE machines SET teamId=NULL, restricted=0 WHERE ownerUserId=? AND teamId=?', [
                         userId,
                         teamId,
@@ -159,46 +294,169 @@ export class BackendStore {
                         'DELETE FROM machine_users WHERE userId=? AND machineId IN (SELECT id FROM machines WHERE teamId=?)',
                         [userId, teamId]
                     );
-                })
-                .immediate();
-        else {
-            if (role !== 'admin' && role !== 'member') throw new BackendError('invalid');
-            this.db
-                .transaction(() => {
+                    this.audit(actor, 'membership.removed', teamId, userId, { role: current!.role });
+                } else {
+                    const spaceAccess =
+                        change.role === 'admin' ? 'all' : (change.spaceAccess ?? current?.spaceAccess ?? 'all');
                     this.db.run(
-                        'INSERT INTO memberships VALUES (?,?,?) ON CONFLICT(teamId,userId) DO UPDATE SET role=excluded.role',
-                        [teamId, userId, role]
+                        'INSERT INTO memberships (teamId, userId, role, spaceAccess) VALUES (?,?,?,?) ON CONFLICT(teamId,userId) DO UPDATE SET role=excluded.role, spaceAccess=excluded.spaceAccess',
+                        [teamId, userId, change.role, spaceAccess]
                     );
-                    this.db.run(
-                        'UPDATE task_spaces SET revision=revision+1 WHERE spaceId IN (SELECT id FROM spaces WHERE teamId=?)',
-                        [teamId]
-                    );
-                })
-                .immediate();
+                    if (spaceAccess === 'all' || change.spaceIds !== undefined)
+                        this.db.run('DELETE FROM membership_spaces WHERE teamId=? AND userId=?', [teamId, userId]);
+                    for (const spaceId of spaceAccess === 'selected' ? new Set(change.spaceIds ?? []) : []) {
+                        if (!this.db.query('SELECT 1 FROM spaces WHERE id=? AND teamId=?').get(spaceId, teamId))
+                            throw new BackendError('invalid', 'Every selected Space belongs to the Organization');
+                        this.db.run('INSERT INTO membership_spaces VALUES (?,?,?)', [teamId, userId, spaceId]);
+                    }
+                    this.audit(actor, 'membership.set', teamId, userId, {
+                        role: change.role,
+                        spaceAccess,
+                        ...(spaceAccess === 'selected' && {
+                            spaceIds: (
+                                this.db
+                                    .query(
+                                        'SELECT spaceId FROM membership_spaces WHERE teamId=? AND userId=? ORDER BY spaceId'
+                                    )
+                                    .all(teamId, userId) as { spaceId: string }[]
+                            ).map(row => row.spaceId),
+                        }),
+                        ...(current && { previous: current }),
+                    });
+                }
+                const after = this.access.spaceIdsIn(teamId, userId);
+                this.revokeSpaces(
+                    userId,
+                    [...before].filter(spaceId => !after.has(spaceId))
+                );
+                // Clients re-read boards and assignee lists when the revision moves.
+                this.db.run(
+                    'UPDATE task_spaces SET revision=revision+1 WHERE spaceId IN (SELECT id FROM spaces WHERE teamId=?)',
+                    [teamId]
+                );
+            })
+            .immediate();
+    }
+    /** The user's machines stop acting in Spaces the user no longer reaches: live claims are released, grants removed. */
+    private revokeSpaces(userId: string, spaceIds: string[], keepGrants = false): void {
+        for (const spaceId of spaceIds) {
+            this.db.run(
+                `UPDATE task_claims SET state='released', reason='Machine access revoked', updatedAt=? WHERE state IN ('pending','accepted')
+                AND machineId IN (SELECT id FROM machines WHERE ownerUserId=?)
+                AND taskId IN (SELECT id FROM tasks WHERE spaceId=?)`,
+                [Date.now(), userId, spaceId]
+            );
+            if (!keepGrants)
+                this.db.run(
+                    'DELETE FROM machine_grants WHERE spaceId=? AND machineId IN (SELECT id FROM machines WHERE ownerUserId=?)',
+                    [spaceId, userId]
+                );
+            this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [spaceId]);
         }
     }
+    /**
+     * Server administrator: disables an account (its member credentials stop at once and it reaches no Organization; history and
+     * memberships stay) or enables it again. Machine grants are kept for a re-enabled account; live claims are released.
+     */
+    setUserDisabled(actor: BackendPrincipal, userId: string, disabled: unknown): BackendUser {
+        this.assertAdmin(actor);
+        if (typeof disabled !== 'boolean') throw new BackendError('invalid');
+        return this.db
+            .transaction(() => {
+                const row = this.userRow(userId);
+                if ((row.disabledAt !== null) === disabled) return this.userView(row);
+                if (disabled) {
+                    const teams = this.db
+                        .query("SELECT teamId FROM memberships WHERE userId=? AND role='admin'")
+                        .all(userId) as { teamId: string }[];
+                    if (teams.some(({ teamId }) => this.access.activeAdmins(teamId) <= 1))
+                        throw new BackendError('conflict', 'An Organization keeps at least one administrator');
+                    const spaces = this.access.spacesOf(userId).map(space => space.id);
+                    this.db.run('UPDATE users SET disabledAt=? WHERE id=?', [Date.now(), userId]);
+                    this.revokeSpaces(userId, spaces, true);
+                } else {
+                    this.db.run('UPDATE users SET disabledAt=NULL WHERE id=?', [userId]);
+                    this.db.run(
+                        'UPDATE task_spaces SET revision=revision+1 WHERE spaceId IN (SELECT spaces.id FROM spaces JOIN memberships ON memberships.teamId=spaces.teamId WHERE memberships.userId=?)',
+                        [userId]
+                    );
+                }
+                this.audit(actor, disabled ? 'user.disabled' : 'user.enabled', null, userId, this.teamsOf(userId));
+                return this.userView(this.userRow(userId));
+            })
+            .immediate();
+    }
+    /** Server administrator, for recovery: every member credential of the account is revoked and a new one returned once. */
+    resetCredential(actor: BackendPrincipal, userId: string): { credential: BackendCredential } {
+        this.assertAdmin(actor);
+        return this.db
+            .transaction(() => {
+                this.userRow(userId);
+                this.db.run(
+                    "DELETE FROM credentials WHERE json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=?",
+                    [userId]
+                );
+                this.audit(actor, 'credential.reset', null, userId, this.teamsOf(userId));
+                return { credential: this.issue({ backendId: this.backendId, kind: 'client', userId }) };
+            })
+            .immediate();
+    }
+    /** Account-level audit rows name the account's Organizations, so their administrators see them too. */
+    private teamsOf(userId: string): { teamIds: string[] } {
+        return {
+            teamIds: (
+                this.db.query('SELECT teamId FROM memberships WHERE userId=? ORDER BY teamId').all(userId) as {
+                    teamId: string;
+                }[]
+            ).map(row => row.teamId),
+        };
+    }
+    private userView(row: { id: string; name: string; disabledAt: number | null }): BackendUser {
+        return { id: row.id, name: row.name, ...(row.disabledAt !== null && { disabled: true }) };
+    }
+    /** Organization-level membership: a precondition of Space access, not Space access itself (see `access`). */
     isMember(teamId: string, userId: string): boolean {
-        return !!this.db.query('SELECT 1 FROM memberships WHERE teamId=? AND userId=?').get(teamId, userId);
+        return this.access.isMember(teamId, userId);
     }
     assertTeam(actor: BackendPrincipal, teamId: string): void {
         if (
             actor.backendId !== this.backendId ||
             actor.kind !== 'client' ||
-            !this.db.query('SELECT 1 FROM memberships WHERE teamId=? AND userId=?').get(teamId, actor.userId)
+            !this.access.isMember(teamId, actor.userId)
         )
             throw new BackendError('forbidden');
     }
     users(actor: BackendPrincipal, teamId?: string): BackendUser[] {
         if (teamId) {
             this.assertTeam(actor, teamId);
+            const userId = (actor as { userId: string }).userId;
+            // An administrator sees every active member. Anyone else sees themself and the people who share at least one Space
+            // they reach, so a Selected Spaces member learns nothing of the rest of the Organization.
+            if (this.access.isAdmin(teamId, userId))
+                return this.db
+                    .query(
+                        'SELECT users.id, users.name FROM users JOIN memberships ON users.id=memberships.userId WHERE teamId=? AND users.disabledAt IS NULL ORDER BY users.id'
+                    )
+                    .all(teamId) as BackendUser[];
             return this.db
                 .query(
-                    'SELECT users.* FROM users JOIN memberships ON users.id=memberships.userId WHERE teamId=? ORDER BY users.id'
+                    `SELECT users.id, users.name FROM users JOIN memberships ON users.id=memberships.userId
+                    WHERE memberships.teamId=?1 AND users.disabledAt IS NULL AND (users.id=?2 OR EXISTS (
+                        SELECT 1 FROM spaces WHERE spaces.teamId=?1
+                        AND ${spaceAccessSql('?2', 'spaces.id', 'spaces.teamId')}
+                        AND ${spaceAccessSql('users.id', 'spaces.id', 'spaces.teamId')}))
+                    ORDER BY users.id`
                 )
-                .all(teamId) as BackendUser[];
+                .all(teamId, userId) as BackendUser[];
         }
         this.assertAdmin(actor);
-        return this.db.query('SELECT * FROM users ORDER BY id').all() as BackendUser[];
+        return (
+            this.db.query('SELECT id, name, disabledAt FROM users ORDER BY id').all() as {
+                id: string;
+                name: string;
+                disabledAt: number | null;
+            }[]
+        ).map(row => this.userView(row));
     }
     teams(actor: BackendPrincipal): BackendTeam[] {
         if (actor.backendId !== this.backendId) throw new BackendError('forbidden');
@@ -206,24 +464,78 @@ export class BackendStore {
         if (actor.kind !== 'client') throw new BackendError('forbidden');
         return this.db
             .query(
-                'SELECT teams.* FROM teams JOIN memberships ON memberships.teamId=teams.id WHERE memberships.userId=? ORDER BY teams.id'
+                'SELECT teams.id, teams.name, memberships.role FROM teams JOIN memberships ON memberships.teamId=teams.id WHERE memberships.userId=? ORDER BY teams.id'
             )
             .all(actor.userId) as BackendTeam[];
     }
     memberships(actor: BackendPrincipal, teamId: string): BackendMembership[] {
-        this.assertAdmin(actor);
-        return this.db.query('SELECT * FROM memberships WHERE teamId=?').all(teamId) as BackendMembership[];
+        this.assertTeamAdmin(actor, teamId);
+        const grants = this.db
+            .query('SELECT userId, spaceId FROM membership_spaces WHERE teamId=? ORDER BY spaceId')
+            .all(teamId) as { userId: string; spaceId: string }[];
+        return (
+            this.db
+                .query('SELECT teamId, userId, role, spaceAccess FROM memberships WHERE teamId=? ORDER BY userId')
+                .all(teamId) as BackendMembership[]
+        ).map(membership =>
+            membership.spaceAccess === 'selected'
+                ? {
+                      ...membership,
+                      spaceIds: grants.filter(grant => grant.userId === membership.userId).map(grant => grant.spaceId),
+                  }
+                : membership
+        );
     }
-    /** The Space a client member or a granted worker may use; a worker acts for its owner, who must still be a member. */
+    /** Server administrator: every event, or one Organization's; an Organization administrator: that Organization's. */
+    auditEvents(
+        actor: BackendPrincipal,
+        options: { teamId?: string | null; after?: string | null; limit?: string | null }
+    ): { events: BackendAuditEvent[]; nextAfter: number | null } {
+        if (options.teamId) this.assertTeamAdmin(actor, options.teamId);
+        else this.assertAdmin(actor);
+        const after = options.after ? Number(options.after) : 0;
+        const limit = options.limit ? Number(options.limit) : 100;
+        if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(limit) || limit < 1 || limit > 500)
+            throw new BackendError('invalid');
+        const rows = this.db
+            .query(
+                // An Organization's events, and account events that name it among the account's Organizations.
+                `SELECT * FROM audit_events WHERE seq>?1 ${options.teamId ? "AND (teamId=?3 OR EXISTS (SELECT 1 FROM json_each(audit_events.detail,'$.teamIds') WHERE value=?3))" : ''} ORDER BY seq LIMIT ?2`
+            )
+            .all(...(options.teamId ? [after, limit, options.teamId] : [after, limit])) as {
+            seq: number;
+            at: number;
+            actor: string;
+            action: BackendAuditAction;
+            teamId: string | null;
+            userId: string | null;
+            detail: string;
+        }[];
+        return {
+            events: rows.map(row => {
+                const detail = JSON.parse(row.detail) as Record<string, unknown>;
+                // An Organization's reader learns only its own ID from an account event, not the account's other Organizations.
+                if (options.teamId && Array.isArray(detail.teamIds)) detail.teamIds = [options.teamId];
+                return { ...row, actor: JSON.parse(row.actor), detail };
+            }),
+            nextAfter: rows.length === limit ? rows[rows.length - 1]!.seq : null,
+        };
+    }
+    /**
+     * The Space a client may use or a granted worker may act in. A worker acts for its owner, who must still reach the Space
+     * under the access policy: a grant never widens it.
+     */
     spaceFor(
         actor: BackendPrincipal,
         spaceId: string
     ): { space: BackendSpace; machine?: { id: string; ownerUserId: string } } {
-        const space = this.db.query('SELECT * FROM spaces WHERE id=?').get(spaceId) as BackendSpace | null;
+        const space = this.db
+            .query('SELECT id, teamId, name FROM spaces WHERE id=?')
+            .get(spaceId) as BackendSpace | null;
         if (!space) throw new BackendError('not_found');
         if (actor.backendId !== this.backendId) throw new BackendError('forbidden');
         if (actor.kind === 'client') {
-            this.assertTeam(actor, space.teamId);
+            if (!this.access.canUseSpace(spaceId, actor.userId)) throw new BackendError('forbidden');
             return { space };
         }
         if (actor.kind !== 'worker') throw new BackendError('forbidden');
@@ -231,33 +543,28 @@ export class BackendStore {
             .query(
                 `SELECT machines.id, machines.ownerUserId FROM machines
                 JOIN machine_grants ON machine_grants.machineId=machines.id AND machine_grants.spaceId=?
-                JOIN memberships ON memberships.userId=machines.ownerUserId AND memberships.teamId=?
                 WHERE machines.id=? AND machines.revokedAt IS NULL`
             )
-            .get(spaceId, space.teamId, actor.machineId) as { id: string; ownerUserId: string } | null;
-        if (!machine) throw new BackendError('forbidden');
+            .get(spaceId, actor.machineId) as { id: string; ownerUserId: string } | null;
+        if (!machine || !this.access.canUseSpace(spaceId, machine.ownerUserId)) throw new BackendError('forbidden');
         return { space, machine };
     }
-    /** Spaces of the client's current teams. */
+    /** The Spaces the client reaches, in every Organization. */
     spaces(actor: BackendPrincipal): BackendSpace[] {
         if (actor.backendId !== this.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
-        return this.db
-            .query(
-                'SELECT spaces.* FROM spaces JOIN memberships ON memberships.teamId=spaces.teamId WHERE memberships.userId=? ORDER BY spaces.id'
-            )
-            .all(actor.userId) as BackendSpace[];
+        return this.access.spacesOf(actor.userId);
     }
+    /** Organization administrators make shared Spaces; members with All Spaces reach them at once. */
     createSpace(actor: BackendPrincipal, teamId: string, name: string): BackendSpace {
-        this.assertTeam(actor, teamId);
+        if (actor.backendId !== this.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
+        this.assertTeamAdmin(actor, teamId);
         const space = { id: id(), teamId, name: nameOf(name) };
         this.db.run('INSERT INTO spaces VALUES (?,?,?)', [space.id, teamId, space.name]);
         return space;
     }
     space(actor: BackendPrincipal, spaceId: string): BackendSpace {
-        const space = this.db.query('SELECT * FROM spaces WHERE id=?').get(spaceId) as BackendSpace | null;
-        if (!space) throw new BackendError('not_found');
-        this.assertTeam(actor, space.teamId);
-        return space;
+        if (actor.kind !== 'client') throw new BackendError('forbidden');
+        return this.spaceFor(actor, spaceId).space;
     }
     close(): void {
         this.db.close();

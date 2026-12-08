@@ -95,6 +95,8 @@ export class BackendMachines {
 
     /** The owner always; a team machine's members, or only the allowed ones when it is restricted. */
     private canUse(machine: MachineRow, userId: string): boolean {
+        // A machine acts for its owner: a disabled owner's machine serves nobody until the account is enabled again.
+        if (!this.store.isActiveUser(machine.ownerUserId)) return false;
         if (machine.ownerUserId === userId) return true;
         if (!machine.teamId || !this.store.isMember(machine.teamId, userId)) return false;
         return (
@@ -162,6 +164,7 @@ export class BackendMachines {
         if (actor.backendId === this.store.backendId && actor.kind === 'admin') {
             owner = printable(ownerUserId, 'ownerUserId');
             if (!this.db.query('SELECT 1 FROM users WHERE id=?').get(owner)) throw new BackendError('not_found');
+            if (!this.store.isActiveUser(owner)) throw new BackendError('forbidden', 'The account is disabled');
         } else owner = this.client(actor);
         const code = randomBytes(16).toString('base64url');
         const expiresAt = Date.now() + PAIRING_TTL;
@@ -336,9 +339,8 @@ export class BackendMachines {
     setSpaceGrant(actor: BackendPrincipal, machineId: string, spaceId: unknown, granted: unknown): void {
         const machine = this.owned(actor, machineId);
         if (typeof spaceId !== 'string' || typeof granted !== 'boolean') throw new BackendError('invalid');
-        const space = this.db.query('SELECT teamId FROM spaces WHERE id=?').get(spaceId) as { teamId: string } | null;
-        // A Space outside the owner's teams is not disclosed.
-        if (!space || !this.store.isMember(space.teamId, machine.ownerUserId)) throw new BackendError('not_found');
+        // A Space the owner does not reach is not disclosed, and a grant never reaches past the owner's own access.
+        if (!this.store.access.canUseSpace(spaceId, machine.ownerUserId)) throw new BackendError('not_found');
         if (granted) this.db.run('INSERT OR IGNORE INTO machine_grants VALUES (?,?)', [machineId, spaceId]);
         else
             this.db
@@ -403,14 +405,11 @@ export class BackendMachines {
         if (!this.canUse(machine, userId)) return 'not_found';
         if (BACKEND_MACHINE_OPS[op].access === 'owner' && machine.ownerUserId !== userId) return 'forbidden';
         if (spaceId) {
-            const space = this.db.query('SELECT teamId FROM spaces WHERE id=?').get(spaceId) as {
-                teamId: string;
-            } | null;
-            if (!space || !this.store.isMember(space.teamId, userId)) return 'not_found';
+            if (!this.store.access.canUseSpace(spaceId, userId)) return 'not_found';
             const granted = this.db
                 .query('SELECT 1 FROM machine_grants WHERE machineId=? AND spaceId=?')
                 .get(machine.id, spaceId);
-            if (!granted || !this.store.isMember(space.teamId, machine.ownerUserId)) return 'forbidden';
+            if (!granted || !this.store.access.canUseSpace(spaceId, machine.ownerUserId)) return 'forbidden';
         }
         return null;
     }

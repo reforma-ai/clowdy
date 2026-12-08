@@ -255,11 +255,21 @@ export class BackendTasks {
         );
     }
 
+    private currentAssignee(row: TaskRow): string | null {
+        return (
+            (
+                this.db.query('SELECT memberId FROM task_ai_assignees WHERE taskId=?').get(row.id) as {
+                    memberId: string;
+                } | null
+            )?.memberId ?? row.assigneeUserId
+        );
+    }
+
     private assignee(space: BackendSpace, userId: unknown): string | null {
         if (userId === null) return null;
         if (
             typeof userId !== 'string' ||
-            (!this.db.query('SELECT 1 FROM memberships WHERE teamId=? AND userId=?').get(space.teamId, userId) &&
+            (!this.store.access.canUseSpace(space.id, userId) &&
                 !this.db
                     .query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=? AND archived=0')
                     .get(space.id, userId))
@@ -355,7 +365,10 @@ export class BackendTasks {
         }
         if (input.parent !== undefined) row.parentId = this.parent(space.id, row.id, input.parent);
         let aiAssignee: string | null = null;
-        if (input.assigneeUserId !== undefined) {
+        // Re-sending the current assignee keeps it as it is, even when that person has since lost access: attribution stays historical.
+        const assigneeChanged =
+            input.assigneeUserId !== undefined && input.assigneeUserId !== this.currentAssignee(row);
+        if (assigneeChanged) {
             const id = this.assignee(space, input.assigneeUserId);
             aiAssignee =
                 id && this.db.query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=?').get(space.id, id)
@@ -383,7 +396,7 @@ export class BackendTasks {
                 row.revision,
             ]
         );
-        if (input.assigneeUserId !== undefined) {
+        if (assigneeChanged) {
             this.db.run('DELETE FROM task_ai_assignees WHERE taskId=?', [row.id]);
             if (aiAssignee) this.db.run('INSERT INTO task_ai_assignees VALUES (?,?,?)', [row.id, space.id, aiAssignee]);
         }
@@ -428,9 +441,11 @@ export class BackendTasks {
         ).map(({ archived, ...member }) => ({ ...member, ...(archived !== 0 && { archived: true }) }));
     }
 
+    /** Shared AI profiles are managed by the Organization's administrators; members read and assign them. */
     saveAiMember(principal: BackendPrincipal, spaceId: string, input: unknown): AiMember {
-        this.actorOf(principal, spaceId);
-        if (principal.kind !== 'client') throw new BackendError('forbidden');
+        const { space } = this.actorOf(principal, spaceId);
+        if (principal.kind !== 'client' || !this.store.access.isAdmin(space.teamId, principal.userId))
+            throw new BackendError('forbidden', 'Only an Organization administrator manages AI members');
         const parsed = aiMemberSchema.safeParse(input);
         if (!parsed.success) throw invalid('Invalid AI member profile');
         const member = parsed.data;
@@ -445,11 +460,8 @@ export class BackendTasks {
 
     assignees(principal: BackendPrincipal, spaceId: string): TaskAssignee[] {
         const { space } = this.actorOf(principal, spaceId);
-        const humans = this.db
-            .query(
-                'SELECT users.* FROM users JOIN memberships ON memberships.userId=users.id WHERE memberships.teamId=? ORDER BY users.name, users.id'
-            )
-            .all(space.teamId) as TaskAssignee[];
+        // Only people who reach this very Space are listed and eligible.
+        const humans: TaskAssignee[] = this.store.access.usersOf(space);
         return [
             ...humans,
             ...this.aiMembers(principal, spaceId).map(({ id, name, archived }) => ({
@@ -1032,11 +1044,7 @@ export class BackendTasks {
         const { actor, space } = this.actorOf(principal, spaceId, execution);
         return this.write(spaceId, () => {
             const comment = this.commentRow(spaceId, reference, commentId);
-            const admin =
-                principal.kind === 'client' &&
-                !!this.db
-                    .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
-                    .get(space.teamId, principal.userId);
+            const admin = principal.kind === 'client' && this.store.access.isAdmin(space.teamId, principal.userId);
             if (!admin && !this.authored(comment.author, actor))
                 throw new BackendError('forbidden', 'Only the author or a team admin deletes a comment');
             this.db.run('DELETE FROM task_comment_edits WHERE commentId=?', [comment.id]);

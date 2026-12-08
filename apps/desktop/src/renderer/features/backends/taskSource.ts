@@ -269,6 +269,7 @@ export class BackendTaskSource {
 
                 runInAction(() => {
                     this.failure = error instanceof Error ? error.message : String(error);
+                    this.#dropIfRevoked(error);
                 });
             }
         };
@@ -328,8 +329,25 @@ export class BackendTaskSource {
 
             runInAction(() => {
                 this.failure = error instanceof Error ? error.message : String(error);
+                this.#dropIfRevoked(error);
             });
         }
+    }
+
+    /**
+     * The backend refused the Space itself (access revoked, or the Space is gone): what was shown is no longer this person's to see, so
+     * the board, assignees and names are dropped instead of kept as after an outage.
+     */
+    #dropIfRevoked(error: unknown): void {
+        if (!(error instanceof BackendRequestError) || (error.status !== 403 && error.status !== 404)) return;
+
+        this.host?.applyBoard({ revision: -1, statuses: [], labels: [], tasks: [], extras: new Map() });
+        this.revision = -1;
+        this.loaded = false;
+        this.assignees = [];
+        this.folderNames.clear();
+        this.machineNames.clear();
+        this.commentAuthors.clear();
     }
 
     /**

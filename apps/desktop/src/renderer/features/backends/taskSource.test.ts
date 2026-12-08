@@ -341,6 +341,25 @@ describe('BackendTaskSource polling', () => {
         expect(source.unavailable).toBeUndefined();
     });
 
+    it('drops the board and assignees when the backend refuses the Space, but keeps them through an outage', async () => {
+        await setup();
+        expect(state.tasks.size).toBe(2);
+        expect(source.assignees).toHaveLength(1);
+
+        bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: 'internal', message: 'Server error' });
+        await source.poll();
+        expect(state.tasks.size).toBe(2);
+
+        bridge.request.mockResolvedValueOnce(refused('forbidden', 'Access revoked'));
+        await source.poll();
+        expect(source.unavailable).toBe('Access revoked');
+        expect(state.tasks.size).toBe(0);
+        expect(state.labels).toEqual([]);
+        expect(source.assignees).toEqual([]);
+        expect(source.folderNames.size).toBe(0);
+        expect(source.loaded).toBe(false);
+    });
+
     it('does not let a board read that began before a write take the write back', async () => {
         await setup();
 
