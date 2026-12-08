@@ -1,6 +1,7 @@
 export * from './agents';
 export * from './api';
 export * from './archiveRetention';
+export * from './backend';
 export * from './browser';
 export * from './browserAnnotations';
 export * from './browserSettings';
