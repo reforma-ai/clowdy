@@ -32,11 +32,10 @@ import {
 } from './changesActions';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { GitHubModeMenu } from './GitHubModeMenu';
-import { placeRef } from './gitFacts';
-import { gitHubGateOf } from './gitHubIdentityGate';
 import { NOT_WITH_TEAM } from './gitHubIdentityRules';
 import { openPublishRepositoryDialog } from './PublishRepositoryDialog';
 import styles from './RemoteMenu.module.css';
+import { useActionGate, useIssuingChat } from './useChatGitHubIdentity';
 import { useCreateRepository } from './useCreateRepository';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -170,7 +169,10 @@ export function RemoteMenu({
               : normalView;
 
     // A chat on a GitHub identity other than this computer's own Git: what each move to origin may do, and why not.
-    const gate = gitHubGateOf(facts.key.projectId, placeRef(facts.key));
+    // The open chat's own identity, checked again by the transport when the action runs. This computer's account confirmed by the backend acts as before.
+    const chatGate = useActionGate(facts);
+    const gate = chatGate?.kind === 'personal' ? undefined : chatGate;
+    const { issue } = useIssuingChat();
     const gatedOff = (id: 'fetch' | 'pull' | 'push' | 'update' | 'sync'): string | undefined =>
         !gate
             ? undefined
@@ -249,7 +251,7 @@ export function RemoteMenu({
                   ? baseDisplayName(selectedBase)
                   : 'Unavailable';
     const sync = () => {
-        if (current !== undefined) void remote.sync({ branch: current });
+        if (current !== undefined) void issue(() => remote.sync({ branch: current }));
     };
 
     const run = (key: string) => {
@@ -278,10 +280,12 @@ export function RemoteMenu({
                 !facts.status.stale &&
                 status?.isRepository &&
                 status.head.kind === 'branch'
-            )
-                void remote.push({ branch: status.head.name, commit: status.head.commit });
+            ) {
+                const { name: branch, commit } = status.head;
+                void issue(() => remote.push({ branch, commit }));
+            }
         } else if (key === 'fetch' || key === 'pull' || key === 'update') {
-            if (gatedOff(key) === undefined) void remote.run(key);
+            if (gatedOff(key) === undefined) void issue(() => remote.run(key));
         }
     };
 
@@ -318,7 +322,10 @@ export function RemoteMenu({
                     else if (mainGated !== undefined) return;
                     else if (teamPush) run('push');
                     else if (view.action === 'sync') sync();
-                    else if (view.action) void remote.run(view.action);
+                    else if (view.action) {
+                        const action = view.action;
+                        void issue(() => remote.run(action));
+                    }
                 }}
                 // Everything in the menu is of a repository: the folder that is none has the one button.
                 showMenu={status?.isRepository === true}

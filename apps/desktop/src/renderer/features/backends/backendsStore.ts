@@ -151,23 +151,24 @@ export class Backends {
         return current !== undefined && isConnected(current) && current.backendId === connection.backendId;
     }
 
-    /** Reads what this computer is paired with. A failure keeps the last answer and says so. */
-    async refreshWorker(): Promise<void> {
+    /** Reads what this computer is paired with. A failure keeps the last answer and says so. Answers whether this read's answer is the one now kept. */
+    async refreshWorker(): Promise<boolean> {
         const { transport } = this;
 
-        if (!transport) return;
+        if (!transport) return false;
 
         const read = ++this.#workerReads;
 
         try {
             const worker = await transport.getBackendWorker();
 
-            runInAction(() => {
-                if (read !== this.#workerReads) return;
+            return runInAction(() => {
+                if (read !== this.#workerReads) return false;
 
                 this.worker = worker;
                 this.workerFailed = false;
                 this.workerChats = Array.isArray(worker.chats) ? 'ready' : 'failed';
+                return true;
             });
         } catch {
             runInAction(() => {
@@ -175,6 +176,7 @@ export class Backends {
                 this.workerFailed = true;
                 if (this.workerChats !== 'ready') this.workerChats = 'failed';
             });
+            return false;
         }
     }
 

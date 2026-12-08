@@ -15,7 +15,7 @@ import { CHANGES_READING_MIN_WIDTH, CHANGES_SIDEBAR_MIN_WIDTH } from './layout';
 import { placeChangesOf } from './PlaceChanges';
 import { changesSidebarLayout } from './sidebarLayout';
 import { useBoxWidth } from './useBoxWidth';
-import { useChatGitHubIdentity } from './useChatGitHubIdentity';
+import { IssuingChatContext, useChatGitHubIdentity } from './useChatGitHubIdentity';
 import { useGitFacts } from './useGitFacts';
 
 import type { Chat, ProjectId } from '@clowdy/protocol';
@@ -150,47 +150,54 @@ export function ChangesView({
     const { open } = changesSidebarLayout;
     const toggle = () => changesSidebarLayout.toggle();
 
+    // The actions of the tab are the open chat's: each move to GitHub is gated by that chat's own identity.
     return (
-        <div ref={boxRef} className={styles.root}>
-            <Show when={sized}>
-                <ResizablePanelGroup
-                    orientation="horizontal"
-                    // Only the person's own drag is kept: a window that is resized, or a width the range had to correct, changes the layout too.
-                    onLayoutChanged={(_layout, meta) => {
-                        if (!meta.isUserInteraction) return;
+        <IssuingChatContext value={chatId}>
+            <div ref={boxRef} className={styles.root}>
+                <Show when={sized}>
+                    <ResizablePanelGroup
+                        orientation="horizontal"
+                        // Only the person's own drag is kept: a window that is resized, or a width the range had to correct, changes the layout too.
+                        onLayoutChanged={(_layout, meta) => {
+                            if (!meta.isUserInteraction) return;
 
-                        // After the layout has landed: a key press announces its change a step before the panel's size shows it.
-                        requestAnimationFrame(() => {
-                            if (sidebar.current) changesSidebarLayout.setWidth(sidebar.current.getSize().inPixels);
-                        });
-                    }}
-                >
-                    <ResizablePanel id={`${id}-reading`} className={styles.reading} minSize={CHANGES_READING_MIN_WIDTH}>
-                        <ChangesToolbar
-                            model={model}
-                            end={
-                                <>
-                                    <SidebarToggle open={open} onPress={toggle} />
-                                    {!open && <ClosePanelButton />}
-                                </>
-                            }
-                        />
-                        <ChangesList ref={list} model={model} place={place} />
-                    </ResizablePanel>
-
-                    <Show when={open}>
-                        <Sidebar panelRef={sidebar} width={changesSidebarLayout.width}>
-                            <ChangesSidebar
+                            // After the layout has landed: a key press announces its change a step before the panel's size shows it.
+                            requestAnimationFrame(() => {
+                                if (sidebar.current) changesSidebarLayout.setWidth(sidebar.current.getSize().inPixels);
+                            });
+                        }}
+                    >
+                        <ResizablePanel
+                            id={`${id}-reading`}
+                            className={styles.reading}
+                            minSize={CHANGES_READING_MIN_WIDTH}
+                        >
+                            <ChangesToolbar
                                 model={model}
-                                place={place}
-                                projectId={projectId}
-                                gitHubIdentity={gitHubIdentity}
-                                toggle={<ClosePanelButton />}
+                                end={
+                                    <>
+                                        <SidebarToggle open={open} onPress={toggle} />
+                                        {!open && <ClosePanelButton />}
+                                    </>
+                                }
                             />
-                        </Sidebar>
-                    </Show>
-                </ResizablePanelGroup>
-            </Show>
-        </div>
+                            <ChangesList ref={list} model={model} place={place} />
+                        </ResizablePanel>
+
+                        <Show when={open}>
+                            <Sidebar panelRef={sidebar} width={changesSidebarLayout.width}>
+                                <ChangesSidebar
+                                    model={model}
+                                    place={place}
+                                    projectId={projectId}
+                                    gitHubIdentity={gitHubIdentity}
+                                    toggle={<ClosePanelButton />}
+                                />
+                            </Sidebar>
+                        </Show>
+                    </ResizablePanelGroup>
+                </Show>
+            </div>
+        </IssuingChatContext>
     );
 }

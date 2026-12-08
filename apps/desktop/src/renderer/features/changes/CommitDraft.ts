@@ -212,7 +212,7 @@ export class CommitDraft {
         // Sync pulls as well as pushes: a chat on a GitHub identity other than this computer's own Git commits locally only.
         const { key } = this.model.facts;
         const gate = gitHubGateOf(key.projectId, placeRef(key));
-        return gate ? gateReason(gate) : syncBlock(this.model.facts.status.value);
+        return (gate && gateReason(gate)) ?? syncBlock(this.model.facts.status.value);
     }
 
     get canCommitAndSync(): boolean {

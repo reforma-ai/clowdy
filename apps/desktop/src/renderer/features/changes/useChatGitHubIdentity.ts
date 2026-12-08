@@ -1,30 +1,39 @@
 import { autorun, runInAction } from 'mobx';
-import { useEffect, useLayoutEffect } from 'react';
+import { createContext, use, useEffect } from 'react';
 
 import { useRootStore } from '../../stores';
 import { backends as windowBackends } from '../backends/backendsStore';
 import { gitFactsOf } from './gitFacts';
 import { gitHubIdentityOf } from './gitHubIdentity';
-import { type GitHubGate, setGitHubGate } from './gitHubIdentityGate';
-import { CHECKING_IDENTITY, IDENTITY_UNREADABLE } from './gitHubIdentityRules';
+import { type GitHubGate, gitHubGateForChat, gitHubGateOf, withIssuingChat } from './gitHubIdentityGate';
 
 import type { Backends } from '../backends/backendsStore';
 import type { Place } from '../sidePanel/currentPlace';
+import type { PlaceFacts } from './gitFacts';
 import type { GitHubIdentity } from './gitHubIdentity';
 
-/**
- * A place of a project linked to a Space whose routed chats are not known yet: closed until they are, since its chat may be one that must not use this
- * computer's account. A project with no Space link keeps this computer's Git and `gh`.
- */
-function unknownLink(backends: Backends, projectId: string): GitHubGate | undefined {
-    if (!backends.linkOf(projectId) || backends.workerChats === 'ready') return undefined;
-    return { kind: 'blocked', reason: backends.workerChats === 'failed' ? IDENTITY_UNREADABLE : CHECKING_IDENTITY };
+/** The chat whose Changes the components below show: their actions are that chat's. */
+export const IssuingChatContext = createContext<string | undefined>(undefined);
+
+/** The chat the Changes tab acts for, and a way to run an action as that chat's. */
+export function useIssuingChat(): { chatId: string | undefined; issue: <T>(work: () => T) => T } {
+    const chatId = use(IssuingChatContext);
+    return { chatId, issue: work => withIssuingChat(chatId, work) };
 }
 
+/** The gate of the shown chat's actions in the place of `facts`. */
+export function useActionGate(facts: PlaceFacts): GitHubGate | undefined {
+    const chatId = use(IssuingChatContext);
+    const { key } = facts;
+    return gitHubGateForChat(key.projectId, chatId, { folderId: key.folderId, workspaceId: key.workspaceId });
+}
+
+const shapeOf = (gate: GitHubGate | undefined) =>
+    !gate || gate.kind === 'personal' ? 'native' : gate.kind === 'team' ? `team:${gate.repository}` : 'blocked';
+
 /**
- * The GitHub identity of the open chat when it is a chat of a Space that this computer runs, and the gate it puts on the place: until another chat's Changes
- * is shown there, every move to GitHub of the place follows it. A local chat (and no chat) takes the gate off, so the place uses this computer's Git and `gh`.
- * A change of gate reads the place's facts again, so nothing read under the previous identity is shown under the new one.
+ * The GitHub identity of the open chat when it is a chat of a Space that this computer runs. The place's facts are read again whenever what its shared reads
+ * may ask `gh` changes, so nothing read under one answer is kept under another.
  */
 export function useChatGitHubIdentity(
     projectId: string,
@@ -42,20 +51,15 @@ export function useChatGitHubIdentity(
 
     useEffect(() => identity?.start(), [identity]);
 
-    // A layout effect: the gate is on the place before any passive effect of the window reads the place (the facts' first read asks `gh` for its pull request).
-    useLayoutEffect(() => {
-        let previous = 'native';
+    useEffect(() => {
         const key = { projectId, folderId, ...(workspaceId && { workspaceId }) };
+        let previous: string | undefined;
         return autorun(() => {
-            const gate = identity ? identity.gate : unknownLink(backends, projectId);
-            setGitHubGate(projectId, { folderId, workspaceId }, gate);
-            const shape = gate ? (gate.kind === 'team' ? `team:${gate.repository}` : 'blocked') : 'native';
-            if (shape !== previous) {
-                previous = shape;
-                runInAction(() => gitFactsOf(transport).refresh(key));
-            }
+            const shape = shapeOf(gitHubGateOf(projectId, { folderId, workspaceId }));
+            if (previous !== undefined && shape !== previous) runInAction(() => gitFactsOf(transport).refresh(key));
+            previous = shape;
         });
-    }, [identity, projectId, folderId, workspaceId, transport, backends]);
+    }, [projectId, folderId, workspaceId, transport]);
 
     return identity;
 }

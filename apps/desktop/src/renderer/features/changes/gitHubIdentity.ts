@@ -9,6 +9,7 @@ import {
     gitHubRepositoryOf,
     grantOf,
     NOT_OWNER,
+    OWNER_UNCONFIRMED,
     TEAM_OPERATIONS,
     type TeamGitHubOperation,
     teamOperationReason,
@@ -16,7 +17,13 @@ import {
     teamUnavailable,
 } from './gitHubIdentityRules';
 
-import type { BackendFolder, BackendGitHubGrant, WorkerBackendChatLink } from '@clowdy/protocol';
+import type {
+    BackendFolder,
+    BackendGitHubGrant,
+    BackendIdentity,
+    BackendMachineView,
+    WorkerBackendChatLink,
+} from '@clowdy/protocol';
 import type { Backends } from '../backends/backendsStore';
 import type { GitHubGate, TeamPullRequest } from './gitHubIdentityGate';
 
@@ -160,7 +167,7 @@ export class GitHubIdentity {
         const reason = this.options.find(option => option.id === selected)?.disabledReason;
         // A choice that stopped being allowed stays chosen: the actions say why, and the other identity is never used in its place.
         if (reason) return { kind: 'blocked', reason };
-        if (selected === 'personal') return undefined;
+        if (selected === 'personal') return { kind: 'personal', verify: () => this.verifyOwner() };
         if (!repository) return { kind: 'blocked', reason: FOLDER_UNKNOWN };
         return {
             kind: 'team',
@@ -204,6 +211,35 @@ export class GitHubIdentity {
             this.folders = folders;
             this.grants = grants;
         });
+    }
+
+    /**
+     * Confirms, right before an action runs with this computer's account, that the member signed in on this computer still owns the machine: their
+     * identity and the machine's owner are read from the backend again. Rejects with the words to show when it no longer holds or cannot be read.
+     */
+    async verifyOwner(): Promise<void> {
+        const { connection, machineId } = this;
+        if (!connection || !machineId) throw new Error(OWNER_UNCONFIRMED);
+        let userId: string | undefined;
+        let ownerUserId: string | undefined;
+        try {
+            const [identity, machine] = await Promise.all([
+                this.backends.request<BackendIdentity>(connection.id, 'GET', '/v1/identity'),
+                this.backends.request<BackendMachineView>(
+                    connection.id,
+                    'GET',
+                    `/v1/machines/${encodeURIComponent(machineId)}`
+                ),
+            ]);
+            userId = identity.principal.kind === 'client' ? identity.principal.userId : undefined;
+            ownerUserId = machine.ownerUserId;
+        } catch {
+            throw new Error(OWNER_UNCONFIRMED);
+        }
+        if (!userId || userId !== ownerUserId) {
+            void this.backends.refreshDirectory(connection);
+            throw new Error(NOT_OWNER);
+        }
     }
 
     /** One request to the backend; a refusal becomes the words to show and is never repeated, nor run with this computer's account. */

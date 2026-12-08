@@ -46,7 +46,7 @@ const onOrigin = (upstream: GitUpstream): boolean => upstream.name.startsWith(`$
  */
 type Tracking = { kind: 'none' } | { kind: 'foreign' | 'renamed' | 'gone' | 'published'; upstream: GitUpstream };
 
-function trackingOf(status: RepositoryStatus): Tracking {
+export function trackingOf(status: RepositoryStatus): Tracking {
     const { upstream } = status;
 
     if (!upstream) return { kind: 'none' };

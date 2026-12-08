@@ -1,10 +1,13 @@
 import { toast } from '@clowdy/components/Toast';
+import { reaction } from 'mobx';
 
 import { TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { backends, desktopBackends } from './features/backends';
-import { guardGitHubIdentity } from './features/changes/gitHubIdentityGate';
+import { gitFactsOf } from './features/changes/gitFacts';
+import { configureGitHubPolicy, guardGitHubIdentity } from './features/changes/gitHubIdentityGate';
+import { WindowGitHubPolicy } from './features/changes/gitHubPolicy';
 import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
@@ -42,7 +45,17 @@ const remote = remoteEnvironments.start(window.desktop?.remote ?? fixtureBridge)
 
 await remote.loaded;
 
-// Every move to GitHub of a place follows the GitHub identity of the chat shown there (`gitHubIdentityGate.ts`); a local chat's passes straight through.
+// Every move to GitHub follows the GitHub identity of the chat that asks for it, or of every chat of its place (`gitHubIdentityGate.ts`): until this computer's
+// routed chats are read, nothing runs with the person's account; a chat known to be local passes straight through.
+let windowRoot: RootStore | undefined;
+const gitHubPolicy = new WindowGitHubPolicy(backends, {
+    projectIds: () => windowRoot?.projects.map(project => project.id) ?? [],
+    project: projectId => {
+        const state = windowRoot?.projectState(projectId);
+        return state && { folders: state.project.folders, chats: state.chats };
+    },
+});
+configureGitHubPolicy(gitHubPolicy);
 const transport = guardGitHubIdentity(await createTransport(config));
 
 // A daemon that was replaced listens elsewhere: the transport follows it and its feed resumes where it was. A window that
@@ -64,6 +77,12 @@ export const root = new RootStore(transport, {
     canonicalLocalSpaces: config.kind !== 'fixtures' && !remoteEnvironments.active,
 });
 const stopWatchingLinks = root.watchLinks();
+windowRoot = root;
+// What may be read of GitHub changes when the routed chats or the local projects and chats become known: the places read again.
+const stopGitHubPolicy = reaction(
+    () => [backends.workerChats, gitHubPolicy.verifiedProjects.size, gitHubPolicy.verifiedChats.size, backends.worker],
+    () => gitFactsOf(transport).refreshAll()
+);
 
 // The collaboration backends, from the desktop's bridge (or in memory on a development page with fixtures). Their lists are read in the background.
 let fixtureBackendsBridge: BackendsBridge | undefined;
@@ -120,5 +139,6 @@ import.meta.hot?.dispose(() => {
     remote.stop();
     backendsStarted.stop();
     stopWatchingLinks();
+    stopGitHubPolicy();
     root.dispose();
 });

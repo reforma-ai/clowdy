@@ -6,20 +6,40 @@ import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_PROJECT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    withFixtureLastRun,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { backends } from '../backends/backendsStore';
 import { ME, machine, mockBackends, TEAM_BACKEND } from '../backends/testing';
+import { SummaryPullRequests } from '../chats/SummaryBlocks';
+import { useSummaryGit } from '../chats/useSummaryGit';
+import { useChangesSummary } from '../sidePanel/useChangesSummary';
 import { ChangesSidebar } from './ChangesSidebar';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
 import { clearGitHubIdentities } from './gitHubIdentity';
-import { clearGitHubGates, gitHubGateOf, guardGitHubIdentity, setGitHubGate } from './gitHubIdentityGate';
+import {
+    configureGitHubPolicy,
+    gitHubGateForChat,
+    gitHubGateOf,
+    guardGitHubIdentity,
+    withIssuingChat,
+} from './gitHubIdentityGate';
 import { GitHubIdentityPreferences, gitHubRepositoryOf } from './gitHubIdentityRules';
+import { WindowGitHubPolicy } from './gitHubPolicy';
 import { type PlaceChanges, placeChangesOf } from './PlaceChanges';
-import { useChatGitHubIdentity } from './useChatGitHubIdentity';
+import { IssuingChatContext, useChatGitHubIdentity } from './useChatGitHubIdentity';
 
-import type { BackendGitHubGrant, BackendGitHubOperation, WorkerBackendChatLink } from '@clowdy/protocol';
+import type {
+    BackendGitHubGrant,
+    BackendGitHubOperation,
+    WorkerBackendChatLink,
+    WorkerBackendState,
+} from '@clowdy/protocol';
 import type { BackendRequest, BackendResponse } from '../../../shared/backends';
 import type { FixtureGitWritesOptions } from '../../daemon/fixtureGitWrites';
 import type { Transport } from '../../daemon/transport';
@@ -118,8 +138,16 @@ interface Setup {
     execute?: (request: BackendRequest) => BackendResponse;
     gitWrites?: FixtureGitWritesOptions;
     gitUrl?: string;
-    /** What the window knows of the routed chats; `ready` lists `link`. */
+    /** What the window knows of the routed chats: `ready` reads them (listing `link`), `loading` never answers, `failed` refuses. */
     workerChats?: 'loading' | 'ready' | 'failed';
+    /** Whether the project is linked to the Space. */
+    linked?: boolean;
+    /** The chat the Changes tab shows. */
+    chatId?: string;
+    /** Who the backend says owns the machine when an action asks again; `error` fails that read. */
+    ownerNow?: string | 'error';
+    /** More routed chats of the project. */
+    extra?: Partial<WorkerBackendChatLink>[];
 }
 
 const Sidebar = observer(ChangesSidebar);
@@ -127,21 +155,36 @@ const Sidebar = observer(ChangesSidebar);
 const Harness = observer(({ place, chatId }: { place: Place; chatId: string }) => {
     const identity = useChatGitHubIdentity(FIXTURE_PROJECT_ID, chatId, place);
     return (
-        <Sidebar model={model} place={place} projectId={FIXTURE_PROJECT_ID} toggle={null} gitHubIdentity={identity} />
+        <IssuingChatContext value={chatId}>
+            <Sidebar
+                model={model}
+                place={place}
+                projectId={FIXTURE_PROJECT_ID}
+                toggle={null}
+                gitHubIdentity={identity}
+            />
+        </IssuingChatContext>
     );
 });
+
+let policy: WindowGitHubPolicy;
+let worker: WorkerBackendState;
 
 async function start({
     workerChats = 'ready',
     link = {},
     owner = ME.id,
+    ownerNow = owner,
     grants = [grantOf(['clone', 'fetch', 'push', 'create_pull_request'])],
     execute = () => ({ ok: true, status: 200, body: { ok: true } }),
     gitWrites = { clean: true, remote: 'ahead' },
     gitUrl = 'https://github.com/Acme/Car-Rental.git',
+    linked = true,
+    chatId = CHAT,
+    extra = [],
 }: Setup = {}) {
     executed = [];
-    const data = withFixtureWorkspace(createFixtureData());
+    const data = withFixtureLastRun(withFixtureWorkspace(createFixtureData()));
     fixture = new FixtureTransport({ data, gitWrites });
     transport = guardGitHubIdentity(fixture);
     store = new RootStore(transport);
@@ -153,6 +196,19 @@ async function start({
             ok: true,
             status: 200,
             body: [machine({ id: MACHINE, name: 'Studio', ownerUserId: owner })],
+        },
+        [`GET /v1/machines/${MACHINE}`]: () =>
+            ownerNow === 'error'
+                ? { ok: false, status: 0, error: 'unreachable' }
+                : { ok: true, status: 200, body: machine({ id: MACHINE, name: 'Studio', ownerUserId: ownerNow }) },
+        'GET /v1/identity': {
+            ok: true,
+            status: 200,
+            body: {
+                backendId: 'backend_team',
+                protocol: 1,
+                principal: { backendId: 'backend_team', kind: 'client', userId: ME.id },
+            },
         },
         'GET /v1/teams': { ok: true, status: 200, body: [] },
         [`GET /v1/spaces/${SPACE}/folders`]: {
@@ -166,28 +222,51 @@ async function start({
             return execute(request);
         },
     });
-    await backends.start(bridge, transport).loaded;
-    runInAction(() => {
-        backends.worker = {
-            memberships: [{ backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: MACHINE, pinnedCa: false }],
-            links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: SPACE }],
-            chats:
-                link === null
-                    ? []
-                    : [
-                          {
-                              localChatId: CHAT,
-                              backendId: 'backend_team',
-                              chatId: 'bchat_1',
-                              projectId: FIXTURE_PROJECT_ID,
-                              folderId: 'folder_1',
-                              gitIdentity: 'team',
-                              ...link,
-                          },
-                      ],
-        };
-        backends.workerChats = workerChats;
+    worker = {
+        memberships: [{ backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: MACHINE, pinnedCa: false }],
+        links: linked ? [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: SPACE }] : [],
+        chats: [
+            ...(link === null
+                ? []
+                : [
+                      {
+                          localChatId: CHAT,
+                          backendId: 'backend_team',
+                          chatId: 'bchat_1',
+                          projectId: FIXTURE_PROJECT_ID,
+                          folderId: 'folder_1',
+                          gitIdentity: 'team',
+                          ...link,
+                      } satisfies WorkerBackendChatLink,
+                  ]),
+            ...extra.map(
+                chat =>
+                    ({
+                        localChatId: 'c-other',
+                        backendId: 'backend_team',
+                        chatId: 'bchat_other',
+                        projectId: FIXTURE_PROJECT_ID,
+                        folderId: 'folder_1',
+                        gitIdentity: null,
+                        ...chat,
+                    }) as WorkerBackendChatLink
+            ),
+        ],
+    };
+    const read = vi.spyOn(fixture, 'getBackendWorker');
+    if (workerChats === 'ready') read.mockImplementation(async () => structuredClone(worker));
+    else if (workerChats === 'failed') read.mockRejectedValue(new Error('down'));
+    else read.mockReturnValue(new Promise(() => undefined));
+    policy = new WindowGitHubPolicy(backends, {
+        projectIds: () => store.projects.map(project => project.id),
+        project: projectId => {
+            const state = store.projectState(projectId);
+            return state && { folders: state.project.folders, chats: state.chats };
+        },
     });
+    configureGitHubPolicy(policy);
+    await backends.start(bridge, transport).loaded;
+    if (workerChats !== 'loading') await policy.check();
 
     const facts = gitFactsOf(transport);
     const project = store.selectedProject!;
@@ -199,7 +278,7 @@ async function start({
     act(() =>
         root.render(
             <RootStoreProvider value={store}>
-                <Harness place={place} chatId={CHAT} />
+                <Harness place={place} chatId={chatId} />
             </RootStoreProvider>
         )
     );
@@ -221,7 +300,7 @@ afterEach(async () => {
     container.remove();
     stopFacts?.();
     store?.dispose();
-    clearGitHubGates();
+    configureGitHubPolicy(undefined);
     clearGitHubIdentities();
     localStorage.clear();
     vi.restoreAllMocks();
@@ -443,33 +522,14 @@ describe('the GitHub identity of a chat of a Space', () => {
         expect(dialogText()).not.toContain('no push access');
     });
 
-    it('puts the gate on the place before the passive effects that read it', async () => {
+    it('resolves a chat’s gate from its own link at once, with nothing mounted', async () => {
         await start();
         act(() => root.unmount());
-        clearGitHubGates();
-        const seen: (string | undefined)[] = [];
-        const Probe = () => {
-            const place: Place = {
-                folder: store.selectedProject!.project.folders.find(candidate => candidate.id === KEY.folderId)!,
-                workspace: store.selectedProject!.chats.get(CHAT)!.workspace!,
-            };
-            // Declared before the hook, as the facts' reader is in the Changes tab.
-            useEffect(() => {
-                seen.push(gitHubGateOf(FIXTURE_PROJECT_ID, PLACE)?.kind);
-            }, []);
-            useChatGitHubIdentity(FIXTURE_PROJECT_ID, CHAT, place);
-            return null;
-        };
         root = createRoot(container);
-        act(() =>
-            root.render(
-                <RootStoreProvider value={store}>
-                    <Probe />
-                </RootStoreProvider>
-            )
-        );
 
-        expect(seen).toEqual(['team']);
+        expect(gitHubGateForChat(FIXTURE_PROJECT_ID, CHAT, PLACE)?.kind).toBe('team');
+        // The place's shared reads are closed: a chat there uses the team identity.
+        expect(gitHubGateOf(FIXTURE_PROJECT_ID, PLACE)?.kind).toBe('blocked');
     });
 
     it('shows an offline machine as the backend says', async () => {
@@ -525,65 +585,74 @@ describe('the GitHub identity of a chat of a Space', () => {
 });
 
 describe('the guard on the transport', () => {
-    it('answers a gated place’s pull request without asking gh, and passes other places through', async () => {
-        const data = withFixtureWorkspace(createFixtureData());
-        const raw = new FixtureTransport({ data });
-        const guarded = guardGitHubIdentity(raw);
-        const read = vi.spyOn(raw, 'getGitPullRequest');
+    it('answers a closed place’s pull request without asking gh, and asks for a place of local chats', async () => {
+        await start();
+        const read = vi.spyOn(fixture, 'getGitPullRequest');
 
-        setGitHubGate(FIXTURE_PROJECT_ID, PLACE, { kind: 'blocked', reason: 'Choose a GitHub identity' });
-        expect(await guarded.getGitPullRequest(FIXTURE_PROJECT_ID, PLACE)).toEqual({
+        expect(await transport.getGitPullRequest(FIXTURE_PROJECT_ID, PLACE)).toEqual({
             isRepository: true,
             access: 'unsupported',
         });
-        await expect(guarded.pullGit(FIXTURE_PROJECT_ID, PLACE)).rejects.toThrow('Choose a GitHub identity');
+        await expect(transport.pullGit(FIXTURE_PROJECT_ID, PLACE)).rejects.toThrow();
         expect(read).not.toHaveBeenCalled();
 
-        await guarded.getGitPullRequest(FIXTURE_PROJECT_ID, { folderId: KEY.folderId });
+        await transport.getGitPullRequest(FIXTURE_PROJECT_ID, { folderId: KEY.folderId });
         expect(read).toHaveBeenCalledTimes(1);
     });
 });
 
 describe('fail-closed GitHub identity', () => {
-    it('keeps a Space project closed until its routed chats are known', async () => {
-        await start({ link: null, workerChats: 'loading' });
+    it('keeps every project closed until the routed chats are known, a local one too', async () => {
+        await start({ link: null, linked: false, workerChats: 'loading' });
         const fetch = vi.spyOn(fixture, 'fetchGit');
         const pr = vi.spyOn(fixture, 'getGitPullRequest');
 
+        expect(note()).toBe('Checking the GitHub identity');
         await openMenu(dropdown());
         expect(isOff('Fetch origin')).toBe(true);
         expect(item('Fetch origin').textContent).toContain('Checking the GitHub identity');
         await press(item('Fetch origin'));
         await settle();
+        await expect(transport.getGitHubAccount()).rejects.toThrow('Checking the GitHub identity');
 
         expect(fetch).not.toHaveBeenCalled();
         expect(pr).not.toHaveBeenCalled();
     });
 
-    it('stays closed when the routed chats could not be read', async () => {
-        await start({ link: null, workerChats: 'failed' });
+    it('keeps a local project closed when the first read failed, and opens it on Retry', async () => {
+        await start({ link: null, linked: false, workerChats: 'failed' });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+
+        expect(note()).toBe("Couldn't read the GitHub identity");
+        await openMenu(dropdown());
+        expect(isOff('Fetch origin')).toBe(true);
+        await closeMenus();
+
+        vi.spyOn(fixture, 'getBackendWorker').mockImplementation(async () => structuredClone(worker));
+        await press(
+            [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Retry')!
+        );
+        for (let i = 0; i < 3; i++) await settle();
+
+        expect(note()).toBeUndefined();
+        await openMenu(dropdown());
+        await press(item('Fetch origin'));
+        await settle();
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for a chat of a linked project that no read has seen yet', async () => {
+        await start({ link: null });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+        // A chat the worker made after the last read: not known to be local.
+        vi.spyOn(fixture, 'getBackendWorker').mockReturnValue(new Promise(() => undefined));
+        act(() => runInAction(() => policy.verifiedChats.delete(CHAT)));
+        await settle();
 
         await openMenu(dropdown());
         expect(isOff('Fetch origin')).toBe(true);
-        expect(item('Fetch origin').textContent).toContain("Couldn't read the GitHub identity");
-    });
-
-    it('opens once the routed chats are known and the chat is not one of them', async () => {
-        await start({ link: null, workerChats: 'loading' });
-        const fetch = vi.spyOn(fixture, 'fetchGit');
-        await act(async () => {
-            runInAction(() => {
-                backends.workerChats = 'ready';
-            });
-        });
-        await settle();
-
-        await openMenu(dropdown());
-        expect(isOff('Fetch origin')).toBe(false);
-        await press(item('Fetch origin'));
-        await settle();
-
-        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(item('Fetch origin').textContent).toContain('Checking the GitHub identity');
+        expect(fetch).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -624,5 +693,135 @@ describe('fail-closed GitHub identity', () => {
         await openMenu(picker()!);
         expect(item('Your GitHub account').getAttribute('aria-disabled')).toBe('true');
         expect(item('Team GitHub App').getAttribute('aria-disabled')).toBe('true');
+    });
+});
+
+describe('this computer’s account on a chat of a Space', () => {
+    it('asks the backend again who owns the machine right before running, and refuses when it changed', async () => {
+        new GitHubIdentityPreferences(localStorage).write('backend_team', 'bchat_1', 'personal');
+        await start({ ownerNow: 'user_colleague' });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+
+        expect(picker()?.getAttribute('aria-label')).toBe('GitHub identity: Your GitHub account');
+        await openMenu(dropdown());
+        await press(item('Fetch origin'));
+        for (let i = 0; i < 3; i++) await settle();
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(dialogText()).toContain('Only the machine owner can use their own account');
+    });
+
+    it('refuses when the owner cannot be read again', async () => {
+        new GitHubIdentityPreferences(localStorage).write('backend_team', 'bchat_1', 'personal');
+        await start({ ownerNow: 'error' });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+
+        await openMenu(dropdown());
+        await press(item('Fetch origin'));
+        for (let i = 0; i < 3; i++) await settle();
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(dialogText()).toContain("Couldn't confirm the machine owner");
+    });
+});
+
+describe('chats that share a place', () => {
+    it('lets a local chat in the place of a team chat run with this computer’s Git, while the shared reads stay closed', async () => {
+        await start({ chatId: 'c-11' });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+        const pr = vi.spyOn(fixture, 'getGitPullRequest');
+
+        expect(picker()).toBeUndefined();
+        await openMenu(dropdown());
+        await press(item('Fetch origin'));
+        await settle();
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(executed).toEqual([]);
+        await transport.getGitPullRequest(FIXTURE_PROJECT_ID, PLACE);
+        expect(pr).not.toHaveBeenCalled();
+    });
+
+    it('never lets one chat’s team identity authorize another chat’s action', async () => {
+        await start({ chatId: 'c-11', extra: [{ localChatId: 'c-11' }] });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+
+        await openMenu(dropdown());
+        expect(isOff('Fetch origin')).toBe(true);
+        expect(item('Fetch origin').textContent).toContain('Choose a GitHub identity');
+        await expect(withIssuingChat('c-11', () => transport.fetchGit(FIXTURE_PROJECT_ID, PLACE))).rejects.toThrow(
+            'Choose a GitHub identity'
+        );
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(executed).toEqual([]);
+    });
+
+    it('closes an action with no issuing chat when any chat of the place uses another identity', async () => {
+        await start({ chatId: 'c-11' });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+
+        await expect(transport.fetchGit(FIXTURE_PROJECT_ID, PLACE)).rejects.toThrow();
+        expect(fetch).not.toHaveBeenCalled();
+        expect(executed).toEqual([]);
+    });
+});
+
+describe('what the team identity cannot tell', () => {
+    it('says pull request status is not available with the team app', async () => {
+        await start();
+        expect(container.textContent).toContain("Pull request status isn't available with the team app");
+        expect(container.textContent).not.toContain("Upstream isn't tracked after a team push");
+    });
+
+    it('says the upstream is not tracked for a branch with none', async () => {
+        await start({ gitWrites: { clean: true } });
+        expect(container.textContent).toContain("Upstream isn't tracked after a team push");
+    });
+});
+
+describe('summaries of a place', () => {
+    it('does not ask gh for the pull requests of a chat on the team identity, and says why', async () => {
+        await start();
+        const history = vi.spyOn(fixture, 'getGitBranchPullRequests');
+        act(() => root.unmount());
+        root = createRoot(container);
+        const Probe = observer(() => {
+            const git = useSummaryGit(store.selectedProject!.chats.get(CHAT)!);
+            return <SummaryPullRequests git={git} />;
+        });
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Probe />
+                </RootStoreProvider>
+            )
+        );
+        for (let i = 0; i < 3; i++) await settle();
+
+        expect(history).not.toHaveBeenCalled();
+        expect(container.textContent).toContain('Not available with the team GitHub App');
+    });
+
+    it('does not ask gh for the rail’s pull requests while a chat of the folder uses the team identity', async () => {
+        await start();
+        const history = vi.spyOn(fixture, 'getGitBranchPullRequests');
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() => store.ui.forProject(FIXTURE_PROJECT_ID).openChat(CHAT));
+        const Probe = observer(() => {
+            useChangesSummary();
+            return null;
+        });
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Probe />
+                </RootStoreProvider>
+            )
+        );
+        for (let i = 0; i < 3; i++) await settle();
+
+        expect(history).not.toHaveBeenCalled();
     });
 });

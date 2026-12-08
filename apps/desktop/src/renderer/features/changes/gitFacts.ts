@@ -338,6 +338,14 @@ export class GitFacts {
         }
     }
 
+    /** Reads every observed place again and marks the idle ones stale: what may be read of GitHub changed (the routed chats became known). */
+    refreshAll(): void {
+        for (const slot of this.#slots.values()) {
+            slot.invalidated = true;
+            if (slot.observers > 0) this.#readAll(slot);
+        }
+    }
+
     /** Ends every wait and listener. */
     dispose(): void {
         for (const slot of this.#slots.values()) clearTimeout(slot.timer);

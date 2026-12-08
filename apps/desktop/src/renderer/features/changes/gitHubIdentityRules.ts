@@ -26,6 +26,9 @@ export const IDENTITY_LABELS: Record<GitHubIdentityChoice, string> = {
 };
 
 export const NOT_OWNER = 'Only the machine owner can use their own account';
+export const OWNER_UNCONFIRMED = "Couldn't confirm the machine owner";
+export const TEAM_UPSTREAM = "Upstream isn't tracked after a team push";
+export const TEAM_PR_STATUS = "Pull request status isn't available with the team app";
 export const CHOOSE_IDENTITY = 'Choose a GitHub identity';
 export const FOLDER_UNKNOWN = "Couldn't find the chat's Space folder";
 export const CHECKING_IDENTITY = 'Checking the GitHub identity';

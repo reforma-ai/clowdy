@@ -16,16 +16,21 @@ import styles from './CreatePullRequest.module.css';
 import { canCreatePullRequest, githubBaseName, pullRequestPushState } from './changesActions';
 import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf, placeRef } from './gitFacts';
-import { gateReason, gitHubGateOf, type TeamPullRequest as PullRequestFields } from './gitHubIdentityGate';
+import {
+    type GitHubGate,
+    gateReason,
+    gitHubGateForChat,
+    type TeamPullRequest as PullRequestFields,
+} from './gitHubIdentityGate';
+import { useActionGate, useIssuingChat } from './useChatGitHubIdentity';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { Transport } from '../../daemon/transport';
 import type { PlaceFacts } from './gitFacts';
 
 /** Why the team's GitHub App cannot create a pull request of the place now, or undefined when it can. */
-export function teamPullRequestBlock(facts: PlaceFacts): string | undefined {
-    const gate = gitHubGateOf(facts.key.projectId, placeRef(facts.key));
-    if (!gate) return undefined;
+export function teamPullRequestBlock(facts: PlaceFacts, gate: GitHubGate | undefined): string | undefined {
+    if (!gate || gate.kind === 'personal') return undefined;
     if (gate.kind === 'blocked') return gate.reason;
     if (gate.reasons.create_pull_request) return gate.reasons.create_pull_request;
     const status = facts.status.value;
@@ -39,10 +44,14 @@ export function teamPullRequestBlock(facts: PlaceFacts): string | undefined {
  * Pushes the checked-out branch when origin lacks it, then creates the pull request with the team's GitHub App, as one request each to the backend. A refusal
  * stops there: nothing is retried, and nothing runs with this computer's GitHub account.
  */
-async function createTeamPullRequest(transport: Transport, facts: PlaceFacts, fields: PullRequestFields) {
+async function createTeamPullRequest(
+    transport: Transport,
+    facts: PlaceFacts,
+    gate: GitHubGate | undefined,
+    fields: PullRequestFields
+) {
     const { key } = facts;
     const place = placeRef(key);
-    const gate = gitHubGateOf(key.projectId, place);
     const status = facts.status.value;
     if (gate?.kind !== 'team' || status?.isRepository !== true || status.head.kind !== 'branch') return;
     const gitFacts = gitFactsOf(transport);
@@ -121,9 +130,11 @@ function PullRequestForm({
 export function TeamPullRequest({ facts }: { facts: PlaceFacts }) {
     const { transport } = useRootStore();
     const remote = useRemoteActions(facts);
-    const gate = gitHubGateOf(facts.key.projectId, placeRef(facts.key));
-    if (!gate) return null;
-    const block = teamPullRequestBlock(facts);
+    const gate = useActionGate(facts);
+    const { chatId, issue } = useIssuingChat();
+    const currentGate = () => gitHubGateForChat(facts.key.projectId, chatId, placeRef(facts.key));
+    if (!gate || gate.kind === 'personal') return null;
+    const block = teamPullRequestBlock(facts, gate);
     const status = facts.status.value;
     const held = remote.busy || facts.creatingPullRequest || facts.status.loading || facts.status.stale;
     const head = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
@@ -150,7 +161,10 @@ export function TeamPullRequest({ facts }: { facts: PlaceFacts }) {
                             repository={gate.repository}
                             head={head}
                             base={base}
-                            onCreate={fields => void createTeamPullRequest(transport, facts, fields)}
+                            // The gate is read again when the person confirms: a grant or a choice may have changed while the dialog was open.
+                            onCreate={fields =>
+                                void issue(() => createTeamPullRequest(transport, facts, currentGate(), fields))
+                            }
                         />
                     ),
                 });
