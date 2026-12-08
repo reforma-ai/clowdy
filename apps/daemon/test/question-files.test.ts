@@ -151,7 +151,7 @@ describe('an answer that carries files (the agent is waiting on the question)', 
 
         expect(answers).toEqual([{ answer: `Admins only\n\nAttached files:\n${listing(h, file)}` }]);
         expect(resultFiles(answers[0])).toEqual([
-            { path: pathOf(h, file), mediaType: file.mediaType, size: file.size },
+            { id: file.id, path: pathOf(h, file), mediaType: file.mediaType, size: file.size },
         ]);
 
         const [item] = questionsOf(h, runId);

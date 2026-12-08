@@ -430,8 +430,9 @@ describe('runs on an ACP agent, through the real runtime', () => {
 
         await waitFor(() => h.run(runId).status === 'failed', 'the run to fail', 15_000);
 
+        // The program was chosen in Advanced, so the message points there rather than at an install.
         expect(h.run(runId).error).toBe(
-            'OpenCode is not installed: no `opencode` command was found. Install it, then try again'
+            'The selected program for OpenCode was not found. Change its path in Advanced, then try again'
         );
     });
 
