@@ -152,9 +152,14 @@ export class GitHubIdentity {
         });
     }
 
-    /** How the place reaches GitHub under this chat; undefined for Git and `gh` on this computer. */
+    /** How the place reaches GitHub under this chat. */
     get gate(): GitHubGate | undefined {
-        if (this.applies === false) return undefined;
+        // Not a GitHub repository: no team route, and Git on this computer is the machine owner's alone, checked again before each action.
+        if (this.applies === false) {
+            if (this.owner === undefined) return { kind: 'blocked', reason: 'Loading the machine' };
+            if (!this.owner) return { kind: 'blocked', reason: NOT_OWNER };
+            return { kind: 'personal', verify: () => this.verifyOwner() };
+        }
         if (!this.connection || !this.spaceId) return { kind: 'blocked', reason: 'Connect to the team backend first' };
         if (this.folders.state === 'failed') {
             return { kind: 'blocked', reason: `Couldn't read the Space folder: ${this.folders.error}` };

@@ -343,6 +343,18 @@ describe('a local chat', () => {
         expect(fetch).toHaveBeenCalledTimes(1);
         expect(executed).toEqual([]);
     });
+    it('keeps Git on this computer to the machine owner when the Space folder is not on GitHub', async () => {
+        await start({ gitUrl: 'https://gitlab.com/acme/car-rental.git', owner: 'someone-else' });
+        const fetch = vi.spyOn(fixture, 'fetchGit');
+
+        expect(picker()).toBeUndefined();
+        await openMenu(dropdown());
+        await press(item('Fetch origin'));
+        await settle();
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(executed).toEqual([]);
+    });
 });
 
 describe('the GitHub identity of a chat of a Space', () => {
