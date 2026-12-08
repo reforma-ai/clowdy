@@ -46,6 +46,7 @@ test('team policy wins over Space and member preferences; clearing restores the 
     expect(await (await request(b.client.token, `spaces/${space.id}/settings/resolved`)).json()).toMatchObject({
         values: { branchPrefix: 'team', pullRequestAttribution: false },
         sources: { branchPrefix: 'team', pullRequestAttribution: 'user' },
+        canEditPolicy: true,
     });
     expect((await request(b.client.token, `teams/${b.team.id}/settings`, {}, 1)).status).toBe(200);
     expect(await (await request(b.client.token, `spaces/${space.id}/settings/resolved`)).json()).toMatchObject({
@@ -68,6 +69,9 @@ test('members cannot edit policy and removal revokes reads immediately', async (
     ).toBe(403);
     expect((await request(member.credential.token, 'settings/user', { branchPrefix: 'member' })).status).toBe(200);
     expect(await (await request(b.client.token, 'settings/user')).json()).toEqual({ values: {}, revision: 0 });
+    expect(await (await request(member.credential.token, `spaces/${space.id}/settings/resolved`)).json()).toMatchObject(
+        { canEditPolicy: false }
+    );
     store.setMembership(b.admin.principal, b.team.id, member.user.id, null);
     expect((await request(member.credential.token, `spaces/${space.id}/settings/resolved`)).status).toBe(403);
     expect((await request(member.credential.token, `teams/${b.team.id}/settings`)).status).toBe(403);

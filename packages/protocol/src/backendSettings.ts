@@ -24,6 +24,8 @@ export interface BackendSettingsDocument {
 }
 export interface BackendResolvedSettings {
     values: BackendSettings;
+    /** Current client may edit Space overrides and team policy. Absent on older backends. */
+    canEditPolicy?: boolean;
     sources: Partial<Record<keyof BackendSettings, BackendSettingsScope | 'default'>>;
     user: BackendSettingsDocument;
     team: BackendSettingsDocument;

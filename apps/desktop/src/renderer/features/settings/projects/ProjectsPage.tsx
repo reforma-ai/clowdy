@@ -8,6 +8,9 @@ import { useMemo } from 'react';
 import { openAddProject } from '../../../shell/projectDialogs';
 import { slotOfProject } from '../../../shell/projectSwitch';
 import { useRootStore } from '../../../stores';
+import { connectionName } from '../../backends/backendsView';
+import { SharedPreferences } from '../../backends/SharedPreferences';
+import { keyOf } from '../../backends/sharedSpaceDirectory';
 import { ProjectDetail } from './ProjectDetail';
 import { ProjectRow } from './ProjectRow';
 import styles from './ProjectsPage.module.css';
@@ -26,6 +29,7 @@ export function ProjectsPage() {
     const selected = root.ui.settingsProjectId
         ? root.projects.find(project => project.id === root.ui.settingsProjectId)
         : undefined;
+    const shared = root.sharedSpaces.find(choice => keyOf(choice) === root.ui.settingsProjectId);
     const personal = root.projects.find(project => project.personal);
     const own = useMemo(() => root.projects.filter(project => !project.personal), [root.projects]);
 
@@ -33,7 +37,8 @@ export function ProjectsPage() {
 
     return (
         <>
-            <SettingsLayout.Pane paneKey={selected?.id}>
+            <SettingsLayout.Pane paneKey={selected?.id ?? (shared && keyOf(shared))}>
+                {shared && <SharedPreferences choice={shared} />}
                 {selected && (
                     <>
                         {note && <SettingsLayout.Intro>{note}</SettingsLayout.Intro>}
@@ -54,10 +59,12 @@ export function ProjectsPage() {
                     )}
 
                     {own.length === 0 ? (
-                        <PanelEmptyState
-                            fill={false}
-                            label="No spaces yet. Add the folders you work in, or start one in a new folder."
-                        />
+                        root.sharedSpaces.length === 0 && (
+                            <PanelEmptyState
+                                fill={false}
+                                label="No spaces yet. Add the folders you work in, or start one in a new folder."
+                            />
+                        )
                     ) : (
                         <SortableList
                             aria-label="Spaces"
@@ -79,6 +86,20 @@ export function ProjectsPage() {
                             )}
                         </SortableList>
                     )}
+                    {root.sharedSpaces.map(choice => (
+                        <SettingsLayout.Row
+                            key={keyOf(choice)}
+                            title={choice.space.name}
+                            description={connectionName(choice.connection)}
+                        >
+                            <Button
+                                aria-label={`Configure ${choice.space.name} on ${connectionName(choice.connection)}`}
+                                onPress={() => root.ui.openProjectSettings(keyOf(choice))}
+                            >
+                                Configure
+                            </Button>
+                        </SettingsLayout.Row>
+                    ))}
                 </div>
             </SettingsLayout.Page>
         </>

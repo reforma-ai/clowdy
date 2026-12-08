@@ -10,6 +10,7 @@ import { useRef, useState } from 'react';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { SpaceBackendSection } from '../../backends';
+import { LinkedPreferences } from '../../backends/LinkedPreferences';
 import { openManageWorktrees } from '../../worktrees';
 import { useDraftField } from '../useDraftField';
 import { ArchivedChatsSection } from './ArchivedChatsSection';
@@ -52,6 +53,8 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
             )}
 
             {!project.personal && <SpaceBackendSection projectId={project.id} projectName={project.name} />}
+
+            <LinkedPreferences projectId={project.id} />
 
             <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
 

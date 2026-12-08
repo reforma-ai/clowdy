@@ -97,7 +97,12 @@ export class BackendSettingsService {
                 Object.assign(values, document.values);
                 for (const key of Object.keys(document.values)) sources[key as keyof typeof sources] = scope;
             }
-            return { values, sources, user, team, space: overrides };
+            const canEditPolicy =
+                actor.kind === 'client' &&
+                !!this.store.db
+                    .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
+                    .get(space.teamId, actor.userId);
+            return { values, sources, user, team, space: overrides, canEditPolicy };
         })();
     }
 }

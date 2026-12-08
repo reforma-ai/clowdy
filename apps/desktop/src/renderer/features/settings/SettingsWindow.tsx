@@ -130,7 +130,7 @@ function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {
  * Nothing here belongs to a project.
  */
 export const SettingsWindow = observer(function SettingsWindow() {
-    const { ui, projects } = useRootStore();
+    const { ui, navigationProjects: projects } = useRootStore();
     const page = PAGES.find(candidate => candidate.id === ui.settingsPage) ?? PAGES[0]!;
     const project =
         page.id === 'projects' && ui.settingsProjectId

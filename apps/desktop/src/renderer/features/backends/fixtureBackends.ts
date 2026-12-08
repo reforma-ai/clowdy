@@ -2,6 +2,9 @@ import type {
     BackendChat,
     BackendChatItem,
     BackendMachineView,
+    BackendResolvedSettings,
+    BackendSettingsDocument,
+    BackendSettingsScope,
     BackendSpace,
     BackendTask,
     BackendTaskBoard,
@@ -396,12 +399,51 @@ function fixtureHistory(connectionId: string, method: string, path: string): unk
 
 export function fixtureBackends(): BackendsBridge {
     const board = fixtureBoard();
+    const documents = new Map<string, BackendSettingsDocument>();
+    const doc = (id: string, scope: BackendSettingsScope): BackendSettingsDocument =>
+        documents.get(`${id}:${scope}`) ?? { values: {}, revision: 0 };
     let connections = CONNECTIONS;
     const listeners = new Set<(connections: BackendConnection[]) => void>();
     const emit = () => listeners.forEach(listener => listener(connections));
     const request = async <T>({ connectionId, method, path, body }: BackendRequest): Promise<BackendResponse<T>> => {
         const answer = (body: unknown) => ({ ok: true as const, status: 200, body: body as T });
 
+        const scope =
+            path === '/v1/settings/user'
+                ? 'user'
+                : path === '/v1/teams/team_design/settings'
+                  ? 'team'
+                  : path === '/v1/spaces/space_site/settings'
+                    ? 'space'
+                    : undefined;
+        const canEditPolicy = connectionId === 'local';
+        if (method === 'GET' && path === '/v1/spaces/space_site') return answer(SPACES[0]);
+        if (method === 'GET' && path === '/v1/spaces/space_site/settings/resolved') {
+            const resolved: BackendResolvedSettings = {
+                values: { branchPrefix: 'clowdy', pullRequestAttribution: true, archiveRetention: 30, delegation: {} },
+                sources: {},
+                user: doc(connectionId, 'user'),
+                space: doc(connectionId, 'space'),
+                team: doc(connectionId, 'team'),
+                canEditPolicy,
+            };
+            for (const scope of ['user', 'space', 'team'] as const) {
+                Object.assign(resolved.values, resolved[scope].values);
+                for (const key of Object.keys(resolved[scope].values))
+                    resolved.sources[key as keyof typeof resolved.sources] = scope;
+            }
+            return answer(resolved);
+        }
+        if (scope && method === 'PUT') {
+            if (scope !== 'user' && !canEditPolicy) return { ok: false, status: 403, error: 'forbidden' };
+            const next = body as BackendSettingsDocument;
+            if (next.revision !== doc(connectionId, scope).revision)
+                return { ok: false, status: 409, error: 'conflict' };
+            const saved = { values: next.values, revision: next.revision + 1 };
+            documents.set(`${connectionId}:${scope}`, saved);
+            return answer(saved);
+        }
+        if (scope && method === 'GET') return answer(doc(connectionId, scope));
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
         if (method === 'GET' && path === '/v1/teams') return answer([TEAM]);
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);
