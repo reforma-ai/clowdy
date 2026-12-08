@@ -558,8 +558,8 @@ export interface BackendRoutes {
     /** Administrator, for recovery: revokes every member credential of the account and returns a new one, once. */
     'POST /v1/users/:id/credentials': { response: { credential: BackendCredential } };
     'GET /v1/teams': { response: BackendTeam[] };
-    /** Administrator: provisions an Organization, with its first administrator when `adminUserId` is given. */
-    'POST /v1/teams': { body: { name: string; adminUserId?: BackendUserId }; response: BackendTeam };
+    /** Administrator: provisions an Organization with its first administrator. */
+    'POST /v1/teams': { body: { name: string; adminUserId: BackendUserId }; response: BackendTeam };
     /** Administrator, or an administrator of the Organization. */
     'GET /v1/memberships': { query: { teamId: BackendTeamId }; response: BackendMembership[] };
     /**

@@ -95,6 +95,8 @@ export class BackendMachines {
 
     /** The owner always; a team machine's members, or only the allowed ones when it is restricted. */
     private canUse(machine: MachineRow, userId: string): boolean {
+        // A machine acts for its owner: a disabled owner's machine serves nobody until the account is enabled again.
+        if (!this.store.isActiveUser(machine.ownerUserId)) return false;
         if (machine.ownerUserId === userId) return true;
         if (!machine.teamId || !this.store.isMember(machine.teamId, userId)) return false;
         return (
@@ -162,6 +164,7 @@ export class BackendMachines {
         if (actor.backendId === this.store.backendId && actor.kind === 'admin') {
             owner = printable(ownerUserId, 'ownerUserId');
             if (!this.db.query('SELECT 1 FROM users WHERE id=?').get(owner)) throw new BackendError('not_found');
+            if (!this.store.isActiveUser(owner)) throw new BackendError('forbidden', 'The account is disabled');
         } else owner = this.client(actor);
         const code = randomBytes(16).toString('base64url');
         const expiresAt = Date.now() + PAIRING_TTL;

@@ -68,10 +68,12 @@ const V10_TABLES = `
  * binary); the change is one transaction, so a failure leaves the v9 database as it was. Existing memberships keep All Spaces.
  */
 function upgradeFromV9(db: Database, directory: string): string {
-    const backup = join(directory, `backend.v9-${Date.now()}.sqlite`);
+    const backup = join(directory, `backend.v9-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
     db.run('VACUUM INTO ?', [backup]);
     chmodSync(backup, 0o600);
     db.transaction(() => {
+        // Another process may have upgraded meanwhile; the write lock makes this check final.
+        if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 9) return;
         db.exec(`
             ALTER TABLE users ADD COLUMN disabledAt INTEGER;
             ALTER TABLE memberships ADD COLUMN spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected'));
@@ -158,12 +160,21 @@ export class BackendStore {
         } | null;
         if (!row) throw new BackendError('unauthorized');
         const principal = JSON.parse(row.principal) as BackendPrincipal;
+        if (principal.kind === 'client' && !this.isActiveUser(principal.userId)) throw new BackendError('unauthorized');
+        // A machine acts for its owner, so a disabled owner's worker credential stops too (and works again on enabling).
         if (
-            principal.kind === 'client' &&
-            !this.db.query('SELECT 1 FROM users WHERE id=? AND disabledAt IS NULL').get(principal.userId)
+            principal.kind === 'worker' &&
+            this.db
+                .query(
+                    'SELECT 1 FROM machines JOIN users ON users.id=machines.ownerUserId WHERE machines.id=? AND users.disabledAt IS NOT NULL'
+                )
+                .get(principal.machineId)
         )
             throw new BackendError('unauthorized');
         return principal;
+    }
+    isActiveUser(userId: string): boolean {
+        return !!this.db.query('SELECT 1 FROM users WHERE id=? AND disabledAt IS NULL').get(userId);
     }
     assertAdmin(actor: BackendPrincipal): void {
         if (actor.backendId !== this.backendId || actor.kind !== 'admin') throw new BackendError('forbidden');
@@ -364,7 +375,7 @@ export class BackendStore {
                         [userId]
                     );
                 }
-                this.audit(actor, disabled ? 'user.disabled' : 'user.enabled', null, userId);
+                this.audit(actor, disabled ? 'user.disabled' : 'user.enabled', null, userId, this.teamsOf(userId));
                 return this.userView(this.userRow(userId));
             })
             .immediate();
@@ -379,10 +390,20 @@ export class BackendStore {
                     "DELETE FROM credentials WHERE json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=?",
                     [userId]
                 );
-                this.audit(actor, 'credential.reset', null, userId);
+                this.audit(actor, 'credential.reset', null, userId, this.teamsOf(userId));
                 return { credential: this.issue({ backendId: this.backendId, kind: 'client', userId }) };
             })
             .immediate();
+    }
+    /** Account-level audit rows name the account's Organizations, so their administrators see them too. */
+    private teamsOf(userId: string): { teamIds: string[] } {
+        return {
+            teamIds: (
+                this.db.query('SELECT teamId FROM memberships WHERE userId=? ORDER BY teamId').all(userId) as {
+                    teamId: string;
+                }[]
+            ).map(row => row.teamId),
+        };
     }
     private userView(row: { id: string; name: string; disabledAt: number | null }): BackendUser {
         return { id: row.id, name: row.name, ...(row.disabledAt !== null && { disabled: true }) };
@@ -472,9 +493,10 @@ export class BackendStore {
             throw new BackendError('invalid');
         const rows = this.db
             .query(
-                `SELECT * FROM audit_events WHERE seq>? ${options.teamId ? 'AND teamId=?' : ''} ORDER BY seq LIMIT ?`
+                // An Organization's events, and account events that name it among the account's Organizations.
+                `SELECT * FROM audit_events WHERE seq>?1 ${options.teamId ? "AND (teamId=?3 OR EXISTS (SELECT 1 FROM json_each(audit_events.detail,'$.teamIds') WHERE value=?3))" : ''} ORDER BY seq LIMIT ?2`
             )
-            .all(...(options.teamId ? [after, options.teamId, limit] : [after, limit])) as {
+            .all(...(options.teamId ? [after, limit, options.teamId] : [after, limit])) as {
             seq: number;
             at: number;
             actor: string;

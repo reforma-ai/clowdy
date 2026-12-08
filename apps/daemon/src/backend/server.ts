@@ -304,7 +304,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'POST',
             /^\/v1\/users\/([^/]+)\/state$/,
-            ({ actor, params: [user], body }) => store.setUserDisabled(actor, user, body.disabled),
+            ({ actor, params: [user], body }) => {
+                const view = store.setUserDisabled(actor, user, body.disabled);
+                // The account's machines act for it: their connections close and reconnect is refused until it is enabled.
+                if (view.disabled)
+                    for (const { id } of store.db
+                        .query('SELECT id FROM machines WHERE ownerUserId=? AND revokedAt IS NULL')
+                        .all(user) as { id: string }[])
+                        hub.disconnect(id);
+                return view;
+            },
         ],
         [
             'POST',
@@ -312,7 +321,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             ({ actor, params: [user] }) => store.resetCredential(actor, user),
         ],
         ['GET', /^\/v1\/teams$/, ({ actor }) => store.teams(actor)],
-        ['POST', /^\/v1\/teams$/, ({ actor, body }) => store.createTeam(actor, body.name as string, body.adminUserId)],
+        [
+            'POST',
+            /^\/v1\/teams$/,
+            ({ actor, body }) => {
+                // An Organization starts with its first administrator; one without could never be managed.
+                if (typeof body.adminUserId !== 'string')
+                    throw new BackendError('invalid', 'An Organization needs its first administrator');
+                return store.createTeam(actor, body.name as string, body.adminUserId);
+            },
+        ],
         ['GET', /^\/v1\/memberships$/, ({ actor, query }) => store.memberships(actor, query.get('teamId') ?? '')],
         [
             'POST',

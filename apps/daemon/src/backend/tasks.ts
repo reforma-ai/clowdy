@@ -365,8 +365,10 @@ export class BackendTasks {
         }
         if (input.parent !== undefined) row.parentId = this.parent(space.id, row.id, input.parent);
         let aiAssignee: string | null = null;
-        // Re-sending the current assignee keeps it, even when that person has since lost access: attribution stays historical.
-        if (input.assigneeUserId !== undefined && input.assigneeUserId !== this.currentAssignee(row)) {
+        // Re-sending the current assignee keeps it as it is, even when that person has since lost access: attribution stays historical.
+        const assigneeChanged =
+            input.assigneeUserId !== undefined && input.assigneeUserId !== this.currentAssignee(row);
+        if (assigneeChanged) {
             const id = this.assignee(space, input.assigneeUserId);
             aiAssignee =
                 id && this.db.query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=?').get(space.id, id)
@@ -394,7 +396,7 @@ export class BackendTasks {
                 row.revision,
             ]
         );
-        if (input.assigneeUserId !== undefined) {
+        if (assigneeChanged) {
             this.db.run('DELETE FROM task_ai_assignees WHERE taskId=?', [row.id]);
             if (aiAssignee) this.db.run('INSERT INTO task_ai_assignees VALUES (?,?,?)', [row.id, space.id, aiAssignee]);
         }

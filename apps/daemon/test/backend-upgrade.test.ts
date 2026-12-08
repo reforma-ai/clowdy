@@ -71,7 +71,8 @@ function v9Fixture(prepare?: (db: Database) => void) {
     db.close();
     return { directory, backendId };
 }
-const backupsIn = (directory: string) => readdirSync(directory).filter(name => /^backend\.v9-\d+\.sqlite$/.test(name));
+const backupsIn = (directory: string) =>
+    readdirSync(directory).filter(name => /^backend\.v9-\d+-[0-9a-f]{8}\.sqlite$/.test(name));
 const versionOf = (path: string) => {
     const db = new Database(path, { readonly: true });
     try {

@@ -55,7 +55,10 @@ test('backend persists local identity and independent credentials', () => {
 test('admin provisions users and membership removal revokes Space and assignee access', async () => {
     const { bootstrap, request } = fixture();
     const second = await (await request(bootstrap.admin.token, 'users', { name: 'Colleague' })).json();
-    const team = await (await request(bootstrap.admin.token, 'teams', { name: 'Team' })).json();
+    expect((await request(bootstrap.admin.token, 'teams', { name: 'Ownerless' })).status).toBe(400);
+    const team = await (
+        await request(bootstrap.admin.token, 'teams', { name: 'Team', adminUserId: bootstrap.user.id })
+    ).json();
     expect((await request(bootstrap.client.token, 'users', { name: 'Intruder' })).status).toBe(403);
     expect(
         (

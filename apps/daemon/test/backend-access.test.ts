@@ -53,6 +53,7 @@ function fixture() {
         arch: 'x64',
     });
     const worker = machine.credential.principal;
+    const machineToken = machine.credential.token;
     const as = (person: { credential: { principal: BackendPrincipal } }) => person.credential.principal;
     return {
         directory,
@@ -71,6 +72,7 @@ function fixture() {
         machines,
         chats,
         worker,
+        machineToken,
         as,
     };
 }
@@ -101,7 +103,8 @@ test('All and Selected Spaces decide listing, reads and Space creation across tw
     expect(code(() => store.createSpace(as(al), acme.id, 'Nope'))).toBe('forbidden');
     expect(code(() => store.createSpace(as(ada), globex.id, 'Nope'))).toBe('forbidden');
     expect(code(() => store.createSpace(root, acme.id, 'Nope'))).toBe('forbidden');
-    expect(store.teams(as(ada))).toEqual([
+    // IDs are random, so the listing order is not the creation order.
+    expect(store.teams(as(ada)).sort((a, b) => a.name.localeCompare(b.name))).toEqual([
         { ...acme, role: 'admin' },
         { ...globex, role: 'member' },
     ]);
@@ -175,6 +178,12 @@ test('assignees and AI profiles follow exact Space access and keep historical at
         assigneeUserId: 'ai_00000000-0000-0000-0000-000000000001',
     });
     expect(draft.assigneeUserId).toBe('ai_00000000-0000-0000-0000-000000000001');
+    // An edit that sends the whole task back, its current AI assignee included, keeps that assignee.
+    tasks.update(as(sam), web.id, draft.id, {
+        title: 'Post v2',
+        assigneeUserId: 'ai_00000000-0000-0000-0000-000000000001',
+    });
+    expect(tasks.detail(as(ada), web.id, draft.id).task.assigneeUserId).toBe('ai_00000000-0000-0000-0000-000000000001');
 });
 
 test('an administrator reads no private chat of another person and settings follow the role', () => {
@@ -199,7 +208,7 @@ test('an administrator reads no private chat of another person and settings foll
 });
 
 test('narrowing access revokes at once: claims released, grants removed, revision moved, grants never widen', () => {
-    const { store, ada, sam, acme, web, ops, tasks, machines, worker, as } = fixture();
+    const { store, ada, sam, acme, web, ops, tasks, machines, chats, worker, as } = fixture();
     const machineId = (worker as { machineId: string }).machineId;
     // A grant for a Space the owner does not reach is refused as unknown.
     expect(code(() => machines.setSpaceGrant(as(sam), machineId, ops.id, true))).toBe('not_found');
@@ -218,6 +227,13 @@ test('narrowing access revokes at once: claims released, grants removed, revisio
     expect(tasks.revision(as(ada), web.id).revision).toBeGreaterThan(before);
     expect(tasks.detail(as(ada), web.id, task.id).task.claim).toBeNull();
     expect(store.db.query('SELECT 1 FROM machine_grants WHERE spaceId=?').get(web.id)).toBeNull();
+    // The machine's transcript of a chat in the lost Space is not taken any more.
+    const seqBefore = (store.db.query("SELECT seq FROM chats WHERE id='chat_w'").get() as { seq: number }).seq;
+    chats.ingest(machineId, 'chat_w', { kind: 'status', runStatus: 'running' } as never);
+    expect(store.db.query("SELECT runStatus, seq FROM chats WHERE id='chat_w'").get()).toEqual({
+        runStatus: null,
+        seq: seqBefore,
+    });
     // Access back: the old grant does not come back by itself.
     store.setMembership(as(ada), acme.id, sam.user.id, { role: 'member', spaceAccess: 'all' });
     expect(code(() => tasks.board(worker, web.id))).toBe('forbidden');
@@ -245,7 +261,7 @@ test('Organization administrators manage their own members only and the final ad
 });
 
 test('disabled accounts stop everywhere at once and come back; recovery rotates the credential; changes are audited', async () => {
-    const { store, root, ada, sam, al, acme, web, tasks, as } = fixture();
+    const { store, root, ada, sam, al, acme, web, tasks, machines, worker, machineToken, as } = fixture();
     store.setUserDisabled(root, al.user.id, true);
     expect(code(() => store.authenticate(al.credential.token))).toBe('unauthorized');
     expect(tasks.assignees(as(ada), web.id).map(item => item.name)).toEqual(['Ada', 'Sam']);
@@ -256,6 +272,13 @@ test('disabled accounts stop everywhere at once and come back; recovery rotates 
     });
     store.setUserDisabled(root, al.user.id, false);
     expect(store.authenticate(al.credential.token)).toEqual(as(al));
+    // A disabled owner's machine stops too: its worker credential, its use by others and new pairing codes.
+    store.setUserDisabled(root, sam.user.id, true);
+    expect(code(() => store.authenticate(machineToken))).toBe('unauthorized');
+    expect(code(() => machines.get(as(ada), (worker as { machineId: string }).machineId, false))).toBe('not_found');
+    expect(code(() => machines.createPairing(root, sam.user.id))).toBe('forbidden');
+    store.setUserDisabled(root, sam.user.id, false);
+    expect(store.authenticate(machineToken)).toEqual(worker);
     const recovered = store.resetCredential(root, sam.user.id);
     expect(code(() => store.authenticate(sam.credential.token))).toBe('unauthorized');
     expect(store.authenticate(recovered.credential.token)).toEqual(as(sam));
@@ -271,6 +294,12 @@ test('disabled accounts stop everywhere at once and come back; recovery rotates 
         'membership.set',
         'membership.set',
         'membership.set',
+        // Account events reach the administrators of the account's Organizations.
+        'user.disabled',
+        'user.enabled',
+        'user.disabled',
+        'user.enabled',
+        'credential.reset',
     ]);
     expect(audit.events[2]).toMatchObject({
         actor: { kind: 'admin' },
