@@ -97,6 +97,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@clowdy/components": "workspace:*",
+        "@clowdy/protocol": "workspace:*",
         "@clowdy/styles": "workspace:*",
         "react": "^19.2.8",
         "react-dom": "^19.2.8",

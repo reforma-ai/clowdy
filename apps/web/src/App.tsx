@@ -4,9 +4,10 @@ import { Card } from '@clowdy/components/Card';
 import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import styles from './App.module.css';
+import { Administration } from './administration/Administration';
 import { type Access, AuthError, auth, readEntry, type Session } from './auth';
 import { InvitationAccept } from './InvitationAccept';
 
@@ -27,18 +28,27 @@ export function App() {
     const [password, setPassword] = useState('');
     const [pending, setPending] = useState(true);
     const busy = useRef(false);
+    const epoch = useRef(0);
+    const recheck = useRef(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [confirmAll, setConfirmAll] = useState(false);
     const [code, setCode] = useState('');
     async function refresh() {
+        const generation = ++epoch.current;
+        setSession(null);
+        setSessions([]);
+        setCredentials([]);
         try {
             const current = await auth<Session>('session');
-            setSession(current);
+            if (generation !== epoch.current) return;
             const [browser, native] = await Promise.all([auth<Access[]>('sessions'), auth<Access[]>('credentials')]);
+            if (generation !== epoch.current) return;
+            setSession(current);
             setSessions(browser);
             setCredentials(native);
         } catch (cause) {
+            if (generation !== epoch.current) return;
             if (cause instanceof AuthError && cause.status === 401) {
                 setSession(null);
                 setSessions([]);
@@ -60,10 +70,29 @@ export function App() {
         } finally {
             busy.current = false;
             setPending(false);
+            if (recheck.current) {
+                recheck.current = false;
+                void run(refresh);
+            }
         }
     }
+    const accountChanged = useCallback(() => {
+        ++epoch.current;
+        setSession(null);
+        setSessions([]);
+        setCredentials([]);
+        if (busy.current) recheck.current = true;
+        else void run(refresh);
+    }, []);
     useEffect(() => {
         void run(refresh);
+        const revalidate = accountChanged;
+        window.addEventListener('storage', revalidate);
+        window.addEventListener('focus', revalidate);
+        return () => {
+            window.removeEventListener('storage', revalidate);
+            window.removeEventListener('focus', revalidate);
+        };
     }, []);
     const write = (path: string, body = {}) => auth(path, body, session?.csrf);
     function cancelDesktop() {
@@ -74,7 +103,7 @@ export function App() {
         window.history.replaceState(null, '', `${url.pathname}${url.search}`);
         setNotice('Desktop request dismissed. Return to Clowdy to cancel or start again.');
     }
-    return (
+    const account = (
         <main className={styles.page}>
             <Card variant="bordered" className={styles.card}>
                 <Box gap="lg" padding="xl">
@@ -330,6 +359,16 @@ export function App() {
                 </Box>
             </Card>
         </main>
+    );
+    return session && !token && !desktop && !invitation ? (
+        <Administration
+            key={`${session.backendId}:${session.userId}`}
+            session={session}
+            account={account}
+            onAccountChange={accountChanged}
+        />
+    ) : (
+        account
     );
 }
 function AccessList({

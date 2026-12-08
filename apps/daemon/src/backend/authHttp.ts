@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import { BackendAuth } from './auth';
 import { BackendInvitations } from './invitations';
+import { BackendSettingsService } from './settings';
 import { BackendError, digest } from './store';
 
 /** Dedicated browser boundary; never forwards cookies or Origins into the native API. */
@@ -106,6 +107,18 @@ export class BackendAuthHttp {
         const session = this.sessionOf(cookies, proof, origin);
         const actor = { kind: 'client' as const, backendId: this.auth.store.backendId, userId: session.userId };
         if (request.method === 'GET') {
+            if (path === '/auth/directory') {
+                const account = this.auth.store.db.query('SELECT id, name FROM users WHERE id=?').get(session.userId);
+                return reply({
+                    account,
+                    organizations: this.auth.store.teams(actor),
+                    spaces: this.auth.store.spaces(actor),
+                });
+            }
+            if (path === '/auth/policy')
+                return reply(
+                    new BackendSettingsService(this.auth.store).get(actor, 'team', url.searchParams.get('teamId') ?? '')
+                );
             if (path === '/auth/invitations')
                 return reply(invitations.list(actor, url.searchParams.get('teamId') ?? ''));
             if (path === '/auth/members') {
@@ -128,6 +141,16 @@ export class BackendAuthHttp {
         } else {
             if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
                 throw new BackendError('forbidden');
+            if (path === '/auth/policy') {
+                if (Object.keys(body).some(key => !['teamId', 'values', 'revision'].includes(key)))
+                    throw new BackendError('invalid');
+                return reply(
+                    new BackendSettingsService(this.auth.store).put(actor, 'team', string('teamId'), {
+                        values: body.values,
+                        revision: body.revision,
+                    })
+                );
+            }
             if (path === '/auth/invitations/accept') return reply(invitations.accept(session.userId, string('token')));
             if (path === '/auth/invitations')
                 return reply(

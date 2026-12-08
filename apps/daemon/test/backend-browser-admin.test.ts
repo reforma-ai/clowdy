@@ -1,0 +1,101 @@
+import { afterEach, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { BackendAuth } from '../src/backend/auth';
+import { startBackend } from '../src/backend/server';
+import { BackendSettingsService } from '../src/backend/settings';
+import { BackendStore } from '../src/backend/store';
+
+const cleanup: (() => unknown)[] = [];
+afterEach(() => {
+    for (const close of cleanup.splice(0).reverse()) close();
+});
+async function fixture() {
+    const dir = mkdtempSync(join(tmpdir(), 'backend-browser-admin-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = new BackendStore(dir);
+    cleanup.push(() => store.close());
+    const local = store.bootstrap()!;
+    const auth = new BackendAuth(store);
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    const request = (path: string, headers: Record<string, string>, body?: object) =>
+        fetch(origin + path, {
+            method: body ? 'POST' : 'GET',
+            headers: { origin, ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
+            body: body ? JSON.stringify(body) : undefined,
+        });
+    const login = async (userId: string, login: string) => {
+        await auth.setup(auth.setupLink(local.admin.principal, userId), login, 'synthetic password 123');
+        const response = await request('/auth/login', {}, { login, password: 'synthetic password 123' });
+        const session = (await response.json()) as { proof: string; csrf: string };
+        return {
+            cookie: response.headers.get('set-cookie')!.split(';')[0]!,
+            'x-clowdy-proof': session.proof,
+            'x-clowdy-csrf': session.csrf,
+        };
+    };
+    return { store, local, request, login };
+}
+
+test('browser directory reveals only the current account and permitted Spaces and reflects revocation', async () => {
+    const { store, local, request, login } = await fixture();
+    const member = store.createUser(local.admin.principal, 'Selected member');
+    const allowed = store.createSpace(local.client.principal, local.team.id, 'Allowed');
+    store.createSpace(local.client.principal, local.team.id, 'Private');
+    store.createTeam(local.admin.principal, 'Unrelated', local.user.id);
+    store.setMembership(local.admin.principal, local.team.id, member.user.id, {
+        role: 'member',
+        spaceAccess: 'selected',
+        spaceIds: [allowed.id],
+    });
+    const headers = await login(member.user.id, 'selected');
+    const directory = await request('/auth/directory', headers);
+    expect(directory.status).toBe(200);
+    expect(await directory.json()).toEqual({
+        account: member.user,
+        organizations: [{ ...local.team, role: 'member' }],
+        spaces: [allowed],
+    });
+    expect((await request('/auth/directory', { cookie: headers.cookie })).status).toBe(401);
+    expect((await request('/auth/directory', { ...headers, origin: 'http://hostile.invalid' })).status).toBe(403);
+    store.setMembership(local.client.principal, local.team.id, member.user.id, null);
+    expect(await (await request('/auth/directory', headers)).json()).toEqual({
+        account: member.user,
+        organizations: [],
+        spaces: [],
+    });
+    expect((await request(`/auth/policy?teamId=${local.team.id}`, headers)).status).toBe(403);
+});
+
+test('browser policy uses existing Settings storage revision and current administrator authority', async () => {
+    const { store, local, request, login } = await fixture();
+    const headers = await login(local.user.id, 'owner');
+    const initial = await request(`/auth/policy?teamId=${local.team.id}`, headers);
+    expect(await initial.json()).toEqual({ values: {}, revision: 0 });
+    const body = {
+        teamId: local.team.id,
+        values: { branchPrefix: 'team', pullRequestAttribution: false },
+        revision: 0,
+    };
+    expect((await request('/auth/policy', { ...headers, 'x-clowdy-csrf': '' }, body)).status).toBe(403);
+    const saved = await request('/auth/policy', headers, body);
+    expect(saved.status).toBe(200);
+    expect(new BackendSettingsService(store).get(local.client.principal, 'team', local.team.id)).toEqual({
+        values: body.values,
+        revision: 1,
+    });
+    expect((await request('/auth/policy', headers, body)).status).toBe(409);
+    expect(
+        (await request('/auth/policy', headers, { ...body, revision: 1, values: { localPath: '/private' } })).status
+    ).toBe(400);
+    const member = store.createUser(local.admin.principal, 'Ordinary member');
+    store.setMembership(local.admin.principal, local.team.id, member.user.id, 'member');
+    const memberHeaders = await login(member.user.id, 'member');
+    expect((await request(`/auth/policy?teamId=${local.team.id}`, memberHeaders)).status).toBe(200);
+    expect((await request('/auth/policy', memberHeaders, { ...body, revision: 1 })).status).toBe(403);
+    expect((await request('/auth/members?teamId=' + local.team.id, memberHeaders)).status).toBe(403);
+});
