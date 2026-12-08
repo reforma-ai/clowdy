@@ -422,10 +422,10 @@ export const commandSchema = z.discriminatedUnion('type', [
      * `{ id, path }` moves a folder it has to another place on the disk (the same checks), for a folder that was moved or renamed outside
      * Clowdy: the folder keeps its id, so its chats stay with it, and a session that cannot be resumed from the new place starts again from
      * the record of the conversation. A new main folder, and a move of the main folder, wait until no run of the project is unfinished. `name`,
-     * `folders` and an icon are refused for the personal space. A settings field set to `null` is cleared, so the project follows the daemon's own
-     * choice again (and `icon: null` shows the found icon or the folder icon again; `NO_PROJECT_ICON` shows the folder icon). The model and the
-     * reasoning level belong to the project's agent: changing that agent, and changing the model, drops a level the same update does not name
-     * again. The app resolves an omitted engine and `LAST_USED` differently, so changing either selection also clears the old choice.
+     * `folders` and an icon are refused for the personal space. A settings field set to `null` is cleared
+     * (`icon: null` shows the found icon or the folder icon again; `NO_PROJECT_ICON` shows the folder icon). Legacy space-specific agent, mode, model and
+     * reasoning fields are accepted for compatibility, but ignored for new chats. The stored legacy model and reasoning level are still cleared when their
+     * respective agent or model changes, unless the same update explicitly names the dependent value.
      */
     z.object({
         ...base,

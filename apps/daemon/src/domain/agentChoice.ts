@@ -1,10 +1,3 @@
-import { LAST_USED } from '@clowdy/protocol';
-
-/** The agent a stored engine names. No engine and `LAST_USED` are the daemon's own: only the app knows what was used last. */
-export function resolvedAgent(engine: string | undefined, fallback: string): string {
-    return engine === undefined || engine === LAST_USED ? fallback : engine;
-}
-
 /** A stored choice of agent, model and reasoning level. */
 export interface AgentChoice {
     engine?: string;

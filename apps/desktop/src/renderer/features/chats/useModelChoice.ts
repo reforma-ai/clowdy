@@ -42,7 +42,7 @@ interface ModelChoiceArgs {
     made: Chat | undefined;
     /** The orchestrator of `chat`. */
     run: Run | undefined;
-    /** The provider the new-chat page's project asks for; the page starts on it while it can be used. */
+    /** The new-chat page's preferred provider; the page starts on it while it can be used. */
     preferredEngine?: string;
     initialModel?: ModelChoice;
     onModelPick?: (choice: ModelChoice) => void;
@@ -60,7 +60,7 @@ export interface ModelChoiceState {
 }
 
 /**
- * The model choice behind the composer's picker. On the new-chat page it starts on the provider the project asks for, else from what the
+ * The model choice behind the composer's picker. On the new-chat page it starts on the preferred provider, else from what the
  * person last picked on this machine (`startingChoice`), looks again as the models arrive until they pick, and holds their pick from then on. In a chat it is the chat's
  * own (`engine`, `model`, `effort`, from the store as they change), and a pick sends `chat.setModel`; before the orchestrator has
  * started the provider may change too. Every pick is remembered for the next new chat.

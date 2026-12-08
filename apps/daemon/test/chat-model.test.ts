@@ -55,10 +55,10 @@ describe('the provider, model and reasoning level of a chat', () => {
         expect(h.run(runId)).toMatchObject({ engine: 'fake', model: 'smart', effort: 'max' });
     });
 
-    test("the chat records what its orchestrator really got when it named nothing, the project's model included", async () => {
+    test('the chat records the daemon choice when it names nothing, ignoring legacy space defaults', async () => {
         const { h, engine, project } = await setup();
 
-        h.ok('project.update', { projectId: project.id, settings: { model: 'smart' } });
+        h.ok('project.update', { projectId: project.id, settings: { engine: 'other', model: 'smart' } });
 
         const { chat } = h.ok('chat.create', { projectId: project.id });
 
@@ -68,7 +68,7 @@ describe('the provider, model and reasoning level of a chat', () => {
 
         const saved = h.store.db.query('SELECT engine, model, effort FROM chats WHERE id = ?').get(chat.id);
 
-        expect(saved).toEqual({ engine: 'fake', model: 'smart', effort: null });
+        expect(saved).toEqual({ engine: 'fake', model: null, effort: null });
     });
 
     test("a task's chat takes the choice of its orchestrator", async () => {
@@ -81,7 +81,7 @@ describe('the provider, model and reasoning level of a chat', () => {
 
         expect(h.store.db.query('SELECT engine, model FROM chats WHERE id = ?').get(chatId)).toEqual({
             engine: 'fake',
-            model: 'fast',
+            model: null,
         });
     });
 
@@ -115,7 +115,7 @@ describe('the provider, model and reasoning level of a chat', () => {
         });
     });
 
-    test('a chat that names nothing takes the project model and level', async () => {
+    test('a chat that names nothing ignores the legacy project model and level', async () => {
         const { h, engine, project } = await setup();
 
         h.ok('project.update', { projectId: project.id, settings: { model: 'smart', effort: 'high' } });
@@ -124,11 +124,12 @@ describe('the provider, model and reasoning level of a chat', () => {
 
         h.ok('chat.send', { chatId: chat.id, text: 'hello' });
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(engine.turns[0]).toMatchObject({ model: 'smart', effort: 'high' });
+        expect(engine.turns[0].model).toBeUndefined();
+        expect(engine.turns[0].effort).toBeUndefined();
         expect(h.store.db.query('SELECT engine, model, effort FROM chats WHERE id = ?').get(chat.id)).toEqual({
             engine: 'fake',
-            model: 'smart',
-            effort: 'high',
+            model: null,
+            effort: null,
         });
     });
 
@@ -163,8 +164,8 @@ describe('the provider, model and reasoning level of a chat', () => {
         });
     });
 
-    test('changing the project agent leaves an existing chat and does not give its model to the next one', async () => {
-        const { h, other, project } = await setup();
+    test('changing a legacy project agent leaves existing chats and new daemon defaults alone', async () => {
+        const { h, engine, project } = await setup();
 
         h.ok('project.update', {
             projectId: project.id,
@@ -192,11 +193,11 @@ describe('the provider, model and reasoning level of a chat', () => {
         const next = h.ok('chat.create', { projectId: project.id }).chat;
 
         h.ok('chat.send', { chatId: next.id, text: 'next' });
-        await waitFor(() => other.turns.length === 1, 'the next chat to start on the other agent');
-        expect(other.turns[0].model).toBeUndefined();
-        expect(other.turns[0].effort).toBeUndefined();
+        await waitFor(() => engine.turns.length === 2, 'the next chat to start on the daemon agent');
+        expect(engine.turns[1].model).toBeUndefined();
+        expect(engine.turns[1].effort).toBeUndefined();
         expect(h.store.db.query('SELECT engine, model, effort FROM chats WHERE id = ?').get(next.id)).toEqual({
-            engine: 'other',
+            engine: 'fake',
             model: null,
             effort: null,
         });

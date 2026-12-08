@@ -151,7 +151,7 @@ describe('task.start', () => {
         expect(project.id).toBeTruthy();
     });
 
-    test("the chat takes the project's mode when it names one", async () => {
+    test('new chats ignore the legacy project mode and respect explicit mode', async () => {
         const { h, engine, project, task } = await setup();
 
         h.ok('project.update', { projectId: project.id, settings: { chatMode: 'default' } });
@@ -160,11 +160,11 @@ describe('task.start', () => {
 
         await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
         expect((h.store.db.query('SELECT mode FROM chats WHERE id = ?').get(chatId) as { mode: string }).mode).toBe(
-            'default'
+            'autopilot'
         );
-        expect(engine.turns[0].tools.map(tool => tool.name)).toContain('ask_user');
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
-        expect(h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
+        expect(engine.turns[0].tools.map(tool => tool.name)).not.toContain('ask_user');
+        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('autopilot');
+        expect(h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat.mode).toBe('default');
     });
 
     test('a project that keeps the last used agent and mode names neither to the daemon, which only the app can resolve', async () => {

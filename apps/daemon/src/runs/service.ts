@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, projectEngine, STOPPED_TOOL } from '@clowdy/protocol';
+import { ACTIVE_RUN_STATUSES, isTerminalRunStatus, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { toAttachment } from '../attachments/service';
 import { readBrowserSiteAccess } from '../db/appSettings';
@@ -30,7 +30,6 @@ import {
     setRunWork,
     upsertRun,
 } from '../db/runs';
-import { resolvedAgent } from '../domain/agentChoice';
 import { appendItem, updateItem } from '../domain/items';
 import { linkRunTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
@@ -197,9 +196,9 @@ export class RunService {
 
     /* -------------------------------- Creating -------------------------------- */
 
-    /** The engine a new run uses: an explicit choice, then the project's setting, then the daemon's default. */
-    resolveEngine(project: Project, preferred?: EngineId): EngineId {
-        const engine = preferred ?? projectEngine(project.settings) ?? this.config.engine;
+    /** The engine a new run uses: an explicit choice, then the daemon's default. */
+    resolveEngine(_project: Project, preferred?: EngineId): EngineId {
+        const engine = preferred ?? this.config.engine;
 
         if (!this.engines.has(engine)) {
             throw unavailable(`The ${engine} engine is not available in this daemon`);
@@ -218,12 +217,7 @@ export class RunService {
             const id = newId('run');
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
-            // The project's model and level belong to its agent. A named model does not take the project's level.
-            // No model, on that agent, takes the model and the level.
-            const projectAgent = resolvedAgent(project.settings.engine, this.config.engine) === engine;
-            const model = input.model ?? (projectAgent ? project.settings.model : undefined);
-            const effort =
-                input.effort ?? (input.model === undefined && projectAgent ? project.settings.effort : undefined);
+            const { model, effort } = input;
             const run: Run = {
                 id,
                 projectId: project.id,

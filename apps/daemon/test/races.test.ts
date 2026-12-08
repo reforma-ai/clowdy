@@ -80,9 +80,8 @@ describe('a subscription rejection', () => {
         });
 
         resets = Date.now() + 300;
-        h.ok('project.update', { projectId: project.id, settings: { chatMode: 'default' } });
-
-        const asking = start('Ask');
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default', title: 'Ask' });
+        const asking = h.ok('chat.send', { chatId: chat.id, text: 'Ask' }).runId;
 
         await waitFor(() => h.run(asking).status === 'waiting_user', 'the question');
 
