@@ -1,3 +1,4 @@
+import type { BackendSettingsDocument } from './backendSettings';
 import type { AiMember, StreamItem, TaskAssignee } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
@@ -671,7 +672,19 @@ export type BackendDesktopPoll =
           expiresAt: number;
       };
 
+/** Only the signed-in account and its currently permitted Organizations and Spaces. */
+export interface BackendBrowserDirectory {
+    account: BackendUser;
+    organizations: BackendTeam[];
+    spaces: BackendSpace[];
+}
 export interface BackendAuthRoutes {
+    'GET /auth/directory': { response: BackendBrowserDirectory };
+    'GET /auth/policy': { query: { teamId: string }; response: BackendSettingsDocument };
+    'POST /auth/policy': {
+        body: BackendSettingsDocument & { teamId: string };
+        response: BackendSettingsDocument;
+    };
     'POST /auth/invitations': { body: BackendInvitationInput; response: BackendInvitation & { token: string } };
     'GET /auth/invitations': { query: { teamId: string }; response: BackendInvitation[] };
     'POST /auth/invitations/revoke': { body: { teamId: string; id: string }; response: { ok: true } };
