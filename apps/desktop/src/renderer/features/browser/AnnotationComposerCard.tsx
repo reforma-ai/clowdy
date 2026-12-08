@@ -1,7 +1,7 @@
 import { Button } from '@clowdy/components/Button';
 import { Textarea } from '@clowdy/components/Textarea';
 import { Trash } from '@clowdy/icons/14';
-import { SendBold } from '@clowdy/icons/16';
+import { Comment, SendBold } from '@clowdy/icons/16';
 import { MAX_BROWSER_COMMENT_CHARS } from '@clowdy/protocol';
 import { useLayoutEffect, useRef, useState } from 'react';
 
@@ -181,17 +181,9 @@ export function AnnotationFooterCard({
         <div className={styles.surface}>
             <div className={styles.footer} aria-label="Browser comment actions">
                 <span>
+                    <Comment aria-hidden />
                     {footer.count} {footer.count === 1 ? 'comment' : 'comments'}
                 </span>
-                <Button
-                    size="xs"
-                    variant="filled"
-                    color="accent"
-                    isDisabled={!model.canSave}
-                    onPress={() => onAction({ type: 'send' })}
-                >
-                    Send
-                </Button>
                 <Button
                     size="xs"
                     variant="filling"
@@ -200,6 +192,15 @@ export function AnnotationFooterCard({
                     onPress={() => onAction({ type: 'discard' })}
                 >
                     Discard
+                </Button>
+                <Button
+                    size="xs"
+                    variant="filled"
+                    color="accent"
+                    isDisabled={!model.canSave}
+                    onPress={() => onAction({ type: 'send' })}
+                >
+                    Send
                 </Button>
             </div>
         </div>

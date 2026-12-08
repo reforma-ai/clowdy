@@ -6,7 +6,8 @@ export function annotationComposerDock(
     area: { x: number; y: number; width: number; height: number } | undefined,
     anchor: BrowserAnnotationPosition | undefined,
     measuredHeight = 132,
-    preferredWidth = 320
+    preferredWidth = 320,
+    joinPin = false
 ) {
     const gap = 8;
     const maxWidth = Math.min(preferredWidth, Math.max(0, (area?.width ?? 336) - gap * 2));
@@ -20,8 +21,9 @@ export function annotationComposerDock(
     // The annotation pin is a droplet rooted at its bottom-left hotspot.
     // Align the composer to the pin's centre and flip to the left near the viewport edge.
     const pinSize = 24;
-    const rightRoom = area.width - gap - x - pinSize - gap;
-    const leftRoom = x - gap * 2;
+    const pinGap = joinPin ? -8 : gap;
+    const rightRoom = area.width - gap - x - pinSize - pinGap;
+    const leftRoom = x - gap - pinGap;
     const side = Math.max(rightRoom, leftRoom) >= Math.min(maxWidth, 220);
     const right = rightRoom >= maxWidth || (leftRoom < maxWidth && rightRoom >= leftRoom);
     if (side) width = Math.min(maxWidth, right ? rightRoom : leftRoom);
@@ -31,7 +33,7 @@ export function annotationComposerDock(
         maxHeight,
         left:
             area.x +
-            clamp(side ? (right ? x + pinSize + gap : x - width - gap) : x - width / 2, area.width - width - gap),
+            clamp(side ? (right ? x + pinSize + pinGap : x - width - pinGap) : x - width / 2, area.width - width - gap),
         top:
             area.y +
             clamp(

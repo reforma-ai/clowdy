@@ -135,6 +135,9 @@
 }
 
 .footer > span {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-6);
     flex: 1;
     min-width: 0;
 }
@@ -144,7 +147,8 @@
     box-sizing: border-box;
     background: var(--color-surface-float);
     color: var(--color-text);
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-xxl) var(--radius-xxl) var(--radius-xxl) 3px;
+    corner-shape: round;
     box-shadow: var(--shadow-md);
     padding: var(--spacing-md) var(--spacing-lg);
     white-space: pre-wrap;
