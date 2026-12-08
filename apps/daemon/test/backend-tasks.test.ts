@@ -377,3 +377,230 @@ test('the execution daemon refuses local task commands for a project linked to a
         } as never)
     ).toMatchObject({ task: { title: 'Local' } });
 });
+
+test('archive takes closed batches off the board, refuses open or claimed ones, pages the archive and restores a batch', async () => {
+    const { call, alice, space, machine, admin, machines, pin } = await fixture();
+    const path = (rest = '') => `spaces/${space.id}/${rest}`;
+    const make = async (title: string, extra = {}) =>
+        (await call(alice.token, 'POST', path('tasks'), { title, ...extra })).body as BackendTask;
+    const epic = await make('Epic');
+    const stage = await make('Stage', { parent: epic.key, status: 'done' });
+    expect((await call(alice.token, 'POST', path(`tasks/${epic.key}/archive`), {})).status).toBe(400);
+
+    // A claim held by a chat refuses the archive, cancel or not.
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    pin('cht_a', 'cht_b');
+    const header = (chat: string) => ({ 'x-clowdy-chat': chat });
+    expect(
+        (await call(machine.credential.token, 'POST', path(`tasks/${stage.key}/claims`), undefined, header('cht_a')))
+            .status
+    ).toBe(409);
+    const claimed = await make('Claimed');
+    await call(machine.credential.token, 'POST', path(`tasks/${claimed.key}/claims`), undefined, header('cht_a'));
+    expect((await call(alice.token, 'POST', path(`tasks/${claimed.key}/archive`), { cancel: true })).status).toBe(409);
+    // Another chat on the same machine is refused too; the claiming chat archives and its claim is released.
+    expect(
+        (
+            await call(
+                machine.credential.token,
+                'POST',
+                path(`tasks/${claimed.key}/archive`),
+                { cancel: true },
+                header('cht_b')
+            )
+        ).status
+    ).toBe(409);
+    const own = await call(
+        machine.credential.token,
+        'POST',
+        path(`tasks/${claimed.key}/archive`),
+        { cancel: true },
+        header('cht_a')
+    );
+    expect(own.status).toBe(200);
+    expect(own.body.task.claim).toBeNull();
+
+    const archived = await call(alice.token, 'POST', path(`tasks/${epic.key}/archive`), { cancel: true });
+    expect(archived.body.archived).toEqual([epic.id, stage.id]);
+    expect(archived.body.canceled).toEqual([epic.id]);
+    const board = (await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard;
+    expect(board.tasks).toEqual([]);
+    expect((await call(alice.token, 'GET', path(`tasks/${stage.key}`))).body.task.archivedAt).toBe(
+        archived.body.task.archivedAt
+    );
+    // New work, links and children are refused on archived tasks.
+    expect((await call(alice.token, 'POST', path('tasks'), { title: 'Under', parent: epic.key })).status).toBe(400);
+    expect(
+        (await call(machine.credential.token, 'POST', path(`tasks/${epic.key}/claims`), undefined, header('cht_b')))
+            .status
+    ).toBe(409);
+    expect((await call(alice.token, 'POST', path('chats/cht_a/tasks'), { taskId: epic.key })).status).toBe(400);
+
+    // The archive pages latest batch first; a cursor continues it.
+    const first = await call(alice.token, 'GET', path('archive?limit=2'));
+    expect(first.body.tasks.map((task: BackendTask) => task.key)).toEqual([epic.key, stage.key]);
+    const second = await call(alice.token, 'GET', path(`archive?limit=2&after=${first.body.nextCursor}`));
+    expect(second.body).toMatchObject({ nextCursor: null });
+    expect(second.body.tasks.map((task: BackendTask) => task.key)).toEqual([claimed.key]);
+    expect((await call(alice.token, 'GET', path('archive?after=bad'))).status).toBe(400);
+
+    // The child cannot come back before its parent; the parent brings the whole batch.
+    expect((await call(alice.token, 'POST', path(`tasks/${stage.key}/unarchive`))).status).toBe(400);
+    const restored = await call(alice.token, 'POST', path(`tasks/${epic.key}/unarchive`));
+    expect(restored.body.restored).toEqual([epic.id, stage.id]);
+    // Archiving and restoring change the task, so a stale expectedRevision no longer applies.
+    expect(restored.body.task.revision).toBeGreaterThan(archived.body.task.revision);
+    expect(archived.body.task.revision).toBeGreaterThan(epic.revision);
+    expect(
+        ((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).tasks.map(task => task.key)
+    ).toEqual([epic.key, stage.key]);
+});
+
+test('delete, comment edit and delete, labels and chat task lists keep their rules', async () => {
+    const { call, alice, bob, space, machine, admin, machines, pin } = await fixture();
+    const path = (rest = '') => `spaces/${space.id}/${rest}`;
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    pin('cht_a');
+    const make = async (title: string, extra = {}) =>
+        (await call(alice.token, 'POST', path('tasks'), { title, ...extra })).body as BackendTask;
+    const top = await make('Top');
+    const middle = await make('Middle', { parent: top.key, labels: ['ui'] });
+    const child = await make('Child', { parent: middle.key });
+    const dependent = await make('Dependent', { dependsOn: [middle.key] });
+    await call(alice.token, 'POST', path('chats/cht_a/tasks'), { taskId: middle.key });
+    const comment = (
+        await call(bob.credential.token, 'POST', path(`tasks/${middle.key}/comments`), { body: 'Bob says' })
+    ).body;
+
+    // Only the author edits; the author or a team admin deletes; Bob is a member, Alice an admin.
+    expect(
+        (await call(alice.token, 'PATCH', path(`tasks/${middle.key}/comments/${comment.id}`), { body: 'x' })).status
+    ).toBe(403);
+    const edited = await call(bob.credential.token, 'PATCH', path(`tasks/${middle.key}/comments/${comment.id}`), {
+        body: 'Bob edits',
+    });
+    const editedAt = edited.body.editedAt;
+    expect(edited.body).toMatchObject({ body: 'Bob edits', editedAt: expect.any(Number) });
+    // Saving the same body again changes nothing and still reports the earlier edit.
+    const again = await call(bob.credential.token, 'PATCH', path(`tasks/${middle.key}/comments/${comment.id}`), {
+        body: 'Bob edits',
+    });
+    expect(again.body.editedAt).toBe(editedAt);
+    const alices = (await call(alice.token, 'POST', path(`tasks/${middle.key}/comments`), { body: 'Alice says' })).body;
+    expect((await call(bob.credential.token, 'DELETE', path(`tasks/${middle.key}/comments/${alices.id}`))).status).toBe(
+        403
+    );
+    expect((await call(alice.token, 'DELETE', path(`tasks/${middle.key}/comments/${comment.id}`))).status).toBe(200);
+    const comments = (await call(alice.token, 'GET', path(`tasks/${middle.key}`))).body.comments;
+    expect(comments.map((item: { body: string }) => item.body)).toEqual(['Alice says']);
+
+    // Labels: unique names, palette colors, deletion takes them off tasks; workers cannot curate labels.
+    const label = (await call(alice.token, 'POST', path('labels'), { name: 'Backend' })).body;
+    expect((await call(alice.token, 'POST', path('labels'), { name: 'backend' })).status).toBe(400);
+    expect((await call(alice.token, 'PATCH', path(`labels/${label.id}`), { color: '#nope' })).status).toBe(400);
+    expect((await call(machine.credential.token, 'POST', path('labels'), { name: 'X' })).status).toBe(403);
+    const ui = ((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).labels.find(
+        item => item.name === 'ui'
+    )!;
+    expect((await call(alice.token, 'PATCH', path(`labels/${ui.id}`), { name: 'Frontend' })).body.name).toBe(
+        'Frontend'
+    );
+    await call(alice.token, 'DELETE', path(`labels/${ui.id}`));
+    expect((await call(alice.token, 'GET', path(`tasks/${middle.key}`))).body.task.labelIds).toEqual([]);
+
+    // The chat task list: readers and the chat's own worker read it.
+    expect(
+        (await call(bob.credential.token, 'GET', path('chats/cht_a/tasks'))).body.map((task: BackendTask) => task.key)
+    ).toEqual([middle.key]);
+    expect(
+        (
+            await call(machine.credential.token, 'GET', path('chats/cht_a/tasks'), undefined, {
+                'x-clowdy-chat': 'cht_a',
+            })
+        ).status
+    ).toBe(200);
+
+    // Delete: workers cannot; a claimed task is refused; children move up, dependents lose the dependency, links go.
+    expect((await call(machine.credential.token, 'DELETE', path(`tasks/${middle.key}`))).status).toBe(403);
+    const claim = (
+        await call(machine.credential.token, 'POST', path(`tasks/${middle.key}/claims`), undefined, {
+            'x-clowdy-chat': 'cht_a',
+        })
+    ).body;
+    expect((await call(alice.token, 'DELETE', path(`tasks/${middle.key}`))).status).toBe(409);
+    await call(
+        machine.credential.token,
+        'POST',
+        path(`claims/${claim.id}`),
+        { state: 'released' },
+        { 'x-clowdy-chat': 'cht_a' }
+    );
+    expect((await call(alice.token, 'DELETE', path(`tasks/${middle.key}`))).body).toEqual({ taskId: middle.id });
+    expect((await call(alice.token, 'GET', path(`tasks/${middle.key}`))).status).toBe(404);
+    expect((await call(alice.token, 'GET', path(`tasks/${child.key}`))).body.task.parentId).toBe(top.id);
+    expect((await call(alice.token, 'GET', path(`tasks/${dependent.key}`))).body.task.dependsOn).toEqual([]);
+    expect((await call(alice.token, 'GET', path('chats/cht_a/tasks'))).body).toEqual([]);
+});
+
+test('agent tools link, archive, restore and move locations through the backend', async () => {
+    const { call, alice, space, machine, admin, url, machines, pin } = await fixture();
+    machines.setSpaceGrant(admin.principal, machine.machine.id, space.id, true);
+    pin('cht_t');
+    const link = { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id };
+    const tools = backendTaskTools(
+        new BackendTaskClient(link, { chatId: 'cht_t', runId: 'run_t' }),
+        run('cht_t', 'run_t')
+    );
+    const created = (await tool(tools, 'task_create').execute({ title: 'Linked' }, signal)) as {
+        task: { key: string };
+        linked?: boolean;
+    };
+    expect(created.linked).toBeUndefined();
+    const other = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Other', status: 'done' }))
+        .body as BackendTask;
+    await tool(tools, 'task_link').execute({ taskId: other.key }, signal);
+    const mine = (await tool(tools, 'task_list').execute({ mine: true, all: true }, signal)) as {
+        tasks: { key: string }[];
+    };
+    expect(mine.tasks.map(task => task.key)).toEqual([created.task.key, other.key]);
+
+    const location = (await tool(tools, 'task_location_add').execute(
+        { taskId: created.task.key, path: '/tmp/a', prUrl: 'https://github.com/o/r/pull/1' },
+        signal
+    )) as { location: { id: string } };
+    const moved = (await tool(tools, 'task_location_update').execute(
+        { taskId: created.task.key, locationId: location.location.id, path: '/tmp/b', clearPr: true },
+        signal
+    )) as { location: { path: string; prUrl?: string } };
+    expect(moved.location).toMatchObject({ path: '/tmp/b' });
+    expect(moved.location.prUrl).toBeUndefined();
+
+    await expect(
+        tool(tools, 'task_archive').execute({ taskId: [other.key, created.task.key] }, signal)
+    ).rejects.toThrow(`already archived: ${other.key}`);
+    const archived = (await tool(tools, 'task_archive').execute(
+        { taskId: [created.task.key], cancel: true },
+        signal
+    )) as {
+        archived: string[];
+        canceled: string[];
+    };
+    expect(archived).toEqual({ archived: [created.task.key], canceled: [created.task.key] });
+    const page = (await tool(tools, 'task_list').execute({ archived: true }, signal)) as { tasks: { key: string }[] };
+    expect(page.tasks.map(task => task.key)).toEqual([created.task.key, other.key]);
+    expect(await tool(tools, 'task_unarchive').execute({ taskId: [other.key] }, signal)).toEqual({
+        restored: [other.key],
+    });
+
+    // A run whose chat is not a backend chat of this machine gets explicit answers, not a silent local list.
+    const stray = backendTaskTools(
+        new BackendTaskClient(link, { chatId: 'cht_local', runId: 'run_x' }),
+        run('cht_local', 'run_x')
+    );
+    const strayTask = (await tool(stray, 'task_create').execute({ title: 'Stray' }, signal)) as {
+        linked?: boolean;
+        reason?: string;
+    };
+    expect(strayTask.linked).toBe(false);
+    await expect(tool(stray, 'task_list').execute({ mine: true }, signal)).rejects.toThrow('Chat not found');
+});

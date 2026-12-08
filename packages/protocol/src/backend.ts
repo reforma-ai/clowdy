@@ -323,6 +323,8 @@ export interface BackendTask {
     createdAt: number;
     updatedAt: number;
     closedAt: number | null;
+    /** When the task's archive batch was archived; archived tasks are off the board and read through the archive route. */
+    archivedAt: number | null;
     /** Increases on every change of the task; `expectedRevision` on update compares against it. */
     revision: number;
     claim: BackendTaskClaim | null;
@@ -334,6 +336,8 @@ export interface BackendTaskComment {
     author: BackendActor;
     body: string;
     createdAt: number;
+    /** Set once the author changed the body. */
+    editedAt?: number;
 }
 export interface BackendTaskBoard {
     space: BackendSpace;
@@ -393,6 +397,40 @@ export interface BackendTaskRoutes {
         response: BackendTaskLocation;
     };
     'DELETE /v1/spaces/:space/tasks/:task/locations/:location': { response: { ok: true } };
+    /** Worker of the location's machine; `prUrl: null` clears the pull request. */
+    'PATCH /v1/spaces/:space/tasks/:task/locations/:location': {
+        body: { path?: string; prUrl?: string | null };
+        response: BackendTaskLocation;
+    };
+    /** Member only. Deletes the task; dependents lose the dependency, children move to its parent. `conflict` while claimed. */
+    'DELETE /v1/spaces/:space/tasks/:task': { response: { taskId: string } };
+    /**
+     * Members and granted workers. Archives the task and the tasks inside it that are on the board, as one batch. `conflict` while any
+     * is claimed, except by the calling worker's own chat (released with the archive); `invalid` while any is open unless `cancel`
+     * moves the open ones to Canceled.
+     */
+    'POST /v1/spaces/:space/tasks/:task/archive': {
+        body: { cancel?: boolean };
+        response: { task: BackendTask; archived: string[]; canceled: string[] };
+    };
+    /** Members and granted workers. Restores the task's archive batch; `invalid` while its parent is archived. */
+    'POST /v1/spaces/:space/tasks/:task/unarchive': { response: { task: BackendTask; restored: string[] } };
+    /** Archived tasks, latest batch first; pass `nextCursor` as `after`. `limit` 1 to 100, default 25. */
+    'GET /v1/spaces/:space/archive': {
+        query: { limit?: number; after?: string };
+        response: { tasks: BackendTask[]; nextCursor: string | null };
+    };
+    /** The author edits (a member, or an agent on the same machine). */
+    'PATCH /v1/spaces/:space/tasks/:task/comments/:comment': { body: { body: string }; response: BackendTaskComment };
+    /** The author or a team admin deletes. */
+    'DELETE /v1/spaces/:space/tasks/:task/comments/:comment': { response: { commentId: string } };
+    /** Member only. `color` is one of `TASK_LABEL_COLORS`; without it the label takes the next one. Names are unique per Space. */
+    'POST /v1/spaces/:space/labels': { body: { name: string; color?: string }; response: BackendTaskLabel };
+    'PATCH /v1/spaces/:space/labels/:label': { body: { name?: string; color?: string }; response: BackendTaskLabel };
+    /** Member only. Takes the label off every task. */
+    'DELETE /v1/spaces/:space/labels/:label': { response: { labelId: string } };
+    /** The tasks linked to a chat the caller reads, archived ones included. */
+    'GET /v1/spaces/:space/chats/:chat/tasks': { response: BackendTask[] };
 }
 
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */

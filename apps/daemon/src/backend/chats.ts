@@ -9,6 +9,7 @@ import type {
     BackendMachineRequest,
     BackendPrincipal,
     BackendSpace,
+    BackendTask,
     BackendTranscriptEntry,
     StreamItem,
 } from '@clowdy/protocol';
@@ -453,12 +454,23 @@ export class BackendChats {
         return this.db.transaction(() => this.route(row, actor, userId, commandId, 'cancel', {}, null)).immediate();
     }
 
+    /** A reader of the chat, or the worker of the machine the chat is pinned to, lists a task in the chat. */
     linkTask(actor: BackendPrincipal, spaceId: string, chatId: string, body: Record<string, unknown>): BackendChat {
-        const { row } = this.readRow(actor, spaceId, chatId);
+        this.chatOf(actor, spaceId, chatId);
+        this.tasks.link(spaceId, chatId, printable(body.taskId, 'taskId'));
+        return this.chat(this.db.query('SELECT * FROM chats WHERE id=?').get(chatId) as ChatRow);
+    }
+
+    /** The chat's task list: for a reader of the chat, or the worker of its machine. */
+    linkedTasks(actor: BackendPrincipal, spaceId: string, chatId: string): BackendTask[] {
+        this.chatOf(actor, spaceId, chatId);
+        return this.tasks.chatTasks(spaceId, chatId);
+    }
+
+    private chatOf(actor: BackendPrincipal, spaceId: string, chatId: string): void {
+        if (actor.kind === 'worker') this.tasks.requireOwnChat(actor, spaceId, chatId);
+        else this.readRow(actor, spaceId, chatId);
         this.tasks.prepare(actor, spaceId);
-        const task = this.tasks.detail(actor, spaceId, printable(body.taskId, 'taskId')).task;
-        this.db.run('INSERT OR IGNORE INTO chat_tasks VALUES (?,?)', [chatId, task.id]);
-        return this.chat(row);
     }
 
     /**

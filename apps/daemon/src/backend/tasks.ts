@@ -217,6 +217,7 @@ export class BackendTasks {
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
             closedAt: row.closedAt,
+            archivedAt: this.archivedAt(row.id),
             revision: row.revision,
             claim: claim ? this.claimOf(claim, row.spaceId) : null,
             locations: (
@@ -236,6 +237,16 @@ export class BackendTasks {
                 ...(location.prUrl && { prUrl: location.prUrl }),
             })),
         };
+    }
+
+    private archivedAt(taskId: string): number | null {
+        return (
+            (
+                this.db.query('SELECT archivedAt FROM task_archive WHERE taskId=?').get(taskId) as {
+                    archivedAt: number;
+                } | null
+            )?.archivedAt ?? null
+        );
     }
 
     private assignee(space: BackendSpace, userId: unknown): string | null {
@@ -287,6 +298,8 @@ export class BackendTasks {
                 )
             );
         if (depth + height(taskId) > MAX_TASK_DEPTH) throw invalid(`A tree has at most ${MAX_TASK_DEPTH} levels`);
+        if (this.archivedAt(parent.id) !== null && this.archivedAt(taskId) === null)
+            throw invalid('The parent is archived: restore it before putting tasks inside it');
         return parent.id;
     }
 
@@ -411,7 +424,11 @@ export class BackendTasks {
                 statuses: this.statuses(spaceId),
                 labels: this.labels(spaceId),
                 tasks: (
-                    this.db.query('SELECT * FROM tasks WHERE spaceId=? ORDER BY number').all(spaceId) as TaskRow[]
+                    this.db
+                        .query(
+                            'SELECT * FROM tasks WHERE spaceId=? AND id NOT IN (SELECT taskId FROM task_archive) ORDER BY number'
+                        )
+                        .all(spaceId) as TaskRow[]
                 ).map(row => this.task(row)),
             }))
             .deferred();
@@ -462,9 +479,18 @@ export class BackendTasks {
                     task: this.task(row),
                     comments: (
                         this.db
-                            .query('SELECT * FROM task_comments WHERE taskId=? ORDER BY createdAt, rowid')
-                            .all(row.id) as (Omit<BackendTaskComment, 'author'> & { author: string })[]
-                    ).map(comment => ({ ...comment, author: JSON.parse(comment.author) })),
+                            .query(
+                                'SELECT task_comments.*, task_comment_edits.editedAt FROM task_comments LEFT JOIN task_comment_edits ON task_comment_edits.commentId=task_comments.id WHERE taskId=? ORDER BY createdAt, task_comments.rowid'
+                            )
+                            .all(row.id) as (Omit<BackendTaskComment, 'author' | 'editedAt'> & {
+                            author: string;
+                            editedAt: number | null;
+                        })[]
+                    ).map(({ editedAt, ...comment }) => ({
+                        ...comment,
+                        author: JSON.parse(comment.author),
+                        ...(editedAt !== null && { editedAt }),
+                    })),
                     children: ids('SELECT id FROM tasks WHERE parentId=? ORDER BY number'),
                     dependents: ids('SELECT taskId AS id FROM task_deps WHERE dependsOnId=? ORDER BY rowid'),
                 };
@@ -554,6 +580,8 @@ export class BackendTasks {
         ).category;
         if (category === 'done' || category === 'canceled')
             throw new BackendError('conflict', 'The task is closed; reopen it before starting work');
+        if (this.archivedAt(row.id) !== null)
+            throw new BackendError('conflict', 'The task is archived; restore it before starting work');
         return { ...row, key: `${this.prefix(spaceId)}-${row.number}` };
     }
 
@@ -655,18 +683,8 @@ export class BackendTasks {
         execution: BackendExecution
     ): BackendTaskLocation {
         const { machine, chatId } = this.requireWorker(principal, spaceId, execution);
-        const path = text(input?.path, 'The checkout path', 4096);
-        if (!path.startsWith('/') && !/^[a-z]:[\\/]/i.test(path)) throw invalid('The checkout path must be absolute');
-        let prUrl: string | undefined;
-        if (input.prUrl !== undefined) {
-            let url: URL | undefined;
-            try {
-                url = new URL(text(input.prUrl, 'The pull request URL', 2000));
-            } catch {}
-            if (!url || url.protocol !== 'https:' || url.username || url.password)
-                throw invalid('The pull request URL must be HTTPS without credentials');
-            prUrl = url.href;
-        }
+        const path = this.checkoutPath(input?.path);
+        const prUrl = input.prUrl === undefined ? undefined : this.pullRequest(input.prUrl);
         return this.write(spaceId, () => {
             const row = this.row(spaceId, reference);
             const location: BackendTaskLocation = {
@@ -704,5 +722,426 @@ export class BackendTasks {
             );
             if (removed.changes === 0) throw new BackendError('not_found', 'Location not found');
         });
+    }
+
+    /** A member's client; workers do not archive, delete or curate labels. */
+    private requireMember(principal: BackendPrincipal, spaceId: string) {
+        const access = this.actorOf(principal, spaceId);
+        if (access.machine || principal.kind !== 'client')
+            throw new BackendError('forbidden', 'Only a member can do this');
+        return { ...access, userId: principal.userId };
+    }
+
+    private children(taskId: string): TaskRow[] {
+        return this.db.query('SELECT * FROM tasks WHERE parentId=? ORDER BY number').all(taskId) as TaskRow[];
+    }
+
+    private live(taskId: string): boolean {
+        return !!this.db
+            .query("SELECT 1 FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
+            .get(taskId);
+    }
+
+    private category(row: TaskRow) {
+        return (
+            this.db.query('SELECT category FROM task_statuses WHERE id=?').get(row.statusId) as { category: string }
+        ).category;
+    }
+
+    /**
+     * Archives the task with every task inside it that is not archived yet, all with one `archivedAt`, so a restore brings back exactly
+     * this batch. A live claim on any of them refuses it (`conflict`), except one held by the calling worker's own chat, which is
+     * released; an open task refuses it (`invalid`) unless `cancel` moves it to Canceled in the same write. Members and granted workers
+     * archive; archiving an archived task changes nothing.
+     */
+    archive(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        cancel = false,
+        execution: BackendExecution = {}
+    ): { task: BackendTask; archived: string[]; canceled: string[] } {
+        const { machine } = this.actorOf(principal, spaceId, execution);
+        // The worker's own chat may archive the task it works on: its claim is released with the archive.
+        const own = (taskId: string) =>
+            !!machine &&
+            !!execution.chatId &&
+            !!this.db
+                .query(
+                    "SELECT 1 FROM task_claims WHERE taskId=? AND state IN ('pending','accepted') AND machineId=? AND chatId=?"
+                )
+                .get(taskId, machine.id, execution.chatId);
+        return this.write(spaceId, () => {
+            const root = this.row(spaceId, reference);
+            if (this.archivedAt(root.id) !== null) return { task: this.task(root), archived: [], canceled: [] };
+            const batch = [root];
+            for (const member of batch)
+                batch.push(...this.children(member.id).filter(child => this.archivedAt(child.id) === null));
+            const key = (row: TaskRow) => `${this.prefix(spaceId)}-${row.number}`;
+            const claimed = batch.find(member => this.live(member.id) && !own(member.id));
+            if (claimed)
+                throw new BackendError('conflict', `Task ${key(claimed)} is claimed by a chat: release it first`);
+            const open = batch.filter(
+                member => !isClosedCategory(this.category(member) as BackendTaskStatus['category'])
+            );
+            if (open.length > 0 && !cancel)
+                throw invalid(
+                    `${open.slice(0, 5).map(key).join(', ')} not closed: close them first, or archive with cancel`
+                );
+            const now = Date.now();
+            const latest = (
+                this.db
+                    .query(
+                        'SELECT COALESCE(MAX(archivedAt), 0) AS latest FROM task_archive JOIN tasks ON tasks.id=task_archive.taskId WHERE tasks.spaceId=?'
+                    )
+                    .get(spaceId) as { latest: number }
+            ).latest;
+            const archivedAt = Math.max(now, latest + 1);
+            const canceled = this.status(spaceId, 'canceled').id;
+            for (const member of batch) {
+                if (open.includes(member))
+                    this.db.run('UPDATE tasks SET statusId=?, closedAt=? WHERE id=?', [canceled, now, member.id]);
+                this.db.run('UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id=?', [now, member.id]);
+                this.db.run('INSERT INTO task_archive VALUES (?,?)', [member.id, archivedAt]);
+                this.db.run(
+                    "UPDATE task_claims SET state='released', reason='Archived', updatedAt=? WHERE taskId=? AND state IN ('pending','accepted')",
+                    [now, member.id]
+                );
+            }
+            return {
+                task: this.task(this.row(spaceId, root.id)),
+                archived: batch.map(member => member.id),
+                canceled: open.map(member => member.id),
+            };
+        });
+    }
+
+    /**
+     * Restores the task with the tasks below it archived in the same batch. Refused while its parent is archived: the parent comes back
+     * first. Restoring a task on the board changes nothing.
+     */
+    unarchive(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string
+    ): { task: BackendTask; restored: string[] } {
+        this.actorOf(principal, spaceId);
+        return this.write(spaceId, () => {
+            const root = this.row(spaceId, reference);
+            const archivedAt = this.archivedAt(root.id);
+            if (archivedAt === null) return { task: this.task(root), restored: [] };
+            if (root.parentId && this.archivedAt(root.parentId) !== null)
+                throw invalid('The task is inside an archived task: restore that one first');
+            const batch = [root];
+            for (const member of batch)
+                batch.push(...this.children(member.id).filter(child => this.archivedAt(child.id) === archivedAt));
+            const now = Date.now();
+            for (const member of batch) {
+                this.db.run('DELETE FROM task_archive WHERE taskId=?', [member.id]);
+                this.db.run('UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id=?', [now, member.id]);
+            }
+            return { task: this.task(this.row(spaceId, root.id)), restored: batch.map(member => member.id) };
+        });
+    }
+
+    /** Archived tasks of the Space, the latest batch first and by number within one, `limit` at a time after the cursor `<archivedAt>.<number>`. */
+    archived(
+        principal: BackendPrincipal,
+        spaceId: string,
+        query: { limit?: string | null; after?: string | null }
+    ): { tasks: BackendTask[]; nextCursor: string | null } {
+        this.actorOf(principal, spaceId);
+        const limit = query.limit ? Number(query.limit) : 25;
+        if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIST) throw invalid(`limit is 1 to ${MAX_LIST}`);
+        const after = query.after ? /^(\d+)\.(\d+)$/.exec(query.after) : null;
+        if (query.after && !after) throw invalid('Pass the nextCursor of the previous page unchanged');
+        const rows = this.db
+            .query(
+                `SELECT tasks.*, task_archive.archivedAt AS archivedAtSort FROM tasks JOIN task_archive ON task_archive.taskId=tasks.id
+                WHERE tasks.spaceId=? ${after ? 'AND (archivedAtSort < ? OR (archivedAtSort = ? AND tasks.number > ?))' : ''}
+                ORDER BY archivedAtSort DESC, tasks.number ASC LIMIT ?`
+            )
+            .all(
+                ...(after
+                    ? [spaceId, Number(after[1]), Number(after[1]), Number(after[2]), limit + 1]
+                    : [spaceId, limit + 1])
+            ) as (TaskRow & { archivedAtSort: number })[];
+        const page = rows.slice(0, limit);
+        const last = page.at(-1);
+        return {
+            tasks: page.map(({ archivedAtSort: _, ...row }) => this.task(row)),
+            nextCursor: rows.length > limit && last ? `${last.archivedAtSort}.${last.number}` : null,
+        };
+    }
+
+    /**
+     * Deletes the task for good: tasks that depended on it lose that dependency, the tasks inside it move to its parent, and its
+     * comments, labels, references, locations, claims and chat links go with it. A live claim refuses it (`conflict`).
+     */
+    remove(principal: BackendPrincipal, spaceId: string, reference: string): { taskId: string } {
+        this.requireMember(principal, spaceId);
+        return this.write(spaceId, () => {
+            const row = this.row(spaceId, reference);
+            if (this.live(row.id))
+                throw new BackendError('conflict', 'The task is claimed by a chat: release it first');
+            const now = Date.now();
+            this.db.run(
+                'UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id IN (SELECT taskId FROM task_deps WHERE dependsOnId=?)',
+                [now, row.id]
+            );
+            this.db.run('UPDATE tasks SET parentId=?, updatedAt=?, revision=revision+1 WHERE parentId=?', [
+                row.parentId,
+                now,
+                row.id,
+            ]);
+            this.db.run('DELETE FROM task_deps WHERE taskId=? OR dependsOnId=?', [row.id, row.id]);
+            this.db.run(
+                'DELETE FROM task_comment_edits WHERE commentId IN (SELECT id FROM task_comments WHERE taskId=?)',
+                [row.id]
+            );
+            for (const table of [
+                'task_comments',
+                'task_label_links',
+                'task_references',
+                'task_locations',
+                'task_claims',
+                'task_archive',
+                'chat_tasks',
+            ])
+                this.db.run(`DELETE FROM ${table} WHERE taskId=?`, [row.id]);
+            this.db.run('DELETE FROM tasks WHERE id=?', [row.id]);
+            return { taskId: row.id };
+        });
+    }
+
+    /** Whether `actor` wrote what `author` names: the same member, or an agent on the same machine. */
+    private authored(author: BackendActor, actor: BackendActor): boolean {
+        return author.kind === 'user'
+            ? actor.kind === 'user' && actor.userId === author.userId
+            : actor.kind === 'agent' && actor.machineId === author.machineId;
+    }
+
+    private commentRow(spaceId: string, reference: string, commentId: string) {
+        const task = this.row(spaceId, reference);
+        const { editedAt, ...row } = (this.db
+            .query(
+                'SELECT task_comments.*, task_comment_edits.editedAt FROM task_comments LEFT JOIN task_comment_edits ON task_comment_edits.commentId=task_comments.id WHERE task_comments.id=? AND taskId=?'
+            )
+            .get(commentId, task.id) ?? {}) as Partial<Omit<BackendTaskComment, 'author'> & { author: string }> & {
+            editedAt?: number | null;
+        };
+        if (!row.id) throw new BackendError('not_found', 'Comment not found');
+        return {
+            ...(row as Omit<BackendTaskComment, 'author'>),
+            author: JSON.parse(row.author as string) as BackendActor,
+            ...(editedAt != null && { editedAt }),
+        };
+    }
+
+    /** Only the author edits a comment: the same member, or an agent on the same machine. The same body is no edit. */
+    editComment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        commentId: string,
+        body: unknown,
+        execution?: BackendExecution
+    ): BackendTaskComment {
+        const { actor } = this.actorOf(principal, spaceId, execution);
+        const value = text(body, 'The comment', MAX_TEXT);
+        if (!value.trim()) throw invalid('The comment is empty');
+        return this.write(spaceId, () => {
+            const comment = this.commentRow(spaceId, reference, commentId);
+            if (!this.authored(comment.author, actor))
+                throw new BackendError('forbidden', 'Only the author edits a comment');
+            if (comment.body === value) return comment;
+            const editedAt = Date.now();
+            this.db.run('UPDATE task_comments SET body=? WHERE id=?', [value, comment.id]);
+            this.db.run(
+                'INSERT INTO task_comment_edits VALUES (?,?) ON CONFLICT(commentId) DO UPDATE SET editedAt=excluded.editedAt',
+                [comment.id, editedAt]
+            );
+            return { ...comment, body: value, editedAt };
+        });
+    }
+
+    /** The author deletes a comment; a team admin deletes any. */
+    deleteComment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        commentId: string,
+        execution?: BackendExecution
+    ): { commentId: string } {
+        const { actor, space } = this.actorOf(principal, spaceId, execution);
+        return this.write(spaceId, () => {
+            const comment = this.commentRow(spaceId, reference, commentId);
+            const admin =
+                principal.kind === 'client' &&
+                !!this.db
+                    .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
+                    .get(space.teamId, principal.userId);
+            if (!admin && !this.authored(comment.author, actor))
+                throw new BackendError('forbidden', 'Only the author or a team admin deletes a comment');
+            this.db.run('DELETE FROM task_comment_edits WHERE commentId=?', [comment.id]);
+            this.db.run('DELETE FROM task_comments WHERE id=?', [comment.id]);
+            return { commentId: comment.id };
+        });
+    }
+
+    private labelFields(spaceId: string, input: { name?: unknown; color?: unknown }, labelId?: string) {
+        const fields: { name?: string; color?: string } = {};
+        if (input.name !== undefined) {
+            fields.name = text(input.name, 'A label', 60).trim();
+            if (!fields.name) throw invalid('A label needs a name');
+            const clash = this.db
+                .query('SELECT id FROM task_labels WHERE spaceId=? AND name=? AND id IS NOT ?')
+                .get(spaceId, fields.name, labelId ?? null);
+            if (clash) throw invalid(`The Space already has a label named ${fields.name}`);
+        }
+        if (input.color !== undefined) {
+            if (typeof input.color !== 'string' || !TASK_LABEL_COLORS.includes(input.color))
+                throw invalid(`A label color is one of ${TASK_LABEL_COLORS.join(', ')}`);
+            fields.color = input.color;
+        }
+        return fields;
+    }
+
+    createLabel(
+        principal: BackendPrincipal,
+        spaceId: string,
+        input: { name?: unknown; color?: unknown }
+    ): BackendTaskLabel {
+        this.requireMember(principal, spaceId);
+        return this.write(spaceId, () => {
+            const fields = this.labelFields(spaceId, input);
+            if (!fields.name) throw invalid('A label needs a name');
+            const count = (
+                this.db.query('SELECT COUNT(*) AS n FROM task_labels WHERE spaceId=?').get(spaceId) as { n: number }
+            ).n;
+            const label = {
+                id: newId('lbl'),
+                name: fields.name,
+                color: fields.color ?? TASK_LABEL_COLORS[count % TASK_LABEL_COLORS.length],
+            };
+            this.db.run('INSERT INTO task_labels VALUES (?,?,?,?)', [label.id, spaceId, label.name, label.color]);
+            return label;
+        });
+    }
+
+    updateLabel(
+        principal: BackendPrincipal,
+        spaceId: string,
+        labelId: string,
+        input: { name?: unknown; color?: unknown }
+    ): BackendTaskLabel {
+        this.requireMember(principal, spaceId);
+        return this.write(spaceId, () => {
+            const label = this.db
+                .query('SELECT id, name, color FROM task_labels WHERE id=? AND spaceId=?')
+                .get(labelId, spaceId) as BackendTaskLabel | null;
+            if (!label) throw new BackendError('not_found', 'Label not found');
+            const next = { ...label, ...this.labelFields(spaceId, input, label.id) };
+            this.db.run('UPDATE task_labels SET name=?, color=? WHERE id=?', [next.name, next.color, label.id]);
+            return next;
+        });
+    }
+
+    /** Deletes the label and takes it off every task that carries it. */
+    deleteLabel(principal: BackendPrincipal, spaceId: string, labelId: string): { labelId: string } {
+        this.requireMember(principal, spaceId);
+        return this.write(spaceId, () => {
+            if (!this.db.query('SELECT 1 FROM task_labels WHERE id=? AND spaceId=?').get(labelId, spaceId))
+                throw new BackendError('not_found', 'Label not found');
+            this.db.run(
+                'UPDATE tasks SET revision=revision+1, updatedAt=? WHERE id IN (SELECT taskId FROM task_label_links WHERE labelId=?)',
+                [Date.now(), labelId]
+            );
+            this.db.run('DELETE FROM task_label_links WHERE labelId=?', [labelId]);
+            this.db.run('DELETE FROM task_labels WHERE id=?', [labelId]);
+            return { labelId };
+        });
+    }
+
+    /** A worker changes the path or pull request of a place on its own machine; `prUrl: null` clears it. */
+    updateLocation(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        locationId: string,
+        input: { path?: unknown; prUrl?: unknown },
+        execution: BackendExecution
+    ): BackendTaskLocation {
+        const { machine } = this.requireWorker(principal, spaceId, execution);
+        return this.write(spaceId, () => {
+            const task = this.row(spaceId, reference);
+            const existing = this.db
+                .query('SELECT * FROM task_locations WHERE id=? AND taskId=? AND machineId=?')
+                .get(locationId, task.id, machine.id) as { path: string; prUrl: string | null } | null;
+            if (!existing) throw new BackendError('not_found', 'Location not found');
+            const path = input.path === undefined ? existing.path : this.checkoutPath(input.path);
+            const prUrl =
+                input.prUrl === null
+                    ? null
+                    : input.prUrl === undefined
+                      ? existing.prUrl
+                      : this.pullRequest(input.prUrl);
+            this.db.run('UPDATE task_locations SET path=?, prUrl=? WHERE id=?', [path, prUrl, locationId]);
+            return this.task(task).locations.find(location => location.id === locationId) as BackendTaskLocation;
+        });
+    }
+
+    private checkoutPath(value: unknown): string {
+        const path = text(value, 'The checkout path', 4096);
+        if (!path.startsWith('/') && !/^[a-z]:[\\/]/i.test(path)) throw invalid('The checkout path must be absolute');
+        return path;
+    }
+
+    private pullRequest(value: unknown): string {
+        let url: URL | undefined;
+        try {
+            url = new URL(text(value, 'The pull request URL', 2000));
+        } catch {}
+        if (!url || url.protocol !== 'https:' || url.username || url.password)
+            throw invalid('The pull request URL must be HTTPS without credentials');
+        return url.href;
+    }
+
+    /** A task a chat may list: on the board and not canceled. */
+    linkable(spaceId: string, reference: string): TaskRow {
+        const row = this.row(spaceId, reference);
+        if (this.archivedAt(row.id) !== null) throw invalid('The task is archived: restore it first');
+        if (this.category(row) === 'canceled') throw invalid('The task is canceled: reopen it first');
+        return row;
+    }
+
+    /** A worker acting for one of its own chats: a chat of this Space pinned to this machine. */
+    requireOwnChat(principal: BackendPrincipal, spaceId: string, chatId: string): void {
+        const { machine } = this.requireWorker(principal, spaceId, { chatId });
+        if (
+            !this.db
+                .query('SELECT 1 FROM chats WHERE id=? AND spaceId=? AND machineId=?')
+                .get(chatId, spaceId, machine.id)
+        )
+            throw new BackendError('not_found', 'Chat not found');
+    }
+
+    /** Lists the task in the chat's task list; repeating it changes nothing. Archived and canceled tasks are refused. */
+    link(spaceId: string, chatId: string, reference: string): void {
+        this.write(spaceId, () => {
+            const row = this.linkable(spaceId, reference);
+            this.db.run('INSERT OR IGNORE INTO chat_tasks VALUES (?,?)', [chatId, row.id]);
+        });
+    }
+
+    /** The tasks linked to a chat, archived ones included; the caller checked that the actor reads the chat. */
+    chatTasks(spaceId: string, chatId: string): BackendTask[] {
+        return (
+            this.db
+                .query(
+                    'SELECT tasks.* FROM tasks JOIN chat_tasks ON chat_tasks.taskId=tasks.id WHERE chat_tasks.chatId=? AND tasks.spaceId=? ORDER BY tasks.number'
+                )
+                .all(chatId, spaceId) as TaskRow[]
+        ).map(row => this.task(row));
     }
 }

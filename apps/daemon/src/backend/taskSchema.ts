@@ -16,5 +16,7 @@ export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS task_claims (
         id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), machineId TEXT NOT NULL REFERENCES machines(id), chatId TEXT NOT NULL, runId TEXT,
         actor TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','accepted','failed','released')), reason TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS task_archive (taskId TEXT PRIMARY KEY REFERENCES tasks(id), archivedAt INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS task_comment_edits (commentId TEXT PRIMARY KEY REFERENCES task_comments(id), editedAt INTEGER NOT NULL);
     CREATE UNIQUE INDEX IF NOT EXISTS task_claims_live ON task_claims(taskId) WHERE state IN ('pending','accepted');
 `;

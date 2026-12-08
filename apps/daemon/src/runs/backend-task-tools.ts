@@ -36,13 +36,18 @@ const spell = (item: BackendTaskReference) => `${item.folderId}:${item.path}`;
 /**
  * The task tools of a run whose project is linked to a collaboration backend Space. They carry the same names, so `clowdy task ...`
  * and MCP calls keep working, but every read and write goes to the backend with this machine's worker credential and the run's chat
- * and run IDs: agents and members read and write the same rows. Archive, delete and the chat task list stay local features of
- * unlinked projects until later stages move them.
+ * and run IDs: agents and members read and write the same rows. The chat task list is the backend chat's: a run whose chat is not a
+ * backend chat of this machine gets an explicit error from `task_link` and `mine`, and `task_create` says `linked: false`.
  */
 export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefinition[] {
     const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
     const detail = (taskId: string) => client.request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
     const assignees = () => client.request<BackendUser[]>('GET', '/assignees');
+    const chatPath = () => {
+        if (!run.chatId) throw invalid('This run has no chat');
+        return `/chats/${encodeURIComponent(run.chatId)}/tasks`;
+    };
+    const chatTasks = () => client.request<BackendTask[]>('GET', chatPath());
 
     async function assigneeId(value: string): Promise<string> {
         const users = await assignees();
@@ -79,10 +84,16 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 : null,
             claim: task.claim,
             ...(task.locations.length > 0 && { locations: task.locations }),
+            ...(task.archivedAt !== null && { archivedAt: task.archivedAt }),
             revision: task.revision,
             backendId: task.backendId,
             spaceId: task.spaceId,
         };
+    }
+
+    /** Keys of task IDs, archived ones included (the board lists only tasks on it). */
+    async function keys(ids: string[]): Promise<string[]> {
+        return Promise.all(ids.map(async id => (await detail(id)).task.key));
     }
 
     async function described(task: BackendTask) {
@@ -99,9 +110,35 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 status: statusField,
                 all: z.boolean().optional().describe('Include Done and Canceled tasks'),
                 assignee: z.string().optional().describe('Only tasks assigned to this member, by user id or name'),
+                mine: z.boolean().optional().describe("Only tasks in this chat's task list"),
+                archived: z
+                    .boolean()
+                    .optional()
+                    .describe('List the archive instead, latest batch first; pass the returned cursor as after'),
+                after: z.string().optional().describe('The cursor of the previous archive page'),
+                limit: z.number().int().min(1).max(100).optional(),
             }),
             async input => {
+                if (input.archived) {
+                    const query = new URLSearchParams({
+                        ...(input.limit && { limit: String(input.limit) }),
+                        ...(input.after && { after: input.after }),
+                    });
+                    const page = await client.request<{ tasks: BackendTask[]; nextCursor: string | null }>(
+                        'GET',
+                        `/archive${query.size ? `?${query}` : ''}`
+                    );
+                    return {
+                        tasks: page.tasks.map(task => ({
+                            key: task.key,
+                            title: task.title,
+                            archivedAt: task.archivedAt,
+                        })),
+                        nextCursor: page.nextCursor,
+                    };
+                }
                 const [context, users] = await Promise.all([board(), assignees()]);
+                const linked = input.mine ? new Set((await chatTasks()).map(task => task.id)) : undefined;
                 const status = input.status?.trim().toLowerCase();
                 const closed = new Set(
                     context.statuses.filter(item => ['done', 'canceled'].includes(item.category)).map(item => item.id)
@@ -118,6 +155,7 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                     )
                         return false;
                     if (assignee !== undefined && task.assigneeUserId !== assignee) return false;
+                    if (linked && !linked.has(task.id)) return false;
                     const words = input.query?.trim().toLowerCase();
                     return !words || `${task.key} ${task.title}`.toLowerCase().includes(words);
                 });
@@ -189,7 +227,14 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                     status: input.status,
                     assigneeUserId: input.assignee === undefined ? undefined : await assigneeId(input.assignee),
                 });
-                return { task: await described(task) };
+                // The new task joins this chat's task list when the chat is a backend chat of this machine; the result says when not.
+                let linked: true | { linked: false; reason: string } = true;
+                try {
+                    await client.request('POST', chatPath(), { taskId: task.id });
+                } catch (error) {
+                    linked = { linked: false, reason: error instanceof Error ? error.message : 'failed' };
+                }
+                return { task: await described(task), ...(linked !== true && linked) };
             },
             { cli: {} }
         ),
@@ -348,6 +393,95 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 ),
             }),
             { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_link',
+            "Lists an existing task in this chat's task list on the collaboration backend. Archived and canceled tasks are refused. Does not change its status or claim it. Repeating the call is safe.",
+            z.strictObject({ taskId: taskRef }),
+            async input => {
+                await client.request('POST', chatPath(), { taskId: input.taskId });
+                return { task: await described((await detail(input.taskId)).task) };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_archive',
+            "Archives closed tasks on the collaboration backend, each with every task inside it. An open task is refused unless cancel moves it to Canceled; a task claimed by another chat is refused (this chat's own claim is released). Tasks are archived one by one in the given order: on an error the result names those already archived.",
+            z.strictObject({
+                taskId: z.array(taskRef).min(1).describe('The tasks to archive, each by key'),
+                cancel: z.boolean().optional().describe('Cancel the open tasks among them first'),
+            }),
+            async input => {
+                const archived: string[] = [];
+                const canceled: string[] = [];
+                for (const taskId of input.taskId) {
+                    try {
+                        const result = await client.request<{ archived: string[]; canceled: string[] }>(
+                            'POST',
+                            `/tasks/${encodeURIComponent(taskId)}/archive`,
+                            { cancel: input.cancel ?? false }
+                        );
+                        archived.push(...result.archived);
+                        canceled.push(...result.canceled);
+                    } catch (error) {
+                        throw invalid(
+                            `${taskId}: ${error instanceof Error ? error.message : 'failed'}${archived.length ? `; already archived: ${(await keys(archived)).join(', ')}` : ''}`
+                        );
+                    }
+                }
+                return {
+                    archived: await keys(archived),
+                    ...(canceled.length > 0 && { canceled: await keys(canceled) }),
+                };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_unarchive',
+            'Brings archived tasks back to the board on the collaboration backend, each with the tasks archived together with it. A task whose parent is archived is refused: restore the parent first.',
+            z.strictObject({
+                taskId: z.array(taskRef).min(1).describe('The archived tasks to bring back, each by key'),
+            }),
+            async input => {
+                const restored: string[] = [];
+                for (const taskId of input.taskId) {
+                    try {
+                        const result = await client.request<{ restored: string[] }>(
+                            'POST',
+                            `/tasks/${encodeURIComponent(taskId)}/unarchive`
+                        );
+                        restored.push(...result.restored);
+                    } catch (error) {
+                        throw invalid(
+                            `${taskId}: ${error instanceof Error ? error.message : 'failed'}${restored.length ? `; already restored: ${(await keys(restored)).join(', ')}` : ''}`
+                        );
+                    }
+                }
+                return { restored: await keys(restored) };
+            },
+            { cli: { positional: ['taskId'] } }
+        ),
+        defineTool(
+            'task_location_update',
+            'Updates one declared place on this machine by its ID. Set clearPr to remove its pull request.',
+            z.strictObject({
+                taskId: taskRef,
+                locationId: z.string(),
+                path: z.string().optional(),
+                prUrl: z.string().optional(),
+                clearPr: z.boolean().optional(),
+            }),
+            async input => {
+                if (input.clearPr && input.prUrl !== undefined) throw invalid('Use prUrl or clearPr, not both');
+                return {
+                    location: await client.request<BackendTaskLocation>(
+                        'PATCH',
+                        `/tasks/${encodeURIComponent(input.taskId)}/locations/${encodeURIComponent(input.locationId)}`,
+                        { path: input.path, prUrl: input.clearPr ? null : input.prUrl }
+                    ),
+                };
+            },
+            { cli: { positional: ['taskId', 'locationId'] } }
         ),
         defineTool(
             'task_location_remove',
