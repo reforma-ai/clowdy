@@ -496,17 +496,40 @@ async function checkRealComposer() {
         await wait(visibleEditor);
         const warmEditor = child();
         const movedId = lastSelection.annotationId;
-        contents.sendInputEvent({ type: 'mouseDown', button: 'left', x: 90, y: 30, clickCount: 1 });
-        contents.sendInputEvent({ type: 'mouseMove', x: 60, y: 50, modifiers: ['leftbuttondown'] });
-        contents.sendInputEvent({ type: 'mouseUp', button: 'left', x: 60, y: 50, clickCount: 1 });
-        await wait(async () => {
-            const result = await controller.command(
-                { type: 'position', tabId: 'fixture-tab', owner: 'fixture-chat', annotationId: movedId },
-                target
-            );
-            return result.position?.x === 50 && result.position?.y === 60;
-        });
+        const positionOf = async id =>
+            (
+                await controller.command(
+                    { type: 'position', tabId: 'fixture-tab', owner: 'fixture-chat', annotationId: id },
+                    target
+                )
+            ).position;
+        const pinDrag = (x, y, x2, y2) => {
+            contents.sendInputEvent({ type: 'mouseDown', button: 'left', x, y, clickCount: 1 });
+            contents.sendInputEvent({
+                type: 'mouseMove',
+                x: (x + x2) / 2,
+                y: (y + y2) / 2,
+                modifiers: ['leftbuttondown'],
+            });
+            contents.sendInputEvent({ type: 'mouseMove', x: x2, y: y2, modifiers: ['leftbuttondown'] });
+            contents.sendInputEvent({ type: 'mouseUp', button: 'left', x: x2, y: y2, clickCount: 1 });
+        };
+        // Dropping an element pin's tip on another element rebinds the new comment there, with a fresh capture.
+        const buttonCapture = lastSelection.image;
+        pinDrag(90, 30, 330, 130);
+        await wait(
+            async () =>
+                lastSelection.retarget === true &&
+                lastSelection.target.rect?.x === 240 &&
+                (await positionOf(movedId))?.x === 320 &&
+                (await positionOf(movedId))?.y === 140
+        );
+        assert.equal(lastSelection.annotationId, movedId);
+        assert.deepEqual(lastSelection.target, { kind: 'element', rect: { x: 240, y: 20, width: 180, height: 200 } });
+        assert.notEqual(lastSelection.image, buttonCapture, 'a rebound comment gets a fresh screenshot');
         assert.equal(child(), warmEditor, 'dragging the pin keeps the composer open');
+        assert.equal(await contents.executeJavaScript('window.clicks||0'), 0);
+        await snapshot('06-element-rebound');
 
         click(550, 300);
         await wait(async () => !child());
@@ -737,6 +760,114 @@ async function checkRealComposer() {
             })()`),
             'editing footer must order Remove, Cancel, Save'
         );
+        // A saved comment: Cancel keeps its stored evidence; Save replaces it with the dropped element's capture.
+        const stored = async () =>
+            JSON.parse(await run('JSON.stringify([...window.fixtureState.state.values()].flatMap(s=>s.annotations))'));
+        const uploads = () => run('window.fixtureState.uploads.size');
+        const [before] = await stored();
+        const uploadsBefore = await uploads();
+        const textOf = () => child().webContents.executeJavaScript('document.querySelector("textarea").value');
+        pinDrag(90, 30, 330, 130);
+        await wait(async () => lastSelection.retarget === true && lastSelection.annotationId === before.id);
+        assert.equal(await textOf(), 'Please adjust the spacing');
+        await snapshot('07-saved-rebound');
+        await cancel();
+        assert.deepEqual(await stored(), [before]);
+        assert.equal(await uploads(), uploadsBefore);
+        await wait(async () => (await positionOf(before.id))?.x === 80);
+        click(90, 30);
+        await wait(visibleEditor);
+        pinDrag(90, 30, 330, 130);
+        await wait(async () => lastSelection.retarget === true && lastSelection.target.rect?.x === 240);
+        await child().webContents.executeJavaScript(
+            `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`
+        );
+        await wait(async () => (await stored())[0]?.target.rect?.x === 240);
+        const [rebound] = await stored();
+        assert.equal(rebound.comment, 'Please adjust the spacing');
+        assert.notEqual(rebound.screenshotId, before.screenshotId, 'Save stores the fresh screenshot');
+        assert.equal(await uploads(), uploadsBefore + 1);
+        await wait(async () => !child());
+        await wait(async () => (await positionOf(before.id))?.x === 320 && (await positionOf(before.id))?.y === 140);
+        // Move it back to the button, and refuse a drop on the empty document.
+        click(330, 130);
+        await wait(visibleEditor);
+        pinDrag(330, 130, 90, 30);
+        await wait(async () => lastSelection.retarget === true && lastSelection.target.rect?.x === 20);
+        await child().webContents.executeJavaScript(
+            `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`
+        );
+        await wait(async () => (await stored())[0]?.target.rect?.x === 20);
+        await wait(async () => !child());
+        click(90, 30);
+        await wait(visibleEditor);
+        const selectionsBefore = lastSelection;
+        pinDrag(90, 30, 550, 300);
+        await sleep(300);
+        assert.equal(lastSelection, selectionsBefore, 'an invalid drop captures nothing');
+        assert.equal((await positionOf(before.id))?.x, 80);
+        assert(await visibleEditor());
+        await cancel();
+
+        // A region: its pin and the round opposite handle resize it in any direction, keeping the typed text.
+        contents.sendInputEvent({ type: 'mouseDown', button: 'left', x: 450, y: 250, clickCount: 1 });
+        contents.sendInputEvent({ type: 'mouseMove', x: 520, y: 300, modifiers: ['leftbuttondown'] });
+        contents.sendInputEvent({ type: 'mouseUp', button: 'left', x: 520, y: 300, clickCount: 1 });
+        await wait(async () => (await visibleEditor()) && lastSelection.target.kind === 'regions');
+        const regionId = lastSelection.annotationId;
+        await typeDraft('Region text');
+        const regionWindow = child();
+        pinDrag(530, 290, 560, 330);
+        await wait(async () => lastSelection.retarget === true && lastSelection.target.rects[0].width === 100);
+        assert.deepEqual(lastSelection.target.rects, [{ x: 450, y: 250, width: 100, height: 90 }]);
+        assert.equal(lastSelection.annotationId, regionId);
+        assert.equal((await positionOf(regionId))?.x, 550);
+        await snapshot('08-region-pin-resized');
+        // The handle at the opposite corner crosses past the pin horizontally.
+        pinDrag(451, 251, 300, 321);
+        await wait(async () => lastSelection.target.rects[0].x === 299);
+        assert.deepEqual(lastSelection.target.rects, [{ x: 299, y: 320, width: 251, height: 20 }]);
+        assert.equal((await positionOf(regionId))?.x, 550);
+        assert.equal(child(), regionWindow);
+        assert.equal(await textOf(), 'Region text');
+        assert(
+            nativeImage
+                .createFromDataURL(lastSelection.image)
+                .toBitmap()
+                .includes(Buffer.from([248, 106, 109, 255])),
+            'the fresh region capture is marked'
+        );
+        await snapshot('09-region-handle-resized');
+        await child().webContents.executeJavaScript(
+            `document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))`
+        );
+        await wait(async () => (await stored()).some(item => item.id === regionId));
+        assert.deepEqual((await stored()).find(item => item.id === regionId).target, lastSelection.target);
+        await wait(async () => !child());
+        click(560, 330);
+        await wait(visibleEditor);
+        await child().webContents.executeJavaScript(
+            'document.querySelector(\'[aria-label="Remove comment"]\').click()'
+        );
+        await wait(async () => !(await stored()).some(item => item.id === regionId));
+        await wait(async () => !child());
+
+        // A text pin moves only visually: its selected range and capture stay.
+        contents.sendInputEvent({ type: 'mouseDown', x: 25, y: 110, button: 'left', clickCount: 1 });
+        contents.sendInputEvent({ type: 'mouseMove', x: 110, y: 155, modifiers: ['leftbuttondown'] });
+        contents.sendInputEvent({ type: 'mouseUp', x: 110, y: 155, button: 'left', clickCount: 1 });
+        await wait(async () => (await visibleEditor()) && lastSelection.target.kind === 'text');
+        const textSelection = lastSelection;
+        pinDrag(120, 145, 200, 220);
+        await wait(async () => (await positionOf(textSelection.annotationId))?.x === 190);
+        await sleep(200);
+        assert.equal(lastSelection, textSelection, 'a text pin drag captures nothing');
+        assert(await contents.executeJavaScript('getSelection().toString().length>10'));
+        await cancel();
+        assert.equal(await contents.executeJavaScript('window.clicks||0'), 0);
+        click(90, 30);
+        await wait(visibleEditor);
+
         darkTheme = true;
         await run('document.documentElement.classList.add("dark")');
         await sleep(300);

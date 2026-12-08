@@ -201,6 +201,82 @@ describe('browser annotation session boundary', () => {
         });
     });
 
+    it('captures a changed selection when a handle is released, keeping the editor and its comment', async () => {
+        const { controller, contents, target, execute, notify } = fixture();
+        const actions = () => execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code));
+        capture.mockResolvedValueOnce(Buffer.from('first')).mockResolvedValueOnce(Buffer.from('second'));
+        await controller.command({ type: 'start', ...scope }, target);
+        controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 30, y: 40 }, 1);
+        controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 30, y: 40 }, 1);
+        await controller.command({ type: 'poll', ...scope }, target);
+        const first = notify.mock.calls[0]![0].result.selection;
+        execute.mockImplementation(async (_world: number, scripts: { code: string }[]): Promise<any> => {
+            const { action } = JSON.parse(scripts[0]!.code);
+            if (action === 'dragPin') return 'changed';
+            if (action === 'poll')
+                return {
+                    selection: {
+                        sequence: 2,
+                        viewport: { width: 300, height: 200 },
+                        target: { kind: 'regions', rects: [{ x: 10, y: 10, width: 40, height: 40 }] },
+                    },
+                };
+            if (action === 'verify' || action === 'bind') return true;
+        });
+        // All editor input goes to the handle, never to the site.
+        expect(controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 40, y: 50 }, 1)).toBe(true);
+        expect(controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 90, y: 90 }, 1)).toBe(true);
+        await controller.command({ type: 'poll', ...scope }, target);
+        const retarget = notify.mock.calls.at(-1)![0].result.selection;
+        expect(retarget).toMatchObject({
+            retarget: true,
+            sequence: 2,
+            annotationId: first.annotationId,
+            target: { kind: 'regions' },
+        });
+        expect(retarget.image).toBe(`data:image/png;base64,${Buffer.from('second').toString('base64')}`);
+        expect(
+            actions()
+                .filter(action => action.action === 'dragPin')
+                .map(action => action.input.id)
+        ).toEqual([first.annotationId, first.annotationId]);
+        // The renderer binds an accepted retarget itself; main does not.
+        expect(actions().filter(action => action.action === 'bind')).toHaveLength(1);
+        expect(actions().some(action => action.action === 'dismiss')).toBe(false);
+        // A failed capture keeps the editor and returns the page to the previous selection.
+        capture.mockRejectedValueOnce(new Error('Selection changed during capture'));
+        controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 40, y: 50 }, 1);
+        controller.pointer(contents, { type: 'mouseUp', button: 'left', x: 90, y: 90 }, 1);
+        await controller.command({ type: 'poll', ...scope }, target);
+        expect(notify.mock.calls.at(-1)![0].result).toEqual({ active: true, reason: 'retarget-failed' });
+        expect(actions().at(-1)).toEqual({ action: 'revert' });
+        expect(actions().some(action => action.action === 'dismiss')).toBe(false);
+        await controller.command({ type: 'select', ...scope, sequence: 2 }, target);
+        expect(actions().at(-1)).toEqual({ action: 'select', input: 2 });
+        await expect(controller.command({ type: 'select', ...scope, sequence: 99 }, target)).rejects.toThrow(
+            'Unknown annotation selection'
+        );
+    });
+
+    it('edits a saved comment opened from the list by its ID', async () => {
+        const { controller, contents, target, execute } = fixture();
+        await controller.command({ type: 'start', ...scope }, target);
+        expect(parseAnnotationCommand({ type: 'editor', ...scope, annotationId: 'saved' })).toEqual({
+            type: 'editor',
+            ...scope,
+            annotationId: 'saved',
+        });
+        expect(() => parseAnnotationCommand({ type: 'select', ...scope, sequence: -1 })).toThrow();
+        await controller.command({ type: 'markers', ...scope, markers: [] }, target);
+        // An unknown ID is not trusted as the edited comment.
+        await controller.command({ type: 'editor', ...scope, annotationId: 'saved' }, target);
+        controller.pointer(contents, { type: 'mouseDown', button: 'left', x: 40, y: 50 }, 1);
+        await controller.command({ type: 'poll', ...scope }, target);
+        const actions = execute.mock.calls.map(([, scripts]) => JSON.parse(scripts[0]!.code));
+        expect(actions).toContainEqual({ action: 'editor' });
+        expect(actions.find(action => action.action === 'dragPin')?.input.id).toBeUndefined();
+    });
+
     it('does not install an already cancelled session', async () => {
         const { controller, target, execute } = fixture();
         const started = controller.command({ type: 'start', ...scope }, target);

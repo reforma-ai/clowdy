@@ -40,7 +40,10 @@ type Scope = { projectId: ProjectId; owner: string; tabId: string; sessionId?: s
 type Bridge = (command: BrowserAnnotationCommand) => Promise<BrowserAnnotationResult>;
 type Subscribe = (listener: (event: BrowserAnnotationEvent) => void) => () => void;
 type Pending = { id: string; selection: BrowserAnnotationSelection; tabId: string; epoch?: number };
+/** A changed selection for a saved comment, kept until Save replaces its stored evidence or Cancel drops it. */
+export type Retarget = { id: string; selection: BrowserAnnotationSelection; tabId: string; pin?: string };
 const pendingByOwner = new Map<string, Pending>();
+const retargetByOwner = new Map<string, Retarget>();
 let annotationSessionEpoch = 0;
 
 export function annotationOwner(
@@ -62,6 +65,81 @@ function selectionFile(data: string): File {
     const encoded = data.slice('data:image/png;base64,'.length);
     const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
     return new File([bytes], 'browser-comment.png', { type: 'image/png' });
+}
+
+function forgetRetarget(transport: Transport, scope: Pick<Scope, 'projectId' | 'owner'>) {
+    const change = retargetByOwner.get(scope.owner);
+    retargetByOwner.delete(scope.owner);
+    // An uploaded but unused screenshot is released; an unreachable daemon reclaims it later.
+    if (change?.pin)
+        void abandonDraftCapture(transport, scope.projectId, scope.owner, change.pin).catch(() => undefined);
+}
+
+/**
+ * Replace a saved comment's selection, screenshot and text in one revision-checked daemon transaction. The new
+ * screenshot is held by its own capture pin until it is referenced; on refusal the stored comment and its previous
+ * screenshot are untouched and the unused upload is released.
+ */
+export async function saveChangedAnnotation(
+    transport: Transport,
+    scope: Pick<Scope, 'projectId' | 'owner'>,
+    displayed: AnnotationDraftState,
+    change: Retarget,
+    comment: string
+): Promise<AnnotationDraftState> {
+    const { owner, projectId } = scope;
+    const stored = displayed.annotations.find(item => item.id === change.id);
+    if (!stored) throw new Error('The comment was removed');
+    // A retry after an uncertain reply reuses the pin, so the daemon verifies it holds the same image.
+    const pin = (change.pin ??= crypto.randomUUID());
+    await acquireDraftCapture(transport, projectId, owner, pin);
+    const image =
+        (await transport.getAnnotationCapture(projectId, owner, pin)) ??
+        (await uploadDraftCapture(transport, projectId, owner, pin, selectionFile(change.selection.image)));
+    const replaced = browserAnnotationSchema.parse({
+        ...stored,
+        comment: comment.trim(),
+        page: change.selection.page,
+        viewport: change.selection.viewport,
+        target: change.selection.target,
+        screenshotId: image.id,
+    });
+    let state: AnnotationDraftState;
+    try {
+        state = await replaceDraftAnnotations(
+            transport,
+            projectId,
+            owner,
+            displayed.revision,
+            displayed.annotations.map(item => (item.id === change.id ? replaced : item))
+        );
+    } catch (error) {
+        // The daemon may have applied the replacement and lost the reply. Only an unreferenced upload is released.
+        const fresh = await refreshAnnotationDraft(transport, projectId, owner).catch(() => undefined);
+        if (!fresh?.annotations.some(item => item.id === change.id && item.screenshotId === image.id)) {
+            if (fresh)
+                await abandonDraftCapture(transport, projectId, owner, pin).then(
+                    () => {
+                        change.pin = undefined;
+                    },
+                    () => undefined
+                );
+            throw error;
+        }
+        state = fresh;
+    }
+    // The daemon already deactivated the referenced pin; releasing it only clears the local journal.
+    await transport.releaseAnnotationCapture(projectId, owner, pin).then(
+        () => {
+            const draft = annotationDraftOf(owner);
+            setAnnotationDraft(owner, {
+                ...draft,
+                annotationCaptures: draft.annotationCaptures?.filter(id => id !== pin),
+            });
+        },
+        () => undefined
+    );
+    return state;
 }
 
 /** All durable mutations retain the scope and revision of the editor which initiated them. */
@@ -148,10 +226,15 @@ export function useBrowserAnnotations(
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const [displayed, setDisplayed] = useState<AnnotationDraftState>();
+    // Pending and changed selections live outside React state; this re-renders after they change.
+    const [, setSelectionVersion] = useState(0);
     const current = useRef({ scope, mode, annotations, editor });
     current.current = { scope, mode, annotations, editor };
     const opening = useRef<{ bound: Scope; id: string; outside: boolean } | undefined>(undefined);
     const mutation = useRef<string | undefined>(undefined);
+    // A handle released just before Save may still be capturing; Save waits for it to arrive and be accepted.
+    const accepting = useRef<Promise<unknown>>(Promise.resolve());
+    const settling = useRef(false);
     const valid = !!scope && !!bridge && !!transport;
     const tabId = scope?.tabId;
     const projectId = scope?.projectId;
@@ -182,8 +265,10 @@ export function useBrowserAnnotations(
         const epoch = activeSession.current;
         const attempt = { bound, id, outside: false };
         opening.current = attempt;
+        // A changed selection left from an earlier, interrupted edit is not part of this one.
+        forgetRetarget(transport, bound);
         try {
-            await command({ type: 'editor', owner: bound.owner, tabId: bound.tabId });
+            await command({ type: 'editor', owner: bound.owner, tabId: bound.tabId, annotationId: id });
             const state = await refreshAnnotationDraft(transport, bound.projectId, bound.owner);
             const fresh = state.annotations.find(annotation => annotation.id === id);
             if (!isActive(bound) || activeSession.current !== epoch) return;
@@ -255,6 +340,63 @@ export function useBrowserAnnotations(
         }, 0);
     }
 
+    /**
+     * A dragged handle changed the open comment's selection. Accept it only for that same editor; otherwise
+     * return the page to the selection the editor still holds, so the outline never disagrees with Save.
+     */
+    async function acceptRetarget(bound: Scope, selection: BrowserAnnotationSelection, active: () => boolean) {
+        const id = selection.annotationId;
+        const edit = current.current.editor;
+        if (!active() || edit?.owner !== bound.owner) return;
+        const pendingItem = pendingByOwner.get(bound.owner);
+        const accepted = edit.id
+            ? retargetByOwner.get(bound.owner)?.id === edit.id
+                ? retargetByOwner.get(bound.owner)?.selection.sequence
+                : undefined
+            : pendingItem?.selection.sequence;
+        const refuse = () =>
+            command({
+                type: 'select',
+                owner: bound.owner,
+                tabId: bound.tabId,
+                ...(accepted ? { sequence: accepted } : {}),
+            }).catch(() => undefined);
+        if (!id || mutation.current === bound.owner || (edit.id ? edit.id !== id : pendingItem?.id !== id)) {
+            await refuse();
+            return;
+        }
+        if (!edit.id) {
+            // The capture pin of a save in progress names the earlier screenshot.
+            if (!pendingItem || annotationDraftOf(bound.owner).annotationCaptures?.includes(id)) {
+                toast.error({ message: 'Finish saving or cancel the previous comment before selecting again' });
+                await refuse();
+                return;
+            }
+            const bindOk = await command({
+                type: 'bind',
+                owner: bound.owner,
+                tabId: bound.tabId,
+                annotationId: id,
+                sequence: selection.sequence,
+            }).then(
+                () => true,
+                () => false
+            );
+            if (!bindOk || pendingByOwner.get(bound.owner) !== pendingItem) {
+                await refuse();
+                return;
+            }
+            pendingByOwner.set(bound.owner, { ...pendingItem, selection });
+        } else {
+            const prior = retargetByOwner.get(bound.owner);
+            if (prior?.pin) forgetRetarget(transport!, bound);
+            retargetByOwner.set(bound.owner, { id, selection, tabId: bound.tabId });
+        }
+        warned.current = undefined;
+        setError('');
+        setSelectionVersion(value => value + 1);
+    }
+
     async function receiveResult(bound: Scope, result: BrowserAnnotationResult, live = () => true) {
         const active = () => live() && isActive(bound);
         const selection = result.selection;
@@ -266,8 +408,18 @@ export function useBrowserAnnotations(
                 received.current.set(key, selection.sequence);
                 if (received.current.size > 128) received.current.delete(received.current.keys().next().value!);
             }
+            if (selection.retarget) {
+                const work = acceptRetarget(bound, selection, active);
+                accepting.current = work.catch(() => undefined);
+                await work;
+            } else if (
+                selection.annotationId &&
+                annotationDraftOf(bound.owner).annotations.some(item => item.id === selection.annotationId)
+            )
+                return;
+        }
+        if (selection && !selection.retarget) {
             const draft = annotationDraftOf(bound.owner);
-            if (selection.annotationId && draft.annotations.some(item => item.id === selection.annotationId)) return;
             const existing = pendingByOwner.get(bound.owner);
             // A delayed capture from an older activation cannot replace a later chosen area.
             if ((existing?.epoch ?? 0) > (bound.epoch ?? 0)) return;
@@ -322,7 +474,7 @@ export function useBrowserAnnotations(
             if (result.suspended) setHovered(undefined);
         }
         if (result.outsideClick && selection) {
-            replayOutside(bound);
+            replayOutside(bound, selection.retarget ? current.current.editor?.id : undefined);
         } else if (
             result.outsideClick &&
             opening.current?.bound.owner === bound.owner &&
@@ -334,7 +486,9 @@ export function useBrowserAnnotations(
             const editingId = current.current.editor.id;
             const value = draft.annotationEdit?.text ?? '';
             const original = editingId ? draft.annotations.find(item => item.id === editingId)?.comment : '';
-            if (value !== original && warned.current !== value) {
+            // A changed selection of a saved comment is an unsaved change, like its text.
+            const moved = !!editingId && retargetByOwner.get(bound.owner)?.id === editingId;
+            if ((value !== original || moved) && warned.current !== value) {
                 warned.current = value;
                 setWarning(count => count + 1);
             } else {
@@ -349,9 +503,11 @@ export function useBrowserAnnotations(
                   ? 'The screenshot is too large. Try a smaller viewport'
                   : result.reason === 'capture-changed'
                     ? 'The selected area changed. Select it again'
-                    : result.reason === 'unavailable'
-                      ? 'Browser comments are unavailable on this page'
-                      : undefined;
+                    : result.reason === 'retarget-failed'
+                      ? 'Could not change the selection. The previous one is kept'
+                      : result.reason === 'unavailable'
+                        ? 'Browser comments are unavailable on this page'
+                        : undefined;
         if (message) {
             if (current.current.editor?.owner === bound.owner && result.active !== false) setError(message);
             else toast.error({ message });
@@ -521,6 +677,23 @@ export function useBrowserAnnotations(
         if (current.current.scope?.owner === key) setEditor(undefined);
     };
     async function mutate(action: 'save' | 'cancel' | 'delete') {
+        if (action === 'save') {
+            const open = current.current.editor?.owner === scope?.owner ? current.current.editor : undefined;
+            if (!scope || !open || mutation.current || settling.current) return;
+            settling.current = true;
+            try {
+                // Main publishes a capture before it answers a later command, so this drains a pending retarget.
+                const id = open.id ?? pendingByOwner.get(scope.owner)?.id;
+                if (id)
+                    await command({ type: 'position', owner: scope.owner, tabId: scope.tabId, annotationId: id }).catch(
+                        () => undefined
+                    );
+                await accepting.current;
+            } finally {
+                settling.current = false;
+            }
+            if (current.current.scope?.owner !== scope.owner || current.current.editor !== open) return;
+        }
         const edit = current.current.editor?.owner === scope?.owner ? current.current.editor : undefined;
         if (!scope || !transport || !edit || mutation.current) return;
         const bound = scope;
@@ -536,15 +709,34 @@ export function useBrowserAnnotations(
             if (action === 'save') {
                 if (id) {
                     if (!snapshot) throw new Error('Reload the comment before editing');
-                    await replaceDraftAnnotations(
-                        transport,
-                        bound.projectId,
-                        bound.owner,
-                        snapshot.revision,
-                        snapshot.annotations.map(item =>
-                            item.id === id ? { ...item, comment: submittedText.trim() } : item
+                    const change = retargetByOwner.get(bound.owner);
+                    if (change?.id === id) {
+                        const state = await saveChangedAnnotation(transport, bound, snapshot, change, submittedText);
+                        retargetByOwner.delete(bound.owner);
+                        // The live marker follows the saved selection rather than the stored one it replaced.
+                        if (
+                            current.current.scope?.owner === bound.owner &&
+                            current.current.scope.tabId === change.tabId &&
+                            current.current.mode
                         )
-                    );
+                            await command({
+                                type: 'markers',
+                                owner: bound.owner,
+                                tabId: change.tabId,
+                                markers: [...state.annotations],
+                                sequence: change.selection.sequence,
+                                annotationId: id,
+                            }).catch(() => undefined);
+                    } else
+                        await replaceDraftAnnotations(
+                            transport,
+                            bound.projectId,
+                            bound.owner,
+                            snapshot.revision,
+                            snapshot.annotations.map(item =>
+                                item.id === id ? { ...item, comment: submittedText.trim() } : item
+                            )
+                        );
                 } else {
                     if (!selection) throw new Error('Select the page again');
                     await saveNewAnnotation(transport, bound, selection, submittedText);
@@ -564,6 +756,10 @@ export function useBrowserAnnotations(
             } else if (action === 'delete' && id) {
                 if (!snapshot) throw new Error('Reload the comment before deleting');
                 await deleteDraftAnnotation(transport, bound.projectId, bound.owner, snapshot, id);
+                forgetRetarget(transport, bound);
+            } else if (id) {
+                // Cancel keeps the stored selection and screenshot; the guest returns to them on dismiss.
+                forgetRetarget(transport, bound);
             } else if (!id && selection) {
                 if (annotationDraftOf(bound.owner).annotationCaptures?.includes(selection.id))
                     await abandonDraftCapture(transport, bound.projectId, bound.owner, selection.id);

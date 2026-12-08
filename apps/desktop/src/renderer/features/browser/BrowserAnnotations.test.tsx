@@ -10,7 +10,7 @@ import { addAnnotationReference, annotationDraftOf } from '../chats/composerAnno
 import { useRegisterDraftSender } from '../chats/composerBridge';
 import { draftOf, saveDraft } from '../chats/composerDrafts';
 import { AnnotationComposerCard } from './AnnotationComposerCard';
-import { annotationOwner, saveNewAnnotation, useBrowserAnnotations } from './BrowserAnnotations';
+import { annotationOwner, saveChangedAnnotation, saveNewAnnotation, useBrowserAnnotations } from './BrowserAnnotations';
 import { annotationComposerDock } from './browserAnnotationDock';
 
 import type {
@@ -19,6 +19,7 @@ import type {
     BrowserAnnotationResult,
 } from '../../../shared/browserAnnotation';
 import type { AnnotationDraftState, Transport } from '../../daemon/transport';
+import type { Retarget } from './BrowserAnnotations';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -647,6 +648,312 @@ describe('browser comment ownership', () => {
             expect(state.annotations).toEqual([]);
             expect(docMentions(draftOf(owner))).toEqual([]);
             expect(replace).toHaveBeenCalledTimes(2);
+        } finally {
+            await act(async () => {
+                root.unmount();
+                await settle();
+            });
+            div.remove();
+        }
+    });
+});
+
+describe('changing the selection of a browser comment', () => {
+    afterEach(() => localStorage.clear());
+    const identity = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+    const page = { url: 'https://example.test', document: identity, frame: identity };
+    const stored = (owner: string, id: string, screenshotId: string): AnnotationDraftState['annotations'][number] => ({
+        version: 1,
+        id,
+        owner: { projectId: 'project', draftId: owner },
+        comment: 'Original',
+        page,
+        viewport: { width: 400, height: 300 },
+        target: { kind: 'element', rect: { x: 10, y: 10, width: 10, height: 10 } },
+        screenshotId,
+    });
+    const moved = (sequence: number, annotationId: string) => ({
+        sequence,
+        annotationId,
+        retarget: true,
+        pin: { x: 70, y: 90, viewport: { width: 400, height: 300 } },
+        target: { kind: 'regions' as const, rects: [{ x: 30, y: 40, width: 40, height: 50 }] },
+        viewport: { width: 400, height: 300 },
+        page,
+        image: 'data:image/png;base64,AA==',
+    });
+    function daemon(owner: string) {
+        const other = stored(owner, 'other', 'other-image');
+        const state = { current: { revision: 4, annotations: [stored(owner, 'saved', 'old-image'), other] } };
+        const uploaded = { id: 'new-image', name: 'browser-comment.png', mediaType: 'image/png', size: 1 };
+        const pins = new Set<string>();
+        const transport = {
+            getAnnotationDraftState: vi.fn(async () => state.current),
+            replaceAnnotationDraftState: vi.fn(async (_project, _owner, next: AnnotationDraftState) => {
+                if (next.revision !== state.current.revision) throw new Error('Draft changed');
+                state.current = { ...next, revision: next.revision + 1 };
+                return state.current;
+            }),
+            acquireAnnotationCapture: vi.fn(async () => undefined),
+            getAnnotationCapture: vi.fn(async (_project, _owner, pin: string) => (pins.has(pin) ? uploaded : null)),
+            uploadAnnotationImage: vi.fn(async (_project, _owner, pin: string) => {
+                pins.add(pin);
+                return uploaded;
+            }),
+            releaseAnnotationCapture: vi.fn(async () => undefined),
+        };
+        return { state, other, transport, typed: transport as unknown as Transport };
+    }
+
+    it('replaces the stored selection, screenshot and text of one saved comment in a single revision', async () => {
+        const owner = 'retarget-save-unit';
+        const { state, other, transport, typed } = daemon(owner);
+        const change: Retarget = { id: 'saved', tabId: 'tab', selection: moved(7, 'saved') };
+        const next = await saveChangedAnnotation(
+            typed,
+            { projectId: 'project', owner },
+            state.current,
+            change,
+            ' Kept '
+        );
+        expect(transport.replaceAnnotationDraftState).toHaveBeenCalledOnce();
+        expect(next.annotations).toEqual([
+            { ...stored(owner, 'saved', 'new-image'), comment: 'Kept', target: change.selection.target },
+            other,
+        ]);
+        expect(transport.uploadAnnotationImage).toHaveBeenCalledWith('project', owner, change.pin, expect.any(File));
+        expect(transport.releaseAnnotationCapture).toHaveBeenCalledWith('project', owner, change.pin);
+        expect(annotationDraftOf(owner).annotationCaptures ?? []).toEqual([]);
+    });
+
+    it('keeps the previous evidence on a refused save and releases only the unused upload', async () => {
+        const owner = 'retarget-conflict-unit';
+        const { state, transport, typed } = daemon(owner);
+        const displayed = state.current;
+        state.current = { ...state.current, revision: 5 };
+        const change: { id: string; tabId: string; selection: ReturnType<typeof moved>; pin?: string } = {
+            id: 'saved',
+            tabId: 'tab',
+            selection: moved(7, 'saved'),
+        };
+        await expect(
+            saveChangedAnnotation(typed, { projectId: 'project', owner }, displayed, change, 'Kept')
+        ).rejects.toThrow('Draft changed');
+        expect(state.current.annotations[0]?.screenshotId).toBe('old-image');
+        expect(transport.releaseAnnotationCapture).toHaveBeenCalledWith('project', owner, expect.any(String), true);
+        expect(change.pin).toBeUndefined();
+
+        // A lost reply after the daemon applied it is a success, and nothing is released as unused.
+        transport.releaseAnnotationCapture.mockClear();
+        const applied = transport.replaceAnnotationDraftState.getMockImplementation()!;
+        transport.replaceAnnotationDraftState.mockImplementationOnce(async (...args) => {
+            await applied(...args);
+            throw new Error('Connection lost');
+        });
+        const next = await saveChangedAnnotation(typed, { projectId: 'project', owner }, state.current, change, 'Kept');
+        expect(next.annotations[0]?.screenshotId).toBe('new-image');
+        expect(transport.releaseAnnotationCapture).not.toHaveBeenCalledWith('project', owner, expect.any(String), true);
+
+        // When the outcome cannot be read, the pinned upload is kept for a retry with the same image.
+        const unknown = { id: 'saved', tabId: 'tab', selection: moved(8, 'saved') } as typeof change;
+        transport.replaceAnnotationDraftState.mockRejectedValueOnce(new Error('Connection lost'));
+        transport.getAnnotationDraftState.mockRejectedValueOnce(new Error('Connection lost'));
+        transport.releaseAnnotationCapture.mockClear();
+        await expect(
+            saveChangedAnnotation(typed, { projectId: 'project', owner }, state.current, unknown, 'Kept')
+        ).rejects.toThrow('Connection lost');
+        expect(unknown.pin).toBeDefined();
+        expect(transport.releaseAnnotationCapture).not.toHaveBeenCalled();
+        expect(annotationDraftOf(owner).annotationCaptures).toContain(unknown.pin);
+    });
+
+    it('keeps the editor and its text while a saved comment is retargeted, then saves or cancels it', async () => {
+        const owner = 'retarget-save-hook';
+        const { state, transport, typed } = daemon(owner);
+        let listener: ((event: BrowserAnnotationEvent) => void) | undefined;
+        const subscribe = (next: (event: BrowserAnnotationEvent) => void) => {
+            listener = next;
+            return () => {
+                listener = undefined;
+            };
+        };
+        const bridge = vi.fn(
+            async (_command: BrowserAnnotationCommand): Promise<BrowserAnnotationResult> => ({
+                active: true,
+            })
+        );
+        function Panel() {
+            const annotation = useBrowserAnnotations(
+                bridge,
+                typed,
+                { owner, projectId: 'project', tabId: 'tab' },
+                undefined,
+                subscribe,
+                { x: 0, y: 0, width: 400, height: 300 }
+            );
+            return (
+                <>
+                    {annotation.button}
+                    {annotation.editor}
+                </>
+            );
+        }
+        const div = document.createElement('div');
+        document.body.append(div);
+        const root = createRoot(div);
+        const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
+        const push = async (result: BrowserAnnotationResult) =>
+            act(async () => {
+                listener!({ owner, tabId: 'tab', result });
+                await settle();
+            });
+        const type = async (text: string) =>
+            act(async () => {
+                const input = div.querySelector('textarea')!;
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                await settle();
+            });
+        const commands = (type: string) => bridge.mock.calls.map(([command]) => command).filter(c => c.type === type);
+        try {
+            await act(async () => {
+                root.render(<Panel />);
+                await settle();
+            });
+            await act(async () => {
+                div.querySelector('button')!.click();
+                await settle();
+            });
+            await push({ active: true, markerId: 'saved' });
+            expect(commands('editor').at(-1)).toMatchObject({ annotationId: 'saved' });
+            await type('Edited text');
+            const editor = div.querySelector('textarea');
+            await push({ active: true, selection: moved(5, 'saved') });
+            expect(div.querySelector('textarea')).toBe(editor);
+            expect(div.querySelector('textarea')?.value).toBe('Edited text');
+            // A retarget for some other comment is refused and returns the page to the accepted selection.
+            await push({ active: true, selection: moved(6, 'other') });
+            expect(commands('select').at(-1)).toEqual({ type: 'select', owner, tabId: 'tab', sequence: 5 });
+            // A changed selection alone makes the draft dirty: the first outside click only warns.
+            await type('Original');
+            await push({ outsideClick: true });
+            expect(div.querySelector('textarea')?.value).toBe('Original');
+            await type('Edited text');
+            await act(async () => {
+                [...div.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Save comment')!.click();
+                await settle(60);
+            });
+            expect(state.current.revision).toBe(5);
+            expect(state.current.annotations[0]).toMatchObject({
+                id: 'saved',
+                comment: 'Edited text',
+                screenshotId: 'new-image',
+                target: moved(5, 'saved').target,
+            });
+            expect(state.current.annotations[1]?.screenshotId).toBe('other-image');
+            expect(commands('markers')).toContainEqual(expect.objectContaining({ sequence: 5, annotationId: 'saved' }));
+            expect(div.querySelector('textarea')).toBeNull();
+
+            // Cancel keeps the stored evidence.
+            await push({ active: true, markerId: 'saved' });
+            await push({ active: true, selection: moved(9, 'saved') });
+            await act(async () => {
+                div.querySelector('textarea')!.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+                );
+                await settle();
+            });
+            expect(div.querySelector('textarea')).toBeNull();
+            expect(transport.replaceAnnotationDraftState).toHaveBeenCalledOnce();
+            expect(state.current.annotations[0]?.target).toEqual(moved(5, 'saved').target);
+            // Reopening starts from the stored selection, not the cancelled one.
+            await push({ active: true, markerId: 'saved' });
+            await act(async () => {
+                [...div.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Save comment')!.click();
+                await settle(60);
+            });
+            expect(transport.uploadAnnotationImage).toHaveBeenCalledOnce();
+            expect(state.current.annotations[0]?.screenshotId).toBe('new-image');
+        } finally {
+            await act(async () => {
+                root.unmount();
+                await settle();
+            });
+            div.remove();
+        }
+    });
+
+    it('moves a new comment to its changed selection before it is saved', async () => {
+        const owner = 'retarget-new-hook';
+        const { state, typed } = daemon(owner);
+        state.current = { revision: 0, annotations: [] };
+        let listener: ((event: BrowserAnnotationEvent) => void) | undefined;
+        const subscribe = (next: (event: BrowserAnnotationEvent) => void) => {
+            listener = next;
+            return () => {
+                listener = undefined;
+            };
+        };
+        const bridge = vi.fn(
+            async (_command: BrowserAnnotationCommand): Promise<BrowserAnnotationResult> => ({
+                active: true,
+            })
+        );
+        function Panel() {
+            const annotation = useBrowserAnnotations(
+                bridge,
+                typed,
+                { owner, projectId: 'project', tabId: 'tab' },
+                undefined,
+                subscribe,
+                { x: 0, y: 0, width: 400, height: 300 }
+            );
+            return (
+                <>
+                    {annotation.button}
+                    {annotation.editor}
+                </>
+            );
+        }
+        const div = document.createElement('div');
+        document.body.append(div);
+        const root = createRoot(div);
+        const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
+        const push = async (result: BrowserAnnotationResult) =>
+            act(async () => {
+                listener!({ owner, tabId: 'tab', result });
+                await settle();
+            });
+        const id = crypto.randomUUID();
+        try {
+            await act(async () => {
+                root.render(<Panel />);
+                await settle();
+            });
+            await act(async () => {
+                div.querySelector('button')!.click();
+                await settle();
+            });
+            const { retarget: _first, ...first } = moved(1, id);
+            await push({ active: true, selection: { ...first, target: stored(owner, id, 'x').target } });
+            await act(async () => {
+                const input = div.querySelector('textarea')!;
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'New one');
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                await settle();
+            });
+            await push({ active: true, selection: moved(2, id) });
+            expect(
+                bridge.mock.calls.map(([command]) => command).filter(command => command.type === 'bind')
+            ).toContainEqual({ type: 'bind', owner, tabId: 'tab', annotationId: id, sequence: 2 });
+            expect(div.querySelector('textarea')?.value).toBe('New one');
+            await act(async () => {
+                [...div.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Save comment')!.click();
+                await settle(60);
+            });
+            expect(state.current.annotations).toEqual([
+                expect.objectContaining({ id, comment: 'New one', target: moved(2, id).target }),
+            ]);
         } finally {
             await act(async () => {
                 root.unmount();
