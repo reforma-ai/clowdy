@@ -495,6 +495,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             chats.deliver = row => worker.transcript(row);
             backendChats = chats;
             backendWorker = worker;
+            archiveRetention.usePolicies(chats.policies);
             chats.start();
             worker.start();
         }

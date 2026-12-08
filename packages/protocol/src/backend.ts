@@ -94,7 +94,10 @@ export interface BackendPairing {
  * owner's personal credentials or files.
  */
 export const BACKEND_MACHINE_OPS: Readonly<
-    Record<'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel', { access: 'user' | 'owner' | 'chat' }>
+    Record<
+        'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel' | 'chat.edit' | 'chat.fork',
+        { access: 'user' | 'owner' | 'chat' }
+    >
 > = {
     /** Round trip through the worker; the worker answers with its time and the acting user. */
     'machine.ping': { access: 'user' },
@@ -105,6 +108,8 @@ export const BACKEND_MACHINE_OPS: Readonly<
     'chat.create': { access: 'chat' },
     'chat.send': { access: 'chat' },
     'chat.cancel': { access: 'chat' },
+    'chat.edit': { access: 'chat' },
+    'chat.fork': { access: 'chat' },
 };
 export type BackendMachineOp = keyof typeof BACKEND_MACHINE_OPS;
 
@@ -208,12 +213,22 @@ export interface BackendChat {
 export interface BackendChatCommand {
     id: string;
     chatId: string;
-    kind: 'create' | 'send' | 'cancel';
+    /** `fork` is recorded on the new chat it makes. */
+    kind: 'create' | 'send' | 'cancel' | 'edit' | 'fork';
     actorUserId: BackendUserId;
     text?: string;
     state: BackendMachineRequest['state'];
     error?: string;
     createdAt: number;
+}
+/** Total decoded bytes of the files one routed message may carry inline. */
+export const BACKEND_CHAT_ATTACHMENT_BYTES = 40 * 1024;
+/** A file sent with a routed message; the machine stores it as the daemon's own attachment of the chat's project. */
+export interface BackendChatAttachmentUpload {
+    name: string;
+    mediaType?: string;
+    /** The bytes, base64. */
+    data: string;
 }
 /** One transcript row: the item as the machine last reported it, or a tombstone (`item: null`) after an edit removed it. */
 export interface BackendChatItem {
@@ -253,10 +268,39 @@ export interface BackendChatRoutes {
         query: { after?: string };
         response: { seq: number; items: BackendChatItem[] };
     };
-    /** A reader allowed on the chat's machine. Idempotent by `commandId`; sends are delivered in the order they were accepted. */
+    /**
+     * A reader allowed on the chat's machine. Idempotent by `commandId`. Commands of a chat reach the machine in the order they were
+     * accepted; one never delivered (expired, or its sender lost the machine) fails every later pending command of the chat with
+     * `An earlier message of this chat was not delivered`, so no turn is skipped silently. `mode: 'steer'` hands the message to a
+     * running turn when the agent can take one. `attachments` carry small files inline (`BACKEND_CHAT_ATTACHMENT_BYTES` in total,
+     * base64); larger files are refused as unsupported.
+     */
     'POST /v1/spaces/:space/chats/:chat/messages': {
-        body: { commandId: string; text: string };
+        body: {
+            commandId: string;
+            text: string;
+            mode?: 'queue' | 'steer';
+            attachments?: BackendChatAttachmentUpload[];
+        };
         response: BackendChatCommand;
+    };
+    /** Its sender withdraws a command that is still `pending`; a delivered command is a `conflict`. */
+    'POST /v1/spaces/:space/chats/:chat/commands/:command/withdraw': { response: BackendChatCommand };
+    /**
+     * Rewrites the chat from one of the caller's own messages (`itemId` of a `user` item with `actorUserId` of the caller), as the
+     * daemon's `chat.edit`: the transcript from there on becomes tombstones and `text` is sent as a new turn.
+     */
+    'POST /v1/spaces/:space/chats/:chat/edits': {
+        body: { commandId: string; itemId: string; text: string };
+        response: BackendChatCommand;
+    };
+    /**
+     * A new chat on the same machine with the conversation up to `itemId` (the daemon's `chat.fork`). The caller creates it, so it is
+     * theirs; `visibility` defaults to the source's. Its `fork` command settles it like a creation.
+     */
+    'POST /v1/spaces/:space/chats/:chat/forks': {
+        body: { commandId: string; itemId: string; visibility?: 'private' | 'team'; title?: string };
+        response: { chat: BackendChat; command: BackendChatCommand };
     };
     /** Stops the chat's running turn; the same access as a message. */
     'POST /v1/spaces/:space/chats/:chat/cancel': { body: { commandId: string }; response: BackendChatCommand };
