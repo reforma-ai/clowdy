@@ -1,142 +1,189 @@
-# Team and Space administration
+# Backend web administration and sign-in
 
 > Keep this plan current during implementation. Check a stage only after its acceptance criteria, review and commit. Record the tested revision and remaining gaps.
 
-**Goal:** A self-hosted Clowdy user can set up a team, invite people and manage shared Spaces from the desktop app, with the same ordinary Space settings for local and shared work.
+**Goal:** Open a Clowdy backend in a browser to administer accounts, teams and Spaces, and sign in to the same backend from the desktop. The same web application ships with a self-hosted backend and can later serve the hosted product.
 
-**Approach:** Extend the existing backend identity and membership service. Add one Teams page in Settings and keep Space-specific configuration in Settings → Spaces. The desktop continues to authenticate with a human account; server administration and machine execution have independent authority.
+**Approach:** Extend the existing collaboration identity and policy services. Ship a browser administration application as part of the backend package. Keep the native app focused on day-to-day work, application preferences and machine-local settings; connect to the appropriate backend's web pages for shared administration.
 
 **Tasks:** `CLO-670` (parent `CLO-177`).
 
-## Decisions
+## Product layout
 
-- A backend can host several teams. A Space belongs to exactly one team on exactly one backend. Each team can have several Spaces. Names are display labels, not identities.
-- Keep three human administration levels: explicitly provisioned backend administrator, team administrator, team member. A backend administrator can create teams; a team administrator manages only their team. A user can belong to multiple teams. Ordinary members can see their team and permitted Spaces.
-- Keep first-account/bootstrap provisioning on the server for the MVP. After bootstrap, use the desktop for routine administration. Never export the server's administrative credential into renderer settings or reuse a machine credential as a human identity.
-- Invitations are explicit and revocable. The invited person receives their own account access. No shared team login, automatic access to another team or public registration.
-- Use the existing local Personal team automatically. Do not introduce additional setup or a redundant Personal management page for a solo local installation. Show Teams when collaboration is available; team names have backend context when necessary.
-- Shared AI members belong to their Space. Reuse the existing name, role, instructions and archive controls. Team administrators manage those profiles in shared Spaces; ordinary members can read eligible profiles and assign tasks. Local users continue to manage their own profiles.
-- Keep team policy on the team page; individual Space overrides and personal preferences stay scoped to their existing surfaces. Reuse the current policy model and display effective values at the point of use.
-- Keep the Machines page as the canonical machine management surface. The team page may show machines already shared with the team and link to that surface. Team administration does not create new machine access or execution capabilities.
-- Archive Spaces rather than permanently deleting shared data in this MVP. Existing local Space behavior is unaffected. Maintain readable historical task and chat records under the same authorization rules.
-- UI uses existing Settings layouts and concise labels, at most a title and subtitle per row. No new web admin panel.
+| Surface | Settings |
+| --- | --- |
+| Desktop application | Appearance, shortcuts, notifications, other application preferences |
+| Desktop machine | Providers, local permissions, folders and paths, existing machine connection management |
+| Desktop Space | Day-to-day Space navigation, local folders and worktree settings, selected backend, Manage Space link |
+| Backend web | Human account, teams, members, invitations, team policies and permitted shared machine information |
+| Space web | Shared Space name and lifecycle, team/Space policies, AI member profiles and shared preferences |
+
+The web frontend is a single product surface, served by its backend independently of a running desktop. For self-hosted installations the user's own backend address leads to it. The future hosted backend will use the same UI with its hosted address. There is no separate admin deployment required for MVP.
+
+### Account and backend selection
+
+- Browser sign-in belongs to the selected backend. A desktop Sign in action opens the system browser; successful sign-in returns the user to the app. The same account can use the browser independently. This is a human authentication flow, separate from the daemon's machine enrollment.
+- A backend can host several teams. A Space belongs to one team on one backend. A human account can belong to multiple teams on that backend. Names are display labels, not identities.
+- Preserve initial self-hosted human administrator provisioning on the server. MVP is invitation-only; use the backend's own sign-in without a mandatory external identity provider or email delivery service. Settle the exact sign-in and account recovery UX before implementing Stage 3. Public sign-up, SSO and cloud billing are later work.
+- Keep explicitly provisioned backend administrator, team administrator and team member roles. Backend administrators create teams. Team administrators manage their own team only. Ordinary members see their permitted teams and Spaces; team and Space mutations are authorized by the backend.
+- Never export the server administrative credential to a browser or desktop renderer. Browser sessions and the desktop's protected account credential remain distinct from machine credentials. No credentials in navigation URLs or logs.
+- A solo default local installation still starts and works without an account setup or browser login. Preserve its existing local AI profile and Space controls. Do not expose local data publicly or bypass authentication for an optional web session. Shared Spaces use the web admin for management, and their normal native task/chat experience remains unchanged.
+
+### Shared administration
+
+- Invitations are explicit, individual and revocable. Team membership removal takes effect at the backend and preserves historical attribution.
+- Shared AI member profiles retain their stable identity, name, role, instructions and archive controls (`CLO-667`). Team administrators manage profiles; ordinary members may read and assign eligible profiles. No assignment starts an execution.
+- Shared Space archive hides it from normal navigation, preserves historical collaboration records and permits explicit restoration. Existing local Space behavior is unaffected.
+- Team policy has one edit surface on the team web page. Space overrides and individual preferences remain separate scopes. The app may show effective settings where useful.
+- Machines are independently managed. The web admin may display machines already shared with the team; do not add remote execution or general machine controls as part of this plan.
+- Keep the visual language consistent with Clowdy: straightforward navigation, shared tokens and components where browser-compatible, compact cards and lists, short labels and ideally no more than two text lines per row.
 
 ## Out of scope
 
-Cloud hosting, public registration, billing, SSO, custom permission roles, cross-backend data transfer, changes to execution routing or credential scopes for machines, automatic AI task pickup (Software Factories), and new GitHub integration controls. Existing CLI remains available for server maintenance.
+Production cloud hosting, public registration, billing, SSO, mobile or web chat execution, custom permission roles, cross-backend data transfer, changes to machine enrollment or execution routing, automatic AI task pickup (Software Factories), and new GitHub integration controls. Existing CLI remains for maintenance and first-time provisioning.
 
 ## Current implementation
 
-- `apps/daemon/src/backend/store.ts` persists users, teams, memberships and Spaces. Global provisioning is limited to the server administrator. Team membership already controls Space visibility; team admin can edit shared policies, but cannot administer membership via the ordinary client.
-- `apps/daemon/src/backend/admin.ts` and `apps/daemon/server/README.md` describe server provisioning. The backend client already supports authenticated requests from the desktop.
-- `apps/desktop/src/renderer/features/backends/BackendsPage.tsx` manages connections, not teams. `sharedSpaceDirectory.ts` lists authorized Spaces. `SpaceBackendDialog.tsx` supports backend selection.
-- `apps/desktop/src/renderer/features/backends/SharedPreferences.tsx` exposes scoped preferences and permissions; `apps/desktop/src/renderer/features/settings/projects/AiMembersSection.tsx` manages persistent AI profiles (`CLO-667`). Tasks already support human and AI assignees (`CLO-666`, `CLO-667`).
-- The present human account model is a server-issued member credential. No invitation UI exists. Profile and team changes must be enforced by the backend, not merely hidden in the renderer.
+- `apps/daemon/src/backend/store.ts` persists users, teams, memberships and Spaces. Global provisioning is limited to the server administrator. Team membership controls Space visibility; team administrators can edit shared policies but cannot administer membership with an ordinary client.
+- `apps/daemon/src/backend/admin.ts` and `apps/daemon/server/README.md` describe server provisioning. Current human authentication is a server-issued member credential. No browser sessions, invitation UI or hosted sign-in exist.
+- `apps/daemon/src/backend/server.ts` currently rejects browser Origins. A new browser administration surface needs its own appropriately restricted session and request boundary. Preserve existing native API, worker and transport protections; do not globally relax Origin or host checks.
+- `apps/desktop/src/renderer/features/backends/BackendsPage.tsx` manages backend connections. `sharedSpaceDirectory.ts` lists authorized Spaces and `SpaceBackendDialog.tsx` supports backend selection.
+- `apps/desktop/src/renderer/features/backends/SharedPreferences.tsx` exposes scoped preferences and policies. `apps/desktop/src/renderer/features/settings/projects/AiMembersSection.tsx` manages AI profiles. Tasks already support human and AI assignees (`CLO-666`, `CLO-667`). These existing flows provide the model and UI reference; do not duplicate their storage.
+- The repository currently has `apps/desktop` and `apps/daemon` but no web frontend. Start a small web administration feature/app, reuse browser-compatible design system parts and avoid Electron-only dependencies.
 
 ## Execution order
 
-Stage 1 establishes the shared contract. Stage 2 follows on the same identity service. Stage 3 UI can start with fixtures once the contract is agreed. Stages 4 and 5 are separate feature slices; coordinate edits to shared backend files. Stage 6 integrates the completed slices. Tracker tasks are independently actionable; the integration prerequisites are recorded here to avoid idle workers awaiting a status transition.
+Stage 1 defines the administrative identity and role contract. Stages 2 and 3 coordinate the membership and human account lifecycle, with one writer per identity/session module. Stage 4 can build fixture-backed web screens while that contract is implemented. Stages 5–6 extend the shared Space and AI profile services and compose into the web app. Stage 7 replaces duplicate shared admin surfaces only after web parity. Stage 8 integrates the completed slices. Tracker tasks remain independently actionable; the prerequisites here govern integration without workers waiting for tracker status changes.
 
 ## Stage 1 — Administrative identity and authorization
 
 **Tasks:** `CLO-671`.
-
 **Depends on:** None.
 
 - [ ] Complete
-  - [ ] Define human backend-admin entitlement and team-scoped roles using existing identities; keep server bootstrap and provisioning separate from member sessions.
-  - [ ] Add team create/rename, role-aware directory reads and team membership metadata. Team admins can administer their own team only. Protect the final team administrator against accidental removal/demotion.
-  - [ ] Confirm all mutations are checked on the server, with consistent access denial and no cross-team writes.
+  - [ ] Define human backend-admin entitlement and team-scoped roles using existing identities; separate server bootstrap and provisioning from human sessions.
+  - [ ] Add team create/rename, role-aware directory reads and team membership metadata. Protect the final team administrator against accidental removal/demotion.
+  - [ ] Enforce the role contract on the backend, with consistent access denial and no cross-team writes. Both native and web administration must use the same domain rules.
 
-**Read / files:** `apps/daemon/src/backend/{store,server,admin}.ts`, `packages/protocol/src/backend.ts`, backend identity and settings tests. Extend existing service and protocol rather than a second store.
+**Read / files:** `apps/daemon/src/backend/{store,server,admin}.ts`, `packages/protocol/src/backend.ts`, backend identity and settings tests. Extend the existing service rather than adding a second identity store.
 
-**Done when:** Disposable two-team backend fixtures prove permitted management and denied cross-team access, ordinary member denied writes, no machine principal administrative privileges, and bootstrap remains usable.
+**Done when:** Disposable two-team fixtures prove authorized management, denied cross-team changes and ordinary member writes, no machine administrative privileges, and usable bootstrap.
 **Verify:** Focused daemon identity/authorization tests, protocol and daemon typechecks.
 **Commits:** None yet.
 
 ## Stage 2 — People and invitations
 
 **Tasks:** `CLO-672`.
-
-**Depends on:** Stage 1.
+**Depends on:** Stage 1; coordinate the account contract with Stage 3.
 
 - [ ] Complete
-  - [ ] Team administrators can list members, invite a person, change their role, revoke an outstanding invitation and remove membership.
-  - [ ] Invitations establish an individual account, expire and can be withdrawn. Existing account membership and repeat acceptance behave consistently. No public registration or export of a server-wide credential.
-  - [ ] Removing membership immediately removes team access and assignment eligibility. Keep historical attribution.
-  - [ ] Cover the normal sign-in/acceptance and member lifecycle with isolated fixtures; record the supported initial provisioning flow.
+  - [ ] Team admins list members, invite a person, change roles, revoke outstanding invitations and remove membership.
+  - [ ] Invitations establish individual account access, expire and can be withdrawn. Existing accounts and repeated acceptance behave consistently. No public registration or shared login.
+  - [ ] Membership removal immediately removes team access and assignment eligibility. Preserve historical attribution.
 
-**Read / files:** `apps/daemon/src/backend/{store,server,admin}.ts`, `packages/protocol/src/backend.ts`, `apps/desktop/src/main/backends/` for the existing account connection boundary. No execution changes.
+**Read / files:** `apps/daemon/src/backend/{store,server,admin}.ts`, `packages/protocol/src/backend.ts`; coordinate with the human authentication feature.
 
-**Done when:** An administrator invites a second human, that individual can join and sees only permitted team data, and removal denies subsequent access. Revoked/expired invites cannot be accepted.
-**Verify:** Focused backend membership/invitation and desktop connection tests with disposable identities.
+**Done when:** An invited account sees only its permitted team data and removal denies subsequent access. Expired and revoked invitations cannot be accepted.
+**Verify:** Focused backend membership/invitation fixtures with disposable accounts.
 **Commits:** None yet.
 
-## Stage 3 — Team settings UI
+## Stage 3 — Browser authentication and desktop sign-in
+
+**Tasks:** `CLO-678`.
+**Depends on:** Stage 1's human principal contract; coordinate Stage 2 for invitations.
+
+- [ ] Complete
+  - [ ] Define a concise invitation-only sign-in and account recovery experience for self-hosted backend users; initial administrator provisioning remains explicit.
+  - [ ] Implement browser sessions with a dedicated authenticated browser boundary, confidential credential storage, logout, expiry, CSRF protection and backend isolation. Do not broaden the existing native or worker API exposure to browser origins.
+  - [ ] Desktop launches the selected backend's sign-in in the system browser and returns to the app after the user completes sign-in. Bind the result to the intended backend, keep account credentials in existing protected storage and handle cancel/expiry cleanly.
+  - [ ] Preserve automatic solo local startup without user-visible sign-in, existing native authorization and independent machine enrollment. No production signup or hosted identity integration yet.
+
+**Read / files:** `apps/daemon/src/backend/{server,store,main,admin}.ts`, `apps/desktop/src/main/backends/`, `apps/desktop/src/shared/backends.ts`, native external-link handling and protocol types. Add dedicated browser-auth code under the backend feature; keep Electron integration in main.
+
+**Done when:** A disposable invited human can sign in to a backend through the browser, use authorized web administration, connect the desktop and sign out. Unauthenticated or other-backend sessions cannot read or change private data.
+**Verify:** Focused browser-session and desktop sign-in lifecycle, denial and cancellation fixtures. Keep test accounts and credentials disposable.
+**Commits:** None yet.
+
+## Stage 4 — Backend-hosted web administration and team UI
 
 **Tasks:** `CLO-675`.
-
-**Depends on:** Stages 1–2, with UI design and fixture work independent of the backend implementation once the contract is agreed.
+**Depends on:** Stage 1's API contract and Stage 3's authenticated browser contract; Stage 2 provides invitation operations. Fixture UI can start earlier.
 
 - [ ] Complete
-  - [ ] Settings → Teams lists teams from connected backends with clear backend context and a detail page that follows the Spaces layout.
-  - [ ] Team detail shows name, people and roles, invitations, Spaces, team policy, and already shared machines where useful. Reuse the existing shared policy controls on the new page; only admins can inspect or manage outstanding invitations. Administrative controls appear only for the corresponding human role. Invite flow includes a simple copy/share action and status.
-  - [ ] Team selection, role changes and removal refresh UI; no stale private data or misleading Personal duplicate. Keep states concise.
+  - [ ] Build one browser administration shell with team navigation, account identity and sign-in/out. Serve its production assets from the selected backend; bundle assets with the existing Linux backend package and desktop local backend bundle. No separate web server deployment.
+  - [ ] Team detail shows name, people, roles, invitations, Spaces and team policy. Reuse settings semantics and browser-compatible design components. Only administrators see invitation management and administrative controls. Shared machine information is optional and read-only here.
+  - [ ] Team creation is available to a provisioned backend administrator; ordinary users see their permitted teams. Handle loading, offline/error and changed membership without stale private data.
+  - [ ] Design for a browser first, including narrow layouts and light/dark themes. No separate desktop Teams screen.
 
-**Read / files:** `apps/desktop/src/renderer/features/settings/SettingsWindow.tsx`, `apps/desktop/src/renderer/features/backends/{backendsStore.ts,SharedPreferences.tsx,MachinesPage.tsx}`, `apps/desktop/src/renderer/features/settings/projects/ProjectsPage.tsx`. Add a Teams feature within Settings using shared components; reuse existing dialogs and layout.
+**Read / files:** Existing UI in `apps/desktop/src/renderer/features/backends/{BackendsPage.tsx,SharedPreferences.tsx}` and `packages/{components,styles,icons}`. Create a web app/feature under `apps/` and update backend static asset delivery and package build scripts; keep collaboration APIs in the backend.
 
-**Done when:** A team admin manages people and policy from Settings; a member sees appropriate read-only information. Visual check in light/dark and narrow layout.
-**Verify:** Focused renderer and bridge tests; hidden Electron fixtures with two backends and same-named teams.
+**Done when:** A team administrator can manage people and policy in a standalone browser with no desktop running; members see appropriate read-only information. The same frontend build runs on an isolated self-hosted backend.
+**Verify:** Browser component and integration tests, visual review at desktop/narrow sizes and both themes, package asset smoke.
 **Commits:** None yet.
 
-## Stage 4 — Shared Space administration
+## Stage 5 — Shared Space web administration
 
 **Tasks:** `CLO-676`.
-
-**Depends on:** Stage 1 for roles and scoped authorization. Can proceed independently of Stage 2 and the Teams screen.
+**Depends on:** Stage 1 for authorization, Stage 4 for web shell integration. Domain work can proceed independently.
 
 - [ ] Complete
-  - [ ] Team admin can create a backend-only Space, rename it and archive/restore it. Team association is explicit and remains stable; no local folder is needed.
-  - [ ] Settings → Spaces retains ordinary navigation for local and shared Spaces, displays the owning team/backend, and exposes appropriate Space settings.
-  - [ ] Keep the effective team policy visible in the Space and reuse scoped Space overrides. Remove duplicate policy editing from Space settings once the Stage 3 team policy editor is available.
-  - [ ] Confirm archive behavior for existing tasks and history: hide archived Spaces from normal navigation, retain historical data, and make restoration explicit. Do not delete collaboration data. No cross-team access or cross-backend moves.
+  - [ ] Team admin creates a backend-only Space, renames, archives and restores it in the web interface. Team association is explicit and stable; no local folder is needed.
+  - [ ] Shared Space web settings expose Space overrides, effective team policy and appropriate shared preferences. Do not create a second policy store.
+  - [ ] Hide archived Spaces from ordinary desktop navigation while keeping historical records and restore controls under the same authorization rules. No cross-team access or cross-backend moves.
+  - [ ] Keep the existing native Space folder and worktree behavior intact. Stage 7 removes duplicated shared admin controls after parity.
 
-**Read / files:** `apps/daemon/src/backend/{store,server}.ts`, `packages/protocol/src/backend.ts`, `apps/desktop/src/renderer/features/backends/{sharedSpaceDirectory.ts,SpaceBackendDialog.tsx,SharedPreferences.tsx}`, `apps/desktop/src/renderer/features/settings/projects/ProjectsPage.tsx` and existing Space navigation.
+**Read / files:** `apps/daemon/src/backend/{store,server}.ts`, `packages/protocol/src/backend.ts`, `apps/desktop/src/renderer/features/backends/{sharedSpaceDirectory.ts,SpaceBackendDialog.tsx,SharedPreferences.tsx}` and existing Space navigation. New shared Space page belongs in the web administration app.
 
-**Done when:** In a two-team fixture the admin can create, rename, archive and restore a shared Space, and the authorized member sees the correct list and settings. Existing local Spaces keep working.
-**Verify:** Focused backend and desktop navigation/Space settings tests, isolated Electron.
+**Done when:** An administrator can create, rename, archive and restore a shared Space from its backend web page; members see the current authorized Space list in the desktop. Local Spaces still work.
+**Verify:** Focused backend and browser/desktop navigation fixtures for two teams/backends and historical state.
 **Commits:** None yet.
 
-## Stage 5 — AI member profile administration
+## Stage 6 — Shared AI member web administration
 
 **Tasks:** `CLO-673`.
-
-**Depends on:** Stage 1; can proceed independently of Stages 2–4 using existing Space settings.
+**Depends on:** Stage 1 for roles and Stage 4 for web shell integration; domain work is independent of Stages 2–3 and 5.
 
 - [ ] Complete
-  - [ ] Reuse the `CLO-667` UI and data. Ensure shared AI profile writes are restricted to team administrators; local profiles remain editable by the local user.
-  - [ ] Show the role and name in the member list and task picker with the existing distinct AI icon. Preserve historical assignees after archive. Keep instructions as profile data; assignment alone never starts work.
-  - [ ] Confirm ordinary members can still assign eligible humans and AI members in Tasks and cannot change the AI profile policy.
+  - [ ] Reuse `CLO-667` profile model and stable IDs. The shared Space web page provides create, edit, archive/restore with name, role and instructions. Backend enforces team-admin writes; local user keeps local profile editing.
+  - [ ] Members can read eligible profiles and assign tasks in the existing native Tasks UI. Profile changes refresh the picker and existing board/list labels. Archived profiles remain historical only.
+  - [ ] Move shared profile management out of desktop after browser parity in Stage 7. Assignment remains a data operation, with no automatic execution.
 
-**Read / files:** `apps/daemon/src/backend/tasks.ts`, `apps/desktop/src/renderer/features/settings/projects/AiMembersSection.tsx`, `apps/desktop/src/renderer/features/tasks/taskAssignees.ts`, `packages/protocol/src/{backend,domain}.ts`.
+**Read / files:** `apps/daemon/src/backend/tasks.ts`, `apps/desktop/src/renderer/features/settings/projects/AiMembersSection.tsx`, `apps/desktop/src/renderer/features/tasks/taskAssignees.ts`, `packages/protocol/src/{backend,domain}.ts`; new web Space member section.
 
-**Done when:** Two members see the same AI profiles and task assignment, one with admin editing rights and one read-only for profile management. Archived profiles are historical only. Local behavior is unchanged.
-**Verify:** Focused backend task and renderer settings/task picker tests.
+**Done when:** One admin updates a shared AI profile from the web, another member can assign it on the normal desktop task board but cannot edit profile management. Local profiles still work.
+**Verify:** Focused backend task, browser settings and desktop picker tests.
 **Commits:** None yet.
 
-## Stage 6 — Integrated acceptance and onboarding guide
+## Stage 7 — Separate desktop settings from backend administration
 
-**Tasks:** `CLO-674`.
-
-**Depends on:** Stages 1–5.
+**Tasks:** `CLO-677`.
+**Depends on:** Stages 3–6 for integration parity; links and presentation can be developed independently against fixtures.
 
 - [ ] Complete
-  - [ ] Disposable backend and desktop exercise: bootstrap initial admin, configure a team, invite a second person, create and configure Space, add Marketing AI member, assign a task, change membership and verify access disappears.
-  - [ ] Check multiple teams/backends, same names, local-only installation, role boundaries, offline/error states, and visual layout. Do not use real credentials or user data. Report platform coverage separately.
-  - [ ] Document a short self-hosted onboarding flow in the existing server guide. Record verified behavior and any unsupported operations.
+  - [ ] Keep application preferences, machine-local settings, provider configuration, folder mapping and worktree settings in desktop. Backends Settings remains about connection status and selected account.
+  - [ ] Add Manage backend and Manage Space actions that open the exact backend's authenticated browser page using a verified, registered backend origin. Links identify the backend and Space without including account credentials.
+  - [ ] Remove duplicate shared team, Space and AI-profile editing controls from desktop only after the web operations work. Preserve local solo settings and everyday task assignment, Space navigation and chats.
+  - [ ] Make backend selection, offline/unavailable status and sign-in clear; do not route same-named Spaces to the wrong backend. No separate Teams section in native Settings.
 
-**Read / files:** previous stage tests and `apps/daemon/server/README.md`. Add only focused fixtures or harness coverage where existing suites cannot demonstrate the integrated result.
+**Read / files:** `apps/desktop/src/renderer/features/backends/{BackendsPage.tsx,SharedPreferences.tsx,LinkedPreferences.tsx}`, `apps/desktop/src/renderer/features/settings/projects/{ProjectsPage,ProjectDetail,AiMembersSection}.tsx`, `apps/desktop/src/renderer/features/settings/SettingsWindow.tsx`, desktop main/bridge external URL handling.
 
-**Done when:** The team setup can be demonstrated in the desktop after initial server bootstrap, with independent identity and access boundaries. The existing solo local UX needs no extra setup.
-**Verify:** Focused integrated fixtures, desktop typecheck, daemon typecheck, scoped lint, visual Electron review.
+**Done when:** The user can tell which settings belong to the current machine/application and open the correct backend/Space admin. A solo local installation needs no additional setup, and switching backends does not overwrite other settings.
+**Verify:** Desktop settings/bridge tests, hidden Electron navigation review for same-named Spaces and unavailable backend.
+**Commits:** None yet.
+
+## Stage 8 — Integrated acceptance and self-hosted onboarding guide
+
+**Tasks:** `CLO-674`.
+**Depends on:** Stages 1–7.
+
+- [ ] Complete
+  - [ ] Disposable packaged Linux backend serves the admin web and sign-in independently of the desktop. Initialize an administrator, sign in, configure a team, invite another person, create a shared Space, adjust policy, add a Marketing AI member and assign a task in the desktop. Remove membership and verify access is denied.
+  - [ ] Verify browser and desktop sign-in/logout, separate backends/teams with same names, ordinary member/admin boundaries, local-only startup, and offline/error states. Use synthetic accounts, no real credentials or data.
+  - [ ] Visually review team and Space pages, authentication and native Manage links. Verify packaged service assets and record platform coverage separately.
+  - [ ] Document a short self-hosted setup flow in the existing server guide. Distinguish initial provisioning, web administration and desktop sign-in. Record verified and unsupported behavior.
+
+**Read / files:** Previous stage tests, backend package scripts, `apps/daemon/server/README.md`. Add focused integration coverage where existing suites do not demonstrate the outcome.
+
+**Done when:** Team administration and account sign-in work in an isolated backend package and its browser UI, desktop opens the right admin pages and ordinary Space work remains intact. The same web frontend can be used for the future hosted backend.
+**Verify:** Disposable packaged integration fixture, focused browser and desktop tests, daemon/desktop/web typechecks, scoped lint, visual review.
 **Commits:** None yet.
