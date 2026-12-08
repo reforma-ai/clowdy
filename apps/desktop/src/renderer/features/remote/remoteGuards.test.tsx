@@ -411,7 +411,7 @@ describe('the page that cannot reach the daemon', () => {
 
         await press(buttonNamed(container, 'Open environments'));
 
-        expect(store.ui.settingsPage).toBe('environments');
+        expect(store.ui.settingsPage).toBe('machines');
 
         act(() => root.unmount());
         remoteEnvironments.start(undefined);

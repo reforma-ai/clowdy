@@ -9,8 +9,6 @@ import styles from './EnvironmentsPage.module.css';
 import { remoteEnvironments } from './remoteStore';
 import { reopeningSettings } from './reopenSettings';
 
-const DESCRIPTION = 'Run Clowdy on a Linux server you control, and pick up your chats and work from any computer';
-
 /** Add environment, the main action of the Environments page: the window puts it at the end of the title's line. Nothing where the app cannot connect to a server. */
 export function AddEnvironmentButton() {
     const { bridge } = remoteEnvironments;
@@ -70,24 +68,24 @@ export function EnvironmentsPage() {
 
     if (!bridge) {
         return (
-            <SettingsLayout.Page description={DESCRIPTION}>
+            <>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Remote environments are unavailable"
                         description="This version of Clowdy can't connect to a server"
                     />
                 </SettingsLayout.Card>
-            </SettingsLayout.Page>
+            </>
         );
     }
 
     if (!state) {
         return (
-            <SettingsLayout.Page description={DESCRIPTION}>
+            <>
                 <Text variant="sm" color="secondary" role="status">
                     {readFailed ? "Couldn't read the environments" : 'Loading…'}
                 </Text>
-            </SettingsLayout.Page>
+            </>
         );
     }
 
@@ -95,10 +93,10 @@ export function EnvironmentsPage() {
     const reopening = reopeningSettings(bridge);
 
     return (
-        <SettingsLayout.Page description={DESCRIPTION}>
+        <>
             <SettingsLayout.Section
-                title="Environments"
-                description="Use one environment at a time. Connect to remote servers over SSH or directly."
+                title="Direct connections"
+                description="Switch between this computer and remote servers"
             >
                 <div className={styles.list}>
                     <LocalCard isActive={state.activeId === null} />
@@ -118,6 +116,6 @@ export function EnvironmentsPage() {
                 </div>
             </SettingsLayout.Section>
             <ServerSetup />
-        </SettingsLayout.Page>
+        </>
     );
 }

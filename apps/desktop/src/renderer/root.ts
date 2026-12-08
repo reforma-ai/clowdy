@@ -90,15 +90,15 @@ const stopNotificationClicks = window.desktop?.onNotificationClick?.(({ projectI
     });
 });
 
-// A change of environment from Settings > Environments reloaded the window, which shut Settings: it comes back once, so the person sees what became of the change.
+// A change of environment from Settings > Machines reloaded the window, which shut Settings: it comes back once, so the person sees what became of the change.
 const outcome = installationReopen(remoteEnvironments.state);
 const stopWatchingInstallation = remoteEnvironments.bridge
     ? watchInstallationReopen(remoteEnvironments.bridge, remoteEnvironments.state, pending => {
-          if (takeReopen(undefined, Date.now(), pending) === 'environments') root.ui.openSettings('environments');
+          if (takeReopen(undefined, Date.now(), pending) === 'environments') root.ui.openSettings('machines');
       })
     : undefined;
 if (outcome !== 'unknown' && takeReopen(undefined, Date.now(), outcome === 'pending') === 'environments') {
-    root.ui.openSettings('environments');
+    root.ui.openSettings('machines');
 }
 
 void root.load();

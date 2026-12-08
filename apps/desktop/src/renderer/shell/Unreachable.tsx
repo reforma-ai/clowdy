@@ -29,7 +29,7 @@ export function Unreachable({ message, onRetry }: UnreachableProps) {
     const remote = environment && bridge ? { environment, bridge } : undefined;
     const known = environment ? unreachableTextOf(environment, status) : undefined;
     const run = (call: Promise<void>) => void call.catch((error: unknown) => toast.error({ message: reasonOf(error) }));
-    const openEnvironments = () => root.ui.openSettings('environments');
+    const openEnvironments = () => root.ui.openSettings('machines');
 
     if (environment && known) {
         return (

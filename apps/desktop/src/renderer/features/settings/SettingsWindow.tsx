@@ -1,7 +1,6 @@
 import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
 import {
     Book,
-    Cloud,
     Devices,
     Folder,
     Globe,
@@ -20,7 +19,7 @@ import { observer } from 'mobx-react-lite';
 import { type SettingsPage, useRootStore } from '../../stores';
 import { AddBackendButton, BackendsPage, MachinesPage } from '../backends';
 import { BrowserSettings } from '../browser/BrowserSettings';
-import { AddEnvironmentButton, EnvironmentsPage } from '../remote/EnvironmentsPage';
+import { AddEnvironmentButton } from '../remote/EnvironmentsPage';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
 import { ChatPage } from './ChatPage';
@@ -79,13 +78,6 @@ const PAGES: readonly PageView[] = [
     { id: 'backends', label: 'Backends', group: 'Workspace', icon: <Server />, render: () => <BackendsPage /> },
     { id: 'machines', label: 'Machines', group: 'Workspace', icon: <Devices />, render: () => <MachinesPage /> },
     {
-        id: 'environments',
-        label: 'Environments',
-        group: 'Workspace',
-        icon: <Cloud />,
-        render: () => <EnvironmentsPage />,
-    },
-    {
         id: 'providers',
         label: 'Providers',
         group: 'Agents',
@@ -121,7 +113,7 @@ function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {
 
     if (page === 'backends') return <AddBackendButton />;
 
-    return page === 'environments' ? <AddEnvironmentButton /> : undefined;
+    return page === 'machines' ? <AddEnvironmentButton /> : undefined;
 }
 
 /**
@@ -147,7 +139,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsLayout.Sidebar aria-label="Settings pages" />
-            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Environments has Add environment. */}
+            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Machines has Add remote server. */}
             <SettingsLayout.Content headerRight={headerAction(page.id, project !== undefined)}>
                 {page.render()}
             </SettingsLayout.Content>

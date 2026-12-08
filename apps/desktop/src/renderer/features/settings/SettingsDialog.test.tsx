@@ -75,7 +75,6 @@ describe('the Settings window', () => {
             'Spaces',
             'Backends',
             'Machines',
-            'Environments',
             'Providers',
             'Delegation',
             'Skills',

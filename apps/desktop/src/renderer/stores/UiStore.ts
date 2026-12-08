@@ -32,7 +32,6 @@ export const SETTINGS_PAGES = [
     'projects',
     'backends',
     'machines',
-    'environments',
     'providers',
     'delegation',
     'skills',

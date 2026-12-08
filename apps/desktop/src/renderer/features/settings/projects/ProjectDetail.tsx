@@ -52,15 +52,15 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
                 </SettingsLayout.Section>
             )}
 
-            {!project.personal && <SpaceBackendSection projectId={project.id} projectName={project.name} />}
-
-            <LinkedPreferences projectId={project.id} />
-
             <ProjectFolders project={project} info={info} infoFailed={infoFailed} />
 
             <WorktreesSection project={project} />
 
             <ProjectDefaults project={project} />
+
+            {!project.personal && <SpaceBackendSection projectId={project.id} projectName={project.name} />}
+
+            <LinkedPreferences projectId={project.id} />
 
             {!project.personal && <RemoveSection project={project} info={info} />}
         </>

@@ -54,14 +54,14 @@ export function SpaceBackendSection({ projectId, projectName }: { projectId: str
     return (
         <SettingsLayout.Section title="Backend">
             <SettingsLayout.Card>
-                <SettingsLayout.Row title="Task storage" description={description}>
+                <SettingsLayout.Row title="Selected backend" description={description}>
                     <Button
-                        variant="filling"
+                        variant="filled"
                         color="secondary"
                         size="sm"
                         onPress={() => openSpaceBackendDialog({ store: backends, projectId, projectName })}
                     >
-                        Change backend
+                        Change
                     </Button>
                 </SettingsLayout.Row>
             </SettingsLayout.Card>

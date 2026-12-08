@@ -104,7 +104,7 @@ describe('Space backend section', () => {
 
     it('opens the change flow with the connected backends to pick from', async () => {
         await draw();
-        await press(buttonNamed(container, 'Change backend'));
+        await press(buttonNamed(container, 'Change'));
         await settle();
 
         expect(Modal.opened).toHaveLength(1);

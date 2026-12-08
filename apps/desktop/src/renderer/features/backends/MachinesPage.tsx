@@ -2,6 +2,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { useEffect } from 'react';
 
+import { EnvironmentsPage } from '../remote/EnvironmentsPage';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
 import { connectionName, groupMachines, isThisComputer } from './backendsView';
@@ -12,7 +13,7 @@ import { Waiting } from './Waiting';
 import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from './backendsStore';
 
-const DESCRIPTION = 'Computers that run agents for your backends';
+const DESCRIPTION = 'Manage the computers that run Clowdy and its agents';
 
 /** How often the list is read again while the page is open: no push stream exists. */
 export const MACHINES_POLL_MS = 10_000;
@@ -96,26 +97,35 @@ function BackendMachines({ store, connection }: { store: Backends; connection: B
  * add one. Personal machines are only ever the person's own. The page reads the lists again every few seconds while it is open.
  */
 export function MachinesPage() {
+    return (
+        <SettingsLayout.Page description={DESCRIPTION}>
+            <EnvironmentsPage />
+            <BackendMachineSections />
+        </SettingsLayout.Page>
+    );
+}
+
+function BackendMachineSections() {
     const { bridge, loaded, readFailed, connected, workerFailed } = backends;
 
     useMachinesPolling(backends);
 
     if (!bridge) {
         return (
-            <SettingsLayout.Page description={DESCRIPTION}>
+            <>
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Machines are unavailable"
                         description="This version of Clowdy can't connect to a backend"
                     />
                 </SettingsLayout.Card>
-            </SettingsLayout.Page>
+            </>
         );
     }
 
     if (!loaded) {
         return (
-            <SettingsLayout.Page description={DESCRIPTION}>
+            <>
                 {readFailed ? (
                     <Text variant="sm" color="danger" role="alert">
                         Couldn't read the backends
@@ -123,12 +133,12 @@ export function MachinesPage() {
                 ) : (
                     <Waiting />
                 )}
-            </SettingsLayout.Page>
+            </>
         );
     }
 
     return (
-        <SettingsLayout.Page description={DESCRIPTION}>
+        <>
             {workerFailed && (
                 <Text variant="sm" color="danger" role="alert">
                     Couldn't ask the daemon which backends this computer is a machine of
@@ -146,6 +156,6 @@ export function MachinesPage() {
                     <BackendMachines key={connection.id} store={backends} connection={connection} />
                 ))
             )}
-        </SettingsLayout.Page>
+        </>
     );
 }

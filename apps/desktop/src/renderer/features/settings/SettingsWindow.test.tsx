@@ -77,7 +77,6 @@ describe('Settings', () => {
             'Spaces',
             'Backends',
             'Machines',
-            'Environments',
             'Providers',
             'Delegation',
             'Skills',
