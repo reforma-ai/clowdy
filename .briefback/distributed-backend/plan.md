@@ -278,7 +278,9 @@ Canonical identifiers are scoped by backend ID; logical Space, user, team and ma
 
 **Done when:** Authorized team member clones/pushes/creates PR without configuring GitHub separately on every host; User can select personal account for Changes when authorized; Denied repository, revoked grant and another member continuing chat cannot use prior user's credentials.
 **Verify:** Scoped credential tests and live granted/denied GitHub test repositories; reuse CLO-635 evidence, not assume its live checks passed.
-**Commits:** None yet.
+**Backend slice:** Grant configuration and one-use worker authorization service implemented independently of Stage 7; see [service contract and remaining wiring](github-service.md). Stage acceptance stays open: installation issuer, worker Git/PR routing, Changes selection and live GitHub review are not delivered by this slice.
+
+**Commits:** `64f89837` — backend installation binding, repository grants, scoped worker authorization and trusted execution hook. Independently reviewed; 14 GitHub/settings tests and 97 native Git/PR tests passed, daemon/protocol typechecks and scoped Biome passed. See service handoff for execution and UI gaps.
 
 ## Stage 9 — Package and verify the integrated architecture
 

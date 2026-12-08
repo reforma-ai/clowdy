@@ -1,6 +1,7 @@
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { isLoopbackHost } from '../http/guard';
+import { BackendGitHub } from './github';
 import { BackendMachines } from './machines';
 import { BackendSettingsService } from './settings';
 import { BackendError, type BackendStore } from './store';
@@ -139,11 +140,23 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         const name = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.replace(/:\d+$/, '');
         return hosts.has(name.toLowerCase());
     };
+    const github = new BackendGitHub(store);
     const tasks = new BackendTasks(store);
     const settings = new BackendSettingsService(store);
     const machines = new BackendMachines(store);
     const hub = new WorkerHub(machines);
     const routes: [method: string, pattern: RegExp, route: Route][] = [
+        ['GET', /^\/v1\/spaces\/([^/]+)\/github$/, ({ actor, params: [space] }) => github.get(actor, space)],
+        [
+            'PUT',
+            /^\/v1\/spaces\/([^/]+)\/github$/,
+            ({ actor, params: [space], body }) => github.put(actor, space, body),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/github\/authorizations$/,
+            ({ actor, params: [space], body }) => github.authorize(actor, space, body),
+        ],
         ['GET', /^\/v1\/settings\/user$/, ({ actor }) => settings.get(actor, 'user')],
         ['PUT', /^\/v1\/settings\/user$/, ({ actor, body }) => settings.put(actor, 'user', undefined, body)],
         ['GET', /^\/v1\/teams\/([^/]+)\/settings$/, ({ actor, params: [id] }) => settings.get(actor, 'team', id)],
