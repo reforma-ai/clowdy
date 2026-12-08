@@ -114,6 +114,35 @@ test('All and Selected Spaces decide listing, reads and Space creation across tw
     });
 });
 
+test("the people directory of an Organization follows the caller's Spaces; administrators see everyone", () => {
+    const { store, root, ada, sam, al, gil, acme, ops, as } = fixture();
+    const pat = store.createUser(root, 'Pat');
+    store.setMembership(root, acme.id, pat.user.id, { role: 'member', spaceAccess: 'selected', spaceIds: [ops.id] });
+    const names = (person: { credential: { principal: BackendPrincipal } }) =>
+        store
+            .users(as(person), acme.id)
+            .map(user => user.name)
+            .sort();
+    expect(names(ada)).toEqual(['Ada', 'Al', 'Pat', 'Sam']);
+    expect(names(al)).toEqual(['Ada', 'Al', 'Pat', 'Sam']);
+    // Sam reaches Web only: Pat, who reaches Ops only, stays out of Sam's directory, and Sam out of Pat's.
+    expect(names(sam)).toEqual(['Ada', 'Al', 'Sam']);
+    expect(names(pat)).toEqual(['Ada', 'Al', 'Pat']);
+    // A Selected member with no Space sees only themself; a disabled account leaves every directory.
+    store.setMembership(as(ada), acme.id, sam.user.id, { role: 'member', spaceAccess: 'selected', spaceIds: [] });
+    expect(names(sam)).toEqual(['Sam']);
+    expect(names(ada)).toEqual(['Ada', 'Al', 'Pat', 'Sam']);
+    store.setUserDisabled(root, pat.user.id, true);
+    expect(names(ada)).toEqual(['Ada', 'Al', 'Sam']);
+    // Another Organization's directory is closed to non-members; the server administrator lists every account.
+    expect(code(() => store.users(as(gil), acme.id))).toBe('forbidden');
+    expect(store.users(root).find(user => user.id === pat.user.id)).toEqual({
+        id: pat.user.id,
+        name: 'Pat',
+        disabled: true,
+    });
+});
+
 test('assignees and AI profiles follow exact Space access and keep historical attribution', () => {
     const { store, ada, sam, al, acme, web, ops, tasks, as } = fixture();
     const names = (spaceId: string) => tasks.assignees(as(ada), spaceId).map(item => item.name);

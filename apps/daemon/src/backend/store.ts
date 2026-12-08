@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { BackendAccess } from './access';
+import { BackendAccess, spaceAccessSql } from './access';
 import { CHAT_SCHEMA } from './chatSchema';
 import { MACHINE_SCHEMA } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
@@ -402,11 +402,25 @@ export class BackendStore {
     users(actor: BackendPrincipal, teamId?: string): BackendUser[] {
         if (teamId) {
             this.assertTeam(actor, teamId);
+            const userId = (actor as { userId: string }).userId;
+            // An administrator sees every active member. Anyone else sees themself and the people who share at least one Space
+            // they reach, so a Selected Spaces member learns nothing of the rest of the Organization.
+            if (this.access.isAdmin(teamId, userId))
+                return this.db
+                    .query(
+                        'SELECT users.id, users.name FROM users JOIN memberships ON users.id=memberships.userId WHERE teamId=? AND users.disabledAt IS NULL ORDER BY users.id'
+                    )
+                    .all(teamId) as BackendUser[];
             return this.db
                 .query(
-                    'SELECT users.id, users.name FROM users JOIN memberships ON users.id=memberships.userId WHERE teamId=? AND users.disabledAt IS NULL ORDER BY users.id'
+                    `SELECT users.id, users.name FROM users JOIN memberships ON users.id=memberships.userId
+                    WHERE memberships.teamId=?1 AND users.disabledAt IS NULL AND (users.id=?2 OR EXISTS (
+                        SELECT 1 FROM spaces WHERE spaces.teamId=?1
+                        AND ${spaceAccessSql('?2', 'spaces.id', 'spaces.teamId')}
+                        AND ${spaceAccessSql('users.id', 'spaces.id', 'spaces.teamId')}))
+                    ORDER BY users.id`
                 )
-                .all(teamId) as BackendUser[];
+                .all(teamId, userId) as BackendUser[];
         }
         this.assertAdmin(actor);
         return (

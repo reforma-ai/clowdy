@@ -547,7 +547,10 @@ export interface BackendTaskRoutes {
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */
 export interface BackendRoutes {
     'GET /v1/identity': { response: BackendIdentity };
-    /** Administrator: every account. Member with `teamId`: the active members of that Organization. */
+    /**
+     * Administrator: every account. With `teamId`: an administrator of the Organization sees its active members; another member sees
+     * themself and the active members who share at least one Space with them.
+     */
     'GET /v1/users': { query: { teamId?: BackendTeamId }; response: BackendUser[] };
     'POST /v1/users': { body: { name: string }; response: { user: BackendUser; credential: BackendCredential } };
     /** Administrator: disable (immediately, everywhere) or enable an account. The final administrator of an Organization stays. */
