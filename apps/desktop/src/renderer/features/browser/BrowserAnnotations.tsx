@@ -624,7 +624,7 @@ export function useBrowserAnnotations(
             : undefined;
     const dock = annotationComposerDock(pageArea, live ?? anchor, editorHeight);
     const editorHidden = suspended || live === null || dock.width < 32 || dock.maxHeight < 18;
-    const previewDock = annotationComposerDock(pageArea, hover?.position, previewHeight, 240);
+    const previewDock = annotationComposerDock(pageArea, hover?.position, previewHeight, 240, true);
     return {
         footer: valid && annotations.length > 0 && (
             <div className={styles.footerDock}>
