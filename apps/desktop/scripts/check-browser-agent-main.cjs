@@ -7,8 +7,12 @@ process.on('unhandledRejection', error => {
     process.exit(1);
 });
 const { app, BrowserWindow, dialog, nativeImage, screen, session } = require('electron');
-dialog.showMessageBoxSync = () => { throw new Error('Fixture refused a native message box'); };
-dialog.showSaveDialogSync = () => { throw new Error('Fixture refused a native save dialog'); };
+dialog.showMessageBoxSync = () => {
+    throw new Error('Fixture refused a native message box');
+};
+dialog.showSaveDialogSync = () => {
+    throw new Error('Fixture refused a native save dialog');
+};
 const http = require('node:http');
 const { statSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
@@ -49,7 +53,9 @@ app.whenReady().then(async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const otherServer = http.createServer((_request, response) => {
         response.writeHead(200, { 'content-type': 'text/html' });
-        response.end('<title>Other origin</title><body><button onclick="parent.postMessage(\'cross-clicked\',\'*\')">Cross frame button</button><script>window.inputEvents=[];for(const type of [\'mousedown\',\'mouseup\',\'mousemove\',\'click\',\'wheel\',\'keydown\',\'keyup\',\'input\'])document.addEventListener(type,()=>window.inputEvents.push(type),true);</script></body>');
+        response.end(
+            "<title>Other origin</title><body><button onclick=\"parent.postMessage('cross-clicked','*')\">Cross frame button</button><script>window.inputEvents=[];for(const type of ['mousedown','mouseup','mousemove','click','wheel','keydown','keyup','input'])document.addEventListener(type,()=>window.inputEvents.push(type),true);</script></body>"
+        );
     });
     await new Promise(resolve => otherServer.listen(0, '::1', resolve));
     const window = new BrowserWindow({ show: false, x: -3000, y: 0, width: 600, height: 400, focusable: false });
@@ -299,7 +305,10 @@ app.whenReady().then(async () => {
     };
     const clickRef = name => stage({ type: 'click', target: { ref: ref(name) } });
     const errorIs = async (action, expected) => {
-        const message = await stage(action).then(() => '', error => error.message);
+        const message = await stage(action).then(
+            () => '',
+            error => error.message
+        );
         assert(message === expected, `Expected ${expected}; got ${message}`);
     };
     await clickRef('Terms');
@@ -308,14 +317,27 @@ app.whenReady().then(async () => {
     await stage({ type: 'type', ref: ref('Typing'), text: 'typed' });
     await stage({ type: 'key', ref: ref('Typing'), key: 'Backspace' });
     await stage({ type: 'setValue', ref: ref('Typing'), value: 'replaced' });
-    const formState = await page.executeJavaScript(`({ terms: document.querySelector('[aria-label=Terms]').checked, power: document.querySelector('[role=switch]').getAttribute('aria-checked'), country: document.querySelector('select').value, text: document.querySelector('[aria-label=Typing]').value })`);
-    assert(JSON.stringify(formState) === JSON.stringify({terms:true, power:'true', country:'b', text:'replaced'}), `form state: ${JSON.stringify(formState)}`);
+    const formState = await page.executeJavaScript(
+        `({ terms: document.querySelector('[aria-label=Terms]').checked, power: document.querySelector('[role=switch]').getAttribute('aria-checked'), country: document.querySelector('select').value, text: document.querySelector('[aria-label=Typing]').value })`
+    );
+    assert(
+        JSON.stringify(formState) === JSON.stringify({ terms: true, power: 'true', country: 'b', text: 'replaced' }),
+        `form state: ${JSON.stringify(formState)}`
+    );
     await clickRef('Shadow button');
     await clickRef('Same frame button');
-    const frameState = await page.executeJavaScript(`({ shadow: document.querySelector('#shadow').shadowRoot.querySelector('button').textContent, same: document.querySelector('iframe').contentDocument.querySelector('button').textContent })`);
-    assert(JSON.stringify(frameState) === JSON.stringify({ shadow: 'Shadow clicked', same: 'Same clicked' }), `frame and shadow click result: ${JSON.stringify(frameState)}`);
+    const frameState = await page.executeJavaScript(
+        `({ shadow: document.querySelector('#shadow').shadowRoot.querySelector('button').textContent, same: document.querySelector('iframe').contentDocument.querySelector('button').textContent })`
+    );
+    assert(
+        JSON.stringify(frameState) === JSON.stringify({ shadow: 'Shadow clicked', same: 'Same clicked' }),
+        `frame and shadow click result: ${JSON.stringify(frameState)}`
+    );
     await stage({ type: 'hover', target: { ref: ref('Hover menu') } });
-    assert(await page.executeJavaScript(`getComputedStyle(document.querySelector('#menuitem')).display !== 'none'`), 'hover menu did not open');
+    assert(
+        await page.executeJavaScript(`getComputedStyle(document.querySelector('#menuitem')).display !== 'none'`),
+        'hover menu did not open'
+    );
     await page.executeJavaScript(`new Promise(resolve => {
         const target = document.querySelector('#menu > button');
         target.scrollIntoView({block:'center'});
@@ -329,24 +351,47 @@ app.whenReady().then(async () => {
         frame.onload = resolve;
         document.body.append(frame);
     })`);
-    const frameCoverResult = await clickRef('Hover menu').then(() => '', error => error.message);
-    assert(frameCoverResult === `Ref ${ref('Hover menu')} is covered by button. Close or scroll it away first.`, `frame cover was not reported: ${frameCoverResult}`);
+    const frameCoverResult = await clickRef('Hover menu').then(
+        () => '',
+        error => error.message
+    );
+    assert(
+        frameCoverResult === `Ref ${ref('Hover menu')} is covered by button. Close or scroll it away first.`,
+        `frame cover was not reported: ${frameCoverResult}`
+    );
     await new Promise(resolve => setTimeout(resolve, 100));
-    assert(await page.executeJavaScript('window.frameCoverClicks') === 0, 'blocked click reached the frame cover');
+    assert((await page.executeJavaScript('window.frameCoverClicks')) === 0, 'blocked click reached the frame cover');
     await page.executeJavaScript(`document.querySelector('#frame-cover').remove()`);
-    await errorIs({ type: 'click', target: { ref: ref('Disabled action') } }, `Ref ${ref('Disabled action')} is disabled.`);
-    await errorIs({ type: 'click', target: { ref: ref('Inherited disabled action') } }, `Ref ${ref('Inherited disabled action')} is disabled.`);
+    await errorIs(
+        { type: 'click', target: { ref: ref('Disabled action') } },
+        `Ref ${ref('Disabled action')} is disabled.`
+    );
+    await errorIs(
+        { type: 'click', target: { ref: ref('Inherited disabled action') } },
+        `Ref ${ref('Inherited disabled action')} is disabled.`
+    );
     await errorIs({ type: 'click', target: { ref: 999999 } }, 'Ref 999999 does not exist. Read the page again.');
     const hiddenRef = ref('Hidden action');
     await page.executeJavaScript(`document.querySelector('#hide').style.display='none'`);
     await errorIs({ type: 'click', target: { ref: hiddenRef } }, `Ref ${hiddenRef} is not visible.`);
     const covered = ref('Covered action');
     const blocker = ref('Cookie banner');
-    await errorIs({ type: 'click', target: { ref: covered } }, `Ref ${covered} is covered by ${blocker} button "Cookie banner". Close or scroll it away first.`);
-    await errorIs({ type: 'click', target: { ref: ref('Offscreen action') } }, `Ref ${ref('Offscreen action')} is outside the visible area and could not be scrolled into view.`);
+    await errorIs(
+        { type: 'click', target: { ref: covered } },
+        `Ref ${covered} is covered by ${blocker} button "Cookie banner". Close or scroll it away first.`
+    );
+    await errorIs(
+        { type: 'click', target: { ref: ref('Offscreen action') } },
+        `Ref ${ref('Offscreen action')} is outside the visible area and could not be scrolled into view.`
+    );
     if (process.env.CLOWDY_REACT_FIXTURE) {
         await stage({ type: 'setValue', ref: ref('React input'), value: 'controlled' });
-        assert(await page.executeJavaScript(`document.querySelector('#react input').value==='controlled' && document.querySelector('#react output').textContent==='controlled'`), 'React controlled input did not update');
+        assert(
+            await page.executeJavaScript(
+                `document.querySelector('#react input').value==='controlled' && document.querySelector('#react output').textContent==='controlled'`
+            ),
+            'React controlled input did not update'
+        );
     }
     // Check an old ref against a different document in a separate tab so later
     // drag cases still have their fixture, even if navigation changes processes.
@@ -362,16 +407,28 @@ app.whenReady().then(async () => {
     assert(oldLine, 'old target was not observed');
     const oldRef = Number(oldLine.trim().match(/^\d+/)?.[0]);
     const afterNavigation = await staleAction({ type: 'navigate', url: otherUrl });
-    assert(afterNavigation.url === otherUrl && afterNavigation.generation > oldObservation.generation, 'navigation did not advance generation');
-    const staleError = await staleAction({ type: 'click', target: { ref: oldRef } }).then(() => '', error => error.message);
-    assert(staleError === `Ref ${oldRef} is stale: the page changed. Read the page again.`, `unexpected stale ref result: ${staleError}`);
-    assert((await stalePage.executeJavaScript('window.inputEvents')).length === 0, 'stale ref dispatched input to the new document');
+    assert(
+        afterNavigation.url === otherUrl && afterNavigation.generation > oldObservation.generation,
+        'navigation did not advance generation'
+    );
+    const staleError = await staleAction({ type: 'click', target: { ref: oldRef } }).then(
+        () => '',
+        error => error.message
+    );
+    assert(
+        staleError === `Ref ${oldRef} is stale: the page changed. Read the page again.`,
+        `unexpected stale ref result: ${staleError}`
+    );
+    assert(
+        (await stalePage.executeJavaScript('window.inputEvents')).length === 0,
+        'stale ref dispatched input to the new document'
+    );
     console.log('PASS stale ref after navigation');
     agent.end('stale-check');
     views.selectAgentTab(originalTab, 'p');
     await clickRef('Cross frame button');
     await new Promise(resolve => setTimeout(resolve, 100));
-    assert(await page.executeJavaScript('window.crossClicks') === 1, 'cross-origin frame click failed');
+    assert((await page.executeJavaScript('window.crossClicks')) === 1, 'cross-origin frame click failed');
     // Reattachment invalidates child debugger sessions; a previously issued frame ref must
     // either be rejected as stale or reach the same live frame, never a different target.
     const frameRef = ref('Cross frame button');
@@ -381,18 +438,29 @@ app.whenReady().then(async () => {
     await waitForDebuggerRelease(page);
     stageLease = 'stage-five-reattached';
     await stage({ type: 'open', url: address });
-    const frameResult = await stage({ type: 'click', target: { ref: frameRef } }).then(() => '', error => error.message);
-    assert(frameResult === '' || frameResult === `Ref ${frameRef} is stale: the page changed. Read the page again.`, 'old frame ref failed with an unexpected error');
-    if (!frameResult) assert(await page.executeJavaScript('window.crossClicks') === 2, 'old frame ref targeted a different page');
+    const frameResult = await stage({ type: 'click', target: { ref: frameRef } }).then(
+        () => '',
+        error => error.message
+    );
+    assert(
+        frameResult === '' || frameResult === `Ref ${frameRef} is stale: the page changed. Read the page again.`,
+        'old frame ref failed with an unexpected error'
+    );
+    if (!frameResult)
+        assert((await page.executeJavaScript('window.crossClicks')) === 2, 'old frame ref targeted a different page');
     observed = await observe();
-    const point = async selector => page.executeJavaScript(`new Promise(resolve => {
+    const point = async selector =>
+        page.executeJavaScript(`new Promise(resolve => {
         const element = document.querySelector(${JSON.stringify(selector)});
         element.scrollIntoView({block: 'center', inline: 'center'});
         requestAnimationFrame(() => { const r = element.getBoundingClientRect(); resolve({x:r.x+r.width/2,y:r.y+r.height/2}); });
     })`);
     await stage({ type: 'scroll', target: { ref: ref('Scroll area') }, direction: 'down', pages: 0.5 });
     await new Promise(resolve => setTimeout(resolve, 150));
-    assert(await page.executeJavaScript(`document.querySelector('#scroller').scrollTop > 0`), 'ref scroll did not scroll the region');
+    assert(
+        await page.executeJavaScript(`document.querySelector('#scroller').scrollTop > 0`),
+        'ref scroll did not scroll the region'
+    );
     const canvas = await point('#canvas');
     await page.executeJavaScript(`
         window.interruptEvents = [];
@@ -404,14 +472,18 @@ app.whenReady().then(async () => {
     let sawZeroDelta = false;
     let scheduled = false;
     const intercept = (_event, input) => {
-        if (injectingUser && input.type === 'mouseMove')
-            sawZeroDelta = input.movementX === 0 && input.movementY === 0;
+        if (injectingUser && input.type === 'mouseMove') sawZeroDelta = input.movementX === 0 && input.movementY === 0;
         if (!scheduled && input.type === 'mouseDown') {
             scheduled = true;
             interruptTimer = setTimeout(() => {
                 injectingUser = true;
                 try {
-                    page.sendInputEvent({ type: 'mouseMove', x: 500, y: Math.round(canvas.y), modifiers: ['leftbuttondown'] });
+                    page.sendInputEvent({
+                        type: 'mouseMove',
+                        x: 500,
+                        y: Math.round(canvas.y),
+                        modifiers: ['leftbuttondown'],
+                    });
                 } finally {
                     injectingUser = false;
                 }
@@ -421,7 +493,15 @@ app.whenReady().then(async () => {
     page.on('before-mouse-event', intercept);
     let interruptError;
     try {
-        interruptError = await stage({ type: 'drag', from: { x: canvas.x - 40, y: canvas.y }, to: { x: canvas.x + 40, y: canvas.y }, steps: 24 }).then(() => '', error => error.message);
+        interruptError = await stage({
+            type: 'drag',
+            from: { x: canvas.x - 40, y: canvas.y },
+            to: { x: canvas.x + 40, y: canvas.y },
+            steps: 24,
+        }).then(
+            () => '',
+            error => error.message
+        );
     } finally {
         clearTimeout(interruptTimer);
         page.off('before-mouse-event', intercept);
@@ -429,29 +509,56 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 150));
     const interruptEvents = await page.executeJavaScript('window.interruptEvents');
     const userMove = interruptEvents.findIndex(event => event[0] === 'pointermove' && event[1] === 500);
-    assert(sawZeroDelta && interruptError === 'The user paused the browser. Ask in chat before continuing.', 'zero-delta user movement did not interrupt drag');
-    assert(userMove >= 0 && interruptEvents.some(event => event[0] === 'pointerup' && event[2] === 0), `interrupted drag did not release in the page: ${JSON.stringify(interruptEvents)}`);
-    assert(!interruptEvents.slice(userMove + 1).some(event => event[0] === 'pointermove' && event[2] !== 0), `drag continued after user input: ${JSON.stringify(interruptEvents)}`);
+    assert(
+        sawZeroDelta && interruptError === 'The user paused the browser. Ask in chat before continuing.',
+        'zero-delta user movement did not interrupt drag'
+    );
+    assert(
+        userMove >= 0 && interruptEvents.some(event => event[0] === 'pointerup' && event[2] === 0),
+        `interrupted drag did not release in the page: ${JSON.stringify(interruptEvents)}`
+    );
+    assert(
+        !interruptEvents.slice(userMove + 1).some(event => event[0] === 'pointermove' && event[2] !== 0),
+        `drag continued after user input: ${JSON.stringify(interruptEvents)}`
+    );
     await page.executeJavaScript('window.canvasMoves = 0; void 0');
-    await stage({ type: 'drag', from: { x: canvas.x - 40, y: canvas.y }, to: { x: canvas.x + 40, y: canvas.y }, steps: 12 });
+    await stage({
+        type: 'drag',
+        from: { x: canvas.x - 40, y: canvas.y },
+        to: { x: canvas.x + 40, y: canvas.y },
+        steps: 12,
+    });
     await new Promise(resolve => setTimeout(resolve, 150));
     assert(await page.executeJavaScript('window.canvasMoves > 0'), 'canvas drag did not deliver pointer moves');
     const slider = await point('#slider');
-    await stage({ type: 'drag', from: { x: slider.x - 75, y: slider.y }, to: { x: slider.x + 75, y: slider.y }, steps: 12 });
+    await stage({
+        type: 'drag',
+        from: { x: slider.x - 75, y: slider.y },
+        to: { x: slider.x + 75, y: slider.y },
+        steps: 12,
+    });
     await new Promise(resolve => setTimeout(resolve, 150));
-    assert(await page.executeJavaScript(`Number(document.querySelector('#slider').value)>70`), 'slider drag did not move');
+    assert(
+        await page.executeJavaScript(`Number(document.querySelector('#slider').value)>70`),
+        'slider drag did not move'
+    );
     await stage({ type: 'drag', from: await point('#item1'), to: await point('#item2'), steps: 12 });
     await new Promise(resolve => setTimeout(resolve, 150));
-    assert(await page.executeJavaScript(`document.querySelector('#sortable').firstElementChild.id==='item2'`), 'sortable drag did not reorder');
+    assert(
+        await page.executeJavaScript(`document.querySelector('#sortable').firstElementChild.id==='item2'`),
+        'sortable drag did not reorder'
+    );
     await stage({ type: 'drag', from: { ref: ref('Native source') }, to: { ref: ref('Native target') }, steps: 12 });
     await new Promise(resolve => setTimeout(resolve, 150));
-    assert(await page.executeJavaScript('window.nativeDrop') === 'native-ok', 'native drag did not drop its data');
-    await page.executeJavaScript(`window.nativeDrop = ''; document.querySelector('#native').ondragstart = event => event.preventDefault(); void 0`);
+    assert((await page.executeJavaScript('window.nativeDrop')) === 'native-ok', 'native drag did not drop its data');
+    await page.executeJavaScript(
+        `window.nativeDrop = ''; document.querySelector('#native').ondragstart = event => event.preventDefault(); void 0`
+    );
     await errorIs(
         { type: 'drag', from: { ref: ref('Native source') }, to: { ref: ref('Native target') }, steps: 12 },
         'Native drag and drop is not available for this element.'
     );
-    assert(await page.executeJavaScript('window.nativeDrop') === '', 'cancelled native drag delivered a drop');
+    assert((await page.executeJavaScript('window.nativeDrop')) === '', 'cancelled native drag delivered a drop');
     await page.executeJavaScript("document.body.style.minHeight = '2200px'; void 0");
     const fullPage = await stage({ type: 'screenshot', fullPage: true });
     const imageSize = nativeImage.createFromBuffer(Buffer.from(fullPage.image.data, 'base64')).getSize();
@@ -460,9 +567,15 @@ app.whenReady().then(async () => {
     const old = ref('Terms');
     const previousGeneration = observed.generation;
     const navigated = await stage({ type: 'navigate', url: otherUrl });
-    assert(navigated.url === otherUrl && navigated.generation > previousGeneration, 'navigation result did not advance');
-    await errorIs({ type: 'click', target: { ref: old } }, `Ref ${old} is stale: the page changed. Read the page again.`);
-    assert(await page.executeJavaScript('document.title') === 'Other origin', 'stale action affected the new page');
+    assert(
+        navigated.url === otherUrl && navigated.generation > previousGeneration,
+        'navigation result did not advance'
+    );
+    await errorIs(
+        { type: 'click', target: { ref: old } },
+        `Ref ${old} is stale: the page changed. Read the page again.`
+    );
+    assert((await page.executeJavaScript('document.title')) === 'Other origin', 'stale action affected the new page');
     await stage({ type: 'handoff', reason: 'other' });
     views.onAgentCommand(views.state().selectedId, 'done');
     agent.end(stageLease);
@@ -496,51 +609,101 @@ app.whenReady().then(async () => {
         window.scrollTo(0, 0);
         void 0;
     `);
-    const dialogPoint = await eventPage.executeJavaScript(`(() => { const r = document.querySelector('#dialog').getBoundingClientRect(); return {x: r.x+r.width/2, y: r.y+r.height/2}; })()`);
+    const dialogPoint = await eventPage.executeJavaScript(
+        `(() => { const r = document.querySelector('#dialog').getBoundingClientRect(); return {x: r.x+r.width/2, y: r.y+r.height/2}; })()`
+    );
     await events({ type: 'click', target: dialogPoint });
-    assert(await eventPage.executeJavaScript('window.preflight') === 1, `dialog fixture button did not receive input at ${JSON.stringify(dialogPoint)}`);
-    await eventPage.executeJavaScript(`document.querySelector('#dialog').onclick = () => { window.confirmResult = confirm('Continue?'); window.confirmSecond = confirm('Again?'); window.open('https://example.test/'); }; void 0`);
+    assert(
+        (await eventPage.executeJavaScript('window.preflight')) === 1,
+        `dialog fixture button did not receive input at ${JSON.stringify(dialogPoint)}`
+    );
+    await eventPage.executeJavaScript(
+        `document.querySelector('#dialog').onclick = () => { window.confirmResult = confirm('Continue?'); window.confirmSecond = confirm('Again?'); window.open('https://example.test/'); }; void 0`
+    );
     const dialogResult = await events({ type: 'click', target: dialogPoint });
     await new Promise(resolve => setTimeout(resolve, 200));
     const dialogNotices = await events({ type: 'logs' });
-    assert([...dialogResult.notices ?? [], ...dialogNotices.notices ?? []].some(item => item.includes('confirm') && item.includes('Continue?')), `confirm notice missing: ${JSON.stringify([dialogResult, dialogNotices])}`);
+    assert(
+        [...(dialogResult.notices ?? []), ...(dialogNotices.notices ?? [])].some(
+            item => item.includes('confirm') && item.includes('Continue?')
+        ),
+        `confirm notice missing: ${JSON.stringify([dialogResult, dialogNotices])}`
+    );
     await events({ type: 'dialog', action: 'dismiss' });
     await new Promise(resolve => setTimeout(resolve, 100));
     const second = await events({ type: 'logs' });
-    assert(second.notices?.some(item => item.includes('Again?')), 'second confirm notice missing');
+    assert(
+        second.notices?.some(item => item.includes('Again?')),
+        'second confirm notice missing'
+    );
     await events({ type: 'dialog', action: 'accept' });
     await new Promise(resolve => setTimeout(resolve, 250));
     const popupResult = await events({ type: 'logs' });
-    assert(popupResult.notices?.some(item => item.includes('Popup denied')), 'popup notice missing');
-    assert(await eventPage.executeJavaScript('window.confirmResult === false && window.confirmSecond === true'), 'confirm answers were not applied');
-    await eventPage.executeJavaScript(`console.error('fixture error'); setTimeout(() => { throw new Error('fixture exception'); }, 0); fetch('http://127.0.0.1:1/fail').catch(() => {}); void 0`);
+    assert(
+        popupResult.notices?.some(item => item.includes('Popup denied')),
+        'popup notice missing'
+    );
+    assert(
+        await eventPage.executeJavaScript('window.confirmResult === false && window.confirmSecond === true'),
+        'confirm answers were not applied'
+    );
+    await eventPage.executeJavaScript(
+        `console.error('fixture error'); setTimeout(() => { throw new Error('fixture exception'); }, 0); fetch('http://127.0.0.1:1/fail').catch(() => {}); void 0`
+    );
     await new Promise(resolve => setTimeout(resolve, 400));
     const waitingErrors = await events({ type: 'logs', levels: ['info'] });
-    assert(waitingErrors.notices?.some(item => item.includes('errors are waiting')), 'error notice missing');
+    assert(
+        waitingErrors.notices?.some(item => item.includes('errors are waiting')),
+        'error notice missing'
+    );
     const errors = await events({ type: 'logs' });
-    assert(errors.text.includes('fixture error') && errors.text.includes('fixture exception') && errors.text.includes('[network]'), 'logs missed page errors');
-    await eventPage.executeJavaScript(`document.querySelector('#dialog').onclick = () => prompt('Not supported'); void 0`);
+    assert(
+        errors.text.includes('fixture error') &&
+            errors.text.includes('fixture exception') &&
+            errors.text.includes('[network]'),
+        'logs missed page errors'
+    );
+    await eventPage.executeJavaScript(
+        `document.querySelector('#dialog').onclick = () => prompt('Not supported'); void 0`
+    );
     await events({ type: 'click', target: dialogPoint });
     await new Promise(resolve => setTimeout(resolve, 200));
     const prompt = await events({ type: 'logs' });
-    assert(prompt.notices?.some(item => item.includes('Prompt dialogs are not supported')) || prompt.text.includes('prompt() is not supported'), 'unsupported prompt was not reported');
-    await eventPage.executeJavaScript(`const a = document.createElement('a'); a.href='data:text/plain,fixture'; a.download='fixture.txt'; a.click(); void 0`);
+    assert(
+        prompt.notices?.some(item => item.includes('Prompt dialogs are not supported')) ||
+            prompt.text.includes('prompt() is not supported'),
+        'unsupported prompt was not reported'
+    );
+    await eventPage.executeJavaScript(
+        `const a = document.createElement('a'); a.href='data:text/plain,fixture'; a.download='fixture.txt'; a.click(); void 0`
+    );
     await new Promise(resolve => setTimeout(resolve, 300));
     const download = await events({ type: 'logs' });
-    assert(download.notices?.some(item => item.includes('Download cancelled')), 'download notice missing');
-    await eventPage.executeJavaScript(`window.onbeforeunload = e => { e.preventDefault(); e.returnValue = ''; }; void 0`);
+    assert(
+        download.notices?.some(item => item.includes('Download cancelled')),
+        'download notice missing'
+    );
+    await eventPage.executeJavaScript(
+        `window.onbeforeunload = e => { e.preventDefault(); e.returnValue = ''; }; void 0`
+    );
     await events({ type: 'click', target: { x: 250, y: 150 } });
     await eventPage.loadURL(otherUrl).catch(() => {});
     assert(eventPage.getURL() === address, 'unrequested navigation bypassed beforeunload');
     await eventPage.executeJavaScript('void 0');
     await new Promise(resolve => setTimeout(resolve, 100));
     const unload = await events({ type: 'navigate', url: otherUrl });
-    assert(unload.url === otherUrl && unload.notices?.some(item => item.includes('prevent navigation')), 'beforeunload did not permit controlled navigation');
+    assert(
+        unload.url === otherUrl && unload.notices?.some(item => item.includes('prevent navigation')),
+        'beforeunload did not permit controlled navigation'
+    );
     console.log('PASS dialog, popup, logs, download and unload');
     console.log('PASS Stage 5 element actions');
     agent.endAll();
     assert(!window.isFocused(), 'fixture window became focused');
-    assert(JSON.stringify(screen.getCursorScreenPoint()) === JSON.stringify(initialPointer), 'fixture moved the pointer');
+    assert(
+        JSON.stringify(screen.getCursorScreenPoint()) === JSON.stringify(initialPointer),
+        'fixture moved the pointer'
+    );
     console.log('PASS inactive window and unchanged pointer');
     window.destroy();
     server.close();
