@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { executeCommand, executeCommandAsync } from '../../commands';
 import { runsOfChat } from '../../db/chats';
-import { listItems } from '../../db/items';
+import { getItem, listItems } from '../../db/items';
 import { getProject } from '../../db/projects';
 import { getRun } from '../../db/runs';
 import { requireChat } from '../../domain/chats';
@@ -33,6 +33,7 @@ interface CreatePayload {
     folders: PortableFolder[];
     folderId: string;
     workspace: BackendChatWorkspace;
+    mode?: 'default' | 'autopilot';
     text?: string;
 }
 
@@ -111,6 +112,53 @@ export class WorkerChats {
                     throw new Error(result.error.message);
                 }
                 return { edited: true };
+            }),
+        // Answers a question or decides an approval of a run of this chat, with the daemon's own commands. The item is read
+        // here, not taken from the request: it must be a question or approval of a run of this very chat.
+        'chat.respond': (payload, context) =>
+            this.serial(context, async ({ backendId, chatId }) => {
+                const { itemId, answer, decision } = (payload ?? {}) as {
+                    itemId?: unknown;
+                    answer?: unknown;
+                    decision?: unknown;
+                };
+                if (typeof itemId !== 'string') throw new Error('The response names no item');
+                const local = this.local(backendId, chatId);
+                const { db } = this.services.store;
+                const row = db.query('SELECT run_id AS runId, seq FROM stream_items WHERE id=?').get(itemId) as {
+                    runId: string;
+                    seq: number;
+                } | null;
+                const item = row && getItem(db, row.runId, row.seq);
+                const run = row && getRun(db, row.runId);
+                const owner = run && (run.chatId ?? getRun(db, run.rootRunId)?.chatId);
+                if (!item || owner !== local) throw new Error('The question or request is not in this chat');
+                if (item.body.kind === 'question' && typeof answer === 'string') {
+                    ok(
+                        executeCommand(
+                            this.services,
+                            this.command('run.answer', { runId: item.runId, questionId: item.body.questionId, answer })
+                        )
+                    );
+                    return { answered: true };
+                }
+                if (item.body.kind === 'approval' && typeof decision === 'string') {
+                    // Letting a request through for the rest of the run is the owner's alone, whatever the backend sent.
+                    if (decision === 'allow_always' && !context.actor.owner)
+                        throw new Error("Only the machine's owner can allow a request for the rest of the run");
+                    ok(
+                        executeCommand(
+                            this.services,
+                            this.command('run.decide', {
+                                runId: item.runId,
+                                approvalId: item.body.approvalId,
+                                decision,
+                            })
+                        )
+                    );
+                    return { decided: decision };
+                }
+                throw new Error('The response does not fit the item');
             }),
         // The new chat is the request's chat; the fork waits for the source chat's own operations.
         'chat.fork': (payload, context) => {
@@ -214,6 +262,7 @@ export class WorkerChats {
                 this.command('chat.create', {
                     projectId,
                     folderId: folder.id,
+                    ...((payload.mode === 'default' || payload.mode === 'autopilot') && { mode: payload.mode }),
                     ...(typeof payload.title === 'string' && payload.title.trim() && { title: payload.title }),
                     ...(workspace && { workspace }),
                 })

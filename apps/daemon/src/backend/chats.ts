@@ -42,6 +42,7 @@ interface ChatRow {
     seq: number;
     createdAt: number;
     updatedAt: number;
+    mode: 'default' | 'autopilot';
 }
 interface CommandRow {
     chatId: string;
@@ -194,6 +195,7 @@ export class BackendChats {
             seq: row.seq,
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
+            mode: row.mode,
         };
     }
 
@@ -351,6 +353,8 @@ export class BackendChats {
         const visibility = body.visibility ?? 'team';
         if (visibility !== 'private' && visibility !== 'team') throw invalid("visibility is 'private' or 'team'");
         const workspace = workspaceOf(body.workspace);
+        const mode = body.mode ?? 'default';
+        if (mode !== 'default' && mode !== 'autopilot') throw invalid("mode is 'default' or 'autopilot'");
         const folders = this.foldersOf(spaceId);
         const folderId = body.folderId === undefined ? (folders[0]?.id ?? null) : printable(body.folderId, 'folderId');
         if (!folders.length) throw invalid('The Space has no folders yet');
@@ -373,6 +377,7 @@ export class BackendChats {
                     if (
                         prior.machineId !== machineId ||
                         prior.visibility !== visibility ||
+                        prior.mode !== mode ||
                         prior.folderId !== folder.id ||
                         prior.workspace !== JSON.stringify(workspace) ||
                         (text !== null && text !== this.createText(prior))
@@ -400,6 +405,7 @@ export class BackendChats {
                     title,
                     folderId: folder.id,
                     workspace: JSON.stringify(workspace),
+                    mode,
                     state: 'pending',
                     error: null,
                     runStatus: null,
@@ -426,6 +432,7 @@ export class BackendChats {
                         folders: folders.map(item => ({ id: item.id, ...(item.git && { git: item.git }) })),
                         folderId: folder.id,
                         workspace,
+                        mode,
                         ...(text !== null && { text }),
                     },
                     text
@@ -436,7 +443,7 @@ export class BackendChats {
     }
 
     private insertChat(row: ChatRow): void {
-        this.db.run('INSERT INTO chats VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+        this.db.run('INSERT INTO chats VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
             row.id,
             row.spaceId,
             row.machineId,
@@ -451,6 +458,7 @@ export class BackendChats {
             row.seq,
             row.createdAt,
             row.updatedAt,
+            row.mode,
         ]);
     }
 
@@ -575,6 +583,67 @@ export class BackendChats {
             .immediate();
     }
 
+    /**
+     * Answers an open question or decides an open approval of the chat's run, as the daemon's `run.answer` and `run.decide` do on
+     * the machine. Any member who may act on the chat responds; letting a request through for the rest of the run is the owner's.
+     */
+    respond(
+        actor: BackendPrincipal,
+        spaceId: string,
+        chatId: string,
+        body: Record<string, unknown>
+    ): BackendChatCommand {
+        const { row, userId } = this.readRow(actor, spaceId, chatId);
+        const commandId = printable(body.commandId, 'commandId');
+        const itemId = printable(body.itemId, 'itemId');
+        return this.db
+            .transaction(() => {
+                this.requireUsable(chatId);
+                const stored = this.db
+                    .query('SELECT body FROM chat_items WHERE chatId=? AND itemId=?')
+                    .get(chatId, itemId) as { body: string | null } | null;
+                const item = stored?.body ? (JSON.parse(stored.body) as StreamItem).body : null;
+                if (item?.kind === 'question') {
+                    if (body.decision !== undefined) throw invalid('A question takes an answer');
+                    const answer = messageText(body.answer);
+                    // A retry of the same response returns it even though the question is answered by now.
+                    return this.route(row, actor, userId, commandId, 'respond', { itemId, answer }, `answer:${answer}`);
+                }
+                if (item?.kind === 'approval') {
+                    const decision = body.decision;
+                    if (
+                        body.answer !== undefined ||
+                        typeof decision !== 'string' ||
+                        !item.decisions.includes(decision as never)
+                    )
+                        throw invalid('The decision must be one the request offers');
+                    if (decision === 'allow_always') {
+                        const machine = this.db
+                            .query('SELECT ownerUserId FROM machines WHERE id=?')
+                            .get(row.machineId) as {
+                            ownerUserId: string;
+                        };
+                        if (machine.ownerUserId !== userId)
+                            throw new BackendError(
+                                'forbidden',
+                                "Only the machine's owner can allow a request for the rest of the run"
+                            );
+                    }
+                    return this.route(
+                        row,
+                        actor,
+                        userId,
+                        commandId,
+                        'respond',
+                        { itemId, decision },
+                        `decision:${decision}`
+                    );
+                }
+                throw new BackendError('not_found', 'Question or request not found');
+            })
+            .immediate();
+    }
+
     /** Its sender takes back a command that has not reached the machine. */
     withdraw(actor: BackendPrincipal, spaceId: string, chatId: string, commandId: string): BackendChatCommand {
         const { row, userId } = this.readRow(actor, spaceId, chatId);
@@ -627,7 +696,7 @@ export class BackendChats {
             `UPDATE machine_requests SET state='failed', error=?, updatedAt=? WHERE state='pending' AND chatId IS NOT NULL
             AND op IN ('chat.create','chat.send','chat.edit','chat.fork') AND EXISTS (SELECT 1 FROM machine_requests e
                 WHERE e.machineId=machine_requests.machineId AND e.chatId=machine_requests.chatId AND e.seq<machine_requests.seq
-                AND e.op!='chat.cancel' AND e.updatedAt>=machine_requests.createdAt
+                AND e.op NOT IN ('chat.cancel','chat.respond') AND e.updatedAt>=machine_requests.createdAt
                 AND (e.state='expired' OR (e.state='failed' AND e.error IN (?,?))))`,
             [UNDELIVERED_EARLIER, Date.now(), REVOKED, UNDELIVERED_EARLIER]
         );

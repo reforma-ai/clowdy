@@ -95,7 +95,7 @@ export interface BackendPairing {
  */
 export const BACKEND_MACHINE_OPS: Readonly<
     Record<
-        'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel' | 'chat.edit' | 'chat.fork',
+        'machine.ping' | 'chat.create' | 'chat.send' | 'chat.cancel' | 'chat.edit' | 'chat.fork' | 'chat.respond',
         { access: 'user' | 'owner' | 'chat' }
     >
 > = {
@@ -110,6 +110,7 @@ export const BACKEND_MACHINE_OPS: Readonly<
     'chat.cancel': { access: 'chat' },
     'chat.edit': { access: 'chat' },
     'chat.fork': { access: 'chat' },
+    'chat.respond': { access: 'chat' },
 };
 export type BackendMachineOp = keyof typeof BACKEND_MACHINE_OPS;
 
@@ -204,6 +205,8 @@ export interface BackendChat {
     taskIds: string[];
     /** Status of the orchestrator run as last reported by the machine; null before the first turn. */
     runStatus: string | null;
+    /** `default`: the agent may ask its users (questions); `autopilot`: it decides alone. Forks keep the source's. */
+    mode: 'default' | 'autopilot';
     /** The newest transcript sequence: a client reads `items?after=` from the last one it applied. */
     seq: number;
     createdAt: number;
@@ -214,7 +217,7 @@ export interface BackendChatCommand {
     id: string;
     chatId: string;
     /** `fork` is recorded on the new chat it makes. */
-    kind: 'create' | 'send' | 'cancel' | 'edit' | 'fork';
+    kind: 'create' | 'send' | 'cancel' | 'edit' | 'fork' | 'respond';
     actorUserId: BackendUserId;
     text?: string;
     state: BackendMachineRequest['state'];
@@ -259,6 +262,8 @@ export interface BackendChatRoutes {
             workspace?: BackendChatWorkspace;
             taskId?: string;
             text?: string;
+            /** `default` unless `autopilot` is asked for. */
+            mode?: 'default' | 'autopilot';
         };
         response: { chat: BackendChat; command: BackendChatCommand };
     };
@@ -281,6 +286,22 @@ export interface BackendChatRoutes {
             text: string;
             mode?: 'queue' | 'steer';
             attachments?: BackendChatAttachmentUpload[];
+        };
+        response: BackendChatCommand;
+    };
+    /**
+     * Answers an open `question` item (`answer`) or decides an open `approval` item (`decision`, one the item offers) of the chat,
+     * as the daemon's `run.answer` and `run.decide`. Any reader allowed on the chat's machine may respond, recorded as the
+     * command's actor; `allow_always` only the machine's owner (`403` for anyone else), since it lets the agent repeat the request on
+     * that machine for the rest of the run. A response is never held back by an undelivered earlier message. Nothing is approved
+     * without a response.
+     */
+    'POST /v1/spaces/:space/chats/:chat/responses': {
+        body: {
+            commandId: string;
+            itemId: string;
+            answer?: string;
+            decision?: 'allow_once' | 'allow_always' | 'reject';
         };
         response: BackendChatCommand;
     };

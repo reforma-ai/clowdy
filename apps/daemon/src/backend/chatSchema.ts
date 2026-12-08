@@ -10,12 +10,13 @@ export const CHAT_SCHEMA = `
         visibility TEXT NOT NULL CHECK(visibility IN ('private','team')), creatorUserId TEXT NOT NULL REFERENCES users(id),
         title TEXT NOT NULL, folderId TEXT REFERENCES space_folders(id), workspace TEXT NOT NULL,
         state TEXT NOT NULL CHECK(state IN ('pending','ready','failed')), error TEXT, runStatus TEXT,
-        seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL);
+        seq INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'default' CHECK(mode IN ('default','autopilot')));
     CREATE INDEX IF NOT EXISTS chats_pending ON chats(state) WHERE state='pending';
     CREATE TABLE IF NOT EXISTS chat_tasks (chatId TEXT NOT NULL REFERENCES chats(id), taskId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(chatId, taskId));
     CREATE TABLE IF NOT EXISTS chat_commands (
         chatId TEXT NOT NULL REFERENCES chats(id), actorUserId TEXT NOT NULL REFERENCES users(id), id TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN ('create','send','cancel','edit','fork')), text TEXT, requestId TEXT NOT NULL, createdAt INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('create','send','cancel','edit','fork','respond')), text TEXT, requestId TEXT NOT NULL, createdAt INTEGER NOT NULL,
         PRIMARY KEY(chatId, actorUserId, id));
     CREATE TABLE IF NOT EXISTS chat_items (
         chatId TEXT NOT NULL REFERENCES chats(id), itemId TEXT NOT NULL, runId TEXT NOT NULL, itemSeq INTEGER NOT NULL,

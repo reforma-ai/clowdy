@@ -682,3 +682,111 @@ test('a linked Space project follows the Space archive retention, other projects
     // The backend history stays: the machine's local copy is what retention removes.
     expect((await f.itemsOf(f.alice.token, chatId)).items.length).toBeGreaterThan(0);
 }, 90_000);
+
+/** An agent that asks a question when told `ask me`, and asks to run a command when told `run <cmd>`, reporting what it got. */
+function askingEngine() {
+    const decisions: (string | undefined)[] = [];
+    const answers: unknown[] = [];
+    const script: Script = async function* (turn) {
+        yield { type: 'session', sessionId: turn.options.resumeSessionId ?? `s${turn.number}` };
+        if (turn.options.prompt.includes('ask me')) {
+            answers.push(
+                yield* turn.call('ask_user', { title: 'Which colour?', options: [{ id: 'blue', label: 'Blue' }] })
+            );
+        }
+        const command = /run (\w+)/.exec(turn.options.prompt)?.[1];
+        if (command) {
+            decisions.push(
+                await turn.options.approve?.(
+                    {
+                        title: `Run ${command}`,
+                        subject: { kind: 'command', command },
+                        decisions: ['allow_once', 'allow_always', 'reject'],
+                        key: `command:${command}`,
+                    },
+                    turn.signal
+                )
+            );
+        }
+        yield { type: 'text', delta: `answer ${turn.number}`, done: false };
+        yield { type: 'text', delta: '', done: true };
+        yield { type: 'done', result: `answer ${turn.number}` };
+    };
+    return { engine: new ScriptEngine(script), decisions, answers };
+}
+
+test('collaborators answer questions and decide approvals of a routed run; nothing is approved by default', async () => {
+    const asking = askingEngine();
+    const f = await fixture(asking.engine);
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'c1',
+        machineId: f.machineA.id,
+        text: 'ask me',
+    });
+    const chatId = created.body.chat.id as string;
+    const path = (rest: string) => `spaces/${f.space.id}/chats/${chatId}/${rest}`;
+    const find = (kind: 'question' | 'approval', open: (row: BackendChatItem) => boolean = () => true) =>
+        until(async () => {
+            const rows = (await f.itemsOf(f.bob.credential.token, chatId)).items;
+            return rows.find(row => row.item?.body.kind === kind && open(row));
+        }, `${kind} in the transcript`);
+    const respond = (token: string, commandId: string, fields: Record<string, unknown>) =>
+        f.api<BackendChatCommand>(token, 'POST', path('responses'), { commandId, ...fields });
+
+    // Bob, a teammate on the shared machine, answers the agent's question.
+    const question = await find('question');
+    expect(
+        (await respond(f.bob.credential.token, 'q0', { itemId: question.itemId, decision: 'allow_once' })).status
+    ).toBe(400);
+    const answered = await respond(f.bob.credential.token, 'q1', { itemId: question.itemId, answer: 'Blue' });
+    expect(answered.body).toMatchObject({ kind: 'respond', actorUserId: f.bob.user.id });
+    await until(async () => asking.answers.length === 1, 'agent got the answer');
+    expect(JSON.stringify(asking.answers[0])).toContain('Blue');
+    await until(
+        async () => (await f.chatOf(f.alice.token, chatId)).commands.find(c => c.id === 'q1')?.state === 'completed',
+        'answer completed'
+    );
+
+    // The agent asks to run a command: it waits, nobody's silence approves it.
+    await f.api(f.alice.token, 'POST', path('messages'), { commandId: 'm1', text: 'run ls' });
+    const approval = await find('approval', row => (row.item?.body as { state?: string }).state === 'open');
+    await Bun.sleep(300);
+    expect(asking.decisions).toEqual([]);
+    // Allowing for the rest of the run is the machine owner's; an outsider of the Space sees nothing.
+    const always = await respond(f.bob.credential.token, 'a0', { itemId: approval.itemId, decision: 'allow_always' });
+    expect(always.status).toBe(403);
+    expect((await respond(f.eve.credential.token, 'a0', { itemId: approval.itemId, decision: 'reject' })).status).toBe(
+        403
+    );
+    expect((await respond(f.bob.credential.token, 'a1', { itemId: approval.itemId, decision: 'reject' })).status).toBe(
+        200
+    );
+    await until(async () => asking.decisions.length === 1, 'decision reached the agent');
+    expect(asking.decisions).toEqual(['reject']);
+    await until(
+        async () => (await find('approval', row => row.itemId === approval.itemId)).item?.body,
+        'decided approval in the transcript'
+    );
+    const decided = await until(async () => {
+        const row = await find('approval', item => item.itemId === approval.itemId);
+        return (row.item?.body as { state?: string }).state === 'decided' && row;
+    }, 'approval decided on the backend');
+    expect((decided.item?.body as { decision?: string }).decision).toBe('reject');
+    // Deciding again is refused by the machine: the command fails with the reason.
+    await respond(f.bob.credential.token, 'a2', { itemId: approval.itemId, decision: 'allow_once' });
+    await until(
+        async () => (await f.chatOf(f.alice.token, chatId)).commands.find(c => c.id === 'a2')?.state === 'failed',
+        'second decision refused'
+    );
+
+    // The owner may allow for the rest of the run; a teammate restricted off the machine can no longer respond.
+    await f.api(f.alice.token, 'POST', path('messages'), { commandId: 'm2', text: 'run pwd' });
+    const second = await find('approval', row => (row.item?.body as { state?: string }).state === 'open');
+    await f.api(f.alice.token, 'PATCH', `machines/${f.machineA.id}`, { allowedUserIds: [f.aliceUser.id] });
+    expect(
+        (await respond(f.bob.credential.token, 'b9', { itemId: second.itemId, decision: 'allow_once' })).status
+    ).toBe(404);
+    expect((await respond(f.alice.token, 'o1', { itemId: second.itemId, decision: 'allow_always' })).status).toBe(200);
+    await until(async () => asking.decisions.length === 2, 'owner decision reached the agent');
+    expect(asking.decisions[1]).toBe('allow_always');
+}, 90_000);
