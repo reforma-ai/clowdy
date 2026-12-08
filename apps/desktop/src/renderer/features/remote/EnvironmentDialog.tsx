@@ -228,19 +228,23 @@ function EnvironmentForm({
                 <Field
                     label="Host"
                     description={direct ? undefined : 'A host name, SSH target or alias from your ~/.ssh/config'}
-                    placeholder={direct ? '10.0.0.1' : 'deploy@build.example.com'}
+                    placeholder={direct ? '100.64.0.54' : 'deploy@build.example.com'}
                     {...field('host')}
                     onBlur={() => {
                         if (!direct) setFields(normalizeTarget);
                         leave('host')();
                     }}
                 />
-                {direct && <Field label="Port" inputMode="numeric" {...field('port')} />}
+                {direct && <Field label="Port" placeholder="49152" inputMode="numeric" {...field('port')} />}
             </div>
             {direct ? (
                 <>
+                    <Text variant="sm" color="secondary">
+                        Use Tailscale or a similar private network when your machines are on different networks
+                    </Text>
                     <Field
                         label="Server token"
+                        placeholder="64 hexadecimal characters"
                         type="password"
                         value={token}
                         onChange={setToken}

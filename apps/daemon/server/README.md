@@ -12,25 +12,31 @@ Everything here installs for one account, without root. The package is a tarball
 
 ## Install
 
-From a checkout of this repository, with key or agent login to the host (no password prompts):
+The easiest way is from Clowdy:
+
+1. Open **Settings → Machines → Add machine**.
+2. Choose **SSH** and enter your Linux host and login.
+3. Connect and follow the setup prompts.
+
+Use an SSH key that works without a password prompt. Verify the host fingerprint before trusting it. See [host requirements](#what-the-host-needs).
+
+### From the command line
+
+From a checkout of Clowdy, run:
 
 ```sh
 ./clowdy server install me@build-host
-./clowdy server install me@build-host --port 2200 --identity ~/.ssh/id_ed25519
 ```
 
-It asks the host for its architecture, builds the matching package, copies it over `scp`, and runs the installer there. The host key must already be in your `known_hosts`, because the login is in batch mode and ssh cannot ask. Trust a new host first: run `ssh me@build-host` once and check the fingerprint it shows against the host's own, or pass `--ssh-option StrictHostKeyChecking=accept-new`, which records the key at the first connection without asking. Both are trust on first use: whoever answers at that moment is the host you trust from then on, so accept-new suits a throwaway host or a network you trust. A key that later changes is refused with a warning, and accept-new does not override that. Run it again with another `--version`, or `--tarball <file> --version <v>` for a package you built earlier, and it upgrades.
+The command builds and installs the matching package. For a custom SSH port or key, use `--port` or `--identity`. The host key must already be trusted in your `known_hosts`.
 
-By hand, copy a matching server package to the host, then unpack and install it. A package can be built on another machine with `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`); the host does not need a checkout:
+### Manual installation
 
-```sh
-tar -xzf clowdy-server-<version>-linux-<arch>.tar.gz
-./clowdy-server-<version>-linux-<arch>/install.sh
-```
+Download a matching Linux package from [Releases](https://github.com/reforma-ai/clowdy/releases), copy it to the host, unpack it and run its `install.sh`. The installer starts the service for your user without root. To check it, run `~/.local/bin/clowdy-server status`.
 
-The installer puts the `clowdy-server` command in `~/.local/bin`. If that folder is not on the `PATH` of the shell that ran the installer, it says so: open a new login (the default `~/.profile` adds the folder once it exists), or run `~/.local/bin/clowdy-server status`.
+To build a package yourself, use `./clowdy server build [linux-x64|linux-arm64]`; the packages appear in `apps/daemon/dist/server`. Use `--tarball <file> --version <v>` with the install command to install a previously built package.
 
-The installer is idempotent. It copies the release to `~/.local/share/clowdy/server/releases/<version>/`, points `current` at it, links `~/.local/bin/clowdy-server`, writes `~/.config/systemd/user/clowdy-daemon.service`, starts the service, and waits until the daemon answers `/v1/health`.
+For direct access, see [Direct connections on a trusted network](#direct-connections-on-a-trusted-network).
 
 ## Roles
 
