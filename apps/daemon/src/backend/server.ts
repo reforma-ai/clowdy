@@ -15,6 +15,7 @@ import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } fro
 import type { ServerWebSocket } from 'bun';
 import type { TeamGitHubIssuer } from './github';
 import type { BackendExecution } from './tasks';
+import type { BackendWeb } from './web';
 
 const STATUS = { unauthorized: 401, forbidden: 403, invalid: 400, not_found: 404, conflict: 409 } as const;
 
@@ -45,6 +46,8 @@ export interface BackendServeOptions {
     tls?: { cert: string; key: string };
     /** Host names (no port) that requests may be addressed to besides loopback names; the hostname is one of them. */
     allowedHosts?: string[];
+    /** The web pages to serve (`web.ts`); none without it. */
+    web?: BackendWeb;
 }
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -154,6 +157,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         tls,
         allowedHosts = [],
         githubIssuer,
+        web,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
@@ -725,6 +729,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         },
         async fetch(request, server) {
             try {
+                // The static pages answer before the API's guards: no credential, no protocol header, and module scripts carry an
+                // `Origin`. Only their exact paths, to GET and HEAD, from an allowed host; anything else meets the guards below.
+                if (web && hostAllowed(request.headers.get('host'))) {
+                    const page = web.respond(request.method, new URL(request.url).pathname);
+                    if (page) return page;
+                }
                 if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
                     throw new BackendError('forbidden');
                 if (request.headers.get('x-clowdy-backend-protocol') !== String(BACKEND_PROTOCOL_VERSION))

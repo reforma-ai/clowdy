@@ -5,7 +5,7 @@
  *
  * The file has two parts. The hand-written entries (Electron, Bun, ripgrep, a font, brand marks) come verbatim from
  * `scripts/licenses-extra.md`. The npm part is generated: every package in the production `dependencies` closure of
- * `apps/desktop` and `apps/daemon`, one row each, then each distinct license text once.
+ * `apps/desktop`, `apps/daemon` and `apps/web`, one row each, then each distinct license text once.
  *
  * The walk reads `package.json` files the way Node resolves them (the requiring package's own `node_modules`, then the
  * hoisted root one; `bunfig.toml` hoists). It follows workspace packages (our own code, `@clowdy/*`) into their
@@ -18,8 +18,8 @@ import path from 'node:path';
 const OUTPUT = 'THIRD-PARTY-LICENSES.md';
 const EXTRA = 'scripts/licenses-extra.md';
 
-/** The packages whose dependencies ship in the app: the Electron app (renderer, main) and the daemon. */
-const ROOTS = ['apps/desktop', 'apps/daemon'];
+/** The packages whose dependencies ship: the Electron app (renderer, main), the daemon, and the backend's web pages (server package). */
+const ROOTS = ['apps/desktop', 'apps/daemon', 'apps/web'];
 
 /** Never listed as an npm package: it has a hand-written entry (Electron and Chromium). */
 const HAND_WRITTEN = new Set(['electron']);
@@ -519,7 +519,7 @@ function renderPackages(rows: Row[]): string {
     const lines = [
         '## npm packages',
         '',
-        `${rows.length} packages from the production dependencies of the desktop app and the daemon, with the license each declares in its \`package.json\`. The copyright column is the notice from the package's own license file, line by line.`,
+        `${rows.length} packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its \`package.json\`. The copyright column is the notice from the package's own license file, line by line.`,
         '',
         '| Package | Version | License | Copyright | Source |',
         '| --- | --- | --- | --- | --- |',

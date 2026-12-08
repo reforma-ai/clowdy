@@ -5,6 +5,7 @@ import { acquireLock } from '../instance';
 import { configuredGitHubIssuer } from './githubExecution';
 import { startBackend } from './server';
 import { BackendStore } from './store';
+import { loadBackendWeb } from './web';
 
 /** Set by `scripts/bundle.ts`: the version of the app bundle this backend was built into; absent when run from the sources. */
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
@@ -48,12 +49,18 @@ try {
         .split(',')
         .map(host => host.trim())
         .filter(Boolean);
+    // The web pages: `CLOWDY_BACKEND_WEB_DIR`, else the server package's `web/` beside `daemon/backend.js`. The desktop app's bundle
+    // and a run from the sources have none, so they serve no page. A folder named on purpose must hold a build.
+    const webDirectory = process.env.CLOWDY_BACKEND_WEB_DIR?.trim();
+    const web = loadBackendWeb(resolve(webDirectory || join(import.meta.dir, '..', 'web')));
+    if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
     server = startBackend(store, {
         port,
         hostname,
         ...(cert && key && { tls: { cert: readFileSync(cert, 'utf8'), key: readFileSync(key, 'utf8') } }),
         allowedHosts,
         githubIssuer: configuredGitHubIssuer(store),
+        web,
     });
     const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;
     const url = `${cert ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${server.port}`;
