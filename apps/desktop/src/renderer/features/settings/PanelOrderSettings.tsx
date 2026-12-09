@@ -2,8 +2,11 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
+import { Switch } from '@clowdy/components/Switch';
+import { Text } from '@clowdy/components/Text';
 
 import { PressesHotkey } from '../../hotkeys';
+import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { SIDE_PANEL_TAB_LABELS } from '../sidePanel/commands';
 import { panelOrder } from '../sidePanel/panelOrder';
 import { SIDE_PANEL_TAB_ICONS } from '../sidePanel/tabIcons';
@@ -11,7 +14,23 @@ import { SIDE_PANEL_TAB_ICONS } from '../sidePanel/tabIcons';
 /** The rail's order and the digit assigned to each position. */
 export function PanelOrderSettings() {
     return (
-        <SettingsLayout.Section title="Side panel" description="Drag to reorder tabs and their shortcuts">
+        <SettingsLayout.Section title="Side panel">
+            <SettingsLayout.Card>
+                <SettingsLayout.Row
+                    title="Always show chat info"
+                    description="Show chat info when no other side panel is open"
+                >
+                    <Switch
+                        aria-label="Always show chat info"
+                        size="sm"
+                        isSelected={alwaysShowInfo.enabled}
+                        onChange={enabled => alwaysShowInfo.setEnabled(enabled)}
+                    />
+                </SettingsLayout.Row>
+            </SettingsLayout.Card>
+            <Text variant="sm" color="secondary">
+                Drag to reorder tabs and their shortcuts
+            </Text>
             <SortableList
                 aria-label="Side panel order"
                 items={panelOrder.order}

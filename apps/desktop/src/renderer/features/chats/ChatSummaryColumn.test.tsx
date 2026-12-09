@@ -139,6 +139,7 @@ const press = (target: Element) =>
 const changeUi = (change: () => void) => act(async () => change());
 
 beforeEach(async () => {
+    alwaysShowInfo.setEnabled(false);
     store = new RootStore(new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) }), {
         storage: memoryStorage(),
     });
@@ -150,7 +151,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-    alwaysShowInfo.setEnabled(false);
     act(() => reactRoot.unmount());
     container.remove();
     store.dispose();

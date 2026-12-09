@@ -17,6 +17,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { FloatingSideChats } from '../sideChats/FloatingSideChats';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { alwaysShowInfo } from './alwaysShowInfo';
 import { railLabels } from './railLabelsPreference';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
@@ -133,6 +134,7 @@ async function draw(element: React.ReactElement) {
 }
 
 beforeEach(async () => {
+    alwaysShowInfo.setEnabled(false);
     // Local storage of the test window would carry a width and an open panel from one test to the next.
     store = new RootStore(new FixtureTransport(), { storage: memory() });
     await store.load();
