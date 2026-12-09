@@ -191,7 +191,7 @@ describe('agent commands', () => {
         h.ok('agents.setPermission', { preset: 'auto' });
 
         expect(await presets('claude')).toMatchObject({ global: 'auto', effective: 'auto' });
-        // `mine` has no Approve for me and a choice of its own: the choice stands.
+        // `mine` has no Smart approval and a choice of its own: the choice stands.
         expect(await presets('mine')).toMatchObject({ global: 'auto', effective: 'ask', value: 'ask' });
         expect(await presets('opencode')).toMatchObject({ global: 'auto', effective: 'full' });
 

@@ -1399,7 +1399,7 @@ describe('FixtureTransport agents', () => {
         expect(agents.codex?.permissions?.presets.map(preset => preset.name)).toEqual([
             'Ask for approval',
             'Accept edits',
-            'Approve for me',
+            'Smart approval',
             'Full access',
         ]);
         expect(agents.cursor?.permissions?.presets.map(preset => preset.id)).toEqual(['ask', 'full']);
@@ -1429,7 +1429,7 @@ describe('FixtureTransport agents', () => {
 
         expect(agents.claude?.permissions).toMatchObject({ global: 'auto', effective: 'auto' });
         expect(agents.codex?.permissions).toMatchObject({ global: 'auto', effective: 'accept-edits' });
-        // Cursor has the pair only: no Approve for me, so Full access.
+        // Cursor has the pair only: no Smart approval, so Full access.
         expect(agents.cursor?.permissions).toMatchObject({ global: 'auto', effective: 'full' });
 
         await transport.command({ type: 'agents.setPermission', preset: 'ask' });

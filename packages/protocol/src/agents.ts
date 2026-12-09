@@ -252,7 +252,7 @@ export type PermissionPresetId = (typeof PERMISSION_PRESETS)[number];
 export const PERMISSION_PRESET_NAMES: Record<PermissionPresetId, string> = {
     ask: 'Ask for approval',
     'accept-edits': 'Accept edits',
-    auto: 'Approve for me',
+    auto: 'Smart approval',
     full: 'Full access',
 };
 
@@ -272,7 +272,7 @@ export type GlobalPermissionPresetId = (typeof GLOBAL_PERMISSION_PRESETS)[number
 export const DEFAULT_GLOBAL_PERMISSION: GlobalPermissionPresetId = 'full';
 
 /**
- * The preset an agent runs on when the person chose none for it: the global choice, Approve for me when Accept edits is unavailable, or Full access where the agent has no such preset (an agent that cannot
+ * The preset an agent runs on when the person chose none for it: the global choice, Smart approval when Accept edits is unavailable, or Full access where the agent has no such preset (an agent that cannot
  * decide what is risky allows it all). An agent that offers no Full access either runs on the first preset it offers.
  */
 export function followedPreset(

@@ -452,7 +452,7 @@ describe.each(PROTOCOLS)('an agent the person has chosen no preset for, through 
         expect(asked).toEqual([]);
     });
 
-    test('Claude Code follows the global choice: Approve for me sets its mode and has its requests put to the person', async () => {
+    test('Claude Code follows the global choice: Smart approval sets its mode and has its requests put to the person', async () => {
         const auto = agentOn({ permissions: claude.permissions });
 
         auto.registry.setGlobalPermission('auto');
