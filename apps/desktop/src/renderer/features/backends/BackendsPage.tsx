@@ -108,6 +108,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
         void bridge.cancelSignIn().catch(error => toast.error({ message: reasonOf(error) }));
     };
     const signedOut = connection.status === 'signedOut';
+    const ssh = !!connection.ssh;
     const needsSignIn = !local && (signedOut || connection.status === 'unauthorized');
 
     return (
@@ -123,6 +124,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                 description={
                     <span className={styles.address}>
                         {connection.url}
+                        {connection.ssh && ` via SSH ${connection.ssh.host}`}
                         {connection.user && ` as ${connection.user.name}`}
                         {status.detail && (
                             <Text
@@ -144,8 +146,14 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                             bridge={bridge}
                             connectionId={connection.id}
                             label="Manage backend"
-                            disabled={connection.status !== 'connected'}
-                            disabledReason={needsSignIn ? 'Sign in first' : 'Available when the backend is connected'}
+                            disabled={ssh || connection.status !== 'connected'}
+                            disabledReason={
+                                ssh
+                                    ? 'Browser administration is unavailable over SSH'
+                                    : needsSignIn
+                                      ? 'Sign in first'
+                                      : 'Available when the backend is connected'
+                            }
                         />
                     )}
                     {signingIn && (
@@ -153,7 +161,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                             code={pending?.connectionId === connection.id ? pending.verificationCode : undefined}
                         />
                     )}
-                    {needsSignIn && (
+                    {needsSignIn && !ssh && (
                         <>
                             {signingIn && (
                                 <Button variant="bordered" color="secondary" size="sm" onPress={cancelSignIn}>
@@ -200,7 +208,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                                 size="sm"
                                 iconOnly
                                 aria-label={`Rename ${connection.name}`}
-                                tooltip="Rename"
+                                tooltip={ssh ? 'Edit' : 'Rename'}
                                 onPress={() => openRenameBackendDialog(bridge, connection)}
                             >
                                 <EditPen />

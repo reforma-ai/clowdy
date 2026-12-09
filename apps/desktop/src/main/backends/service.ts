@@ -6,6 +6,7 @@ import { type BackendTarget, callBackend } from './client';
 import { newBackendConnectionId } from './ids';
 import { BACKEND_TOKEN, type BackendSecrets } from './secrets';
 import { DesktopSignIn, isCancelled, revokeOwnCredential, type SignedIn } from './signIn';
+import { BackendTunnels, checkBackendSsh } from './ssh';
 import { type ConnectionStore, type StoredConnection } from './store';
 
 import type {
@@ -124,6 +125,7 @@ interface Entry {
 }
 
 export interface BackendServiceDeps {
+    tunnels?: BackendTunnels;
     store: ConnectionStore;
     secrets: BackendSecrets;
     /** Starts or finds the local backend; resolves with what is there. */
@@ -150,6 +152,8 @@ interface SignInAttempt {
  * the page names a connection by its id and main adds the bearer (`request`). A status follows what the last request found.
  */
 export class BackendService implements BackendsBridge {
+    readonly #tunnels?: BackendTunnels;
+    readonly #blocked = new Set<string>();
     readonly #store: ConnectionStore;
     readonly #secrets: BackendSecrets;
     readonly #startLocal: () => Promise<LocalBackendResult>;
@@ -167,7 +171,11 @@ export class BackendService implements BackendsBridge {
     #pending: BackendSignInPending | null = null;
     readonly #signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     /** Saving a signed-in credential and signing out run one at a time. */
+    #closed = false;
+    #revision = 0;
+    readonly #abort = new AbortController();
     #credentialQueue: Promise<unknown> = Promise.resolve();
+    readonly #shared = new Set<Promise<void>>();
     #local: Entry & { url: string; token: string | null; networkUrl?: string } = {
         status: 'starting',
         backendId: null,
@@ -179,6 +187,7 @@ export class BackendService implements BackendsBridge {
 
     constructor({
         store,
+        tunnels,
         secrets,
         startLocal,
         daemon = async () => undefined,
@@ -187,10 +196,20 @@ export class BackendService implements BackendsBridge {
         wait,
         log = () => undefined,
     }: BackendServiceDeps) {
+        this.#tunnels = tunnels;
         this.#store = store;
         this.#secrets = secrets;
         this.#startLocal = startLocal;
-        this.#call = call;
+        this.#call = (target, request) => {
+            if (this.#closed) return Promise.reject(new BackendInputError('Backend connections are shutting down'));
+            return call(
+                {
+                    ...target,
+                    signal: target.signal ? AbortSignal.any([target.signal, this.#abort.signal]) : this.#abort.signal,
+                },
+                request
+            );
+        };
         this.#daemon = daemon;
         this.#openBrowser = openBrowser;
         this.#wait = wait;
@@ -199,9 +218,21 @@ export class BackendService implements BackendsBridge {
 
     /** Starts the local backend and checks every saved connection, in the background. Never rejects. */
     start(): Promise<void> {
+        return this.#concurrent(() => this.#start());
+    }
+
+    #start(): Promise<void> {
         const remotes = this.#store.list().map(c => this.#check(c.id));
 
         return Promise.all([this.#runLocal(), ...remotes]).then(() => undefined);
+    }
+
+    dispose(): void {
+        this.#closed = true;
+        this.#revision++;
+        this.#abort.abort();
+        void this.#signIn?.flow.cancel();
+        this.#tunnels?.dispose();
     }
 
     list(): Promise<BackendConnection[]> {
@@ -215,6 +246,14 @@ export class BackendService implements BackendsBridge {
     }
 
     async addRemote(input: BackendRemoteInput): Promise<BackendConnection> {
+        return this.#exclusive(() => {
+            this.#revision++;
+            void this.#signIn?.flow.cancel();
+            return this.#addRemote(input);
+        });
+    }
+
+    async #addRemote(input: BackendRemoteInput): Promise<BackendConnection> {
         if (typeof input !== 'object' || input === null) throw new BackendInputError('Enter the backend details');
 
         const name = checkName(input.name);
@@ -225,45 +264,99 @@ export class BackendService implements BackendsBridge {
 
         const ca = checkCa(input.ca);
 
-        const target: BackendTarget = { url, token, ca };
-        const identity = await this.#identity(target);
-
-        if (identity.backendId === this.#local.backendId) {
-            throw new BackendInputError("That is this computer's own backend");
-        }
-
-        const userId = (identity.principal as { userId: string }).userId;
-
-        if (this.#store.list().some(c => c.backendId === identity.backendId && c.userId === userId)) {
-            throw new BackendInputError('This backend is already connected with that member');
-        }
-
-        const userName = await this.#userName(target, userId);
-        const id = newBackendConnectionId(candidate => this.#store.get(candidate) !== undefined);
-        const stored: StoredConnection = { id, name, url, ca, backendId: identity.backendId, userId, userName };
-
-        await this.#secrets.save(id, token);
-
+        const existing = input.id === undefined ? undefined : this.#remote(input.id);
+        const id = existing?.id ?? newBackendConnectionId(candidate => this.#store.get(candidate) !== undefined);
+        const ssh = input.ssh === undefined ? undefined : checkBackendSsh(input.ssh);
+        if (ssh && !this.#tunnels) throw new BackendInputError('SSH transport is unavailable');
+        if (existing) this.#tunnels?.close(id);
+        const endpoint = ssh ? await this.#tunnels!.open(id, ssh, url, input.fingerprint) : url;
+        const target: BackendTarget = { url: endpoint, token, ca, ...(ssh && { signal: this.#tunnels!.signal(id) }) };
         try {
-            await this.#store.save(stored);
-        } catch (error) {
-            await this.#secrets.remove(id).catch(() => undefined);
+            const identity = await this.#identity(target);
 
+            if (identity.backendId === this.#local.backendId) {
+                throw new BackendInputError("That is this computer's own backend");
+            }
+
+            const userId = (identity.principal as { userId: string }).userId;
+            if (existing && (identity.backendId !== existing.backendId || userId !== existing.userId)) {
+                throw new BackendInputError('Backend or account identity changed');
+            }
+
+            if (
+                this.#store.list().some(c => c.id !== id && c.backendId === identity.backendId && c.userId === userId)
+            ) {
+                throw new BackendInputError('This backend is already connected with that member');
+            }
+
+            const userName = await this.#userName(target, userId);
+            const stored: StoredConnection = {
+                id,
+                name,
+                url,
+                ca,
+                backendId: identity.backendId,
+                userId,
+                userName,
+                ...(ssh && { ssh }),
+            };
+
+            this.#assertOpen();
+            const previous = existing ? await this.#secrets.get(id) : undefined;
+            await this.#secrets.beginUpdate(id);
+            try {
+                await this.#secrets.save(id, token);
+            } catch (error) {
+                await this.#secrets.finishUpdate(id);
+                throw error;
+            }
+
+            try {
+                this.#assertOpen();
+                await this.#store.save(stored);
+                // The edit matched the stored backend and account again, so the quarantine that an earlier mismatch set ends here.
+                this.#blocked.delete(id);
+            } catch (error) {
+                const restore = previous ? this.#secrets.save(id, previous) : this.#secrets.remove(id);
+                await restore
+                    .then(() => this.#secrets.finishUpdate(id))
+                    .catch(async () => {
+                        this.#blocked.add(id);
+                        this.#tokens.delete(id);
+                        await this.#secrets.remove(id).catch(() => undefined);
+                        await this.#store
+                            .save({ ...(existing ?? stored), identityRejected: true })
+                            .catch(() => undefined);
+                    });
+
+                throw error;
+            }
+
+            await this.#secrets.finishUpdate(id);
+            this.#tokens.set(id, token);
+            this.#entries.set(id, {
+                status: 'connected',
+                backendId: identity.backendId,
+                user: { id: userId, name: userName },
+            });
+            this.#emit();
+
+            return this.#connection(stored);
+        } catch (error) {
+            this.#tunnels?.close(id);
             throw error;
         }
-
-        this.#tokens.set(id, token);
-        this.#entries.set(id, {
-            status: 'connected',
-            backendId: identity.backendId,
-            user: { id: userId, name: userName },
-        });
-        this.#emit();
-
-        return this.#connection(stored);
     }
 
     async rename(id: string, name: string): Promise<BackendConnection> {
+        return this.#exclusive(() => {
+            this.#revision++;
+            void this.#signIn?.flow.cancel();
+            return this.#rename(id, name);
+        });
+    }
+
+    async #rename(id: string, name: string): Promise<BackendConnection> {
         const stored = this.#remote(id);
         const next = { ...stored, name: checkName(name) };
 
@@ -274,13 +367,21 @@ export class BackendService implements BackendsBridge {
     }
 
     async remove(id: string): Promise<void> {
+        return this.#exclusive(() => {
+            this.#revision++;
+            void this.#signIn?.flow.cancel();
+            return this.#remove(id);
+        });
+    }
+
+    async #remove(id: string): Promise<void> {
         if (id === LOCAL_BACKEND_CONNECTION_ID)
             throw new BackendInputError('The backend of this computer cannot be removed');
 
         this.#remote(id);
 
         // A sign-in that completes first saves its credential, which the removal below then forgets with the connection.
-        if (this.#signIn?.connectionId === id) await this.cancelSignIn();
+        if (this.#signIn?.connectionId === id) void this.#signIn.flow.cancel();
 
         const stored = this.#remote(id);
 
@@ -299,12 +400,22 @@ export class BackendService implements BackendsBridge {
 
         await this.#store.remove(id);
         await this.#secrets.remove(id);
+        await this.#secrets.finishUpdate(id);
         this.#tokens.delete(id);
         this.#entries.delete(id);
+        this.#tunnels?.close(id);
         this.#emit();
     }
 
     async leave(id: string): Promise<BackendConnection> {
+        return this.#exclusive(() => {
+            this.#revision++;
+            void this.#signIn?.flow.cancel();
+            return this.#leaveById(id);
+        });
+    }
+
+    async #leaveById(id: string): Promise<BackendConnection> {
         if (id === LOCAL_BACKEND_CONNECTION_ID) {
             throw new BackendInputError('This computer is always paired with its own backend');
         }
@@ -313,6 +424,10 @@ export class BackendService implements BackendsBridge {
     }
 
     async retry(id: string): Promise<BackendConnection> {
+        return this.#concurrent(() => this.#retry(id));
+    }
+
+    async #retry(id: string): Promise<BackendConnection> {
         if (id === LOCAL_BACKEND_CONNECTION_ID) {
             this.#local = { ...this.#local, status: 'starting', detail: undefined };
             this.#emit();
@@ -331,10 +446,22 @@ export class BackendService implements BackendsBridge {
     }
 
     async request<T = unknown>(request: BackendRequest): Promise<BackendResponse<T>> {
+        return this.#concurrent(() => this.#request<T>(request));
+    }
+
+    async #request<T = unknown>(request: BackendRequest): Promise<BackendResponse<T>> {
         if (typeof request !== 'object' || request === null) throw new BackendInputError('The request is not valid');
 
         const { connectionId, method, body } = request;
         const path = checkBackendPath(request.path);
+        if (
+            typeof connectionId === 'string' &&
+            connectionId !== LOCAL_BACKEND_CONNECTION_ID &&
+            this.#store.get(connectionId)?.ssh &&
+            path.split('?')[0]!.replace(/\/+$/, '').toLowerCase() === '/v1/pairings'
+        ) {
+            throw new BackendInputError('Machine enrollment requires an independently reachable backend address');
+        }
 
         if (!BACKEND_METHODS.includes(method)) throw new BackendInputError('The request method is not valid');
 
@@ -359,6 +486,7 @@ export class BackendService implements BackendsBridge {
 
     async signIn(input: BackendSignInInput): Promise<BackendConnection> {
         if (typeof input !== 'object' || input === null) throw new BackendInputError('Enter the backend details');
+        if ('ssh' in input) throw new BackendInputError('Browser sign-in is unavailable over SSH');
 
         let target: { url: string; ca: string | null; name: string; existing?: StoredConnection };
 
@@ -368,6 +496,8 @@ export class BackendService implements BackendsBridge {
             }
 
             const existing = this.#remote(input.connectionId);
+            if (existing.ssh)
+                throw new BackendInputError('Browser sign-in is unavailable over SSH; use a member credential');
 
             target = { url: existing.url, ca: existing.ca, name: existing.name, existing };
         } else {
@@ -378,6 +508,8 @@ export class BackendService implements BackendsBridge {
         // Two starts at once each wait here: the loop keeps a second one from slipping in beside the first.
         while (this.#signIn) await this.cancelSignIn();
 
+        this.#assertOpen();
+        const revision = this.#revision;
         const { existing } = target;
         const flow = new DesktopSignIn({
             url: target.url,
@@ -402,7 +534,14 @@ export class BackendService implements BackendsBridge {
         const attempt: SignInAttempt = {
             flow,
             ...(existing && { connectionId: existing.id }),
-            finished: flow.done.then(signed => this.#exclusive(() => this.#saveSignedIn(signed, target))),
+            finished: flow.done.then(signed =>
+                this.#exclusive(() => {
+                    if (revision !== this.#revision)
+                        throw new BackendInputError('Backend connections changed while signing in');
+                    this.#revision++;
+                    return this.#saveSignedIn(signed, target);
+                })
+            ),
         };
 
         this.#signIn = attempt;
@@ -469,9 +608,10 @@ export class BackendService implements BackendsBridge {
 
         this.#remote(id);
 
-        if (this.#signIn?.connectionId === id) await this.cancelSignIn();
+        if (this.#signIn?.connectionId === id) void this.#signIn.flow.cancel();
 
         return this.#exclusive(async () => {
+            this.#revision++;
             const stored = this.#remote(id);
             let token = this.#tokens.get(id);
 
@@ -487,7 +627,9 @@ export class BackendService implements BackendsBridge {
             }
 
             if (token) {
-                const outcome = await revokeOwnCredential(this.#call, { url: stored.url, ca: stored.ca, token });
+                const resolved = await this.#target(id);
+                if ('failure' in resolved) throw new BackendInputError('Cannot verify the backend for sign-out');
+                const outcome = await revokeOwnCredential(this.#call, resolved.target);
 
                 // Offline or refused: keep the credential, so Sign out can be tried again when the backend answers.
                 if (outcome === 'failed') {
@@ -497,6 +639,7 @@ export class BackendService implements BackendsBridge {
 
             await this.#secrets.remove(id);
             this.#tokens.delete(id);
+            this.#tunnels?.close(id);
             this.#entries.set(id, { ...this.#entry(id), status: 'signedOut', detail: SIGNED_OUT_DETAIL });
             this.#emit();
 
@@ -504,12 +647,41 @@ export class BackendService implements BackendsBridge {
         });
     }
 
+    #assertOpen(): void {
+        if (this.#closed) throw new BackendInputError('Backend connections are shutting down');
+    }
+
+    /** Runs alone: after every earlier operation, before every later one. */
     #exclusive<T>(operation: () => Promise<T>): Promise<T> {
-        const result = this.#credentialQueue.then(operation);
+        const result = this.#credentialQueue.then(async () => {
+            await Promise.all(this.#shared);
+            this.#assertOpen();
+            return operation();
+        });
 
         this.#credentialQueue = result.catch(() => undefined);
 
         return result;
+    }
+
+    /**
+     * Runs beside other shared operations, so a slow or dead backend does not hold up requests to the others, but never
+     * across an exclusive one: a request finishes before a later edit or removal starts, and one queued behind them runs after.
+     */
+    async #concurrent<T>(operation: () => Promise<T>): Promise<T> {
+        await this.#credentialQueue;
+        this.#assertOpen();
+
+        const running = operation();
+        const settled = running.then(
+            () => undefined,
+            () => undefined
+        );
+
+        this.#shared.add(settled);
+        void settled.then(() => this.#shared.delete(settled));
+
+        return running;
     }
 
     /**
@@ -540,6 +712,10 @@ export class BackendService implements BackendsBridge {
             return refuse(new BackendInputError('That connection was removed while signing in'));
         }
 
+        if (current && (current.backendId !== signed.backendId || current.userId !== userId)) {
+            return refuse(new BackendInputError('Backend or account identity changed'));
+        }
+
         const twin = this.#store
             .list()
             .find(c => c.backendId === signed.backendId && c.userId === userId && c.id !== current?.id);
@@ -567,22 +743,34 @@ export class BackendService implements BackendsBridge {
             : undefined;
 
         // A locked keychain: the old credential stays as it was and the sign-in can be tried again once it is unlocked.
-        await this.#secrets.save(stored.id, signed.token).catch(refuse);
+        this.#assertOpen();
+        await this.#secrets.beginUpdate(stored.id);
+        await this.#secrets.save(stored.id, signed.token).catch(async error => {
+            await this.#secrets.finishUpdate(stored.id);
+            return refuse(error);
+        });
 
         try {
+            this.#assertOpen();
             await this.#store.save(stored);
         } catch (error) {
             // Put the credential file back as it was: the old credential, or none for a new connection.
             const restored = previous ? this.#secrets.save(stored.id, previous) : this.#secrets.remove(stored.id);
 
-            await restored.catch(cause =>
-                this.#log(`Restoring a credential failed: ${cause instanceof Error ? cause.message : String(cause)}`)
-            );
+            await restored
+                .then(() => this.#secrets.finishUpdate(stored.id))
+                .catch(async () => {
+                    this.#blocked.add(stored.id);
+                    this.#tokens.delete(stored.id);
+                    await this.#secrets.remove(stored.id).catch(() => undefined);
+                    await this.#store.save({ ...(base ?? stored), identityRejected: true }).catch(() => undefined);
+                });
             if (!previous) this.#tokens.delete(stored.id);
 
             return refuse(error);
         }
 
+        await this.#secrets.finishUpdate(stored.id);
         this.#tokens.set(stored.id, signed.token);
         this.#entries.set(stored.id, {
             status: 'connected',
@@ -607,6 +795,15 @@ export class BackendService implements BackendsBridge {
     }
 
     async openAdministration(id: string, scope?: { organizationId: string; spaceId?: string }): Promise<void> {
+        return this.#exclusive(() => {
+            return this.#openAdministration(id, scope);
+        });
+    }
+
+    async #openAdministration(id: string, scope?: { organizationId: string; spaceId?: string }): Promise<void> {
+        if (id !== LOCAL_BACKEND_CONNECTION_ID && this.#remote(id).ssh) {
+            throw new BackendInputError('Browser administration is unavailable over SSH');
+        }
         const connection = this.#connections().find(value => value.id === id);
         if (!connection || connection.status !== 'connected' || !connection.backendId)
             throw new BackendInputError('Backend administration unavailable: connect the backend first');
@@ -690,6 +887,7 @@ export class BackendService implements BackendsBridge {
             kind: 'remote',
             name: stored.name,
             url: stored.url,
+            ...(stored.ssh && { ssh: stored.ssh }),
             backendId: entry.backendId ?? stored.backendId,
             user: entry.user ?? { id: stored.userId, name: stored.userName ?? stored.userId },
             ca: stored.ca,
@@ -767,39 +965,69 @@ export class BackendService implements BackendsBridge {
         }
 
         const stored = this.#remote(id);
-        let token = this.#tokens.get(id);
+        let token: string | undefined;
 
-        if (!token) {
-            try {
-                token = await this.#secrets.get(id);
-            } catch (error) {
-                this.#set(id, {
-                    status: 'unauthorized',
-                    detail: error instanceof Error ? error.message : 'The credential cannot be read',
-                });
+        // Always from the durable store, not the cache: an interrupted credential update must refuse every request.
+        try {
+            token = await this.#secrets.get(id);
+        } catch (error) {
+            this.#set(id, {
+                status: 'unauthorized',
+                detail: error instanceof Error ? error.message : 'The credential cannot be read',
+            });
 
-                return {
-                    failure: {
-                        ok: false,
-                        status: 401,
-                        error: 'unauthorized',
-                        message: 'The credential cannot be read',
-                    },
-                };
-            }
-
-            if (!token) {
-                this.#set(id, { status: 'signedOut', detail: SIGNED_OUT_DETAIL });
-
-                return {
-                    failure: { ok: false, status: 401, error: 'unauthorized', message: SIGNED_OUT_DETAIL },
-                };
-            }
-
-            this.#tokens.set(id, token);
+            return {
+                failure: {
+                    ok: false,
+                    status: 401,
+                    error: 'unauthorized',
+                    message: 'The credential cannot be read',
+                },
+            };
         }
 
-        return { target: { url: stored.url, token, ca: stored.ca } };
+        if (!token) {
+            this.#set(id, { status: 'signedOut', detail: SIGNED_OUT_DETAIL });
+
+            return {
+                failure: { ok: false, status: 401, error: 'unauthorized', message: SIGNED_OUT_DETAIL },
+            };
+        }
+
+        this.#tokens.set(id, token);
+
+        if (stored.identityRejected || this.#blocked.has(id)) {
+            this.#set(id, { status: 'unauthorized', detail: 'Backend or account identity changed' });
+            return { failure: { ok: false, status: 401, error: 'unauthorized' } };
+        }
+        try {
+            const url = stored.ssh ? await this.#tunnels!.open(id, stored.ssh, stored.url) : stored.url;
+            const target = { url, token, ca: stored.ca, ...(stored.ssh && { signal: this.#tunnels!.signal(id) }) };
+            if (stored.ssh) {
+                const identity = await this.#identity(target);
+                if (
+                    identity.backendId !== stored.backendId ||
+                    identity.principal.kind !== 'client' ||
+                    identity.principal.userId !== stored.userId
+                ) {
+                    this.#blocked.add(id);
+                    await this.#store.save({ ...stored, identityRejected: true });
+                    this.#tunnels?.close(id);
+                    this.#set(id, { status: 'unauthorized', detail: 'Backend or account identity changed' });
+                    return { failure: { ok: false, status: 401, error: 'unauthorized' } };
+                }
+            }
+            return { target };
+        } catch (error) {
+            if (error instanceof BackendCheckError && error.status === 'unauthorized') {
+                this.#set(id, { status: 'unauthorized', detail: error.message });
+                return { failure: { ok: false, status: 401, error: 'unauthorized', message: error.message } };
+            }
+
+            const message = error instanceof Error ? error.message : 'SSH connection failed';
+            this.#set(id, { status: 'unreachable', detail: message });
+            return { failure: { ok: false, status: 0, error: 'unreachable', message } };
+        }
     }
 
     // ---- leaving
@@ -966,7 +1194,20 @@ export class BackendService implements BackendsBridge {
 
             if (!stored) return;
 
-            if (identity.backendId !== stored.backendId) {
+            if (stored.ssh) {
+                // A tunnel must keep reaching the same backend and member: a mismatch is a quarantine only a removal or edit ends.
+                if (
+                    identity.backendId !== stored.backendId ||
+                    (identity.principal as { userId: string }).userId !== stored.userId
+                ) {
+                    this.#blocked.add(id);
+                    await this.#store.save({ ...stored, identityRejected: true });
+                    this.#tunnels?.close(id);
+                    this.#set(id, { status: 'unauthorized', detail: 'Backend or account identity changed' });
+
+                    return;
+                }
+            } else if (identity.backendId !== stored.backendId) {
                 this.#set(id, { status: 'unauthorized', detail: 'This address now answers as another backend' });
 
                 return;

@@ -29,10 +29,18 @@ export type BackendConnectionStatus =
     | 'unavailable'
     | 'signedOut';
 
+export interface BackendSsh {
+    host: string;
+    user?: string;
+    port?: number;
+    identityFile?: string;
+}
+
 export interface BackendConnection {
     /** Desktop-local id of the connection (`local` for the local one). Never a backend's own id. */
     id: string;
     kind: BackendConnectionKind;
+    ssh?: BackendSsh;
     /** What the person called it; `This computer` for the local one. */
     name: string;
     /** Base URL without a trailing slash: `http://127.0.0.1:<port>` for the local one, `https://…` for a remote one. */
@@ -58,6 +66,9 @@ export interface BackendConnection {
 
 /** Adding a self-hosted backend. The token is a member credential printed by `admin.ts user-create`. */
 export interface BackendRemoteInput {
+    id?: string;
+    ssh?: BackendSsh;
+    fingerprint?: string;
     name: string;
     url: string;
     token: string;

@@ -29,6 +29,7 @@ export async function createPairing(store: Backends, connection: BackendConnecti
  * its membership and nothing is asked. Answers the machine's id.
  */
 export async function pairThisComputer(store: Backends, connection: BackendConnection): Promise<string> {
+    if (connection.ssh) throw new Error('Machine enrollment requires an independently reachable backend address');
     const { transport } = store;
 
     if (!transport) throw new Error('This app is not connected to a daemon');

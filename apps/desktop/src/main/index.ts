@@ -691,6 +691,7 @@ function start(): void {
                 .filter(window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin))
                 .forEach(window => window.webContents.send(channel, value));
 
+        app.on('will-quit', () => backends.dispose());
         backends.onChange(connections => toAppWindows(BACKEND_CHANNELS.changed, connections));
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
 

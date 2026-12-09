@@ -9,6 +9,7 @@ export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 export interface BackendTarget {
     url: string;
+    signal?: AbortSignal;
     /** The bearer; absent for the desktop authorization routes, which carry their own proof in the body. */
     token?: string;
     /** PEM of the certificate authority to trust, for a self-signed backend. */
@@ -45,7 +46,7 @@ function parse(text: string): unknown {
  * and no redirect followed (a redirect would carry the credential somewhere else). A transport failure is `status: 0`.
  */
 export function callBackend(
-    { url, token, ca }: BackendTarget,
+    { url, token, ca, signal }: BackendTarget,
     { method, path, body, timeoutMs = BACKEND_TIMEOUT_MS }: BackendCall
 ): Promise<BackendResponse> {
     return new Promise(resolve => {
@@ -87,7 +88,9 @@ export function callBackend(
                     }),
                 },
                 ...(secure && ca && { ca }),
-                signal: AbortSignal.timeout(timeoutMs),
+                signal: signal
+                    ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+                    : AbortSignal.timeout(timeoutMs),
             },
             response => {
                 const status = response.statusCode ?? 0;

@@ -180,6 +180,25 @@ describe('Add backend', () => {
     };
     const submit = () => press(document.body.querySelector('button[type="submit"]'));
 
+    it('adds SSH through the credential flow while preserving the remote address and explicit trust input', async () => {
+        const bridge = await open(undefined, 'browser');
+        await press(buttonNamed(document.body, 'Transport: HTTPS'));
+        await settle();
+        await type(field('SSH host'), 'backend-alias');
+        await type(field('Verified host fingerprint'), 'SHA256:verified');
+        await type(field('URL'), 'http://127.0.0.1:9876');
+        await type(field('Member credential'), 'secret');
+        await submit();
+        expect(bridge.addRemote).toHaveBeenCalledWith({
+            name: '127.0.0.1:9876',
+            url: 'http://127.0.0.1:9876',
+            token: 'secret',
+            ssh: { host: 'backend-alias' },
+            fingerprint: 'SHA256:verified',
+        });
+        expect(bridge.signIn).not.toHaveBeenCalled();
+    });
+
     it('masks the credential and asks for the address and the credential before it sends anything', async () => {
         const bridge = await open();
 

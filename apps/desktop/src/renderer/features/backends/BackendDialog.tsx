@@ -97,6 +97,9 @@ function Field({
 function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
     const { modal } = useModalContext();
     const [mode, setMode] = useState<'browser' | 'credential'>('browser');
+    const [ssh, setSsh] = useState(false);
+    const [host, setHost] = useState('');
+    const [fingerprint, setFingerprint] = useState('');
     const [name, setName] = useState('');
     const [url, setUrl] = useState('');
     const [token, setToken] = useState('');
@@ -108,7 +111,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
     // Read by the cleanup and the rejection handler: a sign-in this form cancelled ends without an error.
     const waitingRef = useRef(false);
     const cancelledRef = useRef(false);
-    const browser = mode === 'browser';
+    const browser = !ssh && mode === 'browser';
     const pending = useSignInPending(bridge);
     const problems = submitted ? backendFieldProblems({ url, token }, !browser) : {};
 
@@ -144,7 +147,11 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                 setWaiting(true);
                 await bridge.signIn(details);
             } else {
-                await bridge.addRemote({ ...details, token: token.trim() });
+                await bridge.addRemote({
+                    ...details,
+                    token: token.trim(),
+                    ...(ssh && { ssh: { host: host.trim() }, fingerprint: fingerprint.trim() || undefined }),
+                });
             }
 
             waitingRef.current = false;
@@ -195,6 +202,31 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                 </>
             }
         >
+            <Button
+                color="secondary"
+                onPress={() => {
+                    setSsh(!ssh);
+                    setFailure('');
+                }}
+            >
+                {ssh ? 'Transport: SSH' : 'Transport: HTTPS'}
+            </Button>
+            {ssh && (
+                <>
+                    <Field
+                        label="SSH host"
+                        description="Host or alias from your SSH config using native keys. First contact requires direct reachability; jump-only hosts are not supported"
+                        value={host}
+                        onChange={edited(setHost)}
+                    />
+                    <Field
+                        label="Verified host fingerprint"
+                        description="First connect to view the fingerprint, verify it independently, then enter it here to confirm"
+                        value={fingerprint}
+                        onChange={edited(setFingerprint)}
+                    />
+                </>
+            )}
             <Field
                 label="Name"
                 description="Defaults to the address"
@@ -205,7 +237,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
             />
             <Field
                 label="URL"
-                placeholder="https://backend.example:8443"
+                placeholder={ssh ? 'http://127.0.0.1:8443' : 'https://backend.example:8443'}
                 error={problems.url}
                 value={url}
                 onChange={edited(setUrl)}
@@ -239,7 +271,7 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
                 </Text>
             )}
             {/* An inline button takes the type around it: the line sets the dialog's small text and the underline marks it as a link. */}
-            {!isPending && (
+            {!isPending && !ssh && (
                 <Text variant="sm">
                     <Button
                         variant="inline"
@@ -262,6 +294,10 @@ function AddBackendForm({ bridge }: { bridge: BackendsBridge }) {
 function RenameBackendForm({ bridge, connection }: { bridge: BackendsBridge; connection: BackendConnection }) {
     const { modal } = useModalContext();
     const [name, setName] = useState(connection.name);
+    const [host, setHost] = useState(connection.ssh?.host ?? '');
+    const [url, setUrl] = useState(connection.url);
+    const [token, setToken] = useState('');
+    const [fingerprint, setFingerprint] = useState('');
     const [failure, setFailure] = useState('');
     const [isPending, setIsPending] = useState(false);
 
@@ -275,7 +311,7 @@ function RenameBackendForm({ bridge, connection }: { bridge: BackendsBridge; con
             return;
         }
 
-        if (next === connection.name) {
+        if (!connection.ssh && next === connection.name) {
             modal.cancel();
             return;
         }
@@ -284,7 +320,17 @@ function RenameBackendForm({ bridge, connection }: { bridge: BackendsBridge; con
         setFailure('');
 
         try {
-            await bridge.rename(connection.id, next);
+            if (connection.ssh) {
+                await bridge.addRemote({
+                    id: connection.id,
+                    name: next,
+                    url: normalizeBackendUrl(url),
+                    token,
+                    ca: connection.ca ?? undefined,
+                    ssh: { ...connection.ssh, host },
+                    fingerprint: fingerprint || undefined,
+                });
+            } else await bridge.rename(connection.id, next);
             modal.cancel();
         } catch (error) {
             setFailure(reasonOf(error));
@@ -295,7 +341,7 @@ function RenameBackendForm({ bridge, connection }: { bridge: BackendsBridge; con
     return (
         <DialogLayout
             className={styles.form}
-            title="Rename backend"
+            title={connection.ssh ? 'Edit SSH backend' : 'Rename backend'}
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="primary" fullWidth isPending={isPending}>
@@ -304,6 +350,14 @@ function RenameBackendForm({ bridge, connection }: { bridge: BackendsBridge; con
             }
         >
             <Field label="Name" autoFocus value={name} onChange={setName} />
+            {connection.ssh && (
+                <>
+                    <Field label="SSH host" value={host} onChange={setHost} />
+                    <Field label="Remote backend URL" value={url} onChange={setUrl} />
+                    <Field label="Member credential" type="password" value={token} onChange={setToken} />
+                    <Field label="Verified host fingerprint" value={fingerprint} onChange={setFingerprint} />
+                </>
+            )}
             {failure && (
                 <Text variant="sm" color="danger" role="alert">
                     {failure}

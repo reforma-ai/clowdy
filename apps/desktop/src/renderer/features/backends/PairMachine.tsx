@@ -37,7 +37,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
     const paired = membershipOn(store.worker.memberships, connection.backendId) !== undefined;
     const local = connection.kind === 'local';
 
-    const enrollmentUrl = local ? connection.networkUrl : connection.url;
+    const enrollmentUrl = connection.ssh ? undefined : local ? connection.networkUrl : connection.url;
 
     const run = async (kind: 'code' | 'self', action: () => Promise<void>) => {
         setRunning(kind);
@@ -65,7 +65,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                             color="secondary"
                             size="sm"
                             isPending={running === 'self'}
-                            isDisabled={running === 'code'}
+                            isDisabled={!!connection.ssh || running === 'code'}
                             onPress={() =>
                                 void run('self', async () => {
                                     await pairThisComputer(store, connection);
@@ -92,6 +92,13 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                     )}
                 </div>
             </SettingsLayout.Row>
+            {connection.ssh && (
+                <SettingsLayout.Block>
+                    <Text variant="sm" color="secondary">
+                        Machine enrollment is unavailable over SSH: a machine needs an address it can reach on its own
+                    </Text>
+                </SettingsLayout.Block>
+            )}
             {paired && (
                 <SettingsLayout.Block>
                     <Text variant="sm" color="secondary">

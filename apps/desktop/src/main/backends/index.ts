@@ -2,6 +2,7 @@ import { hostname } from 'node:os';
 import path from 'node:path';
 
 import { type DaemonContext, type DaemonRuntime, findRunning } from '../daemon';
+import { KnownHosts } from '../remote/trust';
 import { callBackend } from './client';
 import {
     currentBackendContext,
@@ -13,6 +14,7 @@ import {
 } from './localBackend';
 import { BackendSecrets } from './secrets';
 import { BackendService } from './service';
+import { BackendTunnels } from './ssh';
 import { ConnectionStore } from './store';
 
 import type { SecureStorage } from '../remote/directSecrets';
@@ -111,6 +113,7 @@ export async function createBackendService({
 
     return new BackendService({
         store,
+        tunnels: new BackendTunnels(new KnownHosts(path.join(dir, 'ssh_known_hosts'))),
         daemon: daemonCall,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         startLocal,

@@ -130,7 +130,7 @@ function Preferences({ choice }: { choice: SharedSpace }) {
     return (
         <SettingsLayout.Page>
             {/* The backend on this computer has no web pages: the settings below are all there is. */}
-            {backends.bridge && connection.kind !== 'local' && (
+            {backends.bridge && connection.kind !== 'local' && !connection.ssh && (
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         title="Web administration"
