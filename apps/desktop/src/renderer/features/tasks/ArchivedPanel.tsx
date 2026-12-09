@@ -18,6 +18,7 @@ import panelStyles from './DetailPanel.module.css';
 import { LabelsProperty } from './LabelsProperty';
 import { LocationsSection } from './LocationsSection';
 import { ParentProperty } from './ParentProperty';
+import { EstimateProperty, PriorityProperty } from './PriorityProperty';
 import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
 import { StatusProperty } from './StatusProperty';
@@ -105,7 +106,9 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                     </div>
                     <PropertyPills>
                         <StatusProperty statusId={task.statusId} statuses={project.statuses} />
+                        <PriorityProperty priority={task.priority} />
                         <AssigneeProperty task={task} source={project.source} />
+                        <EstimateProperty estimate={task.estimate} />
                         <LabelsProperty task={task} />
                         <ParentProperty
                             task={task}

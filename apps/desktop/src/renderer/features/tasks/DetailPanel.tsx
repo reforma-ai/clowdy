@@ -22,6 +22,7 @@ import { EditableText } from './EditableText';
 import { LabelsProperty } from './LabelsProperty';
 import { LocationsSection } from './LocationsSection';
 import { ParentProperty } from './ParentProperty';
+import { EstimateProperty, PriorityProperty } from './PriorityProperty';
 import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
 import { StatusProperty } from './StatusProperty';
@@ -57,7 +58,16 @@ export interface DetailPanelProps {
 type TaskChanges = Partial<
     Pick<
         Extract<CommandInput, { type: 'task.update' }>,
-        'title' | 'description' | 'statusId' | 'dependsOn' | 'parentId' | 'references' | 'labelIds' | 'assigneeUserId'
+        | 'title'
+        | 'description'
+        | 'statusId'
+        | 'dependsOn'
+        | 'parentId'
+        | 'references'
+        | 'labelIds'
+        | 'assigneeUserId'
+        | 'priority'
+        | 'estimate'
     >
 >;
 
@@ -168,12 +178,14 @@ export function DetailPanel({
                             statuses={project.statuses}
                             onChange={statusId => void update({ statusId })}
                         />
+                        <PriorityProperty priority={task.priority} onChange={priority => void update({ priority })} />
                         <AssigneeProperty
                             task={task}
                             source={source}
                             settings={project.project.settings}
                             onChange={assigneeUserId => update({ assigneeUserId })}
                         />
+                        <EstimateProperty estimate={task.estimate} onChange={estimate => void update({ estimate })} />
                         <LabelsProperty
                             task={task}
                             onChange={labelIds => void update({ labelIds })}

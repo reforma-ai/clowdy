@@ -447,6 +447,9 @@ export class FixtureTasks {
                 task.assigneeUserId = command.assigneeUserId;
             }
 
+            if (command.priority) task.priority = command.priority;
+            if (command.estimate) task.estimate = command.estimate;
+
             this.data.tasks.push(task);
             // Only a task that was made takes its number, as the daemon's counter is part of the transaction that makes it.
             this.#nextNumbers.set(project.id, number + 1);
@@ -510,6 +513,12 @@ export class FixtureTasks {
                 next.assigneeUserId = command.assigneeUserId;
             }
 
+            if (command.priority === null) delete next.priority;
+            else if (command.priority !== undefined) next.priority = command.priority;
+
+            if (command.estimate === null) delete next.estimate;
+            else if (command.estimate !== undefined) next.estimate = command.estimate;
+
             if (
                 next.title === task.title &&
                 next.description === task.description &&
@@ -517,6 +526,8 @@ export class FixtureTasks {
                 next.dependsOn.join() === task.dependsOn.join() &&
                 next.parentId === task.parentId &&
                 next.assigneeUserId === task.assigneeUserId &&
+                next.priority === task.priority &&
+                next.estimate === task.estimate &&
                 JSON.stringify(next.references ?? []) === JSON.stringify(task.references ?? []) &&
                 (next.labelIds ?? []).join() === (task.labelIds ?? []).join()
             ) {

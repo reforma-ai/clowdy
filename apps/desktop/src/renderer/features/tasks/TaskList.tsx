@@ -8,6 +8,7 @@ import { TaskLabelChips } from './LabelChips';
 import { StatusIcon } from './status';
 import { ChecklistChip, RollUpChip } from './TaskChips';
 import styles from './TaskList.module.css';
+import { PriorityMark } from './taskPriority';
 import { activeExecutors } from './taskView';
 
 import type { Run, Task, TaskId, TaskStatus } from '@clowdy/protocol';
@@ -330,6 +331,7 @@ const TaskRowContent = memo(function TaskRowContent({ row }: { row: TreeRow }) {
             >
                 {status && <StatusIcon category={status.category} />}
             </span>
+            <PriorityMark priority={task.priority} />
             <span className={styles.key}>{task.key}</span>
             <span className={styles.title} data-task-title="">
                 {task.title}
