@@ -116,6 +116,28 @@ describe('what is recorded', () => {
         expect(sent.at(-1)).toEqual({ type: 'task.update', taskId: 't-24', title: was });
     });
 
+    it('records a first priority with null as the previous one, and the undo clears it', async () => {
+        await edit(update('t-25', { priority: 'urgent' }));
+
+        expect(task('t-25').priority).toBe('urgent');
+        expect(stack.entries.map(entry => entry.label)).toEqual(['Priority of CAR-25 changed']);
+
+        await stack.undoLatest(FIXTURE_PROJECT_ID);
+        await settle();
+
+        expect(task('t-25').priority).toBeUndefined();
+        expect(sent.at(-1)).toEqual({ type: 'task.update', taskId: 't-25', priority: null });
+    });
+
+    it('records an estimate change with the previous size', async () => {
+        await edit(update('t-24', { estimate: 'xl' }));
+        await stack.undoLatest(FIXTURE_PROJECT_ID);
+        await settle();
+
+        expect(task('t-24').estimate).toBe('m');
+        expect(sent.at(-1)).toEqual({ type: 'task.update', taskId: 't-24', estimate: 'm' });
+    });
+
     it('records the change in the project it was made in, and no other project can take it back', async () => {
         await edit(update('t-24', { title: 'Booking form v2' }));
 

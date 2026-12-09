@@ -91,6 +91,8 @@ const unconfigured: Transport = {
     command: noDaemon,
     getPromptSuggestion: noDaemon,
     getItems: noDaemon,
+    uploadTaskAttachment: noDaemon,
+    getTaskAttachment: noDaemon,
     getTaskDetail: noDaemon,
     getTaskDetailByKey: noDaemon,
     getTaskComments: noDaemon,

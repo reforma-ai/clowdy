@@ -1,0 +1,23 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g filter="url(#filter0_d_16937_134918)">
+<use xlink:href="#stroke0_16937_134918" fill="black"/>
+<mask id="stroke1_16937_134918" maskUnits="userSpaceOnUse" x="12" y="9" width="11" height="19" fill="black">
+<rect fill="white" x="12" y="9" width="11" height="19"/>
+<use xlink:href="#stroke0_16937_134918"/>
+</mask>
+<path d="M21.0469 10.005C19.7374 9.94452 18.3003 10.4261 17.5059 11.5705C16.6971 10.4736 15.3012 9.9449 14 10.005L14.0469 11.0041C15.3356 10.9446 16.5981 11.6047 17.0264 12.7687V23.1281C16.5791 24.3597 15.3392 25.0647 14.0469 25.005L14 26.0041C15.3487 26.0664 16.7155 25.478 17.5127 24.342C18.301 25.4914 19.724 26.0652 21.0469 26.0041L21 25.005C19.7014 25.0649 18.4136 24.352 18.0264 23.1349V12.7619C18.4105 11.5567 19.6641 10.9424 21 11.0041L21.0469 10.005Z" stroke-width="2" stroke="white" mask="url(#stroke1_16937_134918)"/>
+</g>
+<defs>
+<filter id="filter0_d_16937_134918" x="10.4542" y="6.50012" width="14.1384" height="23.0084" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset/>
+<feGaussianBlur stdDeviation="1.25"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.32 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_16937_134918"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_16937_134918" result="shape"/>
+</filter>
+<path id="stroke0_16937_134918" d="M21.0469 10.005L21 11.0041C19.6641 10.9424 18.4105 11.5567 18.0264 12.7619V23.1349C18.4136 24.352 19.7014 25.0649 21 25.005L21.0469 26.0041C19.724 26.0652 18.301 25.4914 17.5127 24.342C16.7155 25.478 15.3487 26.0664 14 26.0041L14.0469 25.005C15.3392 25.0647 16.5791 24.3597 17.0264 23.1281V12.7687C16.5981 11.6047 15.3356 10.9446 14.0469 11.0041L14 10.005C15.3012 9.9449 16.6971 10.4736 17.5059 11.5705C18.3003 10.4261 19.7374 9.94452 21.0469 10.005Z"/>
+</defs>
+</svg>

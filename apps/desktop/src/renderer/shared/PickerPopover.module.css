@@ -16,6 +16,17 @@
     color: var(--color-secondary-muted-text);
 }
 
+/* A row's key, after its check, in one column down the list. */
+.shortcut {
+    @ruleset typography-text-xs;
+
+    flex-shrink: 0;
+    min-width: var(--spacing-12);
+    font-family: inherit;
+    color: var(--color-secondary-muted-text);
+    text-align: center;
+}
+
 .empty {
     @ruleset typography-text-sm;
 

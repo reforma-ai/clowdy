@@ -63,6 +63,8 @@ export interface TaskCommandDeps {
     scope: () => TaskId | null;
     /** The screen shows the archive in place of the scope, which has no view, search, filter or new-task button then: their keys are off, as the controls are. */
     isArchive: () => boolean;
+    /** Shows the scope again in place of the archive. */
+    leaveArchive: () => void;
     /** The rows of the tree list as drawn, folded ones' insides left out. Read when a key is pressed. Nothing while the screen shows a board. */
     rows: () => readonly TreeRow[];
     /** Folds the insides of a task in the tree list, or opens them. */
@@ -166,7 +168,7 @@ const onTheList = (deps: TaskCommandDeps): Pick<Command, 'when' | 'focus'> => ({
 
 /** The cursor, `Enter` and `Escape`. `Enter` only acts where the list has the focus, so it never takes a key from a widget that uses it. */
 function navigationCommands(deps: TaskCommandDeps): Command[] {
-    const { cursor, ui, hasTask, view, rows, setFolded, focusZone, revealCursor } = deps;
+    const { cursor, ui, hasTask, view, rows, setFolded, focusZone, revealCursor, isArchive, leaveArchive } = deps;
     const move = (
         id: string,
         title: string,
@@ -238,12 +240,18 @@ function navigationCommands(deps: TaskCommandDeps): Command[] {
         },
         {
             id: 'tasks.escape',
-            title: 'Close the panel, then clear the selection',
+            title: 'Close the panel, then clear the selection, then leave the archive',
             group: GROUP,
             keys: 'Escape',
             scope: TASKS_SCOPE,
-            when: () => ui.taskId !== null || cursor.selected.size > 0,
+            when: () => ui.taskId !== null || cursor.selected.size > 0 || isArchive(),
             handler: () => {
+                if (ui.taskId === null && cursor.selected.size === 0) {
+                    leaveArchive();
+
+                    return;
+                }
+
                 const panelOpen = ui.taskId !== null && hasTask(ui.taskId);
 
                 // A stale id has no panel to close, so the same press goes on to the selection.

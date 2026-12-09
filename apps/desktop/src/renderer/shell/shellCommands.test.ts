@@ -731,14 +731,18 @@ describe('the expanded side panel', () => {
         expect(project.sidePanelCoversChat).toBe(true);
     });
 
-    it('does nothing on the Tasks tab, which is full already, and leaves the key to the page', () => {
+    it('puts the Tasks tab, which opens wide, beside the chat and back', () => {
         ui.forProject('p').openSidePanelTab('tasks');
+        expect(expanded()).toBe(true);
+        expect(commandHint('sidePanel.expand', registry)).toEqual([['shift', 'meta', 'enter']]);
 
         const event = expand();
 
         expect(expanded()).toBe(false);
-        expect(event.defaultPrevented).toBe(false);
-        expect(commandHint('sidePanel.expand', registry)).toBeUndefined();
+        expect(event.defaultPrevented).toBe(true);
+
+        expand();
+        expect(expanded()).toBe(true);
     });
 
     it('does nothing, and leaves the key to the page, while the panel is shut or the window shows no project', () => {

@@ -601,7 +601,12 @@ export interface TaskLocation {
 /** The single human identity of a Space that still uses the local task store. */
 export const LOCAL_TASK_ASSIGNEE_ID = 'local-user';
 
+export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
+export type TaskEstimate = 'xs' | 's' | 'm' | 'l' | 'xl';
+
 export interface Task {
+    priority?: TaskPriority;
+    estimate?: TaskEstimate;
     id: TaskId;
     projectId: ProjectId;
     /** Per-project sequence number; `key` is `${taskPrefix}-${number}`. */
@@ -651,6 +656,26 @@ export interface TaskComment {
     createdAt: number;
     /** When the body was last changed; absent until it is. */
     editedAt?: number;
+}
+
+/**
+ * A file a task keeps: the bytes are the daemon's, the task is the owner of the link. Attachments are not on `Task` and not in the project snapshot:
+ * a client reads them from `TaskDetail.attachments` and follows `task.attachment.upserted` and `task.attachment.deleted` after that.
+ */
+export interface TaskAttachment {
+    /** `att_…`, the same id space as `Attachment`. */
+    id: string;
+    taskId: TaskId;
+    /** Cleaned as a chat file's name is. */
+    name: string;
+    mediaType: string;
+    size: number;
+    /** When the task took the file, epoch ms. */
+    createdAt: number;
+    /** The person for the app and a person's CLI, the run for an agent. */
+    createdBy: Actor;
+    /** True when a chat also holds the bytes (a file the person sent in a chat, linked to the task). */
+    fromChat?: boolean;
 }
 
 /** A chat discusses a task, many-to-many. */

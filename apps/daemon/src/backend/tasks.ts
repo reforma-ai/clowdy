@@ -1,4 +1,11 @@
-import { aiMemberSchema, isClosedCategory, MAX_TASK_DEPTH, TASK_LABEL_COLORS } from '@clowdy/protocol';
+import {
+    aiMemberSchema,
+    isClosedCategory,
+    MAX_TASK_DEPTH,
+    TASK_LABEL_COLORS,
+    taskEstimate,
+    taskPriority,
+} from '@clowdy/protocol';
 
 import { BackendError } from './store';
 
@@ -41,6 +48,8 @@ const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 const invalid = (detail: string) => new BackendError('invalid', detail);
 
 export interface TaskRow {
+    priority: BackendTask['priority'] | null;
+    estimate: BackendTask['estimate'] | null;
     id: string;
     spaceId: string;
     number: number;
@@ -214,6 +223,8 @@ export class BackendTasks {
             references: this.db
                 .query('SELECT folderId, path FROM task_references WHERE taskId=? ORDER BY position')
                 .all(row.id) as BackendTaskReference[],
+            priority: row.priority ?? undefined,
+            estimate: row.estimate ?? undefined,
             assigneeUserId:
                 (
                     this.db.query('SELECT memberId FROM task_ai_assignees WHERE taskId=?').get(row.id) as {
@@ -365,6 +376,16 @@ export class BackendTasks {
             }
         }
         if (input.parent !== undefined) row.parentId = this.parent(space.id, row.id, input.parent);
+        if (input.priority !== undefined) {
+            const parsed = taskPriority.nullable().safeParse(input.priority);
+            if (!parsed.success) throw invalid('Invalid task priority');
+            row.priority = parsed.data;
+        }
+        if (input.estimate !== undefined) {
+            const parsed = taskEstimate.nullable().safeParse(input.estimate);
+            if (!parsed.success) throw invalid('Invalid task estimate');
+            row.estimate = parsed.data;
+        }
         let aiAssignee: string | null = null;
         // Re-sending the current assignee keeps it as it is, even when that person has since lost access: attribution stays historical.
         const assigneeChanged =
@@ -378,9 +399,9 @@ export class BackendTasks {
             row.assigneeUserId = aiAssignee ? null : id;
         }
         this.db.run(
-            `INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
+            `INSERT INTO tasks (id, spaceId, number, title, description, statusId, parentId, assigneeUserId, createdBy, createdAt, updatedAt, closedAt, revision, priority, estimate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
             description=excluded.description, statusId=excluded.statusId, parentId=excluded.parentId,
-            assigneeUserId=excluded.assigneeUserId, updatedAt=excluded.updatedAt, closedAt=excluded.closedAt, revision=excluded.revision`,
+            priority=excluded.priority, estimate=excluded.estimate, assigneeUserId=excluded.assigneeUserId, updatedAt=excluded.updatedAt, closedAt=excluded.closedAt, revision=excluded.revision`,
             [
                 row.id,
                 row.spaceId,
@@ -395,6 +416,8 @@ export class BackendTasks {
                 now,
                 row.closedAt,
                 row.revision,
+                row.priority ?? null,
+                row.estimate ?? null,
             ]
         );
         if (assigneeChanged) {
@@ -527,6 +550,8 @@ export class BackendTasks {
                 statusId: this.status(spaceId, 'todo').id,
                 parentId: null,
                 assigneeUserId: null,
+                priority: null,
+                estimate: null,
                 createdBy: JSON.stringify(actor),
                 createdAt: now,
                 updatedAt: now,

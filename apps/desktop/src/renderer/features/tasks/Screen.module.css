@@ -30,8 +30,8 @@
 .detail {
     position: absolute;
     z-index: var(--z-raised);
-    /* Below the header (`TasksHeader.module.css`), whose height is fixed. */
-    top: var(--spacing-56);
+    /* Over the header, so the sheet's own Close is the only one on its side. */
+    top: 0;
     right: 0;
     bottom: 0;
     width: min(32rem, 60%);
@@ -46,15 +46,16 @@
 .detail[hidden] {
     display: none;
 }
+/* The list beside a narrow sheet, dimmed: a press on it closes the task. */
+.scrim {
+    position: absolute;
+    z-index: var(--z-raised);
+    inset: 0;
+    background: var(--color-black-a10);
+}
 @container tasks (max-width: 719px) {
     .detail {
-        width: 100%;
-        border-radius: 0;
-    }
-
-    /* A task shown as a page is left by the breadcrumb, Esc or Back: its own Close would stand under the section's. */
-    .detail [data-detail-close] {
-        display: none;
+        width: calc(100% - var(--spacing-48));
     }
 }
 .canvas {

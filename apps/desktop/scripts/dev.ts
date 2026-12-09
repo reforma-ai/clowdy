@@ -21,9 +21,11 @@ import { daemonDataDir } from '@clowdy/protocol';
 import { $, type Subprocess } from 'bun';
 
 import { DEV_BUILD_MARKER } from '../src/shared/dev';
+import { runtimeTargets } from './bun-runtime';
 import { buildMain } from './main-bundle';
 import { buildNativeComputer } from './native-computer';
 import { buildNativeScroll } from './native-scroll';
+import { fetchSpeechRuntimes } from './speech-runtime';
 
 // Outside Electron, the `electron` package exports the path to its binary (downloaded on first use).
 const electronBinary = (await import('electron')).default as unknown as string;
@@ -159,6 +161,12 @@ async function startApp(): Promise<void> {
             await buildNativeScroll([`darwin-${process.arch}` as 'darwin-arm64' | 'darwin-x64']);
             await buildNativeComputer([`darwin-${process.arch}` as 'darwin-arm64' | 'darwin-x64']);
         }
+        // Dictation loads the recognizer from the checkout; a failed download leaves dictation unsupported, not the app unbuilt.
+        await Promise.resolve()
+            .then(() => fetchSpeechRuntimes(runtimeTargets([])))
+            .catch((error: unknown) =>
+                console.warn('The speech runtime did not download; dictation is unavailable in this run:', error)
+            );
         await buildMain(path.join(desktopRoot, 'dist'));
     } catch (error) {
         console.error(error);

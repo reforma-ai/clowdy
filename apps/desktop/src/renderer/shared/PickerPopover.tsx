@@ -21,6 +21,8 @@ export interface PickerOption {
     stacked?: boolean;
     /** A marker at the row's end, before the check of the current option. */
     trailing?: ReactNode;
+    /** A key that picks the row while the list is open (`1` for Urgent), shown at the row's end. A list with shortcuts takes those keys from the search field. */
+    shortcut?: string;
     /** A control at the row's very end, after the check of the current option, so it stands where it does whether the row is current or not: put it in `RowControls`. */
     action?: ReactNode;
     /** The row is shown dimmed and is not picked: the arrows pass it by, and Enter and a press leave it. Say why in `description`. */
@@ -136,6 +138,18 @@ export function PickerList({
     const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
+        const shortcut =
+            !event.metaKey && !event.ctrlKey && !event.altKey
+                ? options.find(option => option.shortcut === event.key && !option.isDisabled)
+                : undefined;
+
+        if (shortcut) {
+            event.preventDefault();
+            pick(shortcut.id);
+
+            return;
+        }
+
         pickOnEnter(event);
     };
 
@@ -195,11 +209,19 @@ export function PickerList({
                                             : undefined
                                     }
                                     endAffix={
-                                        option.trailing || option.action || current.has(option.id) ? (
+                                        option.trailing ||
+                                        option.action ||
+                                        option.shortcut ||
+                                        current.has(option.id) ? (
                                             <>
                                                 {option.trailing}
                                                 {current.has(option.id) && (
                                                     <Check className={styles.current} aria-label="Current" />
+                                                )}
+                                                {option.shortcut && (
+                                                    <kbd className={styles.shortcut} aria-hidden>
+                                                        {option.shortcut}
+                                                    </kbd>
                                                 )}
                                                 {option.action}
                                             </>

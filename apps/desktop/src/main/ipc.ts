@@ -1,6 +1,8 @@
-import { writeFile } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { THEMES, type Theme } from '@clowdy/constants';
+import { MAX_ATTACHMENT_BYTES, ROUTES } from '@clowdy/protocol';
 import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 
 import {
@@ -21,9 +23,11 @@ import { computerIssue } from './computer/diagnostics';
 import { LegacyReads, LegacyWatches } from './legacyWatch';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
+import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { BackendsBridge } from '../shared/backends';
+import type { MicrophoneAccess } from '../shared/speech';
 import type { RemoteActions } from './remote';
 
 type Sender = Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
@@ -119,6 +123,8 @@ export interface IpcActions {
     remote?: RemoteActions;
     /** The collaboration backends; each call checks what the page sent. Absent: the bridge has no `backends`. */
     backends?: BackendsBridge;
+    /** Dictation on this computer; each call checks what the page sent. Absent: the bridge's `speech` calls fail. */
+    speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
 }
 
 export function registerIpc(
@@ -138,17 +144,59 @@ export function registerIpc(
         pasteClipboardFiles,
         remote,
         backends,
+        speech,
     }: IpcActions
 ): void {
+    ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!input || typeof input !== 'object') throw new Error('Invalid attachment');
+        const { taskId, attachmentId, name, action } = input as Record<string, unknown>;
+        if (
+            typeof taskId !== 'string' ||
+            typeof attachmentId !== 'string' ||
+            typeof name !== 'string' ||
+            !name ||
+            name === '.' ||
+            name === '..' ||
+            name.includes('\0') ||
+            basename(name) !== name ||
+            name.includes('\\') ||
+            (action !== 'open' && action !== 'download')
+        )
+            throw new Error('Invalid attachment');
+        const daemon = await getDaemon();
+        if (!daemon) throw new Error('No daemon is configured');
+        const response = await fetch(new URL(ROUTES.taskAttachment(taskId, attachmentId), daemon.url), {
+            headers: { authorization: `Bearer ${daemon.token}` },
+            redirect: 'error',
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const bytes = await response.arrayBuffer();
+        if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('Attachment is too large');
+        if (action === 'download') {
+            const chosen = await dialog.showSaveDialog({ defaultPath: name });
+            if (!chosen.canceled && chosen.filePath)
+                await writeFile(chosen.filePath, new Uint8Array(bytes), { mode: 0o600 });
+            return;
+        }
+        const folder = await mkdtemp(join(tmpdir(), 'clowdy-attachment-'));
+        const path = join(folder, name);
+        await writeFile(path, new Uint8Array(bytes), { mode: 0o600 });
+        const error = await shell.openPath(path);
+        if (error) throw new Error(error);
+    });
+
     ipcMain.handle(IPC_CHANNELS.systemAccessStatus, event => {
         assertTrustedSender(event, trustedOrigin);
         if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');
         const screenStatus = systemPreferences.getMediaAccessStatus('screen');
+        const microphoneStatus = systemPreferences.getMediaAccessStatus('microphone');
         const issue = computerIssue();
         return {
             accessibility: systemPreferences.isTrustedAccessibilityClient(false) ? 'allowed' : 'unknown',
             // macOS can report an ungranted screen preflight before the first request.
             screen: screenStatus === 'granted' ? 'allowed' : 'unknown',
+            microphone: microphoneStatus === 'granted' ? 'allowed' : microphoneStatus,
             ...(issue && { computerIssue: issue }),
         };
     });
@@ -158,6 +206,7 @@ export function registerIpc(
         const panes: Record<string, string> = {
             accessibility: 'Privacy_Accessibility',
             screen: 'Privacy_ScreenCapture',
+            microphone: 'Privacy_Microphone',
             notifications: 'Notifications',
             disk: 'Privacy_AllFiles',
         };
@@ -410,6 +459,14 @@ export function registerIpc(
     if (remote) registerRemoteIpc(ipcMain, trustedOrigin, remote);
 
     if (backends) registerBackendsIpc(ipcMain, event => assertTrustedSender(event, trustedOrigin), backends);
+
+    if (speech)
+        registerSpeechIpc(
+            ipcMain,
+            event => assertTrustedSender(event, trustedOrigin),
+            speech.service,
+            speech.requestMicrophone
+        );
 
     ipcMain.handle(IPC_CHANNELS.findInPage, (event, text: unknown, options: unknown) => {
         assertTrustedSender(event, trustedOrigin);

@@ -15,6 +15,8 @@ export interface TaskNav extends Pick<ProjectUi, 'taskId'> {
     openDoc: (path: string, folderId?: FolderId | null) => void;
     /** Opens a file or folder a task points at in the side panel (`openReference`). */
     openReference: (reference: TaskReference) => Promise<boolean>;
+    /** Moves the open task to the one under the cursor without a step of its own in the history (`NavHistory.followTask`). */
+    followTask: (taskId: TaskId) => void;
 }
 
 /**
@@ -77,5 +79,6 @@ export function taskNav(
         openTask: taskId => ui.openTask(taskId, { reveal }),
         openDoc: (path, folderId = null) => void openDocument(root, project, path, folderId),
         openReference: reference => openReference(root, project, reference),
+        followTask: taskId => root.history.followTask(taskId),
     };
 }

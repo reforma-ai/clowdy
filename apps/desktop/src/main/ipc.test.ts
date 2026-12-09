@@ -284,7 +284,11 @@ describe('system access', () => {
             vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('denied');
             vi.mocked(systemPreferences.isTrustedAccessibilityClient).mockReturnValue(false);
             const status = register().handlers.get(IPC_CHANNELS.systemAccessStatus)!;
-            expect(status(callFrom({ url: `${TRUSTED}/` }))).toEqual({ accessibility: 'unknown', screen: 'unknown' });
+            expect(status(callFrom({ url: `${TRUSTED}/` }))).toEqual({
+                accessibility: 'unknown',
+                screen: 'unknown',
+                microphone: 'denied',
+            });
             expect(systemPreferences.isTrustedAccessibilityClient).toHaveBeenCalledWith(false);
             expect(() => status(callFrom({ url: 'https://example.com/' }))).toThrow('Untrusted sender');
         } finally {
@@ -297,6 +301,10 @@ describe('system access', () => {
         Object.defineProperty(process, 'platform', { value: 'darwin' });
         try {
             const open = register().handlers.get(IPC_CHANNELS.systemAccessOpen)!;
+            await open(callFrom({ url: `${TRUSTED}/` }), 'microphone');
+            expect(shell.openExternal).toHaveBeenCalledWith(
+                'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
+            );
             await open(callFrom({ url: `${TRUSTED}/` }), 'disk');
             expect(shell.openExternal).toHaveBeenCalledWith(
                 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'

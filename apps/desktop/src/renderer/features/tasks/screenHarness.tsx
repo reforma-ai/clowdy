@@ -183,6 +183,27 @@ export const buttonNamed = (name: string | RegExp, within: ParentNode = containe
             : name.test(button.getAttribute('aria-label') ?? button.textContent?.trim() ?? '')
     );
 
+/** A property pill of a task's panel by the property's name (`Status`, `Labels`): its accessible name is the property's name, a comma and the value. */
+export const pillOf = (name: string, within: ParentNode = container) =>
+    within.querySelector<HTMLElement>(`[role="group"][aria-label="Properties"] [aria-label^="${name}, "]`);
+
+/** What a property pill says, after its name: `In progress`, `Unassigned`. */
+export const pillValue = (name: string, within: ParentNode = container) =>
+    pillOf(name, within)
+        ?.getAttribute('aria-label')
+        ?.slice(name.length + 2);
+
+/** An item of the menu that is open, by its text. */
+export const menuItemNamed = (name: string) =>
+    [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        item => item.textContent?.trim() === name
+    );
+
+/** Opens the "…" menu of a task's panel ("Task actions"), where Open as board, Archive and Delete are. */
+export async function openTaskActions(within: ParentNode) {
+    await click(buttonNamed('Task actions', within));
+}
+
 /** Presses a button the way a person does, and draws what came of it. */
 export async function click(element: Element | undefined | null) {
     if (!element) throw new Error('Nothing to click');
@@ -252,8 +273,12 @@ export async function drop(taskId: string, column: string) {
 }
 
 /** The text of the screen's header controls and the path, to read what the person sees. */
-export const pathText = () =>
-    [...container.querySelectorAll('nav[aria-label="Task path"] li')].map(item => item.textContent?.trim());
+/** The path on show: the open task's, in its panel over the header, or else the header's. */
+export const pathText = () => {
+    const paths = container.querySelectorAll('nav[aria-label="Task path"]');
+
+    return [...(paths[paths.length - 1]?.querySelectorAll('li') ?? [])].map(item => item.textContent?.trim());
+};
 
 /** Whether a toggle of the header (a view, the sub-tasks) is on: a button of a group of one choice says it as `aria-checked`, a lone toggle as `aria-pressed`. */
 export const isOn = (name: string) => {

@@ -1,4 +1,3 @@
-import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { Robot2, User } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -6,27 +5,32 @@ import { useRef, useState } from 'react';
 
 import { PickerPopover } from '../../shared/PickerPopover';
 import { useProjectState } from '../../stores';
-import { Section } from './DetailSections';
-import styles from './ParentRow.module.css';
+import { PropertyPill } from './PropertyPill';
 import { assigneeMembers, assigneeName, assigneeOptions, UNASSIGNED_ID } from './taskAssignees';
 
 import type { ProjectSettings, Task } from '@clowdy/protocol';
 import type { BackendTaskSource } from '../backends/taskSource';
 
-export interface AssigneeSectionProps {
+export interface AssigneePropertyProps {
     task: Pick<Task, 'assigneeUserId'>;
     source?: BackendTaskSource;
     settings?: ProjectSettings;
+    /** Without it the pill only shows who the task is assigned to. */
     onChange?: (userId: string | null) => Promise<boolean>;
 }
 
-/** The same member assignment control for local and backend Spaces. */
-export const AssigneeSection = observer(function AssigneeSection({
+/** The icon of a member: a robot for an AI member, a person for the rest. */
+function memberIcon(userId: string, source?: BackendTaskSource, settings?: ProjectSettings) {
+    return assigneeMembers(source, settings).find(member => member.id === userId)?.kind === 'ai' ? Robot2 : User;
+}
+
+/** Who the task is assigned to, as a pill that opens the member picker; the same control for local and backend Spaces. Unassigned says "Assignee" in the muted tone. */
+export const AssigneeProperty = observer(function AssigneeProperty({
     task,
     source,
     settings,
     onChange,
-}: AssigneeSectionProps) {
+}: AssigneePropertyProps) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [anchor, setAnchor] = useState<Element | null>(null);
     const [pending, setPending] = useState(false);
@@ -36,6 +40,7 @@ export const AssigneeSection = observer(function AssigneeSection({
         icon: option.kind === 'ai' ? <Robot2 /> : undefined,
     }));
     const reason = source?.unavailable ?? source?.whyNot('assignee');
+    const Icon = assigneeUserId === null ? User : memberIcon(assigneeUserId, source, settings);
 
     const pick = async (id: string) => {
         const next = id === UNASSIGNED_ID ? null : id;
@@ -53,26 +58,20 @@ export const AssigneeSection = observer(function AssigneeSection({
     };
 
     return (
-        <Section title="Assignee">
-            {onChange ? (
-                <Button
-                    ref={trigger}
-                    size="sm"
-                    variant="transparent"
-                    className={styles.value}
-                    isDisabled={reason !== undefined || (options.length === 1 && assigneeUserId === null)}
-                    isPending={pending}
-                    disabledReason={reason}
-                    aria-label={`Change assignee, ${assigneeName(assigneeUserId, source, settings)}`}
-                    onPress={() => setAnchor(trigger.current)}
-                >
-                    <span className={assigneeUserId === null ? styles.none : undefined}>
-                        {assigneeName(assigneeUserId, source, settings)}
-                    </span>
-                </Button>
-            ) : (
-                <span className={styles.none}>{assigneeName(assigneeUserId, source, settings)}</span>
-            )}
+        <>
+            <PropertyPill
+                ref={trigger}
+                name="Assignee"
+                text={assigneeUserId === null ? 'Assignee' : assigneeName(assigneeUserId, source, settings)}
+                icon={<Icon />}
+                spoken={assigneeName(assigneeUserId, source, settings)}
+                isEmpty={assigneeUserId === null}
+                isDisabled={reason !== undefined || (options.length === 1 && assigneeUserId === null)}
+                disabledReason={reason}
+                isPending={pending}
+                isStatic={!onChange}
+                onPress={() => setAnchor(trigger.current)}
+            />
 
             {anchor && (
                 <PickerPopover
@@ -85,7 +84,7 @@ export const AssigneeSection = observer(function AssigneeSection({
                     onClose={() => setAnchor(null)}
                 />
             )}
-        </Section>
+        </>
     );
 });
 
@@ -94,10 +93,7 @@ export const TaskAssigneeChip = observer(function TaskAssigneeChip({ task }: { t
     const { source, project } = useProjectState();
     if (!task.assigneeUserId) return null;
     const name = assigneeName(task.assigneeUserId, source, project.settings);
-    const Icon =
-        assigneeMembers(source, project.settings).find(member => member.id === task.assigneeUserId)?.kind === 'ai'
-            ? Robot2
-            : User;
+    const Icon = memberIcon(task.assigneeUserId, source, project.settings);
     return (
         <Chip icon={<Icon width={12} height={12} />} role="img" aria-label={`Assignee ${name}`} title={name}>
             {name}

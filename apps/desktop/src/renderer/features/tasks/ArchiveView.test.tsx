@@ -369,6 +369,14 @@ describe('the focus after Restore', () => {
         expect(document.activeElement).toBe(openOf('t-38'));
     });
 
+    it('stays in the batch when tasks of the same day remain', async () => {
+        await mount({ before: [archive('t-20'), archive('t-21')] });
+        await restoreFocused('t-20');
+
+        expect(row('t-20')).toBeNull();
+        expect(document.activeElement).toBe(openOf('t-21'));
+    });
+
     it('goes to the batch before it when the last one is restored', async () => {
         await mount({ before: [archive('t-20')] });
         await restoreFocused('t-38');

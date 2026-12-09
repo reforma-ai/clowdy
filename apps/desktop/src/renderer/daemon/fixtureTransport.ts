@@ -1829,6 +1829,33 @@ export class FixtureTransport implements Transport {
         return made.ok && warning !== undefined ? ok({ ...(made.data as object), warning }) : made;
     }
 
+    #taskFiles = new Map<string, import('@clowdy/protocol').TaskAttachment>();
+    #removedTaskFiles = new Map<string, import('@clowdy/protocol').TaskAttachment>();
+    #taskDemoSeeded = false;
+    async uploadTaskAttachment(taskId: TaskId, file: File): Promise<import('@clowdy/protocol').TaskAttachment> {
+        const attachment: import('@clowdy/protocol').TaskAttachment = {
+            id: crypto.randomUUID(),
+            taskId,
+            name: file.name,
+            mediaType: file.type,
+            size: file.size,
+            createdAt: Date.now(),
+            createdBy: { kind: 'user' },
+        };
+        this.#taskFiles.set(attachment.id, attachment);
+        const task = this.#data.tasks.find(task => task.id === taskId);
+        if (task) this.#emit(task.projectId, { type: 'task.attachment.upserted', attachment });
+        return attachment;
+    }
+    async getTaskAttachment(_taskId: TaskId, _attachmentId: string): Promise<Blob> {
+        return new Blob(
+            [
+                '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#ed8c6a"/><text x="28" y="105" font-size="28">Task panel</text></svg>',
+            ],
+            { type: 'image/svg+xml' }
+        );
+    }
+
     async getTaskDetail(taskId: TaskId): Promise<TaskDetail> {
         const data = this.#data;
         const task = data.tasks.find(candidate => candidate.id === taskId);
@@ -1836,9 +1863,18 @@ export class FixtureTransport implements Transport {
         // Like the daemon, which answers 404 for a task it does not have.
         if (!task) throw new TransportError(`No such task: ${taskId}`, 404);
 
+        if (!this.#taskDemoSeeded && taskId === data.tasks[0]?.id) {
+            this.#taskDemoSeeded = true;
+            for (const file of [
+                { id: 'att_demo_image', name: 'Task panel.png', mediaType: 'image/png', size: 153600 },
+                { id: 'att_demo_pdf', name: 'Product brief.pdf', mediaType: 'application/pdf', size: 3072 },
+            ])
+                this.#taskFiles.set(file.id, { ...file, taskId, createdAt: 1, createdBy: { kind: 'user' } });
+        }
         return structuredClone({
             taskId,
             task,
+            attachments: [...this.#taskFiles.values()].filter(file => file.taskId === taskId),
             chatIds: data.chatTaskLinks.filter(link => link.taskId === taskId).map(link => link.chatId),
             runIds: data.runTaskLinks.filter(link => link.taskId === taskId).map(link => link.runId),
             artifacts: data.artifacts.filter(artifact => artifact.taskId === taskId),
@@ -2834,6 +2870,29 @@ export class FixtureTransport implements Transport {
         const data = this.#data;
 
         switch (command.type) {
+            case 'task.attachment.remove': {
+                const attachment = this.#taskFiles.get(command.attachmentId);
+                const task = data.tasks.find(task => task.id === command.taskId);
+                if (!attachment || attachment.taskId !== command.taskId || !task)
+                    return fail('not_found', 'No such attachment');
+                this.#taskFiles.delete(attachment.id);
+                this.#removedTaskFiles.set(attachment.id, attachment);
+                this.#emit(task.projectId, {
+                    type: 'task.attachment.deleted',
+                    taskId: task.id,
+                    attachmentId: attachment.id,
+                });
+                return ok({ taskId: task.id, attachmentId: attachment.id });
+            }
+            case 'task.attachment.add': {
+                const attachment = this.#removedTaskFiles.get(command.attachmentId);
+                const task = data.tasks.find(task => task.id === command.taskId);
+                if (!attachment || !task) return fail('not_found', 'No such attachment');
+                const restored = { ...attachment, taskId: task.id };
+                this.#taskFiles.set(restored.id, restored);
+                this.#emit(task.projectId, { type: 'task.attachment.upserted', attachment: restored });
+                return ok({ attachment: restored });
+            }
             case 'project.add': {
                 const paths = command.folders ?? [];
 

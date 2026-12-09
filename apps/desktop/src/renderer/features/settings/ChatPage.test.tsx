@@ -240,24 +240,31 @@ describe('ChatPage', () => {
         expect([newChatDefaults.engine, newChatDefaults.mode]).toEqual([undefined, undefined]);
     });
 
-    it('keeps a missing saved agent visible', () => {
+    it('shows an unavailable saved agent outside the choices', () => {
         act(() => newChatDefaults.setEngine('removed-agent'));
-        expect(select('Agent').textContent).toBe('removed-agent');
+        expect(select('Agent').textContent).toBe('removed-agent (unavailable)');
     });
 
-    it('keeps an unavailable saved agent but disables it after choosing another', async () => {
+    it('omits unavailable agents from the choices even when saved', async () => {
         act(() => {
             store.agents.find(agent => agent.id === 'codex')!.status = 'missing';
+            store.agents.find(agent => agent.id === 'cursor')!.enabled = false;
             newChatDefaults.setEngine('codex');
         });
-        expect(select('Agent').textContent).toBe('Codex');
-        await choose('Agent', 'Last used');
+        expect(select('Agent').textContent).toBe('Codex (unavailable)');
         await press(select('Agent'));
         const unavailable = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
             item => item.textContent === 'Codex'
-        )!;
-        expect(unavailable.getAttribute('aria-disabled')).toBe('true');
-        await press(unavailable);
+        );
+        expect(unavailable).toBeUndefined();
+        expect([...document.body.querySelectorAll('[role="option"]')].some(item => item.textContent === 'Cursor')).toBe(
+            false
+        );
+        await press(
+            [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+                item => item.textContent === 'Last used'
+            )!
+        );
         expect(newChatDefaults.engine).toBeUndefined();
     });
 

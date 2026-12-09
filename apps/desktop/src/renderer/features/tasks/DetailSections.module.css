@@ -74,51 +74,52 @@
     gap: var(--spacing-md);
 }
 
+/* One line an event: its icon, what happened (its detail after it, quieter), and when, at the end. */
+.events {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-4);
+}
+
 .activity {
     display: flex;
-    align-items: flex-start;
-    gap: var(--spacing-lg);
+    align-items: center;
+    gap: var(--spacing-md);
     min-width: 0;
-    padding-block: var(--spacing-xs);
 }
 
 .event {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xxs);
+    flex: 1;
     min-width: 0;
-}
-
-.eventText {
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .eventDetail {
-    @ruleset typography-text-sm;
-
-    display: -webkit-box;
-    overflow: hidden;
     color: var(--color-secondary-muted-text);
-    overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
 }
 
 .eventTime {
     @ruleset typography-text-xs;
 
+    flex-shrink: 0;
     color: var(--color-secondary-muted-text);
 }
 
-.eventIcon {
+.activity .eventIcon {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: var(--spacing-28);
-    height: var(--spacing-28);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    width: var(--spacing-24);
+    height: var(--spacing-24);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
+}
+
+/* The plain event's icon; an agent's avatar keeps its own colours. */
+span.eventIcon:not([data-size]) {
     background-color: var(--color-secondary-muted-light);
     color: var(--color-secondary-muted-text);
 }

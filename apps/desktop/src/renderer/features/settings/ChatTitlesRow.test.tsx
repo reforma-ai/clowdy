@@ -95,6 +95,19 @@ describe('the chat titles row', () => {
         expect(chatTitleOptions().map(option => option.value)).toEqual(['$first-words', 'claude', 'cursor']);
     });
 
+    it('omits disabled and missing title providers while keeping the saved preference', async () => {
+        const data = createFixtureData();
+        const codex = data.agents.find(agent => agent.id === 'codex')!;
+        codex.enabled = false;
+        codex.chatTitles = { selected: true };
+        data.agents.find(agent => agent.id === 'cursor')!.status = 'missing';
+        await start(new FixtureTransport({ data }));
+
+        expect(chatTitleOptions().map(option => option.value)).toEqual(['$first-words', 'claude']);
+        expect(chatTitles().textContent).toContain('Codex (unavailable)');
+        expect(codex.chatTitles.selected).toBe(true);
+    });
+
     it('sends the choice to the daemon, shows it chosen, and goes back to the first words', async () => {
         await start();
         await chooseChatTitles('cursor');

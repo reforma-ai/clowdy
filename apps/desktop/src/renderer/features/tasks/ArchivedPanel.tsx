@@ -1,26 +1,27 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { GridList, GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { Box, Close, Undo } from '@clowdy/icons/14';
-import { useState } from 'react';
+import { Close, Undo } from '@clowdy/icons/14';
+import { type ReactNode, useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { Markdown } from '../../stream/Markdown';
 import { type StreamLinks, StreamLinksContext } from '../../stream/StreamLinks';
 import { openRun as openRunInAgents } from '../chats/archiveChat';
 import styles from './ArchivedPanel.module.css';
-import { AssigneeSection } from './AssigneeSection';
+import { AssigneeProperty } from './AssigneeProperty';
 import { restoreTask } from './archiveActions';
 import { offersRestore } from './archiveBatches';
 import { CommentsSection } from './CommentsSection';
-import { DependencyList } from './DependencyList';
+import { DependenciesProperty } from './DependenciesProperty';
 import panelStyles from './DetailPanel.module.css';
-import { None, Section } from './DetailSections';
-import { LabelsSection } from './LabelsSection';
+import { LabelsProperty } from './LabelsProperty';
 import { LocationsSection } from './LocationsSection';
+import { ParentProperty } from './ParentProperty';
+import { EstimateProperty, PriorityProperty } from './PriorityProperty';
+import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
-import { StatusIcon, StatusPill } from './status';
+import { StatusProperty } from './StatusProperty';
 import { ChecklistChip } from './TaskChips';
 import { taskNav } from './taskNav';
 import { checklistOf } from './taskTree';
@@ -28,9 +29,20 @@ import { formatAgo } from './taskView';
 import { useTaskById, useTaskReadings } from './useTaskReadings';
 
 import type { Task } from '@clowdy/protocol';
+import type { TaskReading } from './useTaskReadings';
+
+/** What the parent pill says while the parent of an archived task is not read: it is read from the daemon, since an archived parent is not on the board. */
+function parentText(status: TaskReading['status']): string {
+    if (status === 'loading') return 'Loading…';
+    if (status === 'failed') return "Couldn't read the parent";
+
+    return 'The parent was removed';
+}
 
 export interface ArchivedPanelProps {
     task: Task;
+    /** Where the task is, in the panel's head (see `DetailPanel`). */
+    crumbs?: ReactNode;
 }
 
 /**
@@ -38,7 +50,7 @@ export interface ArchivedPanelProps {
  * no start and no sub-tasks (the archive's own view draws the tree). Restore is offered only when the task has no parent or its parent is on the board, since the daemon
  * refuses a task whose parent is still archived: the panel then says which task to restore first. Its parent and dependencies and the keys in its text open as everywhere, an archived task too.
  */
-export function ArchivedPanel({ task }: ArchivedPanelProps) {
+export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -47,10 +59,8 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
     const [isRestoring, setIsRestoring] = useState(false);
 
-    const status = project.statuses.find(candidate => candidate.id === task.statusId);
     const checklist = checklistOf(task);
     const above = parent.status === 'ready' ? parent.task : undefined;
-    const aboveStatus = project.statuses.find(candidate => candidate.id === above?.statusId);
     // The daemon takes a restore only when the task has no parent or its parent is on the board, so it is not offered while the parent is archived, whether with this task or in a later batch.
     const canRestore = offersRestore(task, id => project.tasks.has(id));
     // A key in the description is a chip that opens the task, as in a comment.
@@ -68,14 +78,13 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
     return (
         <aside className={panelStyles.panel} aria-label={`Task ${task.key}`} data-archived>
             <div className={panelStyles.head}>
-                <Chip icon={<Box width={12} height={12} />}>{task.key}</Chip>
+                <div className={panelStyles.crumbs}>{crumbs}</div>
                 <Button
                     iconOnly
                     size="sm"
                     variant="filling"
                     aria-label="Close"
                     tooltip="Close"
-                    data-detail-close=""
                     onPress={() => nav.openTask(null)}
                 >
                     <Close />
@@ -89,47 +98,26 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                     </Text>
                     <div className={styles.state}>
                         <Chip shape="pill" tone="neutral">
-                            Archived
+                            {task.archivedAt === undefined
+                                ? 'Archived'
+                                : `Archived ${formatAgo(task.archivedAt, Date.now())}`}
                         </Chip>
-                        <StatusPill status={status} />
                         {checklist && <ChecklistChip checklist={checklist} />}
                     </div>
-                    {task.archivedAt !== undefined && (
-                        <Text color="secondary">{`Archived ${formatAgo(task.archivedAt, Date.now())}`}</Text>
-                    )}
-                    {task.description !== '' && (
-                        <StreamLinksContext value={links}>
-                            <Markdown text={task.description} />
-                        </StreamLinksContext>
-                    )}
-                </div>
-
-                <LabelsSection task={task} isReadOnly />
-                <AssigneeSection task={task} source={project.source} />
-
-                <Section title="Parent">
-                    {task.parentId === undefined && <None>No parent</None>}
-                    {task.parentId !== undefined && parent.status === 'loading' && <None>Loading…</None>}
-                    {task.parentId !== undefined && parent.status === 'failed' && (
-                        <None>{"Couldn't read the parent"}</None>
-                    )}
-                    {task.parentId !== undefined && parent.status === 'missing' && <None>The parent was removed</None>}
-                    {above && (
-                        <GridList aria-label="Parent" selectionMode="none">
-                            <GridListItem
-                                id={above.id}
-                                text={`${above.key} ${above.title}`}
-                                icon={aboveStatus && <StatusIcon category={aboveStatus.category} />}
-                                onAction={() => nav.openTask(above.id)}
-                            />
-                        </GridList>
-                    )}
-                </Section>
-
-                <Section title="Dependencies" count={task.dependsOn.length}>
-                    {task.dependsOn.length === 0 && <None>No dependencies</None>}
-                    {task.dependsOn.length > 0 && (
-                        <DependencyList
+                    <PropertyPills>
+                        <StatusProperty statusId={task.statusId} statuses={project.statuses} />
+                        <PriorityProperty priority={task.priority} />
+                        <AssigneeProperty task={task} source={project.source} />
+                        <EstimateProperty estimate={task.estimate} />
+                        <LabelsProperty task={task} />
+                        <ParentProperty
+                            task={task}
+                            parent={above}
+                            statuses={project.statuses}
+                            onOpen={id => nav.openTask(id)}
+                            unknownText={parentText(parent.status)}
+                        />
+                        <DependenciesProperty
                             ids={task.dependsOn}
                             tasks={project.tasks}
                             readings={dependencies}
@@ -140,8 +128,13 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                             onRemove={() => undefined}
                             onOpen={id => nav.openTask(id)}
                         />
+                    </PropertyPills>
+                    {task.description !== '' && (
+                        <StreamLinksContext value={links}>
+                            <Markdown text={task.description} />
+                        </StreamLinksContext>
                     )}
-                </Section>
+                </div>
 
                 {!project.source && <LocationsSection task={task} />}
 

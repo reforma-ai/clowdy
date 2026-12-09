@@ -1,5 +1,5 @@
 import type { BackendResolvedSettings, BackendSettingsDocument } from './backendSettings';
-import type { AiMember, StreamItem, TaskAssignee } from './domain';
+import type { AiMember, StreamItem, TaskAssignee, TaskEstimate, TaskPriority } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -434,6 +434,8 @@ export interface BackendTaskClaim extends BackendExecutionRef {
     updatedAt: number;
 }
 export interface BackendTask {
+    priority?: TaskPriority;
+    estimate?: TaskEstimate;
     id: string;
     backendId: BackendId;
     spaceId: BackendSpaceId;
@@ -488,6 +490,8 @@ export interface BackendTaskDetail {
  * created in the Space when missing. `references` are `{ folderId, path }`.
  */
 export interface BackendTaskInput {
+    priority?: TaskPriority | null;
+    estimate?: TaskEstimate | null;
     title?: string;
     description?: string;
     status?: string;

@@ -51,6 +51,7 @@ import { perform } from '../chats/commands';
 import { draftOf, messageOf, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { deleteChat } from '../chats/deleteChat';
+import { DictationRowStatus, isDictatingChat } from '../chats/dictation/DictationRowStatus';
 import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
 import { downloadChat } from '../chats/download';
 import { isDraftSending } from '../chats/draftSending';
@@ -1033,11 +1034,15 @@ export function AgentList({
               : undefined;
         const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0;
         const unread = ui.hasUnreadChatCompletion(chat, run, root.activity.chatCompletions);
-        const showPullRequests = !card || chatDotTone(run, threads, draft, unread) === undefined;
+        // A dictation into the chat's draft, running while another chat is open, takes the place of the chat's status until it ends.
+        const dictating = isDictatingChat(chat.id);
+        const showPullRequests = !card || (!dictating && chatDotTone(run, threads, draft, unread) === undefined);
         const status = archivingIds.has(chat.id) ? (
             <span className={styles.archiveStatus} role="status" aria-label="Archiving chat" title="Archiving chat">
                 <Spinner size="xxs" />
             </span>
+        ) : dictating ? (
+            <DictationRowStatus className={styles.archiveStatus} />
         ) : (
             <ChatStatus
                 run={run}

@@ -455,8 +455,11 @@ describe('undo', () => {
         await mountWithHints();
         await act(async () => titleOf('t-26').click());
         await draw();
+        // The rows are in the popover of the Dependencies pill.
+        await act(async () => container.querySelector<HTMLElement>('button[aria-label^="Dependencies, "]')!.click());
+        await draw();
         await act(async () =>
-            container.querySelector<HTMLElement>('button[aria-label="Remove dependency CAR-24"]')!.click()
+            document.querySelector<HTMLElement>('button[aria-label="Remove dependency CAR-24"]')!.click()
         );
         await draw();
 

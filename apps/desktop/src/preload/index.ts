@@ -18,6 +18,7 @@ import {
 import { type DownloadNotice } from '../shared/browserDownloads';
 import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
+import { parseSpeechState, SPEECH_CHANNELS, type SpeechBridge } from '../shared/speech';
 
 // Synchronous, so the field exists before the page's first script runs. The main process answers only the app's own top frame.
 const daemon = ipcRenderer.sendSync(IPC_CHANNELS.getDaemon) as DesktopBridge['daemon'] | null;
@@ -86,7 +87,46 @@ const backends: BackendsBridge = {
     },
 };
 
+/** Calls main, rejecting with main's own message, without the wrapper Electron puts around an error that crossed the bridge. */
+async function invokePlain<T>(channel: string, ...args: unknown[]): Promise<T> {
+    try {
+        return (await ipcRenderer.invoke(channel, ...args)) as T;
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        throw new Error(message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''));
+    }
+}
+
+const speech: SpeechBridge = {
+    state: async () => {
+        const state = parseSpeechState(await invokePlain(SPEECH_CHANNELS.state));
+
+        if (!state) throw new Error('The main process sent no dictation state');
+
+        return state;
+    },
+    onChange: listener => {
+        const handler = (_event: unknown, value: unknown) => {
+            const state = parseSpeechState(value);
+
+            if (state) listener(state);
+        };
+
+        ipcRenderer.on(SPEECH_CHANNELS.changed, handler);
+
+        return () => void ipcRenderer.removeListener(SPEECH_CHANNELS.changed, handler);
+    },
+    install: () => invokePlain(SPEECH_CHANNELS.install),
+    cancelInstall: () => invokePlain(SPEECH_CHANNELS.cancelInstall),
+    remove: () => invokePlain(SPEECH_CHANNELS.remove),
+    requestMicrophone: () => invokePlain(SPEECH_CHANNELS.microphone),
+    transcribe: (id, samples) => invokePlain(SPEECH_CHANNELS.transcribe, id, samples),
+    cancelTranscription: id => invokePlain(SPEECH_CHANNELS.cancelTranscription, id),
+};
+
 const desktop: DesktopBridge = {
+    taskAttachment: input => ipcRenderer.invoke(IPC_CHANNELS.taskAttachment, input),
     systemAccess: {
         status: () => ipcRenderer.invoke(IPC_CHANNELS.systemAccessStatus),
         open: kind => ipcRenderer.invoke(IPC_CHANNELS.systemAccessOpen, kind),
@@ -232,6 +272,7 @@ const desktop: DesktopBridge = {
     saveMarkdown: (filename, content) => ipcRenderer.invoke(IPC_CHANNELS.saveMarkdown, filename, content),
     remote,
     backends,
+    speech,
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
             if (

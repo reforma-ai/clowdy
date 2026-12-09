@@ -80,7 +80,29 @@ describe('display settings', () => {
         expect(ui().tasksSubtasks).toBe(true);
         await click(buttonNamed('List', document.body));
         expect(ui().tasksView).toBe('list');
-        expect((document.querySelector('[role="switch"]') as HTMLInputElement)?.disabled).toBe(true);
+    });
+
+    it('folds the first level of the list with Show sub-tasks off and opens every fold with it on', async () => {
+        await mountScreen({
+            prepare: window => {
+                window.setTasksView('list');
+                window.toggleTaskCollapsed('t-32');
+            },
+        });
+        await click(buttonNamed('Display'));
+        const subtasks = () => document.querySelector<HTMLInputElement>('[role="switch"]')!;
+
+        expect([subtasks().disabled, subtasks().checked]).toEqual([false, true]);
+
+        await click(subtasks());
+        expect(ui().tasksCollapsed).toEqual(['t-32', 't-31']);
+        expect(rowDepths().every(([, depth]) => depth === 0)).toBe(true);
+        expect(subtasks().checked).toBe(false);
+
+        await click(subtasks());
+        expect(ui().tasksCollapsed).toEqual([]);
+        expect(rowDepths().some(([, depth]) => depth === 2)).toBe(true);
+        expect(subtasks().checked).toBe(true);
     });
 });
 
@@ -821,5 +843,20 @@ describe('a task that is deleted or archived while it is drawn', () => {
             ['t-33', 0],
             ['t-37', 0],
         ]);
+    });
+});
+
+describe('the search of a narrow header', () => {
+    it('stays unfolded while a query narrows the list', async () => {
+        await mountScreen();
+        const header = () => page.container.querySelector('header')!;
+
+        expect(header().hasAttribute('data-searching')).toBe(false);
+        await search('door');
+        await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+
+        expect(header().hasAttribute('data-searching')).toBe(true);
+        await search('');
+        expect(header().hasAttribute('data-searching')).toBe(false);
     });
 });

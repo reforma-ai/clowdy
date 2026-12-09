@@ -20,6 +20,14 @@ Clowdy ships the ripgrep binary (`rg`) next to Bun: <https://github.com/BurntSus
 
 Clowdy ships the Apache-2.0 edition of RTK: <https://github.com/rtk-ai/rtk>. Its license ships with the binary as `rtk-LICENSE`.
 
+## Sherpa-ONNX and ONNX Runtime
+
+Dictation runs on Sherpa-ONNX's Node addon, which ships with the app as the k2-fsa project's npm package `sherpa-onnx-<platform>-<arch>`: <https://github.com/k2-fsa/sherpa-onnx>. Sherpa-ONNX is released under the Apache License 2.0: <https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE>. The package carries ONNX Runtime, Copyright (c) Microsoft Corporation, under the MIT license: <https://github.com/microsoft/onnxruntime/blob/main/LICENSE>.
+
+## Parakeet speech model
+
+The speech model is not part of the app: the person downloads it from the app when they first use dictation. It is NVIDIA's Parakeet TDT 0.6B v3, <https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3>, released under the Creative Commons Attribution 4.0 license (CC BY 4.0), <https://creativecommons.org/licenses/by/4.0/>, in the int8 ONNX export the Sherpa-ONNX project publishes, <https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8>. The export converts and quantizes the weights; the app uses them unchanged.
+
 ## BB browser cookie import
 
 The browser cookie import includes code adapted from [BB](https://github.com/get-bb/bb), Copyright (c) 2026 Michael Yong, under the MIT license:

@@ -378,7 +378,7 @@ describe('UiStore', () => {
             expect(ui.view).not.toHaveProperty('tasksSubtasks');
         });
 
-        it('sets the scope without moving the window or closing the open task', () => {
+        it('sets the scope without moving the window, and closes the open task and the archive in the same step', () => {
             const ui = new UiStore().forProject('p1');
 
             ui.openChat('c1');
@@ -387,8 +387,10 @@ describe('UiStore', () => {
             expect([ui.chatId, ui.taskId]).toEqual(['c1', null]);
 
             ui.openTask('t-33');
+            ui.setTasksArchive(true);
+            ui.openTask('t-33', { reveal: false });
             ui.setTasksScope('t-32');
-            expect([ui.taskId, ui.tasksScope]).toEqual(['t-33', 't-32']);
+            expect([ui.taskId, ui.tasksScope, ui.tasksArchive]).toEqual([null, 't-32', false]);
 
             ui.openTask('t-24');
             expect(ui.tasksScope).toBe('t-32');
@@ -521,7 +523,7 @@ describe('UiStore', () => {
         });
     });
 
-    describe('opening a task reveals it on the Tasks screen', () => {
+    describe('opening a task on the Tasks screen', () => {
         /** 31 holds 32 and 35, 32 holds 33; 24 is a root; 38 is archived. */
         const tasks = new Map<string, { id: string; parentId?: string; archivedAt?: number }>([
             ['t-24', { id: 't-24' }],
@@ -533,78 +535,19 @@ describe('UiStore', () => {
         ]);
         const open = () => new UiStore(undefined, undefined, () => tasks).forProject('p1');
 
-        it('keeps the scope for a task inside it, and opens the folds above the task', () => {
-            const ui = open();
-
-            ui.setTasksScope('t-31');
-            ui.toggleTaskCollapsed('t-32');
-            ui.toggleTaskCollapsed('t-35');
-            // The through board and the tree list draw every level.
-            ui.setTasksSubtasks(true);
-            ui.openTask('t-33');
-
-            expect([ui.taskId, ui.tasksScope]).toEqual(['t-33', 't-31']);
-            expect(ui.tasksCollapsed).toEqual(['t-35']);
-        });
-
-        it('moves the scope to the parent of a task outside it, and to the roots for a root', () => {
+        it('keeps the scope and the folds wherever the opened task is', () => {
             const ui = open();
 
             ui.setTasksScope('t-35');
+            ui.toggleTaskCollapsed('t-32');
             ui.openTask('t-33');
 
-            expect(ui.tasksScope).toBe('t-32');
+            expect([ui.taskId, ui.tasksScope]).toEqual(['t-33', 't-35']);
+            expect(ui.tasksCollapsed).toEqual(['t-32']);
 
             ui.openTask('t-24');
 
-            expect(ui.tasksScope).toBeNull();
-        });
-
-        it('keeps the scope for the roots with the list or the through board, which draw every level, and goes to the parent on a board of one level', () => {
-            const ui = open();
-
-            ui.setTasksView('list');
-            ui.openTask('t-33');
-
-            expect(ui.tasksScope).toBeNull();
-
-            ui.setTasksView('board');
-            ui.openTask('t-33');
-
-            // The first level of the roots has no card for it.
-            expect(ui.tasksScope).toBe('t-32');
-
-            ui.setTasksScope(null);
-            ui.setTasksSubtasks(true);
-            ui.openTask('t-33');
-
-            expect(ui.tasksScope).toBeNull();
-        });
-
-        it("reads the view of the task page inside a task, and the project's own view at the roots", () => {
-            const ui = open();
-
-            ui.setTasksScope('t-31');
-            ui.setTasksView('list');
-            ui.openTask('t-33');
-
-            // The task page is a board of one level, whatever the project's view is.
-            expect(ui.tasksScope).toBe('t-32');
-
-            ui.setTasksScope('t-31');
-            ui.setTaskPageView('list');
-            ui.openTask('t-33');
-
-            expect(ui.tasksScope).toBe('t-31');
-        });
-
-        it('shows a remembered scope that is gone as the roots, and writes the one it settled on', () => {
-            const ui = open();
-
-            ui.setTasksScope('t-gone');
-            ui.openTask('t-24');
-
-            expect(ui.tasksScope).toBeNull();
+            expect([ui.taskId, ui.tasksScope]).toEqual(['t-24', 't-35']);
         });
 
         it('puts the screen where a task that was just made will show, though the project does not hold it yet', () => {
@@ -1048,7 +991,7 @@ describe('UiStore', () => {
         expect([ui.sidePanelOpen, ui.sidePanelExpanded]).toEqual([false, false]);
     });
 
-    it('knows that Files, Docs and Changes are a list beside a view', () => {
+    it('knows that Files, Docs, Changes and Tasks are a list beside a view', () => {
         const ui = new UiStore(memoryStorage()).forProject('p1');
 
         expect(
@@ -1057,7 +1000,7 @@ describe('UiStore', () => {
 
                 return ui.sidePanelTabHasTree;
             })
-        ).toEqual([true, true, false, false, true]);
+        ).toEqual([true, true, false, true, true]);
     });
 
     it("puts Changes beside the chat while the window fits it, and in the chat's place while it does not, as Files is", () => {
@@ -1081,14 +1024,23 @@ describe('UiStore', () => {
         expect([ui.sidePanelNoHalf, ui.sidePanelCoversChat]).toEqual([null, false]);
     });
 
-    it('covers the chat on the Tasks tab whatever the expanded choice, and only while the panel is open', () => {
-        const ui = new UiStore(memoryStorage()).forProject('p1');
+    it('opens the Tasks tab wide with no choice of its own, and beside the chat once the person makes it half', () => {
+        const store = new UiStore(memoryStorage());
+        const ui = store.forProject('p1');
 
         ui.showSidePanelTab('tasks');
         expect(ui.sidePanelCoversChat).toBe(false);
 
         ui.toggleSidePanel();
-        expect([ui.sidePanelCoversChat, ui.sidePanelExpanded]).toEqual([true, false]);
+        expect([ui.sidePanelCoversChat, ui.sidePanelExpanded]).toEqual([true, true]);
+
+        ui.toggleSidePanelExpanded();
+        expect([ui.sidePanelCoversChat, ui.sidePanelExpanded]).toEqual([false, false]);
+
+        // Too narrow a window puts it in the chat's place, as it does Files.
+        store.setWindowFitsHalf(false);
+        expect([ui.sidePanelNoHalf, ui.sidePanelCoversChat]).toEqual(['window', true]);
+        store.setWindowFitsHalf(true);
 
         ui.showSidePanelTab('files');
         expect(ui.sidePanelCoversChat).toBe(false);
@@ -1102,7 +1054,7 @@ describe('UiStore', () => {
 
         ui.openSidePanelTab('tasks');
         ui.openChat('c1');
-        expect([ui.sidePanelOpen, ui.sidePanelTab, ui.sidePanelExpanded]).toEqual([false, 'tasks', false]);
+        expect([ui.sidePanelOpen, ui.sidePanelTab, ui.sidePanelExpanded]).toEqual([false, 'tasks', true]);
 
         // Another tab, beside the chat, is left alone by a chat choice.
         ui.openSidePanelTab('files');
@@ -1110,12 +1062,12 @@ describe('UiStore', () => {
         expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'files']);
     });
 
-    it('shows the Tasks tab for any size but hidden, and leaves the expanded choice as it was', () => {
+    it('keeps a size of its own for the Tasks tab, as for the other tabs', () => {
         const ui = new UiStore(memoryStorage()).forProject('p1');
 
         ui.showSidePanelTab('tasks');
         ui.setSidePanelSize('half');
-        expect([ui.sidePanelOpen, ui.sidePanelExpanded, ui.sidePanelCoversChat]).toEqual([true, false, true]);
+        expect([ui.sidePanelOpen, ui.sidePanelExpanded, ui.sidePanelCoversChat]).toEqual([true, false, false]);
 
         ui.setSidePanelSize('hide');
         expect([ui.sidePanelOpen, ui.sidePanelExpanded]).toEqual([false, false]);

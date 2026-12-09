@@ -91,6 +91,7 @@ import {
     windowOptions,
     windowsBuild,
 } from './security';
+import { createSpeechService, microphoneAccess } from './speech';
 import { zoomBounds } from './zoomBounds';
 
 /** How long the app waits at launch for the remote environment it was left on, before it asks what to do. */
@@ -812,6 +813,8 @@ function start(): void {
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;
 
+        const speech = createSpeechService();
+        app.on('will-quit', () => speech.dispose());
         registerIpc(ipcMain, trustedOrigin, {
             setThemeSource: theme => {
                 nativeTheme.themeSource = theme;
@@ -839,6 +842,7 @@ function start(): void {
             pasteClipboardFiles: clipboardFiles.paste,
             remote,
             backends,
+            speech: { service: speech, requestMicrophone: () => microphoneAccess() },
         });
 
         /**
