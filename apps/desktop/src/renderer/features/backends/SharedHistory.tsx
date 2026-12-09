@@ -21,6 +21,7 @@ import { backends } from './backendsStore';
 import { useMachinesPolling } from './MachinesPage';
 import { SharedChatReply } from './SharedChatReply';
 import { SharedChatStart } from './SharedChatStart';
+import { useSharedResponses } from './sharedChatActions';
 import { keyOf } from './sharedSpaceDirectory';
 
 import type { BackendChat, BackendChatCommand, BackendChatItem } from '@clowdy/protocol';
@@ -146,14 +147,16 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
         [rows]
     );
     const actors = useMemo(() => new Map(rows?.map(row => [row.itemId, row.actorUserId])), [rows]);
+    const machine = chat
+        ? backends.directories.get(id)?.machines.find(machine => machine.id === chat.machineId)
+        : undefined;
+    const responses = useSharedResponses({ connectionId: id, userId: user?.id, chat, machine, items });
     const userName = (userId: string) =>
         userId === user?.id
             ? user.name
             : (project.source?.assignees.find(member => member.id === userId)?.name ?? 'Member');
     const machineName = chat
-        ? (project.source?.machineNames.get(chat.machineId) ??
-          backends.directories.get(id)?.machines.find(machine => machine.id === chat.machineId)?.name ??
-          'Machine')
+        ? (project.source?.machineNames.get(chat.machineId) ?? machine?.name ?? 'Machine')
         : undefined;
     const started = (created: BackendChat) => {
         setChats(list => (list.some(item => item.id === created.id) ? list : [created, ...list]));
@@ -251,7 +254,9 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                             {rows ? (
                                 <StreamView
                                     key={chat.id}
-                                    items={items}
+                                    items={responses.items}
+                                    onAnswer={responses.onAnswer}
+                                    onDecide={responses.onDecide}
                                     links={{
                                         machineContentUnavailable: true,
                                         taskOfKey: key => project.taskList.find(task => task.key === key),

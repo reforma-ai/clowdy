@@ -207,7 +207,8 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     onCreate={onCreateSubtask}
                 />
 
-                {!project.backendOnly && (
+                {/* Shared chats of a Space are not this computer's chats: their task list is the backend's. */}
+                {!project.backendOnly && !root.sharedChatsShown && (
                     <TaskChats
                         rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
                         onOpen={chatId => void openChat(root, project, ui, chatId)}

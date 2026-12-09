@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { backends } from './backendsStore';
 import styles from './SharedChat.module.css';
+import { chatActionAllowed, chatPath, chatRunActive, failureText, useCommandIds } from './sharedChatActions';
 import { chatMachineBlock } from './sharedChatMachines';
 
 import type { BackendChat, BackendChatCommand } from '@clowdy/protocol';
@@ -38,6 +39,16 @@ export function commandNotice(commands: readonly BackendChatCommand[], userId: s
     return undefined;
 }
 
+/** The member's newest command of the chat that still waits for the machine: its sender may withdraw it. */
+export function withdrawableCommand(
+    commands: readonly BackendChatCommand[],
+    userId: string | undefined
+): BackendChatCommand | undefined {
+    const mine = commands.filter(command => command.actorUserId === userId && command.kind !== 'create');
+    const last = mine[mine.length - 1];
+    return last?.state === 'pending' ? last : undefined;
+}
+
 /** A follow-up message to a shared chat through the backend's message route, on the chat's own machine only. */
 export const SharedChatReply = observer(function SharedChatReply({
     choice,
@@ -64,10 +75,64 @@ export const SharedChatReply = observer(function SharedChatReply({
         };
     }, []);
 
+    const ids = useCommandIds();
+    const [stopping, setStopping] = useState(false);
+    const [withdrawing, setWithdrawing] = useState(false);
     const directory = backends.directories.get(connection.id);
     const machine = directory?.machines.find(item => item.id === chat.machineId);
     const block = replyBlock(chat, machine, machineName);
     const notice = commandNotice(commands, connection.user?.id);
+    const waiting = withdrawableCommand(commands, connection.user?.id);
+    const canStop = chatRunActive(chat) && chatActionAllowed(chat, machine, 'chat.cancel');
+
+    // Stop and Withdraw name this chat's route only; the backend checks the member's machine use and the sender again.
+    const stop = async () => {
+        if (stopping) return;
+        setStopping(true);
+        setError('');
+        // A retry of the same Stop at the same point of the chat reuses its ID; a later Stop is a new command.
+        const content = `cancel:${chat.runStatus}:${chat.seq}`;
+        try {
+            await backends.request<BackendChatCommand>(connection.id, 'POST', `${chatPath(chat)}/cancel`, {
+                commandId: ids.of(content),
+            });
+            ids.done(content);
+        } catch (failure) {
+            if (mounted.current) setError(failureText(failure));
+        } finally {
+            if (mounted.current) setStopping(false);
+        }
+    };
+
+    const withdraw = async (command: BackendChatCommand) => {
+        if (withdrawing) return;
+        setWithdrawing(true);
+        setError('');
+        try {
+            await backends.request<BackendChatCommand>(
+                connection.id,
+                'POST',
+                `${chatPath(chat)}/commands/${encodeURIComponent(command.id)}/withdraw`
+            );
+        } catch (failure) {
+            if (mounted.current) setError(failureText(failure));
+        } finally {
+            if (mounted.current) setWithdrawing(false);
+        }
+    };
+
+    const status = (error || notice) && (
+        <div className={styles.controls}>
+            <Text color={error ? 'danger' : 'secondary'} variant="sm" role={error ? 'alert' : undefined}>
+                {error || notice}
+            </Text>
+            {waiting && (
+                <Button size="sm" variant="ghost" isPending={withdrawing} onPress={() => void withdraw(waiting)}>
+                    Withdraw
+                </Button>
+            )}
+        </div>
+    );
 
     if (block) {
         return (
@@ -75,6 +140,7 @@ export const SharedChatReply = observer(function SharedChatReply({
                 <Text color="secondary" variant="sm">
                     {block}
                 </Text>
+                {status}
             </div>
         );
     }
@@ -86,17 +152,15 @@ export const SharedChatReply = observer(function SharedChatReply({
         setSending(true);
         setError('');
         try {
-            await backends.request<BackendChatCommand>(
-                connection.id,
-                'POST',
-                `/v1/spaces/${encodeURIComponent(chat.spaceId)}/chats/${encodeURIComponent(chat.id)}/messages`,
-                { commandId: attempt.current.commandId, text: words }
-            );
+            await backends.request<BackendChatCommand>(connection.id, 'POST', `${chatPath(chat)}/messages`, {
+                commandId: attempt.current.commandId,
+                text: words,
+            });
             if (!mounted.current) return;
             attempt.current = undefined;
             setText('');
         } catch (failure) {
-            if (mounted.current) setError(failure instanceof Error ? failure.message : String(failure));
+            if (mounted.current) setError(failureText(failure));
         } finally {
             if (mounted.current) setSending(false);
         }
@@ -129,12 +193,13 @@ export const SharedChatReply = observer(function SharedChatReply({
                 >
                     Send
                 </Button>
+                {canStop && (
+                    <Button size="sm" variant="bordered" isPending={stopping} onPress={() => void stop()}>
+                        Stop
+                    </Button>
+                )}
             </div>
-            {(error || notice) && (
-                <Text color={error ? 'danger' : 'secondary'} variant="sm" role={error ? 'alert' : undefined}>
-                    {error || notice}
-                </Text>
-            )}
+            {status}
         </div>
     );
 });

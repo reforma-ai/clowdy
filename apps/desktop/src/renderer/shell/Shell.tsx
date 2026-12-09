@@ -52,7 +52,7 @@ export function Shell() {
     useCommands(
         'app',
         quickSearchCommands({
-            available: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            available: () => root.showsProjectScreen && !root.sharedChatsShown,
             open: tab => openQuickSearch(root, tab),
         })
     );

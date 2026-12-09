@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 
+import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { settle } from '../remote/testing';
@@ -14,7 +15,7 @@ import { chatMachineBlock } from './sharedChatMachines';
 import { keyOf } from './sharedSpaceDirectory';
 import { LOCAL, ME, machine, mockBackends, mockDaemon, ok, refused, TEAM_BACKEND } from './testing';
 
-import type { BackendChat, BackendChatCommand } from '@clowdy/protocol';
+import type { BackendChat, BackendChatCommand, BackendMachineOp } from '@clowdy/protocol';
 import type { BackendConnection, BackendRequest } from '../../../shared/backends';
 import type { MockBackends } from './testing';
 
@@ -380,6 +381,49 @@ describe('linked local project', () => {
         linkedSharedChats.hide('project');
     });
 
+    it('takes the local side panel, file search and local shortcuts away only while the linked shared chats show', async () => {
+        const carLink = { ...link, projectId: FIXTURE_PROJECT_ID };
+        const run = async (connection: typeof TEAM_BACKEND) => {
+            const started = backends.start(
+                mockBackends([LOCAL, connection]),
+                mockDaemon({ memberships: [], links: [carLink] }).transport
+            );
+            await started.loaded;
+            await backends.refresh();
+            const store = new RootStore(new FixtureTransport(), { backends });
+            await store.load();
+            store.selectProject(FIXTURE_PROJECT_ID);
+            await settle();
+            return { started, store };
+        };
+        const { started, store } = await run(TEAM_BACKEND);
+        try {
+            const name = store.selectedProject!.project.name;
+            const local = store.sharedChatsShown;
+            linkedSharedChats.show(FIXTURE_PROJECT_ID, linkedSpaceChoice(FIXTURE_PROJECT_ID, name)!);
+            const shared = store.sharedChatsShown;
+            linkedSharedChats.hide(FIXTURE_PROJECT_ID);
+            expect({ local, shared, back: store.sharedChatsShown }).toEqual({
+                local: false,
+                shared: true,
+                back: false,
+            });
+            linkedSharedChats.show(FIXTURE_PROJECT_ID, linkedSpaceChoice(FIXTURE_PROJECT_ID, name)!);
+        } finally {
+            store.dispose();
+            started.stop();
+        }
+        // Signed out, the entry no longer applies: the local screen and its panel come back.
+        const signedOut = await run({ ...TEAM_BACKEND, status: 'signedOut', user: null });
+        try {
+            expect(signedOut.store.sharedChatsShown).toBe(false);
+        } finally {
+            linkedSharedChats.hide(FIXTURE_PROJECT_ID);
+            signedOut.store.dispose();
+            signedOut.started.stop();
+        }
+    });
+
     it('opens on the picked machine, starts the chat on the linked backend and goes back to local chats', async () => {
         const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
             'GET /v1/spaces': ok([]),
@@ -576,6 +620,132 @@ describe('fixed machine choice', () => {
             container.remove();
             store.dispose();
             started.stop();
+        }
+    });
+});
+
+describe('shared chat actions', () => {
+    const RESPOND_OPS = {
+        capabilities: { version: '1', ops: ['chat.send', 'chat.cancel', 'chat.respond'] as BackendMachineOp[] },
+    };
+    const running = { ...created, state: 'ready' as const, seq: 2, runStatus: 'waiting_user' };
+    const transcript = ok({
+        seq: 2,
+        items: [
+            {
+                itemId: 'item_question',
+                seq: 1,
+                actorUserId: null,
+                item: {
+                    id: 'item_question',
+                    runId: 'remote_run',
+                    seq: 1,
+                    at: 1,
+                    body: { kind: 'question', questionId: 'q1', title: 'Which page?', options: [] },
+                },
+            },
+            {
+                itemId: 'item_approval',
+                seq: 2,
+                actorUserId: null,
+                item: {
+                    id: 'item_approval',
+                    runId: 'remote_run',
+                    seq: 2,
+                    at: 2,
+                    body: {
+                        kind: 'approval',
+                        approvalId: 'apv1',
+                        title: 'ls',
+                        subject: { kind: 'command', command: 'ls' },
+                        decisions: ['allow_once', 'allow_always', 'reject'],
+                        state: 'open',
+                    },
+                },
+            },
+        ],
+    });
+    const routes = (machinePatch: Partial<Parameters<typeof machine>[0]>, commands: BackendChatCommand[] = []) => ({
+        'GET /v1/spaces': ok([SPACE]),
+        [`GET ${path}`]: ok([running]),
+        'GET /v1/teams': ok([]),
+        'GET /v1/machines': ok([
+            machine({ id: 'machine_build', name: 'Build server', ...RESPOND_OPS, ...machinePatch }),
+        ]),
+        [`GET ${path}/chat_new/items?after=0`]: transcript,
+        [`GET ${path}/chat_new/items?after=2`]: ok({ seq: 2, items: [] }),
+        [`GET ${path}/chat_new`]: ok({ chat: running, commands }),
+        [`POST ${path}/chat_new/responses`]: ok(command({ id: 'response', kind: 'respond' })),
+        [`POST ${path}/chat_new/cancel`]: ok(command({ id: 'stop', kind: 'cancel' })),
+        [`POST ${path}/chat_new/commands/waiting/withdraw`]: ok(command({ id: 'waiting', state: 'failed' })),
+    });
+
+    it('answers and decides through the chat route, stops the run, and offers Allow for session only to the owner', async () => {
+        const bridge = mockBackends([TEAM_BACKEND], routes({}));
+        const page = await mount(bridge);
+        try {
+            const daemonCommands = vi.spyOn(page.transport, 'command');
+            await page.show(TEAM_BACKEND);
+            expect(button(page.container, 'Allow for session')).toBeTruthy();
+            await press(button(page.container, 'Allow once'));
+            await press(button(page.container, 'Stop'));
+            expect(writes(bridge)).toEqual([
+                {
+                    connectionId: TEAM_BACKEND.id,
+                    method: 'POST',
+                    path: `${path}/chat_new/responses`,
+                    body: { commandId: expect.any(String), itemId: 'item_approval', decision: 'allow_once' },
+                },
+                {
+                    connectionId: TEAM_BACKEND.id,
+                    method: 'POST',
+                    path: `${path}/chat_new/cancel`,
+                    body: { commandId: expect.any(String) },
+                },
+            ]);
+            expect(daemonCommands).not.toHaveBeenCalled();
+        } finally {
+            page.close();
+        }
+    });
+
+    it('leaves out Allow for session on a colleague machine', async () => {
+        const bridge = mockBackends([TEAM_BACKEND], routes({ ownerUserId: 'someone', teamId: 'team' }));
+        const page = await mount(bridge);
+        try {
+            await page.show(TEAM_BACKEND);
+            expect(button(page.container, 'Allow once')).toBeTruthy();
+            expect(button(page.container, 'Allow for session')).toBeUndefined();
+        } finally {
+            page.close();
+        }
+    });
+
+    it('keeps questions, approvals and Stop read-only while the machine is offline, and withdraws a waiting message', async () => {
+        const bridge = mockBackends(
+            [TEAM_BACKEND],
+            routes({ online: false }, [command({ id: 'waiting', state: 'pending' })])
+        );
+        const page = await mount(bridge);
+        try {
+            const daemonCommands = vi.spyOn(page.transport, 'command');
+            await page.show(TEAM_BACKEND);
+            expect(page.container.textContent).toContain('Read-only: Build server is offline');
+            expect(page.container.textContent).toContain('Waiting for an answer');
+            expect(button(page.container, 'Allow once')).toBeUndefined();
+            expect(button(page.container, 'Stop')).toBeUndefined();
+            expect(page.container.textContent).toContain('Waiting for the machine');
+            await press(button(page.container, 'Withdraw'));
+            expect(writes(bridge)).toEqual([
+                {
+                    connectionId: TEAM_BACKEND.id,
+                    method: 'POST',
+                    path: `${path}/chat_new/commands/waiting/withdraw`,
+                },
+            ]);
+            expect(daemonCommands).not.toHaveBeenCalled();
+        } finally {
+            page.close();
         }
     });
 });

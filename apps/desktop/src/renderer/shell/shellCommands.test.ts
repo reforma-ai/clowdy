@@ -62,6 +62,7 @@ beforeEach(() => {
                 { id: 'prj_b', personal: false },
             ] as ShellCommandsRoot['projects'],
             selectedProject: undefined,
+            sharedChatsShown: false,
             selectedProjectId: 'p' as string | null,
             selectProject: (projectId: string) => void selected.push(projectId),
             get selectedProjectUi() {

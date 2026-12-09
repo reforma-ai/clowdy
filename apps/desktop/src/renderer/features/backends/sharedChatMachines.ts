@@ -6,7 +6,7 @@ import type { BackendMachineOp, BackendMachineView, BackendTeam } from '@clowdy/
 export function chatMachineBlock(
     machine: Pick<BackendMachineView, 'online' | 'capabilities' | 'spaceIds'>,
     spaceId: string,
-    op: Extract<BackendMachineOp, 'chat.create' | 'chat.send'>
+    op: Extract<BackendMachineOp, 'chat.create' | 'chat.send' | 'chat.cancel' | 'chat.respond'>
 ): string | undefined {
     if (!machine.online) return 'Offline';
     if (!machine.capabilities?.ops.includes(op)) return "Can't run shared chats";
