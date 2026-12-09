@@ -100,7 +100,6 @@ interface StoredProjectUi {
     agentsFoldedByChat: Record<ChatId, boolean>;
     sidePanelOpen: boolean;
     sidePanelTab: SidePanelTab;
-    sidePanelExpanded?: boolean;
     sidePanelExpandedTabs?: Partial<Record<SidePanelTab, boolean>>;
     tasksView: TasksView;
     tasksScope: TaskId | null;
@@ -400,8 +399,6 @@ export class ProjectUi {
                     const knownTab = SIDE_PANEL_TABS.find(candidate => candidate === tab);
                     if (knownTab && typeof expanded === 'boolean') this.sidePanelExpandedTabs[knownTab] = expanded;
                 }
-            } else if (stored.sidePanelExpanded === true) {
-                this.sidePanelExpandedTabs[this.sidePanelTab] = true;
             }
             this.tasksView = stored.tasksView === 'list' ? 'list' : 'board';
             this.tasksScope = idOrNull(stored.tasksScope);
