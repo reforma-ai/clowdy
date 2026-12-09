@@ -77,7 +77,7 @@ export function watchNativeActivity(root: RootStore): () => void {
     if (!bridge) return () => {};
     const stopOpen = bridge.onOpen(target => openNativeActivity(root, target));
     const stop = reaction(
-        () => nativeActivitySnapshot(root, notificationPreferences.menuBar),
+        () => nativeActivitySnapshot(root, notificationPreferences.effectiveIndicator() === 'menu-bar'),
         snapshot => {
             void bridge.update(snapshot).catch(error => console.warn('Could not update native activity:', error));
         },

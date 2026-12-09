@@ -9,12 +9,17 @@ import { observer } from 'mobx-react-lite';
 
 import { TEST_NOTIFICATION_ID } from '../../../shared/bridge';
 import { reportTestNotificationFailure } from '../notifications/notificationErrors';
-import { notificationPreferences, SOUND_OPTIONS } from '../notifications/notificationPreferences';
+import {
+    notificationPreferences,
+    SOUND_OPTIONS,
+    supportsMenuBarActivity,
+} from '../notifications/notificationPreferences';
 import { type SoundPreview, soundPreview } from '../notifications/soundPreview';
 
 const INDICATOR_OPTIONS = [
-    { id: 'header', label: 'In the header' },
     { id: 'hidden', label: 'Hidden' },
+    { id: 'header', label: 'In the app (header)' },
+    { id: 'menu-bar', label: 'In menu bar' },
 ] as const;
 const DELIVERY_OPTIONS = [
     { id: 'system', label: 'System notification' },
@@ -41,6 +46,8 @@ export const NotificationsPage = observer(function NotificationsPage({
     preview?: SoundPreview;
 }) {
     const preferences = notificationPreferences;
+    const menuBarSupported = supportsMenuBarActivity();
+    const indicatorOptions = INDICATOR_OPTIONS.filter(option => option.id !== 'menu-bar' || menuBarSupported);
     return (
         <SettingsLayout.Page description="Choose how Clowdy notifies you about agent activity">
             <SettingsLayout.Section title="Activity indicator">
@@ -49,29 +56,16 @@ export const NotificationsPage = observer(function NotificationsPage({
                         <Select
                             aria-label="Show activity"
                             size="sm"
-                            items={INDICATOR_OPTIONS}
-                            selectedKey={preferences.indicator}
+                            items={indicatorOptions}
+                            selectedKey={preferences.effectiveIndicator(menuBarSupported)}
                             onSelectionChange={(key: unknown) => {
-                                const choice = INDICATOR_OPTIONS.find(option => option.id === key);
+                                const choice = indicatorOptions.find(option => option.id === key);
                                 if (choice) preferences.setIndicator(choice.id);
                             }}
                         >
                             {option => <ListBoxItem id={option.id} text={option.label} />}
                         </Select>
                     </SettingsLayout.Row>
-                    {window.desktop?.nativeActivity && (
-                        <SettingsLayout.Row
-                            title="Show in menu bar"
-                            description="Keep activity available when the window is closed"
-                        >
-                            <Switch
-                                size="sm"
-                                aria-label="Show in menu bar"
-                                isSelected={preferences.menuBar}
-                                onChange={value => preferences.setMenuBar(value)}
-                            />
-                        </SettingsLayout.Row>
-                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section

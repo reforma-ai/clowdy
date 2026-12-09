@@ -2,7 +2,7 @@ import { makeAutoObservable } from 'mobx';
 
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
-export type IndicatorPlacement = 'header' | 'hidden';
+export type IndicatorPlacement = 'header' | 'hidden' | 'menu-bar';
 export type NotificationDelivery = 'system' | 'toast';
 export type NotificationScope = 'chats' | 'chats-and-threads' | 'attention' | 'none';
 /** What an event in the chat that is open and focused does: nothing, or a sound, a notification, or both. */
@@ -27,6 +27,7 @@ type SoundId = (typeof SOUND_OPTIONS)[number]['id'];
 const KEYS = {
     intermediateReply: 'clowdy:notifications-intermediate-reply',
     indicator: 'clowdy:notifications-indicator',
+    placement: 'clowdy:activity-placement',
     scope: 'clowdy:notifications-scope',
     delivery: 'clowdy:notifications-delivery',
     completionSound: 'clowdy:notifications-completion-sound',
@@ -46,9 +47,12 @@ function storedChoice<T extends string>(
     return choices.find(choice => choice === value) ?? fallback;
 }
 
+export function supportsMenuBarActivity(): boolean {
+    return typeof window !== 'undefined' && window.desktop?.platform === 'darwin' && !!window.desktop.nativeActivity;
+}
+
 /** Notification settings belong to this computer, not to a space. */
 export class NotificationPreferences {
-    menuBar: boolean;
     intermediateReply: boolean;
     indicator: IndicatorPlacement;
     scope: NotificationScope;
@@ -60,9 +64,15 @@ export class NotificationPreferences {
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
-        this.menuBar = readStored(storage, 'clowdy:notifications-menu-bar') === true;
         this.intermediateReply = readStored(storage, KEYS.intermediateReply) === true;
-        this.indicator = storedChoice(storage, KEYS.indicator, ['header', 'hidden'], 'header');
+        this.indicator = storedChoice<IndicatorPlacement>(
+            storage,
+            KEYS.placement,
+            ['header', 'hidden', 'menu-bar'],
+            readStored(storage, 'clowdy:notifications-menu-bar') === true
+                ? 'menu-bar'
+                : storedChoice(storage, KEYS.indicator, ['header', 'hidden'], 'header')
+        );
         this.scope = storedChoice(storage, KEYS.scope, ['chats', 'chats-and-threads', 'attention', 'none'], 'chats');
         this.delivery = storedChoice(storage, KEYS.delivery, ['system', 'toast'], 'toast');
         const sounds = SOUND_OPTIONS.map(option => option.id);
@@ -77,9 +87,9 @@ export class NotificationPreferences {
         makeAutoObservable(this);
     }
 
-    setMenuBar(value: boolean): void {
-        this.menuBar = value;
-        writeStored(this.#storage, 'clowdy:notifications-menu-bar', value);
+    effectiveIndicator(menuBarSupported = supportsMenuBarActivity()): IndicatorPlacement {
+        if (this.indicator !== 'menu-bar' || menuBarSupported) return this.indicator;
+        return storedChoice(this.#storage, KEYS.indicator, ['header', 'hidden'], 'header');
     }
     setIntermediateReply(value: boolean): void {
         this.intermediateReply = value;
@@ -87,7 +97,8 @@ export class NotificationPreferences {
     }
     setIndicator(value: IndicatorPlacement): void {
         this.indicator = value;
-        writeStored(this.#storage, KEYS.indicator, value);
+        writeStored(this.#storage, KEYS.placement, value);
+        if (value !== 'menu-bar') writeStored(this.#storage, KEYS.indicator, value);
     }
     setScope(value: NotificationScope): void {
         this.scope = value;
