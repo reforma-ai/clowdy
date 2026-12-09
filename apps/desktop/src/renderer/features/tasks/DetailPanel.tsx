@@ -1,8 +1,10 @@
 import { Button } from '@clowdy/components/Button';
+import { FileDropOverlay } from '@clowdy/components/FileDropOverlay';
+import { useFileDrag } from '@clowdy/components/hooks';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
-import { Archive, ArrowUpRight, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
+import { Archive, ArrowUpRight, Clip, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -26,6 +28,7 @@ import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
 import { StatusProperty } from './StatusProperty';
 import { SubtasksSection } from './SubtasksSection';
+import { pickTaskAttachments, TaskAttachments } from './TaskAttachments';
 import { ChecklistChip } from './TaskChips';
 import { taskChatRows } from './taskChats';
 import { taskNav } from './taskNav';
@@ -75,6 +78,13 @@ export function DetailPanel({
     onCreateSubtask,
 }: DetailPanelProps) {
     const [condensed, setCondensed] = useState(false);
+    const [intake, setIntake] = useState<{ files: readonly File[]; at: number }>();
+    const [fileOver, setFileOver] = useState(false);
+    const fileDrag = useFileDrag({
+        enabled: true,
+        onFileDragOver: setFileOver,
+        onFilesDropped: files => setIntake({ files, at: Date.now() }),
+    });
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -121,7 +131,8 @@ export function DetailPanel({
     };
 
     return (
-        <aside className={styles.panel} aria-label={`Task ${task.key}`}>
+        <aside {...fileDrag} className={styles.panel} aria-label={`Task ${task.key}`}>
+            <FileDropOverlay open={fileOver} label="Attach files" />
             <div className={styles.head}>
                 <div className={styles.crumbs}>{crumbs}</div>
                 <span className={styles.condensed} data-visible={condensed || undefined}>
@@ -207,6 +218,7 @@ export function DetailPanel({
                 <Section title="Description">
                     <DescriptionField value={task.description} onSave={description => update({ description })} />
                 </Section>
+                <TaskAttachments key={task.id} taskId={task.id} intake={intake} />
                 <SubtasksSection
                     task={task}
                     subtasks={tree.childrenOf(task.id)}
@@ -269,6 +281,12 @@ export function DetailPanel({
                         </Button>
                         <Popover placement="top end" spacing="xs">
                             <Menu aria-label="Task actions" size="sm">
+                                <MenuItem
+                                    id="attach"
+                                    text="Attach files"
+                                    icon={<Clip />}
+                                    onAction={() => pickTaskAttachments(task.id)}
+                                />
                                 <MenuItem
                                     id="copy"
                                     text="Copy key"

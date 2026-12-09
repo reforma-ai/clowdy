@@ -1,6 +1,8 @@
-import { writeFile } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { THEMES, type Theme } from '@clowdy/constants';
+import { MAX_ATTACHMENT_BYTES, ROUTES } from '@clowdy/protocol';
 import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 
 import {
@@ -152,6 +154,45 @@ export function registerIpc(
         backends,
     }: IpcActions
 ): void {
+    ipcMain.handle(IPC_CHANNELS.taskAttachment, async (event, input: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (!input || typeof input !== 'object') throw new Error('Invalid attachment');
+        const { taskId, attachmentId, name, action } = input as Record<string, unknown>;
+        if (
+            typeof taskId !== 'string' ||
+            typeof attachmentId !== 'string' ||
+            typeof name !== 'string' ||
+            !name ||
+            name === '.' ||
+            name === '..' ||
+            name.includes('\0') ||
+            basename(name) !== name ||
+            name.includes('\\') ||
+            (action !== 'open' && action !== 'download')
+        )
+            throw new Error('Invalid attachment');
+        const daemon = await getDaemon();
+        if (!daemon) throw new Error('No daemon is configured');
+        const response = await fetch(new URL(ROUTES.taskAttachment(taskId, attachmentId), daemon.url), {
+            headers: { authorization: `Bearer ${daemon.token}` },
+            redirect: 'error',
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const bytes = await response.arrayBuffer();
+        if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('Attachment is too large');
+        if (action === 'download') {
+            const chosen = await dialog.showSaveDialog({ defaultPath: name });
+            if (!chosen.canceled && chosen.filePath)
+                await writeFile(chosen.filePath, new Uint8Array(bytes), { mode: 0o600 });
+            return;
+        }
+        const folder = await mkdtemp(join(tmpdir(), 'clowdy-attachment-'));
+        const path = join(folder, name);
+        await writeFile(path, new Uint8Array(bytes), { mode: 0o600 });
+        const error = await shell.openPath(path);
+        if (error) throw new Error(error);
+    });
+
     ipcMain.handle(IPC_CHANNELS.localDirectStatus, event => {
         assertTrustedSender(event, trustedOrigin);
         if (!localDirectStatus) throw new Error('Incoming access settings are unavailable');
