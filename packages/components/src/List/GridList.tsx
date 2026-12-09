@@ -7,21 +7,51 @@ import {
     type GridListItemProps as AriaGridListItemProps,
     GridListSection as AriaGridListSection,
     type Key,
+    ListLayout,
     type GridListProps as RACGridListProps,
     type GridListSectionProps as RACGridListSectionProps,
+    Rect,
+    Virtualizer,
 } from 'react-aria-components';
 
+import { useMergedRef } from '../hooks/useMergedRef';
 import styles from './ListBox.module.css';
 import { type ListRowItemSlotFields, renderListRowItemContent } from './listRowItemContent';
 import { useListHoverHighlight } from './useListHoverHighlight';
 import { useScrollActiveListItem } from './useScrollActiveListItem';
 
 import type { HTMLAttributes, Ref } from 'react';
+import type { ListLayoutOptions } from 'react-aria-components';
 import type { ListBoxItemSlots, ListBoxSize } from './ListBox';
 
 export type { GridListProps, GridListSectionProps } from 'react-aria-components';
 
 export type GridListSize = ListBoxSize;
+
+/** The rows of a virtualized list by size: their height and the gap between them, as the CSS of the size draws them. */
+const VIRTUAL_ROWS: Record<GridListSize, ListLayoutOptions> = {
+    sm: { rowSize: 30, gap: 2 },
+    md: { rowSize: 36, gap: 2 },
+    lg: { rowSize: 56, gap: 2 },
+};
+
+/** How far past the view a virtualized list draws rows, in px, above and below alike. */
+const OVERSCAN = 240;
+
+/**
+ * The list layout, drawing a few rows past both edges of the view. React Aria draws ahead only in the direction of a scroll, so without this the row a key moves to
+ * next (`K` on the top row) would not be in the DOM until the list scrolled.
+ */
+class OverscanListLayout<T> extends ListLayout<T> {
+    override getVisibleLayoutInfos(rect: Rect) {
+        return super.getVisibleLayoutInfos(
+            new Rect(rect.x, Math.max(0, rect.y - OVERSCAN), rect.width, rect.height + 2 * OVERSCAN)
+        );
+    }
+}
+
+/** How a virtualized list lays out its rows: every row is one height, `rowSize` px, the height of the list's size unless given. `padding` is the room above the first row and below the last. */
+export type GridListVirtualOptions = Pick<ListLayoutOptions, 'rowSize' | 'gap' | 'padding'>;
 
 /**
  * **General-purpose styled list/grid rows** — settings tables, inspectors, rows with trailing actions or **nested controls** (`keyboardNavigationBehavior="tab"`).
@@ -31,6 +61,12 @@ export interface GridListComponentProps<T extends object = object> extends Omit<
     size?: GridListSize;
     selectedKeys?: SelectionInput<Key>;
     interactive?: boolean;
+    /**
+     * Draw only the rows in view (and a few around them), for a list of hundreds of rows of one height. The list is then its own scroll container: give it a height,
+     * and leave `layout` at `stack`. A row the list does not draw is not in the DOM; the focused row is always drawn.
+     */
+    virtualized?: boolean | GridListVirtualOptions;
+    ref?: Ref<HTMLDivElement>;
 }
 
 export type GridListItemProps<T extends object = object> = AriaGridListItemProps<T> &
@@ -62,14 +98,26 @@ export function GridList<T extends object>({
     keyboardNavigationBehavior = 'arrow',
     layout = 'stack',
     selectionBehavior,
+    virtualized,
+    ref,
     ...props
 }: GridListComponentProps<T>) {
     const listRef = useRef<HTMLDivElement>(null);
+    const mergedRef = useMergedRef(listRef, ref);
     const selectedKeysSet = useMemo(() => toSet(selectedKeys), [selectedKeys]);
+    const virtual = virtualized ? { ...VIRTUAL_ROWS[size], ...(virtualized === true ? {} : virtualized) } : undefined;
+    const rowSize = virtual?.rowSize;
+    const gap = virtual?.gap;
+    const padding = virtual?.padding;
+    // One object while the numbers hold, so the layout is not invalidated by a render of the list's owner.
+    const layoutOptions = useMemo(
+        () => (rowSize === undefined ? undefined : { rowSize, gap, padding }),
+        [rowSize, gap, padding]
+    );
 
     useListHoverHighlight(listRef, interactive);
 
-    return (
+    const list = (
         <AriaGridList
             className={cn(styles.list, className)}
             selectionMode={selectionMode}
@@ -79,10 +127,19 @@ export function GridList<T extends object>({
             layout={layout}
             data-size={size}
             data-interactive={interactive || undefined}
+            data-virtualized={layoutOptions ? '' : undefined}
             selectionBehavior={selectionBehavior}
             {...props}
-            ref={listRef}
+            ref={mergedRef}
         />
+    );
+
+    return layoutOptions ? (
+        <Virtualizer layout={OverscanListLayout} layoutOptions={layoutOptions}>
+            {list}
+        </Virtualizer>
+    ) : (
+        list
     );
 }
 
