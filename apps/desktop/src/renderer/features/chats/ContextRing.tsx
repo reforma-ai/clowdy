@@ -190,6 +190,10 @@ export function Ring({ fill }: { fill: ContextFill }) {
 function ContextReadout({ fill, children }: { fill: ContextFill; children?: ReactNode }) {
     return (
         <div className={styles.figures}>
+            <div className={styles.readout}>
+                <span>{fill.label}</span>
+                <span>{`${fill.used} / ${fill.size}`}</span>
+            </div>
             <div
                 className={styles.bar}
                 data-tone={fill.tone}
@@ -201,10 +205,6 @@ function ContextReadout({ fill, children }: { fill: ContextFill; children?: Reac
                 aria-valuetext={fill.label}
             >
                 <div className={styles.fill} style={{ width: `${fill.percent}%` }} />
-            </div>
-            <div className={styles.readout}>
-                <span>{fill.label}</span>
-                <span>{`${fill.used} / ${fill.size}`}</span>
             </div>
             {children}
         </div>
