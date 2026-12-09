@@ -56,7 +56,7 @@ export function DictationButton({ target, isDisabled = false }: { target: Dictat
                 <Microphone />
             </Button>
             {open && (
-                <Popover triggerRef={button} isOpen onOpenChange={setOpen} placement="top end" spacing="md" width={320}>
+                <Popover triggerRef={button} isOpen onOpenChange={setOpen} placement="top end" spacing="lg" width={320}>
                     <Dialog aria-label="Dictation" className={styles.dialog}>
                         <DictationSetup
                             onDictate={() => {

@@ -53,7 +53,7 @@ export function DictationSetup({ onDictate }: { onDictate: () => void }) {
                         </Text>
                     )}
                     <div className={styles.actions}>
-                        <Button color="primary" size="sm" autoFocus onPress={() => dictation.install()}>
+                        <Button color="contrast" size="sm" autoFocus onPress={() => dictation.install()}>
                             {install.status === 'failed' ? 'Retry' : 'Download'}
                         </Button>
                     </div>
@@ -97,7 +97,7 @@ export function DictationSetup({ onDictate }: { onDictate: () => void }) {
                         <Button variant="filling" color="danger" size="sm" onPress={() => dictation.remove()}>
                             Remove model
                         </Button>
-                        <Button color="primary" size="sm" autoFocus isDisabled={dictation.busy} onPress={onDictate}>
+                        <Button color="contrast" size="sm" autoFocus isDisabled={dictation.busy} onPress={onDictate}>
                             Dictate
                         </Button>
                     </div>
