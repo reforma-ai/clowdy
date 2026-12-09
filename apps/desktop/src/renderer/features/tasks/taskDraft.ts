@@ -41,6 +41,21 @@ export function nextDraft(draft: TaskDraft): TaskDraft {
     return { ...draft, title: '', description: '' };
 }
 
+/** Whether two drafts hold the same task: the words, trimmed, and every property. */
+export function sameDraft(a: TaskDraft, b: TaskDraft): boolean {
+    return (
+        a.title.trim() === b.title.trim() &&
+        a.description.trim() === b.description.trim() &&
+        a.statusId === b.statusId &&
+        a.priority === b.priority &&
+        a.estimate === b.estimate &&
+        a.assigneeUserId === b.assigneeUserId &&
+        a.parentId === b.parentId &&
+        a.labelIds.join() === b.labelIds.join() &&
+        a.dependsOn.join() === b.dependsOn.join()
+    );
+}
+
 /** A draft can be made once it has a title. */
 export const canCreate = (draft: TaskDraft): boolean => draft.title.trim() !== '';
 

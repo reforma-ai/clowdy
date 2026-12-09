@@ -17,12 +17,13 @@ import type { CommandInput } from '../../daemon/transport';
 const modal = vi.hoisted(() => ({
     create: vi.fn<(options: { component: unknown }) => void>(),
     cancel: vi.fn<() => void>(),
+    setDismissable: vi.fn<(dismissable: boolean) => void>(),
 }));
 
 // `Modal` itself cannot load under the desktop's Vitest (decorators): the dialog's form is drawn from the options it was given.
 vi.mock('@clowdy/components/Modal', () => ({
     Modal: { create: modal.create },
-    useModalContext: () => ({ modal: { cancel: modal.cancel } }),
+    useModalContext: () => ({ modal: { cancel: modal.cancel, setDismissable: modal.setDismissable } }),
 }));
 
 const toasts = vi.hoisted(() => ({
@@ -74,6 +75,7 @@ afterEach(() => {
     container.remove();
     modal.create.mockClear();
     modal.cancel.mockClear();
+    modal.setDismissable.mockClear();
     toasts.error.mockClear();
     toasts.success.mockClear();
     document.body.querySelectorAll('[data-modal-clickout-layer], [role="listbox"]').forEach(layer => layer.remove());
@@ -558,6 +560,95 @@ describe('the New task composer', () => {
             [created.id, 'extra.txt'],
         ]);
         expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    describe('keeping a draft', () => {
+        const escape = () =>
+            act(async () => {
+                container
+                    .querySelector('input[aria-label="Title"]')!
+                    .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            });
+        /** The confirmation the window opened, as the options its component was given. */
+        const confirmation = () =>
+            modal.create.mock.calls
+                .map(([options]) => (options.component as { props: Record<string, unknown> }).props)
+                .find(props => props.title === 'Discard this task?') as
+                | { confirmLabel: string; onConfirm: () => void }
+                | undefined;
+
+        it('closes on an outside click and Escape while it is empty', async () => {
+            await open();
+
+            expect(modal.setDismissable).toHaveBeenLastCalledWith(true);
+
+            await escape();
+            await press(container.querySelector('button[aria-label="Close"]')!);
+
+            expect(confirmation()).toBeUndefined();
+            // Escape is the window's own while it is dismissable; Close closes it at once.
+            expect(modal.cancel).toHaveBeenCalledTimes(1);
+        });
+
+        it('ignores an outside click once something is written, and asks before Escape or Close discard it', async () => {
+            await open();
+            await typeTitle('Half written');
+
+            expect(modal.setDismissable).toHaveBeenLastCalledWith(false);
+
+            await escape();
+
+            expect(confirmation()?.confirmLabel).toBe('Discard');
+            expect(modal.cancel).not.toHaveBeenCalled();
+
+            act(() => confirmation()!.onConfirm());
+
+            expect(modal.cancel).toHaveBeenCalledTimes(1);
+        });
+
+        it('lets Escape in a filled sub-task card close the card only', async () => {
+            await open();
+            await typeTitle('The task');
+            await press(button('Add'));
+
+            const card = container.querySelector<HTMLElement>('[aria-label="New sub-task"]')!;
+
+            await typeTitle('Half a step', card);
+            await act(async () => {
+                card.querySelector('input')!.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+                );
+            });
+
+            expect(container.querySelector('[aria-label="New sub-task"]')).toBeNull();
+            expect(confirmation()).toBeUndefined();
+        });
+
+        it('counts a changed pill and a listed sub-task as work, and an emptied title as none', async () => {
+            await open();
+            await press(container.querySelector('button[aria-label^="Priority,"]')!);
+            await settle();
+            await act(async () => {
+                document
+                    .querySelector('[data-picker-popover] input')!
+                    .dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+            });
+
+            expect(modal.setDismissable).toHaveBeenLastCalledWith(false);
+
+            modal.create.mockClear();
+            await open();
+            await typeTitle('Then gone');
+            await typeTitle('');
+
+            expect(modal.setDismissable).toHaveBeenLastCalledWith(true);
+
+            await press(button('Add'));
+            await typeTitle('A step', container.querySelector('[aria-label="New sub-task"]')!);
+            await press(button('Add sub-task'));
+
+            expect(modal.setDismissable).toHaveBeenLastCalledWith(false);
+        });
     });
 
     it('sends the priority and the estimate picked in the pills', async () => {

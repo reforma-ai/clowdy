@@ -2,11 +2,12 @@ import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import { GridList, GridListItem, listBoxItemDataShow, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
+import { openConfirmModal } from '@clowdy/components/modals';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ChevronRight, Clip, Close, Plus } from '@clowdy/icons/14';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { ProjectProvider, RootStoreProvider } from '../../stores';
 import styles from './CreateTaskDialog.module.css';
@@ -15,7 +16,7 @@ import { SubtaskCard } from './SubtaskCard';
 import { StatusIcon } from './status';
 import { attachmentSize } from './TaskAttachments';
 import { ALL_DRAFT_FIELDS, TaskComposer } from './TaskComposer';
-import { canCreate, createCommand, emptyDraft, nextDraft, type TaskDraft } from './taskDraft';
+import { canCreate, createCommand, emptyDraft, nextDraft, sameDraft, type TaskDraft } from './taskDraft';
 import { createdTaskId } from './taskView';
 
 import type { TaskId } from '@clowdy/protocol';
@@ -73,6 +74,8 @@ function createdKey(data: unknown): string | undefined {
 function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) {
     const { modal } = useModalContext();
     const [draft, setDraft] = useState(() => emptyDraft(project.statuses, parentId ?? null));
+    // What the window held when it opened or was emptied for the next task: a draft that differs from it is the person's work.
+    const [baseline, setBaseline] = useState(draft);
     const [generation, setGeneration] = useState(0);
     const [createMore, setCreateMore] = useState(false);
     const [subtasks, setSubtasks] = useState<SubtaskDraft[]>([]);
@@ -83,6 +86,35 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
     // Files are kept here and uploaded once the task exists: an attachment belongs to a task.
     const [files, setFiles] = useState<File[]>([]);
     const picker = useRef<HTMLInputElement>(null);
+    const hasWork =
+        !sameDraft(draft, baseline) ||
+        subtasks.length > 0 ||
+        files.length > 0 ||
+        (card !== null && !sameDraft(card.draft, emptyDraft(project.statuses)));
+
+    // A click outside closes an empty window only: with work in it, the window stays, and Escape and Close ask first.
+    useEffect(() => {
+        modal.setDismissable(!hasWork);
+    }, [modal, hasWork]);
+
+    const close = () => {
+        if (!hasWork) {
+            modal.cancel();
+
+            return;
+        }
+
+        openConfirmModal({
+            title: 'Discard this task?',
+            message: 'What you wrote here will be lost',
+            confirmLabel: 'Discard',
+            cancelLabel: 'Keep editing',
+            destructive: true,
+            onConfirm: () => {
+                modal.cancel();
+            },
+        });
+    };
     const parent = draft.parentId === null ? undefined : project.tasks.get(draft.parentId);
 
     const addSubtask = () => {
@@ -153,6 +185,7 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
         if (createMore) {
             // The window stays for the next task, empty but for its properties.
             setDraft(nextDraft(draft));
+            setBaseline(nextDraft(draft));
             setSubtasks([]);
             setFiles([]);
             setCard(null);
@@ -172,7 +205,26 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
     };
 
     return (
-        <div className={styles.dialog}>
+        <div
+            className={styles.dialog}
+            // In the capture phase: the window's own Escape listener sits between the page and this tree and would take the key first.
+            onKeyDownCapture={event => {
+                const target = event.target as Element;
+
+                // Escape in the sub-task card closes the card; in a picker (drawn elsewhere on the page) it closes the picker.
+                if (
+                    event.key !== 'Escape' ||
+                    !hasWork ||
+                    !event.currentTarget.contains(target) ||
+                    target.closest('[data-task-composer]')?.parentElement?.closest('[data-task-composer]')
+                )
+                    return;
+
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+            }}
+        >
             <div className={styles.head}>
                 <nav aria-label="Path" className={styles.path}>
                     <Text color="secondary" truncate>
@@ -183,14 +235,7 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
                         {parent ? 'New sub-task' : 'New task'}
                     </Text>
                 </nav>
-                <Button
-                    iconOnly
-                    size="sm"
-                    variant="filling"
-                    aria-label="Close"
-                    tooltip="Close"
-                    onPress={() => modal.cancel()}
-                >
+                <Button iconOnly size="sm" variant="filling" aria-label="Close" tooltip="Close" onPress={close}>
                     <Close />
                 </Button>
             </div>
