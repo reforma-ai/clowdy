@@ -25,7 +25,8 @@
         position: relative;
         display: inline-flex;
         align-items: center;
-        justify-content: center;
+        /* `--clowdy-button-justify` puts the label at the start for a button that reads as a value (a property picker). */
+        justify-content: var(--clowdy-button-justify, center);
         flex-shrink: 0;
         gap: var(--spacing-sm);
         width: fit-content;
@@ -540,7 +541,7 @@
     .content {
         display: flex;
         align-items: center;
-        justify-content: center;
+        justify-content: var(--clowdy-button-justify, center);
         gap: var(--spacing-sm);
         flex: 1;
     }

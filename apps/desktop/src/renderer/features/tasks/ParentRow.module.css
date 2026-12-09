@@ -19,7 +19,9 @@
 
 /* A property's value that opens its picker: left-aligned text on the row's own hover fill, as wide as the column. */
 .value {
+    --clowdy-button-justify: flex-start;
+
     flex: 1;
-    justify-content: flex-start;
+    text-align: start;
     min-width: 0;
 }

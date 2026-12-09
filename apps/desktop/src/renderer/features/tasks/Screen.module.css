@@ -30,7 +30,8 @@
 .detail {
     position: absolute;
     z-index: var(--z-raised);
-    top: 56px;
+    /* Below the header (`TasksHeader.module.css`), whose height is fixed. */
+    top: var(--spacing-56);
     right: 0;
     bottom: 0;
     width: min(32rem, 60%);
@@ -49,6 +50,11 @@
     .detail {
         width: 100%;
         border-radius: 0;
+    }
+
+    /* A task shown as a page is left by the breadcrumb, Esc or Back: its own Close would stand under the section's. */
+    .detail [data-detail-close] {
+        display: none;
     }
 }
 .canvas {

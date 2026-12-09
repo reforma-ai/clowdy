@@ -75,6 +75,7 @@ export function ArchivedPanel({ task }: ArchivedPanelProps) {
                     variant="filling"
                     aria-label="Close"
                     tooltip="Close"
+                    data-detail-close=""
                     onPress={() => nav.openTask(null)}
                 >
                     <Close />

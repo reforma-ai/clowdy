@@ -175,6 +175,7 @@ export function DetailPanel({ task, taskRuns, titleRef, onOpenSubtasks, tree, on
                     variant="filling"
                     aria-label="Close"
                     tooltip="Close"
+                    data-detail-close=""
                     onPress={() => nav.openTask(null)}
                 >
                     <Close />
