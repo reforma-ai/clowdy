@@ -79,6 +79,7 @@ export function ProjectFolders({ project, info, infoFailed }: ProjectFoldersProp
             description="The agents work in the main folder, the first one, and reach the others too. Drag a folder to change the order."
         >
             <FolderList
+                separateCards
                 key={listKey}
                 items={views}
                 getKey={view => view.folder.id}
@@ -116,6 +117,7 @@ function PersonalFolder({ project, views }: { project: Project; views: FolderVie
     return (
         <SettingsLayout.Section title="Folder">
             <FolderList
+                separateCards
                 items={views}
                 getKey={view => view.folder.id}
                 getPath={view => view.folder.path}

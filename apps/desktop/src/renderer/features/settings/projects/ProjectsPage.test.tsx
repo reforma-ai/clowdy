@@ -518,7 +518,10 @@ describe('ProjectsPage project', () => {
         // One folder: nothing to remove, it is the project's only one.
         expect(container.querySelector('button[aria-label^="Remove "]')).toBeNull();
 
+        expect(named('Add to space…').getAttribute('data-variant')).toBe('filled');
+        expect(named('Add to space…').getAttribute('data-color')).toBe('contrast');
         await click(named('Add to space…'));
+        expect(inDialog('Add folders…').getAttribute('data-variant')).toBeNull();
         await click(inDialog('Add folders…'));
         await click(inDialog('Add to space'));
         await flush();

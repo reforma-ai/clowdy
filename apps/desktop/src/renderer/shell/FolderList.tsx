@@ -48,14 +48,16 @@ export interface FolderListProps<T> {
      */
     transport?: Transport;
     useAddDialog?: boolean;
+    /** Separate cards with outside drag grips, for the space detail page. */
+    separateCards?: boolean;
     /** What the card says while there are no folders. */
     empty?: ReactNode;
 }
 
 /**
- * The folders of a project in one card, in the Add project form and on the project's page in Settings: a row for each, a hairline between
+ * The folders of a project in one card by default, in the Add project form: a row for each, a hairline between
  * them, dragged into another order by the whole row (a grip outside its edge would stick out of the card) and removed one by one, and Add
- * folders… as the last row, with Clone repository… under it when the list has a daemon to clone with.
+ * folders… as the last row, with Clone repository… under it when the list has a daemon to clone with. Settings can opt into separate cards instead.
  */
 export function FolderList<T>({
     items,
@@ -73,6 +75,7 @@ export function FolderList<T>({
     markMain = true,
     transport,
     useAddDialog,
+    separateCards = false,
     empty,
 }: FolderListProps<T>) {
     const card = useRef<HTMLDivElement>(null);
@@ -107,6 +110,7 @@ export function FolderList<T>({
 
     const row = (item: T, index: number) => (
         <FolderRow
+            separateCard={separateCards}
             name={getName(item)}
             path={getPath(item)}
             isMain={markMain && index === 0 && (onAdd !== undefined || items.length > 1)}
@@ -122,9 +126,10 @@ export function FolderList<T>({
         <SortableList
             aria-label="Folders"
             items={items as T[]}
-            gap="sm"
-            handle={false}
-            className={`${styles.list} ${styles.draggable}`}
+            gap={separateCards ? 'md' : 'sm'}
+            handle={separateCards}
+            getDragHandleOptions={separateCards ? () => ({ variant: 'surface', edgeOffset: '10' }) : undefined}
+            className={separateCards ? undefined : `${styles.list} ${styles.draggable}`}
             getKey={getKey}
             getTextValue={getName}
             canDrop={canDrop}
@@ -133,7 +138,7 @@ export function FolderList<T>({
             {(item, { index }) => row(item, index)}
         </SortableList>
     ) : (
-        <div className={styles.list}>
+        <div className={separateCards ? styles.cards : styles.list}>
             {items.map((item, index) => (
                 <div key={getKey(item)}>{row(item, index)}</div>
             ))}
@@ -141,7 +146,7 @@ export function FolderList<T>({
     );
 
     return (
-        <div ref={card} className={styles.card}>
+        <div ref={card} className={separateCards ? styles.cards : styles.card}>
             {items.length > 0
                 ? rows
                 : empty && (
@@ -152,13 +157,24 @@ export function FolderList<T>({
             {onAdd &&
                 (useAddDialog && transport ? (
                     <div data-folder-adder>
-                        <button
-                            type="button"
-                            className={styles.add}
-                            onClick={() => openAddFolderDialog(transport, onAdd)}
-                        >
-                            <Plus /> Add to space…
-                        </button>
+                        {separateCards ? (
+                            <Button
+                                variant="filled"
+                                color="contrast"
+                                size="sm"
+                                onPress={() => openAddFolderDialog(transport, onAdd)}
+                            >
+                                <Plus /> Add to space…
+                            </Button>
+                        ) : (
+                            <button
+                                type="button"
+                                className={styles.add}
+                                onClick={() => openAddFolderDialog(transport, onAdd)}
+                            >
+                                <Plus /> Add to space…
+                            </button>
+                        )}
                     </div>
                 ) : (
                     <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} />
