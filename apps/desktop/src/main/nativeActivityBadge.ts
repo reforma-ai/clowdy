@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from 'node:zlib';
 
-import { BADGE_HEIGHT, BADGE_SPRITES } from './nativeActivitySprites';
+import { BADGE_SPRITES } from './nativeActivitySprites';
 
 import type { NativeActivityEntry, NativeActivitySnapshot } from '../shared/nativeActivity';
 
@@ -11,45 +11,33 @@ type Sprite = keyof typeof BADGE_SPRITES;
 
 export type MenuBarAppearance = 'dark' | 'light';
 
-/** The menu bar's own capsule, as macOS draws it behind a hovered or open status item: a light tint on a dark menu bar
- * and a dark one on a light bar, no edge. The ink is the menu bar's, the dots are the header's tokens for that
- * appearance, and the diamond is the icon's own orange. */
+/** No background: the mark, digits and pen take the menu bar's own ink (white on a dark bar, the label color's 85%
+ * black on a light one) and only the status dots are colored, with the header's tokens for that appearance. */
 const PALETTES = {
     dark: {
-        tint: [0xff, 0xff, 0xff],
-        tintAlpha: 0.16,
         ink: [0xff, 0xff, 0xff],
+        inkAlpha: 1,
         tones: { working: [0x5c, 0x9b, 0x6c], unread: [0xd9, 0xa4, 0x41], attention: [0x8c, 0x8a, 0xfa] },
     },
     light: {
-        tint: [0x00, 0x00, 0x00],
-        tintAlpha: 0.09,
-        ink: [0x1d, 0x1d, 0x1f],
+        ink: [0x00, 0x00, 0x00],
+        inkAlpha: 0.85,
         tones: { working: [0x5c, 0x9b, 0x6c], unread: [0xd9, 0xa4, 0x41], attention: [0x6d, 0x6a, 0xf8] },
     },
-    /** The menu bar's appearance is unknown (no addon, no status button found): a capsule that carries its own
-     * contrast, dark enough for light ink on a light, dark or opaque menu bar alike. */
-    unknown: {
-        tint: [0x1b, 0x1c, 0x1d],
-        tintAlpha: 0.74,
-        ink: [0xff, 0xff, 0xff],
-        tones: { working: [0x5c, 0x9b, 0x6c], unread: [0xd9, 0xa4, 0x41], attention: [0x8c, 0x8a, 0xfa] },
-    },
 } as const satisfies Record<
-    MenuBarAppearance | 'unknown',
-    { tint: Rgb; tintAlpha: number; ink: Rgb; tones: Record<'working' | 'unread' | 'attention', Rgb> }
+    MenuBarAppearance,
+    { ink: Rgb; inkAlpha: number; tones: Record<'working' | 'unread' | 'attention', Rgb> }
 >;
-const DIAMOND: Rgb = [0xd9, 0x73, 0x48];
+const BLACK: Rgb = [0, 0, 0];
 /** The dark menu's tones also color the dropdown's row dots. */
 export const BADGE_TONES = PALETTES.dark.tones;
 
-/** The system capsule's height on a 33pt menu bar, measured: 23.5pt. Shorter bars get a proportionally shorter one. */
-export const badgeHeight = (menuBarHeight: number | undefined) =>
-    Math.max(18, Math.min(BADGE_HEIGHT, Math.round((menuBarHeight || 24) * 0.72)));
+/** Image height in points: the badge is centred in it, and it fits the shortest menu bar (22pt). */
+export const BADGE_IMAGE_HEIGHT = 22;
 
 /** Layout in points, kept whole so the 1x image lands on pixels. */
-const PAD_START = 8;
-const PAD_END = 9;
+const PAD_START = 1;
+const PAD_END = 1;
 const MARK_GAP = 7;
 const COUNTER_GAP = 8;
 const DOT = 8;
@@ -147,26 +135,38 @@ class Raster {
         pixels[at + 3] = alpha + pixels[at + 3] * keep;
     }
     /** A sprite column, centred vertically when the raster is shorter than the sprite. */
-    stamp(name: Sprite, left: number, color: Rgb) {
+    stamp(name: Sprite, left: number, color: Rgb, opacity = 1) {
         const sprite = mask(name, this.scale);
         const rows = sprite.alpha.length / sprite.width;
         const top = Math.round((rows - this.height) / 2);
         for (let y = 0; y < this.height; y++)
             for (let x = 0; x < sprite.width; x++)
-                this.paint(left + x, y, color, (sprite.alpha[(y + top) * sprite.width + x] ?? 0) / 255);
+                this.paint(left + x, y, color, ((sprite.alpha[(y + top) * sprite.width + x] ?? 0) / 255) * opacity);
         return sprite.width;
     }
-    /** A dot `size` points wide starting at `left`, vertically centred; with `ring`, only a one-point outline. */
-    dot(left: number, size: number, color: Rgb, ring = false) {
+    /** A dot `size` points wide starting at `left`, vertically centred; with `ring`, only an outline `stroke` points wide. */
+    dot(left: number, size: number, color: Rgb, ring = false, strokePoints = 1) {
         const r = (size * this.scale) / 2;
         const centerX = left + r;
         const centerY = this.height / 2;
-        const stroke = this.scale;
+        const stroke = strokePoints * this.scale;
         for (let y = 0; y < this.height; y++)
             for (let x = Math.floor(left); x < Math.ceil(left + size * this.scale); x++) {
                 const distance = Math.hypot(x + 0.5 - centerX, y + 0.5 - centerY) - r;
                 const fill = clamp(0.5 - distance);
                 this.paint(x, y, color, ring ? fill - clamp(0.5 - distance - stroke) : fill);
+            }
+    }
+    /** A square on its corner, `size` points across, vertically centred. */
+    diamond(left: number, size: number, color: Rgb) {
+        const r = (size * this.scale) / 2;
+        const centerX = left + r;
+        const centerY = this.height / 2;
+        for (let y = 0; y < this.height; y++)
+            for (let x = Math.floor(left); x < Math.ceil(left + size * this.scale); x++) {
+                // Distance to the edge of |dx| + |dy| <= r, measured across the edge.
+                const distance = (Math.abs(x + 0.5 - centerX) + Math.abs(y + 0.5 - centerY) - r) / Math.SQRT2;
+                this.paint(x, y, color, clamp(0.5 - distance));
             }
     }
     bitmap(): Bitmap {
@@ -183,44 +183,33 @@ class Raster {
     }
 }
 
-export interface BadgeLook {
-    appearance: MenuBarAppearance | 'unknown';
-    /** Capsule height in points, from `badgeHeight`. */
-    height: number;
-    /** False while the system draws its own capsule behind the item (hover, open menu), so only one shows. An unknown
-     * appearance always draws its capsule: without it the ink could match the bar. */
-    capsule: boolean;
-}
+/** `template`: the menu bar's appearance is unknown, so the image is all black alpha for macOS to tint, and the
+ * statuses are told apart by shape instead of color: a filled dot working, a ring unread, a diamond waiting. */
+export type BadgeLook = MenuBarAppearance | 'template';
 
 /** The badge at one scale, or undefined when every count is zero. */
 export function renderActivityBadge(counts: Counts, scale: Scale, look: BadgeLook): Bitmap | undefined {
     const parts = badgeParts(counts);
     if (!parts.length) return;
-    const palette = PALETTES[look.appearance];
+    const palette = look === 'template' ? undefined : PALETTES[look];
+    const ink = palette?.ink ?? BLACK;
+    const inkAlpha = palette?.inkAlpha ?? 1;
     const placed = measure(parts);
-    const raster = new Raster(placed.pop()!.x * scale, look.height * scale, scale);
-    const { width, height } = raster;
-
-    if (look.capsule || look.appearance === 'unknown') {
-        const radius = height / 2;
-        for (let y = 0; y < height; y++)
-            for (let x = 0; x < width; x++) {
-                const cx = Math.min(Math.max(x + 0.5, radius), width - radius);
-                const distance = Math.hypot(x + 0.5 - cx, y + 0.5 - radius) - radius;
-                raster.paint(x, y, palette.tint, clamp(0.5 - distance) * palette.tintAlpha);
-            }
-    }
+    const raster = new Raster(placed.pop()!.x * scale, BADGE_IMAGE_HEIGHT * scale, scale);
 
     for (const { x, part } of placed) {
         const left = x * scale;
         if (part.kind === 'mark') {
-            raster.stamp('markC', left, palette.ink);
-            raster.stamp('markDiamond', left, DIAMOND);
-        } else if (part.kind === 'pen') raster.stamp('pen', left, palette.ink);
+            raster.stamp('markC', left, ink, inkAlpha);
+            raster.stamp('markDiamond', left, ink, inkAlpha);
+        } else if (part.kind === 'pen') raster.stamp('pen', left, ink, inkAlpha);
         else if (part.kind === 'digits') {
             let offset = left;
-            for (const digit of part.digits) offset += raster.stamp(digit, offset, palette.ink);
-        } else raster.dot(left, DOT, palette.tones[part.tone]);
+            for (const digit of part.digits) offset += raster.stamp(digit, offset, ink, inkAlpha);
+        } else if (palette) raster.dot(left, DOT, palette.tones[part.tone]);
+        else if (part.tone === 'working') raster.dot(left, DOT, BLACK);
+        else if (part.tone === 'unread') raster.dot(left, DOT, BLACK, true, 1.5);
+        else raster.diamond(left, DOT + 1, BLACK);
     }
     return raster.bitmap();
 }

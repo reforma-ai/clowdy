@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
     BADGE_TONES,
-    badgeHeight,
     badgeParts,
     encodePng,
     nativeActivityLabel,
@@ -11,10 +10,10 @@ import {
     renderActivityRowIcon,
     rowStatus,
 } from './nativeActivityBadge';
+import { BADGE_SPRITES } from './nativeActivitySprites';
 
 const none = { working: 0, unread: 0, attention: 0, drafts: 0 };
-const dark = { appearance: 'dark', height: 24, capsule: true } as const;
-const light = { ...dark, appearance: 'light' } as const;
+const dark = 'dark' as const;
 const pixel = (badge: NonNullable<ReturnType<typeof renderActivityBadge>>, x: number, y: number) => [
     ...badge.rgba.subarray((y * badge.width + x) * 4, (y * badge.width + x) * 4 + 4),
 ];
@@ -36,7 +35,7 @@ describe('native activity badge', () => {
         const counts = { working: 12, unread: 4, attention: 1, drafts: 2 };
         const small = renderActivityBadge(counts, 1, dark)!;
         const large = renderActivityBadge(counts, 2, dark)!;
-        expect(small.height).toBe(24);
+        expect(small.height).toBe(22);
         expect([large.width, large.height]).toEqual([small.width * 2, small.height * 2]);
     });
 
@@ -49,44 +48,55 @@ describe('native activity badge', () => {
         );
     });
 
-    it('tints like the system capsule: light on a dark menu bar, dark on a light one, none while it shows its own', () => {
-        const counts = { ...none, working: 1 };
-        const middleRow = (badge: NonNullable<ReturnType<typeof renderActivityBadge>>) =>
-            Array.from({ length: badge.width }, (_, x) => pixel(badge, x, badge.height / 2));
-        const onDark = renderActivityBadge(counts, 2, dark)!;
-        expect(middleRow(onDark)).toContainEqual([...BADGE_TONES.working, 255]);
-        // Inside the capsule between the end and the mark: a translucent white, as macOS draws it.
-        expect(pixel(onDark, onDark.height / 2, 3)).toEqual([255, 255, 255, Math.round(0.16 * 255)]);
-        const onLight = renderActivityBadge(counts, 2, light)!;
-        expect(pixel(onLight, onLight.height / 2, 3)).toEqual([0, 0, 0, Math.round(0.09 * 255)]);
-        // The light bar's ink is dark, so the mark is legible there.
-        expect(middleRow(onLight).some(([r, g, b, a]) => a === 255 && r < 40 && g < 40 && b < 40)).toBe(true);
-        // Rounded ends: the corner stays clear.
+    it('draws no background: ink in the menu bar color, colored dots only when the appearance is known', () => {
+        const counts = { working: 1, unread: 1, attention: 1, drafts: 0 };
+        const opaque = (badge: NonNullable<ReturnType<typeof renderActivityBadge>>) => {
+            const colors = new Set<string>();
+            for (let index = 0; index < badge.width * badge.height; index++)
+                if (badge.rgba[index * 4 + 3] === 255) colors.add(badge.rgba.subarray(index * 4, index * 4 + 4).join());
+            return colors;
+        };
+        const onDark = renderActivityBadge(counts, 2, 'dark')!;
+        // Nothing between the parts and around them: no capsule.
         expect(pixel(onDark, 0, 0)[3]).toBe(0);
-        // Unknown appearance: a dark capsule with white ink that reads on any bar, never dropped.
-        const unknown = renderActivityBadge(counts, 2, { appearance: 'unknown', height: 24, capsule: false })!;
-        expect(pixel(unknown, unknown.height / 2, 3)).toEqual([0x1b, 0x1c, 0x1d, Math.round(0.74 * 255)]);
-        expect(middleRow(unknown).some(([r, g, b, a]) => a === 255 && r === 255 && g === 255 && b === 255)).toBe(true);
-        const bare = renderActivityBadge(counts, 2, { ...dark, capsule: false })!;
-        expect(bare.width).toBe(onDark.width);
-        expect(pixel(bare, bare.height / 2, 3)[3]).toBe(0);
+        expect(pixel(onDark, onDark.width - 1, onDark.height / 2)[3]).toBe(0);
+        expect(opaque(onDark)).toEqual(
+            new Set(['255,255,255,255', ...Object.values(BADGE_TONES).map(tone => [...tone, 255].join())])
+        );
+        // On a light bar the ink is the label color, 85% black, and waiting for you takes the light theme's purple.
+        const onLight = renderActivityBadge(counts, 2, 'light')!;
+        expect(opaque(onLight)).toEqual(new Set(['92,155,108,255', '217,164,65,255', '109,106,248,255']));
+        const ink = Array.from({ length: onLight.width * onLight.height }, (_, index) =>
+            onLight.rgba.subarray(index * 4, index * 4 + 4).join()
+        );
+        expect(ink).toContain('0,0,0,217');
     });
 
-    it('sizes the capsule like the system one for the menu bar it is in', () => {
-        expect(badgeHeight(33)).toBe(24);
-        expect(badgeHeight(24)).toBe(18);
-        expect(badgeHeight(undefined)).toBe(18);
-        expect(badgeHeight(0)).toBe(18);
-        expect(renderActivityBadge({ ...none, drafts: 1 }, 1, { ...dark, height: 18 })!.height).toBe(18);
+    it('draws a monochrome template with a shape per status when the appearance is unknown', () => {
+        const shapes = (tone: 'working' | 'unread' | 'attention') => {
+            const badge = renderActivityBadge({ ...none, [tone]: 1 }, 2, 'template')!;
+            expect(badge.rgba.every((value, index) => index % 4 === 3 || value === 0)).toBe(true);
+            // The status mark sits after the start padding, the mark and its gap, and is 8 points wide.
+            const center = (1 + BADGE_SPRITES.markC[1].width + 7 + 4) * 2;
+            return {
+                middle: pixel(badge, center, badge.height / 2)[3],
+                corner: pixel(badge, center - 5, badge.height / 2 - 5)[3],
+                edge: pixel(badge, center - 6, badge.height / 2)[3],
+            };
+        };
+        // Working: a filled dot. Unread: a ring with a clear middle. Waiting: a diamond whose box corners stay clear.
+        expect(shapes('working')).toMatchObject({ middle: 255, edge: 255 });
+        expect(shapes('unread')).toMatchObject({ middle: 0, edge: 255 });
+        expect(shapes('attention')).toMatchObject({ middle: 255, corner: 0 });
+        expect(shapes('working').corner).toBeGreaterThan(0);
     });
 
-    it('keeps every sprite inside the capsule at both scales, with straight alpha', () => {
+    it('keeps every sprite inside the image at both scales, with straight alpha', () => {
         const counts = { working: 100, unread: 99, attention: 88, drafts: 77 };
         for (const scale of [1, 2] as const) {
             const badge = renderActivityBadge(counts, scale, dark)!;
             expect(badge.rgba.length).toBe(badge.width * badge.height * 4);
-            // The ends are clear at the corners and no color is stored where the pixel is transparent.
-            expect(pixel(badge, badge.width - 1, 0)[3]).toBe(0);
+            // No color is stored where the pixel is transparent.
             for (let index = 0; index < badge.width * badge.height; index++)
                 if (!badge.rgba[index * 4 + 3])
                     expect([...badge.rgba.subarray(index * 4, index * 4 + 3)]).toEqual([0, 0, 0]);

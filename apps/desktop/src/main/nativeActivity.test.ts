@@ -59,14 +59,20 @@ const snapshot = (counts: Partial<NativeActivitySnapshot['counts']>): NativeActi
     counts: { working: 0, unread: 0, attention: 0, drafts: 0, ...counts },
     groups: [],
 });
-/** Alpha of the 1x image beside the mark, inside the capsule's end: nonzero only while the capsule is drawn. Our encoder
- * writes one IDAT with filter 0 rows, as the badge tests check. */
-const capsuleAlpha = (tray: FakeTray) => {
+/** Every distinct opaque color of the 1x image. Our encoder writes one IDAT with filter 0 rows, as the badge tests
+ * check. */
+const opaqueColors = (tray: FakeTray) => {
     const png = tray.image.representations.find(representation => representation.scaleFactor === 1)!.buffer;
     const width = png.readUInt32BE(16);
     const height = png.readUInt32BE(20);
     const rows = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
-    return rows[(height / 2) * (width * 4 + 1) + 1 + 2 * 4 + 3];
+    const colors = new Set<string>();
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++) {
+            const at = y * (width * 4 + 1) + 1 + x * 4;
+            if (rows[at + 3] === 255) colors.add(rows.subarray(at, at + 3).join());
+        }
+    return colors;
 };
 
 describe('native activity tray', () => {
@@ -100,21 +106,11 @@ describe('native activity tray', () => {
         expect(trays[0].image.template).toBe(true);
     });
 
-    it('drops its own capsule while the system draws one, on hover and while the menu is open', () => {
+    it('draws white ink and colored dots on a dark menu bar, with nothing behind them', () => {
         const native = activity();
         native.update(snapshot({ working: 1 }));
-        const tray = trays[0];
-        expect(capsuleAlpha(tray)).toBeGreaterThan(0);
-        tray.emit('mouse-enter');
-        expect(capsuleAlpha(tray)).toBe(0);
-        tray.emit('mouse-leave');
-        expect(capsuleAlpha(tray)).toBeGreaterThan(0);
-        tray.menu!.emit('menu-will-show');
-        expect(capsuleAlpha(tray)).toBe(0);
-        tray.emit('mouse-enter');
-        tray.menu!.emit('menu-will-close');
-        // Closing the menu also forgets the hover: the pointer leaves for the menu without a mouse-leave.
-        expect(capsuleAlpha(tray)).toBeGreaterThan(0);
+        // Only the ink and the green dot are opaque: no capsule, no orange diamond.
+        expect(opaqueColors(trays[0])).toEqual(new Set(['255,255,255', '92,155,108']));
     });
 
     it('redraws when the menu bar changes appearance and does not redraw an unchanged badge', () => {
@@ -140,26 +136,11 @@ describe('native activity tray', () => {
         expect(trays[1].image.template).toBe(false);
     });
 
-    it('forgets hover and menu state with the tray, so a new one starts with its own capsule', () => {
-        const native = activity();
-        native.update(snapshot({ working: 1 }));
-        trays[0].emit('mouse-enter');
-        trays[0].menu!.emit('menu-will-show');
-        native.update({ ...snapshot({}), enabled: false });
-        // A late event from the destroyed tray must not draw or throw.
-        expect(() => trays[0].emit('mouse-leave')).not.toThrow();
-        native.update(snapshot({ working: 1 }));
-        expect(capsuleAlpha(trays[1])).toBeGreaterThan(0);
-        expect(stopped).toBe(1);
-        // The old tray's listener is gone for good: appearance reports go to the new watch only.
-        native.update({ ...snapshot({}), enabled: false });
-        expect(stopped).toBe(2);
-    });
-
-    it('still draws a badge when the addon is missing or fails', () => {
+    it('falls back to a monochrome template when the addon is missing, fails or never reports', () => {
         const missing = new NativeActivity({ open: () => {}, quit: () => {} }, () => undefined);
-        missing.update(snapshot({ drafts: 1 }));
-        expect(trays.at(-1)!.image.template).toBe(false);
+        missing.update(snapshot({ drafts: 1, working: 2 }));
+        expect(trays.at(-1)!.image.template).toBe(true);
+        expect(opaqueColors(trays.at(-1)!)).toEqual(new Set(['0,0,0']));
         const throwing = new NativeActivity({ open: () => {}, quit: () => {} }, () => ({
             watch: () => {
                 throw new Error('no status item');
@@ -167,20 +148,28 @@ describe('native activity tray', () => {
         }));
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         throwing.update(snapshot({ drafts: 1 }));
-        expect(trays.at(-1)!.image.template).toBe(false);
+        expect(trays.at(-1)!.image.template).toBe(true);
         expect(warn).toHaveBeenCalled();
         warn.mockRestore();
-    });
-
-    it('keeps a self-contrasting capsule when the appearance is unknown, also on hover and with the menu open', () => {
         // An addon that loads but finds no status button returns no stop function and never reports.
         const silent = new NativeActivity({ open: () => {}, quit: () => {} }, () => ({ watch: () => undefined }));
-        silent.update(snapshot({ working: 1 }));
-        const tray = trays.at(-1)!;
-        const dense = capsuleAlpha(tray);
-        expect(dense).toBeGreaterThan(Math.round(0.5 * 255));
-        tray.emit('mouse-enter');
-        tray.menu!.emit('menu-will-show');
-        expect(capsuleAlpha(tray)).toBe(dense);
+        silent.update(snapshot({ unread: 1 }));
+        expect(trays.at(-1)!.image.template).toBe(true);
+    });
+
+    it('drops the template flag once the menu bar reports, and takes it again never', () => {
+        let later: ((appearance: 'dark' | 'light') => void) | undefined;
+        const native = new NativeActivity({ open: () => {}, quit: () => {} }, () => ({
+            watch: listener => {
+                later = listener;
+                return () => {};
+            },
+        }));
+        native.update(snapshot({ unread: 1 }));
+        expect(trays.at(-1)!.image.template).toBe(true);
+        later!('light');
+        expect(trays.at(-1)!.image.template).toBe(false);
+        later!('dark');
+        expect(trays.at(-1)!.image.template).toBe(false);
     });
 });
