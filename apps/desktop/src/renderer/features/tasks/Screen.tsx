@@ -20,7 +20,7 @@ import { OpeningTask } from './OpeningTask';
 import { ScopeEmpty } from './ScopeEmpty';
 import { ScopeHeader } from './ScopeHeader';
 import styles from './Screen.module.css';
-import { TaskList } from './TaskList';
+import { TaskList, type TaskListHandle } from './TaskList';
 import { TasksHeader } from './TasksHeader';
 import { TasksUnavailable } from './TasksUnavailable';
 import { focusZoneOf, TASK_CONTROL, TASKS_SCOPE, taskCommands } from './taskCommands';
@@ -92,6 +92,8 @@ export function Screen() {
     const region = useRef<HTMLDivElement>(null);
     const titleField = useRef<HTMLTextAreaElement>(null);
     const searchField = useRef<HTMLInputElement>(null);
+    // The list draws only the rows in view: a row the cursor jumps to out of view is drawn first, then focused.
+    const list = useRef<TaskListHandle>(null);
     // The card or row that last had focus, to notice when it has left the page.
     const focusedItem = useRef<Element | null>(null);
     // The filter popover was opened with `F`, and the keyboard goes back to the list when it closes.
@@ -103,8 +105,20 @@ export function Screen() {
     // The agents on a task of a backend Space are its claims: the runs of this computer are not its.
     const runsOfTask = source ? project.claimRunsByTask : runsByTask(project.runTaskLinks.values(), project.runs);
     const tasks = project.taskList;
-    const { isArchive, scope, ancestors, tree, view, content, notesOf, open, setView, commandDeps, nav } =
-        useTasksScope({ cursor, filter, runsOfTask });
+    const {
+        isArchive,
+        isFiltering: isContentFiltered,
+        scope,
+        ancestors,
+        tree,
+        view,
+        content,
+        notesOf,
+        open,
+        setView,
+        commandDeps,
+        nav,
+    } = useTasksScope({ cursor, filter });
 
     // The panel's task is the board's, or an archived one (read from the daemon when the window does not know it, a task that is archived or deleted meanwhile follows the events).
     const unavailable = source?.unavailable;
@@ -125,7 +139,18 @@ export function Screen() {
         if (ui.taskId !== null) cursor.setCursor(ui.taskId);
     }, [cursor, ui.taskId, selected?.id]);
 
-    const reveal = (taskId: TaskId, options: { scroll: boolean }) => focusItem(region.current, taskId, options);
+    const reveal = (taskId: TaskId, options: { scroll: boolean }) => {
+        if (itemOf(region.current, taskId) || !list.current) {
+            focusItem(region.current, taskId, options);
+
+            return;
+        }
+
+        // Only while the cursor is still there: a key pressed meanwhile moved it on.
+        void list.current.reveal(taskId).then(item => {
+            if (item && cursor.cursorId === taskId) focusItem(region.current, taskId, options);
+        });
+    };
 
     // A press on a chevron focuses the button, which keeps its own keys: the row takes the keyboard back, so J, K and the arrows go on working.
     const toggleFold = (taskId: TaskId) => {
@@ -407,7 +432,7 @@ export function Screen() {
                     {!waiting && !unavailable && isArchive && (
                         <ArchiveView
                             key={project.id}
-                            {...{ query: filter.query }}
+                            query={filter.query}
                             statuses={project.statuses}
                             openId={ui.taskId}
                             onOpen={id => nav.openTask(id)}
@@ -432,7 +457,7 @@ export function Screen() {
                             <ScopeEmpty
                                 isScope={scope !== undefined}
                                 isHidden={content.total > 0}
-                                isFiltering={isFiltering(filter)}
+                                isFiltering={isContentFiltered}
                                 canHaveChildren={!isFull}
                                 onCreateSubtask={() => scope && createIn(scope.id)}
                                 onClearFilters={() => setFilter(NO_FILTER)}
@@ -456,6 +481,7 @@ export function Screen() {
                                         onToggle={toggleFold}
                                         openId={selected?.id ?? null}
                                         selectedIds={cursor.selected}
+                                        revealRef={list}
                                     />
                                 ) : (
                                     <Board

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { scopeContent, taskNotes, tasksMode } from './scopeView';
@@ -6,16 +6,16 @@ import { taskNav } from './taskNav';
 import { keepAmong, TaskTree } from './taskTree';
 import { filterTasks, isFiltering } from './taskView';
 
-import type { Run, Task, TaskId } from '@clowdy/protocol';
+import type { Task, TaskId } from '@clowdy/protocol';
 import type { ListCursor } from '../../hotkeys/listCursor';
 import type { TasksView } from '../../stores';
+import type { TaskNotes } from './scopeView';
 import type { TaskCommandDeps } from './taskCommands';
 import type { TaskFilter } from './taskView';
 
 export interface UseTasksScopeOptions {
     cursor: ListCursor;
     filter: TaskFilter;
-    runsOfTask: ReadonlyMap<TaskId, readonly Run[]>;
 }
 
 /**
@@ -23,7 +23,7 @@ export interface UseTasksScopeOptions {
  * and the cursor's grid, which follows the content. The view is the project's own at the roots and the task page's inside a task, and the sub-tasks toggle is one for both.
  * While the archive is shown the scope is still the same (it comes back when the archive is left), but the cursor walks nothing.
  */
-export function useTasksScope({ cursor, filter, runsOfTask }: UseTasksScopeOptions) {
+export function useTasksScope({ cursor, filter }: UseTasksScopeOptions) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -33,11 +33,35 @@ export function useTasksScope({ cursor, filter, runsOfTask }: UseTasksScopeOptio
     const scope = scopeId === null ? undefined : project.tasks.get(scopeId);
     const view: TasksView = scopeId === null ? ui.tasksView : ui.taskPageView;
     const isArchive = ui.tasksArchive && project.source?.supports('archive') !== false;
-    const keep = isFiltering(filter) ? keepAmong(filterTasks(tasks, filter, runsOfTask)) : undefined;
-    const content = scopeContent(tree, project.statuses, scopeId, tasksMode(view, ui.tasksSubtasks), {
-        collapsed: ui.tasksCollapsed,
-        keep,
-    });
+    const mode = tasksMode(view, ui.tasksSubtasks);
+    // Each piece is made again only when what it reads changes: a key typed in the search remakes the filter's matches and the rows, never the tree.
+    // The search field shows a key at once, and the view follows in a render of its own, which a next key can cut short.
+    const shownFilter = useDeferredValue(filter);
+    const keep = useMemo(
+        () => (isFiltering(shownFilter) ? keepAmong(filterTasks(tasks, shownFilter)) : undefined),
+        [tasks, shownFilter]
+    );
+    const collapsed = ui.tasksCollapsed;
+    const content = useMemo(
+        () => scopeContent(tree, project.statuses, scopeId, mode, { collapsed, keep }),
+        [tree, project.statuses, scopeId, mode, collapsed, keep]
+    );
+    // A task's notes describe it and not the filter, so they are kept for as long as the tree and the scope are the same, and a card or row that draws again reads them back.
+    const withParent = mode !== 'tree';
+    const notesOf = useMemo(() => {
+        const notes = new WeakMap<Task, TaskNotes>();
+
+        return (task: Task) => {
+            let note = notes.get(task);
+
+            if (!note) {
+                note = taskNotes(tree, task, { scope: scopeId, withParent });
+                notes.set(task, note);
+            }
+
+            return note;
+        };
+    }, [tree, scopeId, withParent]);
     // The task whose insides the person just went out of, so the way up puts the cursor on it, as a file manager selects the folder you came out of.
     const left = useRef<TaskId | null>(null);
 
@@ -93,6 +117,8 @@ export function useTasksScope({ cursor, filter, runsOfTask }: UseTasksScopeOptio
     return {
         /** The archive is shown in place of the scope. */
         isArchive,
+        /** The filter narrows what `content` holds: the filter as the view follows it, a render after a key in the search. */
+        isFiltering: isFiltering(shownFilter),
         scope,
         /** The tasks above the scope, the root first. */
         ancestors: scope ? tree.ancestorsOf(scope) : [],
@@ -100,7 +126,7 @@ export function useTasksScope({ cursor, filter, runsOfTask }: UseTasksScopeOptio
         view,
         content,
         /** What a card or a row says besides its name. */
-        notesOf: (task: Task) => taskNotes(tree, task, { scope: scopeId, withParent: content.mode !== 'tree' }),
+        notesOf,
         /** Shows the insides of a task, or the roots with `null`. */
         open,
         setView,

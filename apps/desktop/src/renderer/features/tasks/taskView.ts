@@ -64,22 +64,22 @@ export function startBlockedReason(taskRuns: readonly Run[] | undefined, nameOf:
 
 /* --------------------------------- Filters -------------------------------- */
 
+/** What the screen's search and Filter narrow the tasks to. In each facet, nothing chosen means no narrowing by it; within a facet the choices are alternatives. */
 export interface TaskFilter {
     query: string;
-    /** Empty means every status. */
-    statusIds: string[];
-    /** Empty means any agent; otherwise a task needs a run among these. */
-    runIds: RunId[];
-    /** Empty means any human assignee. */
-    assigneeIds?: string[];
+    statusIds: readonly string[];
+    /** Member ids, and `UNASSIGNED_ID` for a task nobody is assigned to. */
+    assigneeIds: readonly string[];
+    /** A task needs one of these labels. */
+    labelIds: readonly string[];
 }
 
-export const NO_FILTER: TaskFilter = { query: '', statusIds: [], runIds: [] };
+export const NO_FILTER: TaskFilter = { query: '', statusIds: [], assigneeIds: [], labelIds: [] };
 
-/** How many of the popover's facets (status, agent) are narrowing the list. The search box is not one of them. */
+/** How many of the popover's facets (status, assignee, labels) are narrowing the list: what the Filter button counts. The search box is not one of them. */
 export function facetCount(filter: TaskFilter): number {
     return (
-        Number(filter.statusIds.length > 0) + Number(filter.runIds.length > 0) + Number(!!filter.assigneeIds?.length)
+        Number(filter.statusIds.length > 0) + Number(filter.assigneeIds.length > 0) + Number(filter.labelIds.length > 0)
     );
 }
 
@@ -87,44 +87,52 @@ export function isFiltering(filter: TaskFilter): boolean {
     return facetCount(filter) > 0 || filter.query.trim() !== '';
 }
 
-export function filterTasks(
-    tasks: readonly Task[],
-    filter: TaskFilter,
-    runsOfTask: ReadonlyMap<TaskId, readonly Run[]>
-): Task[] {
+/** The tasks the filter lets through, in the order given. */
+export function filterTasks(tasks: readonly Task[], filter: TaskFilter): Task[] {
     const query = filter.query.trim().toLowerCase();
+    const statusIds = new Set(filter.statusIds);
+    const assigneeIds = new Set(filter.assigneeIds);
+    const labelIds = new Set(filter.labelIds);
 
-    return tasks.filter(task => {
-        if (query && !`${task.key} ${task.title} ${task.description}`.toLowerCase().includes(query)) return false;
-
-        if (filter.statusIds.length > 0 && !filter.statusIds.includes(task.statusId)) return false;
-
-        if (filter.assigneeIds?.length && !filter.assigneeIds.includes(task.assigneeUserId ?? UNASSIGNED_ID))
-            return false;
-
-        return (
-            filter.runIds.length === 0 || (runsOfTask.get(task.id) ?? []).some(run => filter.runIds.includes(run.id))
-        );
-    });
+    return tasks.filter(
+        task =>
+            (!query || `${task.key} ${task.title} ${task.description}`.toLowerCase().includes(query)) &&
+            (statusIds.size === 0 || statusIds.has(task.statusId)) &&
+            (assigneeIds.size === 0 || assigneeIds.has(task.assigneeUserId ?? UNASSIGNED_ID)) &&
+            (labelIds.size === 0 || (task.labelIds ?? []).some(id => labelIds.has(id)))
+    );
 }
 
-/** The runs a person may filter by: those linked to some task, the working ones first, then by the name the person reads. */
-export function agentOptions(runsOfTask: ReadonlyMap<TaskId, readonly Run[]>, nameOf: RunNamer): Run[] {
-    const runs = new Map<RunId, Run>();
+/** How many of the tasks each option of the filter would match, by status, assignee (`UNASSIGNED_ID` for nobody) and label: the counts beside the options. */
+export function facetCounts(tasks: readonly Task[]): {
+    statuses: Map<string, number>;
+    assignees: Map<string, number>;
+    labels: Map<string, number>;
+} {
+    const statuses = new Map<string, number>();
+    const assignees = new Map<string, number>();
+    const labels = new Map<string, number>();
+    const add = (counts: Map<string, number>, id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
 
-    for (const taskRuns of runsOfTask.values()) for (const run of taskRuns) runs.set(run.id, run);
+    for (const task of tasks) {
+        add(statuses, task.statusId);
+        add(assignees, task.assigneeUserId ?? UNASSIGNED_ID);
 
-    const rank = (run: Run) => (isTerminalRunStatus(run.status) ? 1 : 0);
+        for (const labelId of new Set(task.labelIds)) add(labels, labelId);
+    }
 
-    return [...runs.values()].sort(
-        (a, b) => rank(a) - rank(b) || nameOf(a).localeCompare(nameOf(b), 'en', { numeric: true })
-    );
+    return { statuses, assignees, labels };
 }
 
 export function groupByStatus(tasks: readonly Task[]): Map<string, Task[]> {
     const groups = new Map<string, Task[]>();
 
-    for (const task of tasks) groups.set(task.statusId, [...(groups.get(task.statusId) ?? []), task]);
+    for (const task of tasks) {
+        const group = groups.get(task.statusId);
+
+        if (group) group.push(task);
+        else groups.set(task.statusId, [task]);
+    }
 
     return groups;
 }

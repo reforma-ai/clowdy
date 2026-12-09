@@ -61,6 +61,13 @@
         background-color: var(--color-danger-muted-light);
     }
 
+    /* A virtualized list scrolls itself and places its rows absolutely, each in a wrapper of its own: the flex gap is the layout's `gap`. */
+    .list[data-virtualized] {
+        display: block;
+        min-height: 0;
+        overflow: auto;
+    }
+
     .scrollableContainer {
         width: 100%;
     }

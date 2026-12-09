@@ -154,14 +154,12 @@ export function TasksHeader(props: TasksHeaderProps & { task?: Task; onCloseTask
                 </SearchInput>
                 {!isArchive && (
                     <FilterPopover
-                        {...{
-                            filter,
-                            onChange: onFilterChange,
-                            statuses,
-                            isOpen: isFilterOpen,
-                            onOpenChange: onFilterOpenChange,
-                            compact: true,
-                        }}
+                        filter={filter}
+                        onChange={onFilterChange}
+                        statuses={statuses}
+                        isOpen={isFilterOpen}
+                        onOpenChange={onFilterOpenChange}
+                        labelClassName={styles.label}
                     />
                 )}
                 <TasksMoreMenu canArchive={canArchive && !isArchive} onArchive={() => onArchiveChange(true)} />
