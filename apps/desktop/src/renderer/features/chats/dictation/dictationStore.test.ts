@@ -49,6 +49,8 @@ function setup(
         fellBack?: boolean;
         /** What the microphone's tap heard so far: set for live text. */
         heard?: () => Float32Array;
+        /** What the tap vouches for on Stop; by default all it heard. */
+        drain?: () => Promise<Float32Array | undefined>;
         voiceActivity?: (id: string, samples: Float32Array) => Promise<boolean[]>;
     } = {}
 ) {
@@ -84,6 +86,7 @@ function setup(
         const recording = {
             fellBack: options.fellBack,
             heard: options.heard,
+            drain: options.drain ?? (options.heard && (async () => options.heard!())),
             level: () => 0.5,
             stop: vi.fn(async () => new Blob(['clip'])),
             cancel: vi.fn(),
@@ -875,7 +878,7 @@ describe('live text', () => {
         expect(kit.dictation.provisional).toBe('first part second part');
     });
 
-    it('sends the whole recording on Stop, and a live answer that comes after it changes nothing', async () => {
+    it('takes the decode under way on Stop instead of decoding again, and delivers at once when it heard everything', async () => {
         const kit = live();
         const owner = await recording(kit);
 
@@ -890,21 +893,63 @@ describe('live text', () => {
         const finished = kit.dictation.finish('draft');
 
         await flush();
-        // The final clip is the decode of the recorded clip, not of the tap.
-        expect(kit.transcriptions).toHaveLength(3);
-        expect(kit.transcriptions[2]!.samples.length).toBe(SPEECH_SAMPLE_RATE);
-        // Still on show while the whole recording is transcribed; the live decode under way is not cancelled.
+        // No clip is decoded and nothing is sent again while the live decode is under way; it is not cancelled.
+        expect(kit.transcriptions).toHaveLength(2);
+        expect(kit.decode).not.toHaveBeenCalled();
         expect(kit.dictation.provisional).toBe('early words');
         expect(kit.bridge.cancelTranscription).not.toHaveBeenCalled();
+        expect(kit.recordings[0]!.stop).toHaveBeenCalled();
 
-        kit.transcriptions[1]!.answer.resolve('late partial');
-        await flush();
-        expect(kit.dictation.provisional).toBe('early words');
-
-        kit.transcriptions[2]!.answer.resolve('the final text');
+        kit.transcriptions[1]!.answer.resolve('early words and the rest');
         await finished;
-        expect(owner.append).toHaveBeenCalledWith('the final text', 'draft');
+        expect(kit.transcriptions).toHaveLength(2);
+        expect(owner.append).toHaveBeenCalledExactlyOnceWith('early words and the rest', 'draft');
         expect(kit.dictation.provisional).toBe('');
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('decodes on Stop only the audio no live decode heard to its end', async () => {
+        const kit = live();
+        const owner = await recording(kit);
+
+        kit.hear(2);
+        kit.advance(250);
+        kit.transcriptions[0]!.answer.resolve('early words');
+        await flush();
+        kit.hear(2.6);
+
+        const finished = kit.dictation.finish('send');
+
+        await flush();
+        expect(kit.transcriptions).toHaveLength(2);
+        // Without a detector the tail after the last frozen place is decoded whole: here all 2.6 s, once.
+        expect(kit.transcriptions[1]!.samples.length).toBe(2.6 * SPEECH_SAMPLE_RATE);
+        expect(owner.append).not.toHaveBeenCalled();
+
+        kit.transcriptions[1]!.answer.resolve('early words and more');
+        await finished;
+        expect(owner.append).toHaveBeenCalledExactlyOnceWith('early words and more', 'send');
+        expect(kit.decode).not.toHaveBeenCalled();
+    });
+
+    it('transcribes the whole clip when the tap cannot vouch for every word', async () => {
+        let heard = new Float32Array();
+        const kit = setup({ heard: () => heard, drain: async () => undefined });
+        const owner = await recording(kit as ReturnType<typeof live>);
+
+        heard = new Float32Array(2 * SPEECH_SAMPLE_RATE);
+        kit.advance(250);
+        kit.transcriptions[0]!.answer.resolve('early words');
+        await flush();
+
+        const finished = kit.dictation.finish('draft');
+
+        await flush();
+        expect(kit.decode).toHaveBeenCalledOnce();
+        expect(kit.transcriptions[1]!.samples.length).toBe(SPEECH_SAMPLE_RATE);
+        kit.transcriptions[1]!.answer.resolve('the whole clip');
+        await finished;
+        expect(owner.append).toHaveBeenCalledWith('the whole clip', 'draft');
     });
 
     it('drops the live text on Cancel and ignores an answer for the cancelled recording', async () => {
@@ -1015,5 +1060,301 @@ describe('speech activity lifecycle', () => {
         kit.transcriptions[0]!.answer.resolve('the full recording');
         await finished;
         expect(owner.append).toHaveBeenCalledWith('the full recording', 'draft');
+    });
+});
+
+describe('finishing from the speech regions', () => {
+    /**
+     * A recording with the detector: phrase `k` is heard as samples of `k / 10`, silence as zeros. The detector calls a frame speech when it is
+     * loud; a decode answers `phrase<k>` for each phrase it heard, so a test sees which phrases each decode took.
+     */
+    function regions(options: { detector?: (samples: Float32Array) => Promise<boolean[]> } = {}) {
+        let heard = new Float32Array();
+        const detect = async (samples: Float32Array) => {
+            const decisions: boolean[] = [];
+
+            for (let at = 0; at < samples.length; at += 512)
+                decisions.push(samples.subarray(at, at + 512).some(value => Math.abs(value) > 0.05));
+
+            return decisions;
+        };
+        const voiceActivity = vi.fn((_id: string, samples: Float32Array) => (options.detector ?? detect)(samples));
+        const kit = setup({ heard: () => heard, voiceActivity });
+        const append = (seconds: number, value: number) => {
+            const next = new Float32Array(heard.length + Math.round(seconds * SPEECH_SAMPLE_RATE));
+
+            next.set(heard);
+            next.fill(value, heard.length);
+            heard = next;
+        };
+        let answered = 0;
+        /** The most decodes that waited for an answer at once. */
+        let waiting = 0;
+        const answer = async () => {
+            for (; answered < kit.transcriptions.length; answered++) {
+                waiting = Math.max(waiting, kit.transcriptions.length - answered);
+                const { samples, answer: reply } = kit.transcriptions[answered]!;
+                const phrases = [...new Set(Array.from(samples, value => Math.round(value * 10)))].filter(Boolean);
+
+                reply.resolve(phrases.map(phrase => `phrase${phrase}`).join(' '));
+                await flush();
+            }
+        };
+
+        return {
+            ...kit,
+            voiceActivity,
+            detect,
+            say: (phrase: number, seconds: number) => append(seconds, phrase / 10),
+            pause: (seconds: number) => append(seconds, 0),
+            heardLength: () => heard.length,
+            waiting: () => waiting,
+            answer,
+            /** Records for `ms`: ticks, detector answers, and every decode answered as it comes. */
+            run: async (ms: number) => {
+                for (let left = ms; left > 0; left -= 250) {
+                    kit.advance(250);
+                    await flush();
+                    await answer();
+                }
+            },
+        };
+    }
+
+    async function begin(kit: ReturnType<typeof regions>) {
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+
+        return owner;
+    }
+
+    it('delivers phrases the live text froze at once, with no decode on Stop', async () => {
+        const kit = regions();
+        const owner = await begin(kit);
+
+        kit.say(1, 2);
+        kit.pause(2);
+        await kit.run(5000);
+        expect(kit.dictation.provisional).toBe('phrase1');
+
+        const decodes = kit.transcriptions.length;
+
+        await kit.dictation.finish('send');
+        expect(kit.transcriptions).toHaveLength(decodes);
+        expect(kit.decode).not.toHaveBeenCalled();
+        expect(owner.append).toHaveBeenCalledExactlyOnceWith('phrase1', 'send');
+        expect(kit.bridge.closeVoiceActivity).toHaveBeenCalled();
+    });
+
+    it('decodes on Stop only the phrase under way, and runs the detector to the end of what was heard', async () => {
+        const kit = regions();
+        const owner = await begin(kit);
+
+        kit.say(1, 2);
+        kit.pause(2);
+        kit.say(2, 1.5);
+        await kit.run(6000);
+        // The last words came after the detector's last look: Stop must not lose them.
+        kit.say(3, 0.7);
+
+        const decodes = kit.transcriptions.length;
+        const finished = kit.dictation.finish('draft');
+
+        await flush();
+        await flush();
+        expect(kit.transcriptions).toHaveLength(decodes + 1);
+
+        const last = kit.transcriptions[decodes]!.samples;
+
+        // From the second phrase's start to the end of the recording, the first phrase not again.
+        expect(last.includes(Math.fround(0.1))).toBe(false);
+        expect(last.includes(Math.fround(0.2))).toBe(true);
+        expect(last[last.length - 1]).toBe(Math.fround(0.3));
+        // The phrase with its pre-roll of about 0.4 s, nothing before.
+        expect(last.length).toBeLessThanOrEqual(2.2 * SPEECH_SAMPLE_RATE + 512 * 12);
+
+        await kit.answer();
+        await finished;
+        expect(kit.transcriptions).toHaveLength(decodes + 1);
+        expect(owner.append).toHaveBeenCalledExactlyOnceWith('phrase1 phrase2 phrase3', 'draft');
+        expect(kit.decode).not.toHaveBeenCalled();
+    });
+
+    it('decodes nothing for a silent recording and says nothing was heard', async () => {
+        const kit = regions();
+        const owner = await begin(kit);
+
+        kit.pause(3);
+        await kit.run(1000);
+        await kit.dictation.finish('draft');
+        expect(kit.transcriptions).toHaveLength(0);
+        expect(kit.decode).not.toHaveBeenCalled();
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.notify).toHaveBeenCalledWith({ tone: 'info', message: NOTHING_HEARD });
+        expect(kit.dictation.phase.kind).toBe('idle');
+    });
+
+    it('takes a detector answer under way on Stop instead of asking again', async () => {
+        const first = deferred<boolean[]>();
+        let calls = 0;
+        let detect: (samples: Float32Array) => Promise<boolean[]> = async () => [];
+        const kit = regions({ detector: samples => (++calls === 1 ? first.promise : detect(samples)) });
+
+        detect = kit.detect;
+
+        const owner = await begin(kit);
+
+        kit.say(1, 1);
+        kit.advance(250);
+        expect(kit.voiceActivity).toHaveBeenCalledOnce();
+
+        const finished = kit.dictation.finish('draft');
+
+        await flush();
+        expect(kit.voiceActivity).toHaveBeenCalledOnce();
+
+        // 31 whole frames of the first second were being looked at.
+        first.resolve(Array(31).fill(true));
+        await flush();
+        await flush();
+
+        // Then only the rest, from where that batch ended, its last frame padded with silence; the batch's answer started no live decode.
+        expect(kit.voiceActivity).toHaveBeenCalledTimes(2);
+        expect(kit.voiceActivity.mock.calls[1]![1]).toHaveLength(512);
+        expect(kit.transcriptions).toHaveLength(1);
+        expect(kit.transcriptions[0]!.samples).toHaveLength(16_000);
+        await kit.answer();
+        await finished;
+        expect(owner.append).toHaveBeenCalledExactlyOnceWith('phrase1', 'draft');
+    });
+
+    it('cancels the decode of the phrase under way and adds nothing', async () => {
+        const kit = regions();
+        const owner = await begin(kit);
+
+        kit.say(1, 1);
+
+        const finished = kit.dictation.finish('send');
+
+        await flush();
+        await flush();
+        expect(kit.transcriptions).toHaveLength(1);
+
+        kit.dictation.cancel();
+        await finished;
+        expect(kit.bridge.cancelTranscription).toHaveBeenCalledWith(kit.transcriptions[0]!.id);
+        expect(owner.append).not.toHaveBeenCalled();
+        expect(kit.decode).not.toHaveBeenCalled();
+        expect(kit.dictation.phase.kind).toBe('idle');
+        expect(kit.dictation.provisional).toBe('');
+    });
+
+    it('turns the microphone off when cancelled while the tap catches up', async () => {
+        const drained = deferred<Float32Array | undefined>();
+        const kit = setup({ heard: () => new Float32Array(16_000), drain: () => drained.promise });
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+
+        const finished = kit.dictation.finish('draft');
+
+        kit.dictation.cancel();
+        expect(kit.recordings[0]!.cancel).toHaveBeenCalled();
+        drained.resolve(new Float32Array(16_000));
+        await finished;
+        expect(kit.transcriptions).toHaveLength(0);
+        expect(kit.recordings[0]!.stop).not.toHaveBeenCalled();
+        expect(owner.append).not.toHaveBeenCalled();
+    });
+
+    it('transcribes the whole clip when the detector fails on Stop', async () => {
+        let calls = 0;
+        let detect: (samples: Float32Array) => Promise<boolean[]> = async () => [];
+        const kit = regions({
+            detector: samples => (++calls > 1 ? Promise.reject(new Error('Detector gone')) : detect(samples)),
+        });
+
+        detect = kit.detect;
+
+        const owner = await begin(kit);
+
+        kit.say(1, 1.5);
+        kit.advance(250);
+        await flush();
+
+        const finished = kit.dictation.finish('draft');
+
+        await flush();
+        await flush();
+        expect(kit.decode).toHaveBeenCalledOnce();
+
+        const clip = kit.transcriptions.at(-1)!;
+
+        expect(clip.samples).toHaveLength(SPEECH_SAMPLE_RATE);
+        clip.answer.resolve('the whole clip');
+        await finished;
+        expect(owner.append).toHaveBeenCalledExactlyOnceWith('the whole clip', 'draft');
+    });
+
+    it('finishes long speech with bounded calls, one after another', async () => {
+        const kit = regions();
+        const owner = await begin(kit);
+
+        // Forty seconds without a pause, and Stop before any live decode.
+        kit.say(1, 40);
+
+        const finished = kit.dictation.finish('draft');
+
+        for (let round = 0; round < 20; round++) {
+            await flush();
+            await kit.answer();
+        }
+
+        await finished;
+        // Never more than one decode waited for an answer.
+        expect(kit.waiting()).toBe(1);
+        expect(kit.voiceActivity.mock.calls.every(([, samples]) => samples.length <= 16_384)).toBe(true);
+        expect(kit.transcriptions.length).toBeGreaterThanOrEqual(3);
+        expect(kit.transcriptions.every(({ samples }) => samples.length <= 15 * SPEECH_SAMPLE_RATE)).toBe(true);
+        expect(kit.transcriptions.reduce((sum, { samples }) => sum + samples.length, 0)).toBe(kit.heardLength());
+        expect(owner.append).toHaveBeenCalledExactlyOnceWith(
+            kit.transcriptions.map(() => 'phrase1').join(' '),
+            'draft'
+        );
+    });
+});
+
+describe('finishing without the detector', () => {
+    it('decodes no more than the longest recording, in bounded parts one after another', async () => {
+        const heard = new Float32Array((SPEECH_MAX_SECONDS + 5) * SPEECH_SAMPLE_RATE).fill(0.1);
+        const kit = setup({ heard: () => heard });
+        const owner = kit.owner();
+
+        await flush();
+        await kit.dictation.begin(owner);
+
+        const finished = kit.dictation.finish('draft');
+        let total = 0;
+
+        for (let index = 0; index < 40 && kit.dictation.phase.kind === 'transcribing'; index++) {
+            await flush();
+
+            const pending = kit.transcriptions.slice(index);
+
+            if (pending.length === 0) break;
+            expect(pending).toHaveLength(1);
+            expect(pending[0]!.samples.length).toBeLessThanOrEqual(15 * SPEECH_SAMPLE_RATE);
+            total += pending[0]!.samples.length;
+            pending[0]!.answer.resolve(`part${index + 1}`);
+        }
+
+        await finished;
+        expect(total).toBe(SPEECH_MAX_SECONDS * SPEECH_SAMPLE_RATE);
+        expect(kit.decode).not.toHaveBeenCalled();
+        expect(owner.append).toHaveBeenCalledOnce();
+        expect(owner.append.mock.calls[0]![0]).toBe(kit.transcriptions.map((_, index) => `part${index + 1}`).join(' '));
     });
 });

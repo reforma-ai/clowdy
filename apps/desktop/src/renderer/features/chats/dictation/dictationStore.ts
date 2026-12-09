@@ -86,7 +86,15 @@ interface LiveSession {
     failed: boolean;
     /** When the next decode may start (`environment.now()`). */
     readyAt: number;
+    /** The detector batch or decode under way, settled once its answer is taken: Stop waits for it instead of asking again. */
+    pending: Promise<void> | undefined;
+    /** Stop or Send came: no new live decode starts, the rest is the final text's. */
+    finishing: boolean;
 }
+
+/** The most samples one detector call takes (`SpeechBridge.voiceActivity`), and its frame. */
+const VOICE_BATCH = 16_384;
+const VOICE_FRAME = 512;
 
 export const MICROPHONE_DENIED = 'Allow Clowdy to use the microphone in your system settings';
 export const NO_MICROPHONE = 'No microphone was found';
@@ -140,7 +148,7 @@ export class Dictation {
     /** The last change worth saying out loud, and the dictation it belongs to: the box that shows its draft says it (`announcementFor`). */
     announcement: { owner: DictationOwner; text: string } | undefined = undefined;
     /**
-     * The words heard so far, decoded while recording and kept on show while the whole recording is transcribed: provisional, never written to the
+     * The words heard so far, decoded while recording and kept on show while finalizing: provisional, never written to the
      * draft. Empty when there are none or live text is off.
      */
     provisional = '';
@@ -316,6 +324,8 @@ export class Dictation {
                               busy: false,
                               failed: false,
                               readyAt: 0,
+                              pending: undefined,
+                              finishing: false,
                           }
                         : undefined;
                 this.phase = { kind: 'recording', startedAt: this.environment.now() };
@@ -332,7 +342,12 @@ export class Dictation {
         }
     }
 
-    /** Ends the recording and turns the clip into text for the draft that owns it: added to the draft, or added and sent for `send`. */
+    /**
+     * Ends the recording and turns it into text for the draft that owns it: added to the draft, or added and sent for `send`. With live text, the text
+     * is the live one, finished: the phrases it froze stay as they are, a decode under way is waited for, and only what no decode heard to its end is
+     * decoded now, so a recording the live text kept up with is delivered at once. The whole clip is transcribed only when the live text cannot vouch
+     * for every word: no tap or detector, a failed live decode, or a tap that lost audio.
+     */
     async finish(delivery: DictationDelivery = 'draft'): Promise<void> {
         const { bridge, recording } = this;
 
@@ -340,19 +355,56 @@ export class Dictation {
 
         const session = this.session;
         const id = this.environment.newId();
+        const live = this.live;
 
         this.stopTicker();
+        this.phase = { kind: 'transcribing', delivery };
+        this.announce(delivery === 'send' ? 'Transcribing and sending' : 'Transcribing');
+
+        if (live) live.finishing = true;
+
+        // The tap first, while the microphone is still on, so it holds the last words said before the press. Cancel meanwhile ends the recording.
+        const heard =
+            live && !live.failed && recording.drain ? await recording.drain().catch(() => undefined) : undefined;
+
+        if (session !== this.session) return;
+
         this.recording = undefined;
+
+        const stopped = recording.stop();
+        // Observe capture failure immediately while live finalization is pending; the fallback still awaits the original promise.
+        void stopped.catch(() => undefined);
+
+        if (heard && live) {
+            const text = await this.finishLive(
+                live,
+                heard.subarray(0, SPEECH_MAX_SECONDS * SPEECH_SAMPLE_RATE),
+                session
+            );
+
+            if (session !== this.session) {
+                void stopped.catch(() => undefined);
+
+                return;
+            }
+
+            if (text !== undefined) {
+                void stopped.catch(() => undefined);
+                this.closeLive();
+                this.complete(text, delivery);
+
+                return;
+            }
+        }
+
         // The live text stays on show while the whole recording is transcribed; a live decode still running is ignored when it ends.
         this.closeLive();
         this.transcriptionId = id;
-        this.phase = { kind: 'transcribing', delivery };
-        this.announce(delivery === 'send' ? 'Transcribing and sending' : 'Transcribing');
 
         let samples: Float32Array;
 
         try {
-            const clip = await recording.stop();
+            const clip = await stopped;
 
             samples = clip.size > 0 ? await this.environment.recorder.decode(clip) : new Float32Array();
             // A stop that came late (a busy or hidden window) still transcribes no more than the limit.
@@ -395,6 +447,72 @@ export class Dictation {
 
             this.fail(message(error) || "Couldn't transcribe the recording");
         }
+    }
+
+    /**
+     * The live text of `live` made final over all it `heard`: the detector catches up to the end, the phrase under way ends there, and what no decode
+     * heard to its end is decoded, one part after another, each frozen as it comes. Nothing new to decode delivers at once. Unset when the live text
+     * cannot finish (a detector or decode failed, or it was cancelled): the caller transcribes the whole clip instead, or stops.
+     */
+    private async finishLive(live: LiveSession, heard: Float32Array, session: number): Promise<string | undefined> {
+        const { bridge } = this;
+
+        // A detector batch or decode under way is taken as it comes, never asked again.
+        while (live.pending) await live.pending;
+
+        if (!bridge || live.failed || session !== this.session) return undefined;
+
+        const { transcript } = live;
+
+        if (transcript.gated) {
+            if (!bridge.voiceActivity) return undefined;
+
+            const end = Math.ceil(heard.length / VOICE_FRAME) * VOICE_FRAME;
+
+            while (live.scanned < end) {
+                const from = live.scanned;
+                const to = Math.min(from + VOICE_BATCH, end);
+                // The last frame is padded with silence: the detector takes whole frames.
+                const batch = new Float32Array(to - from);
+
+                batch.set(heard.subarray(from, Math.min(to, heard.length)));
+
+                let decisions: unknown;
+
+                try {
+                    decisions = await bridge.voiceActivity(live.voiceId, batch);
+                } catch {
+                    return undefined;
+                }
+
+                if (session !== this.session || !validDecisions(decisions, (to - from) / VOICE_FRAME)) return undefined;
+
+                transcript.observe(from, decisions);
+                live.scanned = to;
+            }
+        }
+
+        transcript.end(heard.length);
+
+        for (let request = transcript.finalNext(heard); request; request = transcript.finalNext(heard)) {
+            const clipId = this.environment.newId();
+            let text: string;
+
+            this.transcriptionId = clipId;
+
+            try {
+                text = await bridge.transcribe(clipId, heard.slice(request.from, request.to));
+            } catch {
+                return undefined;
+            }
+
+            if (session !== this.session) return undefined;
+
+            transcript.accept(request, text.trim());
+            this.provisional = transcript.text;
+        }
+
+        return transcript.text;
     }
 
     /** Drops what is under way: the audio of a recording, the clip being transcribed (a late answer is ignored), an error on show. */
@@ -498,7 +616,7 @@ export class Dictation {
     private pumpLive(): void {
         const { live, recording, bridge } = this;
 
-        if (!live || live.busy || live.failed || !recording?.heard || !bridge) return;
+        if (!live || live.busy || live.failed || live.finishing || !recording?.heard || !bridge) return;
         if (this.environment.now() < live.readyAt) return;
 
         const heard = recording.heard();
@@ -506,27 +624,26 @@ export class Dictation {
             const from = live.scanned;
             const to = Math.min(from + 512 * 32, Math.floor(heard.length / 512) * 512);
             live.busy = true;
-            void bridge.voiceActivity(live.voiceId, heard.slice(from, to)).then(
-                decisions => {
-                    live.busy = false;
-                    if (live !== this.live) return;
-                    if (
-                        !Array.isArray(decisions) ||
-                        decisions.length !== (to - from) / 512 ||
-                        decisions.some(value => typeof value !== 'boolean')
-                    ) {
+            this.track(
+                live,
+                bridge.voiceActivity(live.voiceId, heard.slice(from, to)).then(
+                    decisions => {
+                        live.busy = false;
+                        if (live !== this.live) return;
+                        if (!validDecisions(decisions, (to - from) / VOICE_FRAME)) {
+                            this.failLive(live);
+                            return;
+                        }
+                        live.transcript.observe(from, decisions);
+                        live.scanned = to;
+                        // Catch up detection before spending time decoding an older preview on a slow recognizer.
+                        if (heard.length - to < 512) this.decodeLive(live, heard.subarray(0, to));
+                    },
+                    () => {
+                        live.busy = false;
                         this.failLive(live);
-                        return;
                     }
-                    live.transcript.observe(from, decisions);
-                    live.scanned = to;
-                    // Catch up detection before spending time decoding an older preview on a slow recognizer.
-                    if (heard.length - to < 512) this.decodeLive(live, heard.subarray(0, to));
-                },
-                () => {
-                    live.busy = false;
-                    this.failLive(live);
-                }
+                )
             );
             return;
         }
@@ -548,7 +665,7 @@ export class Dictation {
 
     private decodeLive(live: LiveSession, heard: Float32Array): void {
         const bridge = this.bridge;
-        if (!bridge || live !== this.live) return;
+        if (!bridge || live !== this.live || live.finishing) return;
         const request = live.transcript.next(heard);
 
         if (!request) return;
@@ -557,10 +674,24 @@ export class Dictation {
         const started = this.environment.now();
 
         live.busy = true;
-        void bridge.transcribe(this.environment.newId(), samples).then(
-            text => this.liveAnswered(live, request, text, started),
-            () => this.liveAnswered(live, request, undefined, started)
+        this.track(
+            live,
+            bridge.transcribe(this.environment.newId(), samples).then(
+                text => this.liveAnswered(live, request, text, started),
+                () => this.liveAnswered(live, request, undefined, started)
+            )
         );
+    }
+
+    /** Keeps `work` as the live text's call under way until it settles (`LiveSession.pending`). */
+    private track(live: LiveSession, work: Promise<void>): void {
+        const pending: Promise<void> = work
+            .catch(() => this.failLive(live))
+            .finally(() => {
+                if (live.pending === pending) live.pending = undefined;
+            });
+
+        live.pending = pending;
     }
 
     private liveAnswered(live: LiveSession, request: LiveRequest, text: string | undefined, started: number): void {
@@ -632,6 +763,13 @@ export class Dictation {
     private announce(text: string): void {
         if (this.owner) this.announcement = { owner: this.owner, text };
     }
+}
+
+/** Whether the detector answered `count` decisions, one per frame. */
+function validDecisions(decisions: unknown, count: number): decisions is boolean[] {
+    return (
+        Array.isArray(decisions) && decisions.length === count && decisions.every(value => typeof value === 'boolean')
+    );
 }
 
 /** Whether the box `instance` showing `key` shows the dictation of `owner`. */

@@ -1,8 +1,9 @@
 import { SPEECH_SAMPLE_RATE } from '../../../../shared/speech';
 
 /**
- * Live preview: Silero decisions select speech regions and a pause freezes each completed phrase. Older shells without
- * the detector retain rolling previews. The final draft always gets the decode of the full recording.
+ * Live text: Silero decisions select speech regions and a pause freezes each completed phrase. Older shells without
+ * the detector retain rolling previews. Stop and Send keep what is frozen and decode only what is left (`end`, `finalNext`):
+ * the phrase under way, and audio the live decodes have not reached yet.
  */
 
 /** The longest stretch of audio one live decode takes, in seconds: about 30 ms of decoding per second of audio on an M-series Mac. */
@@ -73,7 +74,8 @@ export class LiveTranscript {
     private voiced = 0;
     private lastVoice = 0;
 
-    constructor(private readonly gated = false) {}
+    /** Whether speech regions from the detector choose what is decoded; otherwise the audio is decoded as it comes. */
+    constructor(readonly gated = false) {}
 
     /** Chronological Silero decisions for 512-sample frames. No audio is rescanned. */
     observe(from: number, decisions: readonly boolean[]): void {
@@ -130,6 +132,54 @@ export class LiveTranscript {
         if (heard.length - this.decoded < MIN_NEW_SECONDS * SPEECH_SAMPLE_RATE) return undefined;
 
         return { from: this.start, to: heard.length, freeze: false };
+    }
+
+    /**
+     * The recording ended at `length` samples, and the detector has seen all of them (gated): the phrase under way ends there. A frame padded past
+     * `length` adds nothing.
+     */
+    end(length: number): void {
+        if (this.active) this.active.ended = true;
+        this.active = undefined;
+        for (const region of this.regions) {
+            region.ended = true;
+            region.to = Math.min(region.to, length);
+        }
+    }
+
+    /**
+     * After `end`: the next part to decode for the final text, frozen once decoded, or nothing when the text holds the whole recording. A part
+     * the last live decode already heard to its end keeps that decode's text without another; frozen parts are never decoded again. Gated, only speech
+     * regions are decoded. Each part is at most `WINDOW_SECONDS`, cut at a quiet place.
+     */
+    finalNext(heard: Float32Array): LiveRequest | undefined {
+        for (;;) {
+            let to = heard.length;
+
+            if (this.gated) {
+                const region = this.regions[0];
+
+                if (!region) return undefined;
+
+                this.start = Math.max(this.start, region.from);
+                to = region.to;
+
+                if (to <= this.start) {
+                    this.regions.shift();
+                    continue;
+                }
+            } else if (to <= this.start) return undefined;
+
+            // The tail's decode started at `start` and reached `decoded`: when that covers the part, its text is final.
+            if (this.decoded >= to) {
+                this.accept({ from: this.start, to, freeze: true }, this.tail);
+                continue;
+            }
+
+            const limit = this.start + WINDOW_SECONDS * SPEECH_SAMPLE_RATE;
+
+            return { from: this.start, to: to > limit ? quietCut(heard, this.start, limit) : to, freeze: true };
+        }
     }
 
     /** Takes the text of `request`. A request older than the current window (its part was frozen since) changes nothing. */
