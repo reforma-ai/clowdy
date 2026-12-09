@@ -800,9 +800,9 @@
                 },
                 "16920:2": {
                     "file": "home-filled.svg",
-                    "fingerprint": "358da49aae6f89603a86ca8852d17e7455f0b890a925bb6094b290deabdbcc36",
+                    "fingerprint": "c9cd6f6a10a628ff1a230ebb2a2e45abc4f71e5fbe0f41f96f19431686fe597f",
                     "name": "home-filled",
-                    "sourceHash": "efb97069765a0b0c6e71160d38257433b3b2f993d0f91ea97fd6d3f6e471e04f"
+                    "sourceHash": "ce885245c006f1cc14361d0f5f9d0333e32d9b02a0285e0b1b6421c5eb4a7e4c"
                 },
                 "2962:31356": {
                     "file": "page.svg",
@@ -2208,6 +2208,12 @@
                     "name": "moon",
                     "sourceHash": "1098072149ac74b065a7d3e41f8f6a214ee4cd3cb8b541ab6482b2b9ca549fd8"
                 },
+                "16946:2": {
+                    "file": "sun-moon.svg",
+                    "fingerprint": "59189b057e89bba397fe2f675603e08bc5783ff7b1df472243760f056f2f2281",
+                    "name": "sun-moon",
+                    "sourceHash": "9dfcfcaa19afad75b4365a4518922c75598f474373b81b659e5af1816f907224"
+                },
                 "6534:117117": {
                     "file": "ai.svg",
                     "fingerprint": "c7fcac9f21e57d1352cdad062969a2c82fca39ffadb9514f4bcdccae7cc592f0",
@@ -2617,10 +2623,10 @@
                     "sourceHash": "0af848ae7c2a543f873246eeb18ea64b51312581ed9be35f289074a6408e5f02"
                 },
                 "12449:116292": {
-                    "file": "scaffold.svg",
-                    "fingerprint": "e69b2e6a0b22b8e020687d4ac09a54f305d507b02527eb2b1b65a314b96dcc99",
-                    "name": "scaffold",
-                    "sourceHash": "c3f062cebd5662b25c35d366c9292b637021fa4cbf11e835a51e53f6edd92e67"
+                    "file": "workflow.svg",
+                    "fingerprint": "97623c5db64f062f8e440a8122dd89228d00db76ea08671dc337eb0bbf9f35d8",
+                    "name": "workflow",
+                    "sourceHash": "c824254afc528847c5e58e028f75287850fcaf98a8934e341d408ae14c85cc91"
                 },
                 "12676:120348": {
                     "file": "mcp.svg",
@@ -2888,9 +2894,27 @@
                 },
                 "16933:134902": {
                     "file": "lock.svg",
-                    "fingerprint": "6e77b98cefc24b3e338093d19a6d0f6e7524d0ce94a7fe885716b94d84ce01eb",
+                    "fingerprint": "4292e1f61427a3f37506fcf1e74079775aa46204875a2de3c454a9395626bf8d",
                     "name": "lock",
-                    "sourceHash": "341737ebf43b7997d58a6a5b100159082e563fa904bd074dc2eb7c6228a4d312"
+                    "sourceHash": "e81320afbaf61f1add678980dd2d21dd063d4b87c322e6c0a82c22583e2a4a1f"
+                },
+                "16992:2": {
+                    "file": "unlock.svg",
+                    "fingerprint": "191ea51a1890383633a25eb5a2462c095e41f1600ee0334bebea9eab61265cf9",
+                    "name": "unlock",
+                    "sourceHash": "78cc8edaaf1a6332d50f6360590e6c8c8f77414c2e6c30e6ddd9af71239e6e86"
+                },
+                "16992:129189": {
+                    "file": "shield-check.svg",
+                    "fingerprint": "f162ff90b86451f52c282e376abcb10e82d6cbe5e155425010a8044f338c6d08",
+                    "name": "shield-check",
+                    "sourceHash": "ef9f1e40803e1a511a903c26fc516aa1c5cab68f4b8968241bdd479d34b50e9f"
+                },
+                "16992:129202": {
+                    "file": "shield.svg",
+                    "fingerprint": "652963b44ad75ed4c4c03f6e21d11b86ba179dd37f1ae959dc32f8938e127a57",
+                    "name": "shield",
+                    "sourceHash": "b202167d09111fe903d3c8ef94f7b539f14689fdc5f13df6e76d82284a706f36"
                 }
             },
             "nodeId": "12522:118247"
