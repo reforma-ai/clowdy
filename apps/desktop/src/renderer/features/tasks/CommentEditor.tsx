@@ -94,7 +94,14 @@ export function CommentEditor({
 
     return (
         <div ref={frame} className={styles.editor} onKeyDownCapture={onKeyDownCapture}>
-            <MarkdownPlate isBounded value={text} aria-label={ariaLabel} onChange={change} />
+            <MarkdownPlate
+                toolbar={onCancel ? 'compact' : 'none'}
+                placeholder="Write a comment"
+                isBounded
+                value={text}
+                aria-label={ariaLabel}
+                onChange={change}
+            />
             <div className={styles.actions}>
                 {onCancel && (
                     <Button size="sm" variant="bordered" isDisabled={isPending} onPress={onCancel}>

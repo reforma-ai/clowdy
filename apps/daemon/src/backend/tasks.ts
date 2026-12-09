@@ -1,0 +1,1203 @@
+import { aiMemberSchema, isClosedCategory, MAX_TASK_DEPTH, TASK_LABEL_COLORS } from '@clowdy/protocol';
+
+import { BackendError } from './store';
+
+import type {
+    AiMember,
+    BackendActor,
+    BackendPrincipal,
+    BackendSpace,
+    BackendTask,
+    BackendTaskBoard,
+    BackendTaskClaim,
+    BackendTaskComment,
+    BackendTaskDetail,
+    BackendTaskInput,
+    BackendTaskLabel,
+    BackendTaskLocation,
+    BackendTaskReference,
+    BackendTaskStatus,
+    TaskAssignee,
+} from '@clowdy/protocol';
+import type { BackendStore } from './store';
+
+/** The run a worker acts for, from its request headers. */
+export interface BackendExecution {
+    chatId?: string;
+    runId?: string;
+}
+
+const DEFAULT_STATUSES: Omit<BackendTaskStatus, 'id'>[] = [
+    { name: 'To do', category: 'todo' },
+    { name: 'In progress', category: 'active' },
+    { name: 'Review', category: 'review' },
+    { name: 'Done', category: 'done' },
+    { name: 'Canceled', category: 'canceled' },
+];
+const MAX_TITLE = 500;
+const MAX_TEXT = 100_000;
+const MAX_LIST = 100;
+const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
+const invalid = (detail: string) => new BackendError('invalid', detail);
+
+export interface TaskRow {
+    id: string;
+    spaceId: string;
+    number: number;
+    title: string;
+    description: string;
+    statusId: string;
+    parentId: string | null;
+    assigneeUserId: string | null;
+    createdBy: string;
+    createdAt: number;
+    updatedAt: number;
+    closedAt: number | null;
+    revision: number;
+}
+interface ClaimRow extends Omit<BackendTaskClaim, 'actor' | 'backendId' | 'spaceId' | 'reason' | 'runId'> {
+    actor: string;
+    reason: string | null;
+    runId: string | null;
+}
+
+function text(value: unknown, field: string, max: number): string {
+    if (typeof value !== 'string' || value.length > max || value.includes('\0'))
+        throw invalid(`${field} must be text up to ${max} characters`);
+    return value;
+}
+function list(value: unknown, field: string): unknown[] {
+    if (!Array.isArray(value) || value.length > MAX_LIST) throw invalid(`${field} must be a list of up to ${MAX_LIST}`);
+    return value;
+}
+function relativePath(value: unknown): string {
+    const path = text(value, 'A reference path', 4096).replaceAll('\\', '/');
+    if (path.startsWith('/') || /^[a-z]:/i.test(path) || path.split('/').includes('..'))
+        throw invalid('A reference path is relative to its folder and stays inside it');
+    return path.replace(/^\.\/+/, '') || '.';
+}
+
+/**
+ * The canonical task service of one backend: numbering, graph, statuses, labels, comments, references, assignment, claims and
+ * machine-qualified locations. Every call takes the authenticated principal and checks it against the Space first.
+ */
+export class BackendTasks {
+    constructor(private readonly store: BackendStore) {}
+
+    private get db() {
+        return this.store.db;
+    }
+
+    private actorOf(principal: BackendPrincipal, spaceId: string, execution: BackendExecution = {}) {
+        const { space, machine } = this.store.spaceFor(principal, spaceId);
+        const actor: BackendActor =
+            principal.kind === 'client'
+                ? { kind: 'user', userId: principal.userId }
+                : {
+                      kind: 'agent',
+                      machineId: (machine as NonNullable<typeof machine>).id,
+                      ownerUserId: (machine as NonNullable<typeof machine>).ownerUserId,
+                      ...(execution.chatId && { chatId: execution.chatId }),
+                      ...(execution.runId && { runId: execution.runId }),
+                  };
+        this.ensureSpace(space);
+        return { space, actor, machine };
+    }
+
+    /** Statuses and numbering are made with the first task access of a Space, in the same write. */
+    private ensureSpace(space: BackendSpace): void {
+        if (this.db.query('SELECT 1 FROM task_spaces WHERE spaceId=?').get(space.id)) return;
+        this.db
+            .transaction(() => {
+                if (this.db.query('SELECT 1 FROM task_spaces WHERE spaceId=?').get(space.id)) return;
+                const letters = space.name.toUpperCase().replace(/[^A-Z]/g, '');
+                this.db.run('INSERT INTO task_spaces VALUES (?,?,1,0)', [space.id, letters.slice(0, 3) || 'TSK']);
+                DEFAULT_STATUSES.forEach((status, position) =>
+                    this.db.run('INSERT INTO task_statuses VALUES (?,?,?,?,?)', [
+                        newId('sts'),
+                        space.id,
+                        status.name,
+                        status.category,
+                        position,
+                    ])
+                );
+            })
+            .immediate();
+    }
+
+    private write<T>(spaceId: string, work: () => T): T {
+        return this.db
+            .transaction(() => {
+                const result = work();
+                this.db.run('UPDATE task_spaces SET revision=revision+1 WHERE spaceId=?', [spaceId]);
+                return result;
+            })
+            .immediate();
+    }
+
+    private prefix(spaceId: string): string {
+        return (this.db.query('SELECT prefix FROM task_spaces WHERE spaceId=?').get(spaceId) as { prefix: string })
+            .prefix;
+    }
+
+    private statuses(spaceId: string): BackendTaskStatus[] {
+        return this.db
+            .query('SELECT id, name, category FROM task_statuses WHERE spaceId=? ORDER BY position')
+            .all(spaceId) as BackendTaskStatus[];
+    }
+
+    private labels(spaceId: string): BackendTaskLabel[] {
+        return this.db
+            .query('SELECT id, name, color FROM task_labels WHERE spaceId=? ORDER BY name')
+            .all(spaceId) as BackendTaskLabel[];
+    }
+
+    private status(spaceId: string, value: unknown): BackendTaskStatus {
+        const wanted = text(value, 'A status', 200).trim().toLowerCase();
+        const statuses = this.statuses(spaceId);
+        const found =
+            statuses.find(status => status.id === value) ??
+            statuses.find(status => status.name.toLowerCase() === wanted) ??
+            statuses.find(status => status.category === wanted);
+        if (!found) throw invalid(`Unknown status. Statuses: ${statuses.map(status => status.name).join(', ')}`);
+        return found;
+    }
+
+    private row(spaceId: string, reference: unknown): TaskRow {
+        const ref = text(reference, 'A task', 200).trim();
+        const match = /^(.+)-(\d+)$/.exec(ref);
+        const row = (this.db.query('SELECT * FROM tasks WHERE spaceId=? AND id=?').get(spaceId, ref) ??
+            (match && match[1].toUpperCase() === this.prefix(spaceId)
+                ? this.db.query('SELECT * FROM tasks WHERE spaceId=? AND number=?').get(spaceId, Number(match[2]))
+                : null)) as TaskRow | null;
+        // A task of another Space reads as missing: its existence is not disclosed.
+        if (!row) throw new BackendError('not_found', `Task ${ref} not found`);
+        return row;
+    }
+
+    private claimOf(row: ClaimRow, spaceId: string): BackendTaskClaim {
+        return {
+            id: row.id,
+            taskId: row.taskId,
+            backendId: this.store.backendId,
+            spaceId,
+            machineId: row.machineId,
+            chatId: row.chatId,
+            ...(row.runId && { runId: row.runId }),
+            state: row.state,
+            ...(row.reason && { reason: row.reason }),
+            actor: JSON.parse(row.actor),
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+        };
+    }
+
+    private task(row: TaskRow): BackendTask {
+        const ids = (sql: string, column: string) =>
+            (this.db.query(sql).all(row.id) as Record<string, string>[]).map(item => item[column]);
+        const claim = this.db
+            .query("SELECT * FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
+            .get(row.id) as ClaimRow | null;
+        return {
+            id: row.id,
+            backendId: this.store.backendId,
+            spaceId: row.spaceId,
+            number: row.number,
+            key: `${this.prefix(row.spaceId)}-${row.number}`,
+            title: row.title,
+            description: row.description,
+            statusId: row.statusId,
+            parentId: row.parentId,
+            dependsOn: ids('SELECT dependsOnId FROM task_deps WHERE taskId=? ORDER BY rowid', 'dependsOnId'),
+            labelIds: ids('SELECT labelId FROM task_label_links WHERE taskId=? ORDER BY position', 'labelId'),
+            references: this.db
+                .query('SELECT folderId, path FROM task_references WHERE taskId=? ORDER BY position')
+                .all(row.id) as BackendTaskReference[],
+            assigneeUserId:
+                (
+                    this.db.query('SELECT memberId FROM task_ai_assignees WHERE taskId=?').get(row.id) as {
+                        memberId: string;
+                    } | null
+                )?.memberId ?? row.assigneeUserId,
+            createdBy: JSON.parse(row.createdBy),
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            closedAt: row.closedAt,
+            archivedAt: this.archivedAt(row.id),
+            revision: row.revision,
+            claim: claim ? this.claimOf(claim, row.spaceId) : null,
+            locations: (
+                this.db.query('SELECT * FROM task_locations WHERE taskId=? ORDER BY rowid').all(row.id) as (Omit<
+                    BackendTaskLocation,
+                    'backendId' | 'spaceId'
+                > & { runId: string | null; prUrl: string | null })[]
+            ).map(location => ({
+                id: location.id,
+                taskId: location.taskId,
+                backendId: this.store.backendId,
+                spaceId: row.spaceId,
+                machineId: location.machineId,
+                chatId: location.chatId,
+                ...(location.runId && { runId: location.runId }),
+                path: location.path,
+                ...(location.prUrl && { prUrl: location.prUrl }),
+            })),
+        };
+    }
+
+    private archivedAt(taskId: string): number | null {
+        return (
+            (
+                this.db.query('SELECT archivedAt FROM task_archive WHERE taskId=?').get(taskId) as {
+                    archivedAt: number;
+                } | null
+            )?.archivedAt ?? null
+        );
+    }
+
+    private assignee(space: BackendSpace, userId: unknown): string | null {
+        if (userId === null) return null;
+        if (
+            typeof userId !== 'string' ||
+            (!this.db.query('SELECT 1 FROM memberships WHERE teamId=? AND userId=?').get(space.teamId, userId) &&
+                !this.db
+                    .query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=? AND archived=0')
+                    .get(space.id, userId))
+        )
+            throw invalid('The assignee must be an active member of this Space');
+        return userId;
+    }
+
+    private dependencies(spaceId: string, taskId: string, references: unknown): string[] {
+        const ids = [...new Set(list(references, 'dependsOn').map(reference => this.row(spaceId, reference).id))];
+        for (const dependencyId of ids) {
+            const seen = new Set<string>();
+            const stack = [dependencyId];
+            while (stack.length > 0) {
+                const current = stack.pop() as string;
+                if (current === taskId) throw invalid('Circular dependency');
+                if (seen.has(current)) continue;
+                seen.add(current);
+                stack.push(
+                    ...(
+                        this.db.query('SELECT dependsOnId FROM task_deps WHERE taskId=?').all(current) as {
+                            dependsOnId: string;
+                        }[]
+                    ).map(item => item.dependsOnId)
+                );
+            }
+        }
+        return ids;
+    }
+
+    private parent(spaceId: string, taskId: string, reference: unknown): string | null {
+        if (reference === null) return null;
+        const parent = this.row(spaceId, reference);
+        const parentOf = (id: string) =>
+            (this.db.query('SELECT parentId FROM tasks WHERE id=?').get(id) as { parentId: string | null } | null)
+                ?.parentId ?? null;
+        let depth = 1;
+        for (let current: string | null = parent.id; current; current = parentOf(current), depth++)
+            if (current === taskId) throw invalid('A task cannot be inside itself');
+        const height = (id: string): number =>
+            Math.max(
+                0,
+                ...(this.db.query('SELECT id FROM tasks WHERE parentId=?').all(id) as { id: string }[]).map(
+                    child => 1 + height(child.id)
+                )
+            );
+        if (depth + height(taskId) > MAX_TASK_DEPTH) throw invalid(`A tree has at most ${MAX_TASK_DEPTH} levels`);
+        if (this.archivedAt(parent.id) !== null && this.archivedAt(taskId) === null)
+            throw invalid('The parent is archived: restore it before putting tasks inside it');
+        return parent.id;
+    }
+
+    private labelIds(spaceId: string, names: unknown): string[] {
+        return [
+            ...new Set(
+                list(names, 'labels').map(value => {
+                    const name = text(value, 'A label', 60).trim();
+                    if (!name) throw invalid('A label needs a name');
+                    const existing = this.db
+                        .query('SELECT id FROM task_labels WHERE spaceId=? AND name=?')
+                        .get(spaceId, name) as { id: string } | null;
+                    if (existing) return existing.id;
+                    const id = newId('lbl');
+                    this.db.run('INSERT INTO task_labels VALUES (?,?,?,?)', [id, spaceId, name, TASK_LABEL_COLORS[0]]);
+                    return id;
+                })
+            ),
+        ];
+    }
+
+    private references(value: unknown): BackendTaskReference[] {
+        return list(value, 'references').map(reference => {
+            if (!reference || typeof reference !== 'object') throw invalid('A reference is { folderId, path }');
+            const { folderId, path } = reference as Record<string, unknown>;
+            if (!text(folderId, 'A reference folder', 200).trim()) throw invalid('A reference needs its folder');
+            return { folderId: (folderId as string).trim(), path: relativePath(path) };
+        });
+    }
+
+    /** Applies the given fields inside a write: graph, labels, references and assignee are validated against the Space. */
+    private apply(space: BackendSpace, row: TaskRow, input: BackendTaskInput, now: number): void {
+        if (input.title !== undefined) {
+            row.title = text(input.title, 'The title', MAX_TITLE).trim();
+            if (!row.title) throw invalid('The task title cannot be empty');
+        }
+        if (input.description !== undefined) row.description = text(input.description, 'The description', MAX_TEXT);
+        if (input.status !== undefined) {
+            const status = this.status(space.id, input.status);
+            if (status.id !== row.statusId) {
+                row.statusId = status.id;
+                row.closedAt = isClosedCategory(status.category) ? now : null;
+            }
+        }
+        if (input.parent !== undefined) row.parentId = this.parent(space.id, row.id, input.parent);
+        let aiAssignee: string | null = null;
+        if (input.assigneeUserId !== undefined) {
+            const id = this.assignee(space, input.assigneeUserId);
+            aiAssignee =
+                id && this.db.query('SELECT 1 FROM space_ai_members WHERE spaceId=? AND id=?').get(space.id, id)
+                    ? id
+                    : null;
+            row.assigneeUserId = aiAssignee ? null : id;
+        }
+        this.db.run(
+            `INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
+            description=excluded.description, statusId=excluded.statusId, parentId=excluded.parentId,
+            assigneeUserId=excluded.assigneeUserId, updatedAt=excluded.updatedAt, closedAt=excluded.closedAt, revision=excluded.revision`,
+            [
+                row.id,
+                row.spaceId,
+                row.number,
+                row.title,
+                row.description,
+                row.statusId,
+                row.parentId,
+                row.assigneeUserId,
+                row.createdBy,
+                row.createdAt,
+                now,
+                row.closedAt,
+                row.revision,
+            ]
+        );
+        if (input.assigneeUserId !== undefined) {
+            this.db.run('DELETE FROM task_ai_assignees WHERE taskId=?', [row.id]);
+            if (aiAssignee) this.db.run('INSERT INTO task_ai_assignees VALUES (?,?,?)', [row.id, space.id, aiAssignee]);
+        }
+        if (input.dependsOn !== undefined) {
+            const ids = this.dependencies(space.id, row.id, input.dependsOn);
+            this.db.run('DELETE FROM task_deps WHERE taskId=?', [row.id]);
+            for (const id of ids) this.db.run('INSERT INTO task_deps VALUES (?,?)', [row.id, id]);
+        }
+        if (input.labels !== undefined) {
+            const ids = this.labelIds(space.id, input.labels);
+            this.db.run('DELETE FROM task_label_links WHERE taskId=?', [row.id]);
+            ids.forEach((id, position) =>
+                this.db.run('INSERT INTO task_label_links VALUES (?,?,?)', [row.id, id, position])
+            );
+        }
+        if (input.references !== undefined) {
+            const references = this.references(input.references);
+            this.db.run('DELETE FROM task_references WHERE taskId=?', [row.id]);
+            references.forEach((reference, position) =>
+                this.db.run('INSERT INTO task_references VALUES (?,?,?,?)', [
+                    row.id,
+                    position,
+                    reference.folderId,
+                    reference.path,
+                ])
+            );
+        }
+    }
+
+    spaces(principal: BackendPrincipal): BackendSpace[] {
+        return this.store.spaces(principal);
+    }
+
+    aiMembers(principal: BackendPrincipal, spaceId: string): AiMember[] {
+        this.actorOf(principal, spaceId);
+        return (
+            this.db
+                .query(
+                    'SELECT id,name,role,instructions,archived FROM space_ai_members WHERE spaceId=? ORDER BY name,id'
+                )
+                .all(spaceId) as (Omit<AiMember, 'archived'> & { archived: number })[]
+        ).map(({ archived, ...member }) => ({ ...member, ...(archived !== 0 && { archived: true }) }));
+    }
+
+    saveAiMember(principal: BackendPrincipal, spaceId: string, input: unknown): AiMember {
+        this.actorOf(principal, spaceId);
+        if (principal.kind !== 'client') throw new BackendError('forbidden');
+        const parsed = aiMemberSchema.safeParse(input);
+        if (!parsed.success) throw invalid('Invalid AI member profile');
+        const member = parsed.data;
+        return this.write(spaceId, () => {
+            this.db.run(
+                'INSERT INTO space_ai_members VALUES (?,?,?,?,?,?) ON CONFLICT(spaceId,id) DO UPDATE SET name=excluded.name,role=excluded.role,instructions=excluded.instructions,archived=excluded.archived',
+                [spaceId, member.id, member.name, member.role, member.instructions, member.archived ? 1 : 0]
+            );
+            return member;
+        });
+    }
+
+    assignees(principal: BackendPrincipal, spaceId: string): TaskAssignee[] {
+        const { space } = this.actorOf(principal, spaceId);
+        const humans = this.db
+            .query(
+                'SELECT users.* FROM users JOIN memberships ON memberships.userId=users.id WHERE memberships.teamId=? ORDER BY users.name, users.id'
+            )
+            .all(space.teamId) as TaskAssignee[];
+        return [
+            ...humans,
+            ...this.aiMembers(principal, spaceId).map(({ id, name, archived }) => ({
+                id,
+                name,
+                kind: 'ai' as const,
+                ...(archived && { archived }),
+            })),
+        ];
+    }
+
+    revision(principal: BackendPrincipal, spaceId: string): { revision: number } {
+        this.actorOf(principal, spaceId);
+        return this.db.query('SELECT revision FROM task_spaces WHERE spaceId=?').get(spaceId) as { revision: number };
+    }
+
+    board(principal: BackendPrincipal, spaceId: string): BackendTaskBoard {
+        const { space } = this.actorOf(principal, spaceId);
+        return this.db
+            .transaction(() => ({
+                space,
+                prefix: this.prefix(spaceId),
+                revision: (
+                    this.db.query('SELECT revision FROM task_spaces WHERE spaceId=?').get(spaceId) as {
+                        revision: number;
+                    }
+                ).revision,
+                statuses: this.statuses(spaceId),
+                labels: this.labels(spaceId),
+                tasks: (
+                    this.db
+                        .query(
+                            'SELECT * FROM tasks WHERE spaceId=? AND id NOT IN (SELECT taskId FROM task_archive) ORDER BY number'
+                        )
+                        .all(spaceId) as TaskRow[]
+                ).map(row => this.task(row)),
+            }))
+            .deferred();
+    }
+
+    create(
+        principal: BackendPrincipal,
+        spaceId: string,
+        input: BackendTaskInput & { title: string },
+        execution?: BackendExecution
+    ): BackendTask {
+        const { space, actor } = this.actorOf(principal, spaceId, execution);
+        if (input?.title === undefined) throw invalid('A task needs a title');
+        return this.write(spaceId, () => {
+            const { nextNumber } = this.db
+                .query(
+                    'UPDATE task_spaces SET nextNumber=nextNumber+1 WHERE spaceId=? RETURNING nextNumber-1 AS nextNumber'
+                )
+                .get(spaceId) as { nextNumber: number };
+            const now = Date.now();
+            const row: TaskRow = {
+                id: newId('tsk'),
+                spaceId,
+                number: nextNumber,
+                title: '',
+                description: '',
+                statusId: this.status(spaceId, 'todo').id,
+                parentId: null,
+                assigneeUserId: null,
+                createdBy: JSON.stringify(actor),
+                createdAt: now,
+                updatedAt: now,
+                closedAt: null,
+                revision: 1,
+            };
+            this.apply(space, row, input, now);
+            return this.task(this.row(spaceId, row.id));
+        });
+    }
+
+    detail(principal: BackendPrincipal, spaceId: string, reference: string): BackendTaskDetail {
+        this.actorOf(principal, spaceId);
+        return this.db
+            .transaction(() => {
+                const row = this.row(spaceId, reference);
+                const ids = (sql: string) => (this.db.query(sql).all(row.id) as { id: string }[]).map(item => item.id);
+                return {
+                    task: this.task(row),
+                    comments: (
+                        this.db
+                            .query(
+                                'SELECT task_comments.*, task_comment_edits.editedAt FROM task_comments LEFT JOIN task_comment_edits ON task_comment_edits.commentId=task_comments.id WHERE taskId=? ORDER BY createdAt, task_comments.rowid'
+                            )
+                            .all(row.id) as (Omit<BackendTaskComment, 'author' | 'editedAt'> & {
+                            author: string;
+                            editedAt: number | null;
+                        })[]
+                    ).map(({ editedAt, ...comment }) => ({
+                        ...comment,
+                        author: JSON.parse(comment.author),
+                        ...(editedAt !== null && { editedAt }),
+                    })),
+                    children: ids('SELECT id FROM tasks WHERE parentId=? ORDER BY number'),
+                    dependents: ids('SELECT taskId AS id FROM task_deps WHERE dependsOnId=? ORDER BY rowid'),
+                };
+            })
+            .deferred();
+    }
+
+    /** With `expectedRevision`, the update is a compare-and-set: a concurrent change makes it fail with `conflict`. */
+    update(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        input: BackendTaskInput & { expectedRevision?: number },
+        execution?: BackendExecution
+    ): BackendTask {
+        const { space } = this.actorOf(principal, spaceId, execution);
+        if (!input || typeof input !== 'object') throw invalid('Expected task fields');
+        return this.write(spaceId, () => {
+            const row = this.row(spaceId, reference);
+            if (input.expectedRevision !== undefined && input.expectedRevision !== row.revision)
+                throw new BackendError('conflict', `Task changed since revision ${input.expectedRevision}`);
+            row.revision += 1;
+            this.apply(space, row, input, Date.now());
+            return this.task(this.row(spaceId, row.id));
+        });
+    }
+
+    comment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        body: unknown,
+        execution?: BackendExecution
+    ): BackendTaskComment {
+        const { actor } = this.actorOf(principal, spaceId, execution);
+        const value = text(body, 'The comment', MAX_TEXT);
+        if (!value.trim()) throw invalid('The comment is empty');
+        return this.write(spaceId, () => {
+            const row = this.row(spaceId, reference);
+            const comment = { id: newId('tcm'), taskId: row.id, author: actor, body: value, createdAt: Date.now() };
+            this.db.run('INSERT INTO task_comments VALUES (?,?,?,?,?)', [
+                comment.id,
+                row.id,
+                JSON.stringify(actor),
+                value,
+                comment.createdAt,
+            ]);
+            return comment;
+        });
+    }
+
+    private requireWorker(principal: BackendPrincipal, spaceId: string, execution: BackendExecution = {}) {
+        const access = this.actorOf(principal, spaceId, execution);
+        if (!access.machine) throw new BackendError('forbidden', 'Only a worker machine acts for an execution');
+        if (!execution.chatId) throw invalid('The worker names its chat in x-clowdy-chat');
+        return { ...access, machine: access.machine, chatId: execution.chatId };
+    }
+
+    /**
+     * Records durable intent to execute the task on this machine and chat. One live claim per task: the partial unique index makes a
+     * concurrent second claim fail even across processes. The same execution claiming again gets its claim back.
+     */
+    claim(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        execution: BackendExecution
+    ): BackendTaskClaim {
+        const { machine, chatId, actor } = this.requireWorker(principal, spaceId, execution);
+        // A claim names an execution that exists: a chat of this Space pinned to this machine.
+        if (
+            !this.db
+                .query('SELECT 1 FROM chats WHERE id=? AND spaceId=? AND machineId=?')
+                .get(chatId, spaceId, machine.id)
+        )
+            throw new BackendError('forbidden', 'The claim must name a chat of this Space that runs on this machine');
+        return this.write(spaceId, () =>
+            this.insertClaim(this.startable(spaceId, reference), spaceId, machine.id, chatId, execution.runId, actor)
+        );
+    }
+
+    /** A task that work may start on: an open one. A done or canceled task is a `conflict`. */
+    startable(spaceId: string, reference: string): TaskRow & { key: string } {
+        const row = this.row(spaceId, reference);
+        const category = (
+            this.db.query('SELECT category FROM task_statuses WHERE id=?').get(row.statusId) as { category: string }
+        ).category;
+        if (category === 'done' || category === 'canceled')
+            throw new BackendError('conflict', 'The task is closed; reopen it before starting work');
+        if (this.archivedAt(row.id) !== null)
+            throw new BackendError('conflict', 'The task is archived; restore it before starting work');
+        return { ...row, key: `${this.prefix(spaceId)}-${row.number}` };
+    }
+
+    /** Statuses and numbering of a Space a member reads; used before a task start outside the task routes. */
+    prepare(principal: BackendPrincipal, spaceId: string): void {
+        this.actorOf(principal, spaceId);
+    }
+
+    /** Inside a write: a pending claim of exactly this execution, or `conflict` while another execution holds the task. */
+    insertClaim(
+        row: TaskRow,
+        spaceId: string,
+        machineId: string,
+        chatId: string,
+        runId: string | undefined,
+        actor: BackendActor
+    ): BackendTaskClaim {
+        const live = this.db
+            .query("SELECT * FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
+            .get(row.id) as ClaimRow | null;
+        if (live) {
+            // A claim made with the chat (no run yet) is the chat's own: its agent claiming again gets it back.
+            if (
+                live.machineId === machineId &&
+                live.chatId === chatId &&
+                (live.runId === null || live.runId === (runId ?? null))
+            )
+                return this.claimOf(live, spaceId);
+            throw new BackendError('conflict', `Task is already claimed by chat ${live.chatId}`);
+        }
+        const now = Date.now();
+        const claim: ClaimRow = {
+            id: newId('clm'),
+            taskId: row.id,
+            machineId,
+            chatId,
+            runId: runId ?? null,
+            actor: JSON.stringify(actor),
+            state: 'pending',
+            reason: null,
+            createdAt: now,
+            updatedAt: now,
+        };
+        this.db.run('INSERT INTO task_claims VALUES (?,?,?,?,?,?,?,?,?,?)', [
+            claim.id,
+            claim.taskId,
+            claim.machineId,
+            claim.chatId,
+            claim.runId,
+            claim.actor,
+            claim.state,
+            claim.reason,
+            claim.createdAt,
+            claim.updatedAt,
+        ]);
+        return this.claimOf(claim, spaceId);
+    }
+
+    settleClaim(
+        principal: BackendPrincipal,
+        spaceId: string,
+        claimId: string,
+        state: unknown,
+        reason: unknown,
+        execution?: BackendExecution
+    ): BackendTaskClaim {
+        const { machine } = this.requireWorker(principal, spaceId, execution);
+        if (state !== 'accepted' && state !== 'failed' && state !== 'released')
+            throw invalid('A claim becomes accepted, failed or released');
+        const why = reason === undefined ? null : text(reason, 'The reason', 2000).trim() || null;
+        if (state === 'failed' && !why) throw invalid('A failed claim needs its reason');
+        return this.write(spaceId, () => {
+            const claim = this.db
+                .query(
+                    'SELECT task_claims.* FROM task_claims JOIN tasks ON tasks.id=task_claims.taskId WHERE task_claims.id=? AND tasks.spaceId=?'
+                )
+                .get(claimId, spaceId) as ClaimRow | null;
+            if (!claim || claim.machineId !== machine.id) throw new BackendError('not_found', 'Claim not found');
+            if (claim.state === state) return this.claimOf(claim, spaceId);
+            if (claim.state === 'failed' || claim.state === 'released')
+                throw new BackendError('conflict', `The claim is already ${claim.state}`);
+            if (state === 'accepted') this.startable(spaceId, claim.taskId);
+            const now = Date.now();
+            this.db.run('UPDATE task_claims SET state=?, reason=?, updatedAt=? WHERE id=?', [
+                state,
+                why,
+                now,
+                claim.id,
+            ]);
+            return this.claimOf({ ...claim, state, reason: why, updatedAt: now }, spaceId);
+        });
+    }
+
+    addLocation(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        input: { path?: unknown; prUrl?: unknown },
+        execution: BackendExecution
+    ): BackendTaskLocation {
+        const { machine, chatId } = this.requireWorker(principal, spaceId, execution);
+        const path = this.checkoutPath(input?.path);
+        const prUrl = input.prUrl === undefined ? undefined : this.pullRequest(input.prUrl);
+        return this.write(spaceId, () => {
+            const row = this.row(spaceId, reference);
+            const location: BackendTaskLocation = {
+                id: newId('loc'),
+                taskId: row.id,
+                backendId: this.store.backendId,
+                spaceId,
+                machineId: machine.id,
+                chatId,
+                ...(execution.runId && { runId: execution.runId }),
+                path,
+                ...(prUrl && { prUrl }),
+            };
+            this.db.run('INSERT INTO task_locations VALUES (?,?,?,?,?,?,?)', [
+                location.id,
+                row.id,
+                machine.id,
+                chatId,
+                execution.runId ?? null,
+                path,
+                prUrl ?? null,
+            ]);
+            return location;
+        });
+    }
+
+    /** A member removes any place of the Space's task; a worker only the places on its own machine. */
+    removeLocation(principal: BackendPrincipal, spaceId: string, reference: string, locationId: string): void {
+        const { machine } = this.actorOf(principal, spaceId);
+        this.write(spaceId, () => {
+            const row = this.row(spaceId, reference);
+            const removed = this.db.run(
+                `DELETE FROM task_locations WHERE id=? AND taskId=?${machine ? ' AND machineId=?' : ''}`,
+                machine ? [locationId, row.id, machine.id] : [locationId, row.id]
+            );
+            if (removed.changes === 0) throw new BackendError('not_found', 'Location not found');
+        });
+    }
+
+    /** A member's client; workers do not archive, delete or curate labels. */
+    private requireMember(principal: BackendPrincipal, spaceId: string) {
+        const access = this.actorOf(principal, spaceId);
+        if (access.machine || principal.kind !== 'client')
+            throw new BackendError('forbidden', 'Only a member can do this');
+        return { ...access, userId: principal.userId };
+    }
+
+    private children(taskId: string): TaskRow[] {
+        return this.db.query('SELECT * FROM tasks WHERE parentId=? ORDER BY number').all(taskId) as TaskRow[];
+    }
+
+    private live(taskId: string): boolean {
+        return !!this.db
+            .query("SELECT 1 FROM task_claims WHERE taskId=? AND state IN ('pending','accepted')")
+            .get(taskId);
+    }
+
+    private category(row: TaskRow) {
+        return (
+            this.db.query('SELECT category FROM task_statuses WHERE id=?').get(row.statusId) as { category: string }
+        ).category;
+    }
+
+    /**
+     * Archives the task with every task inside it that is not archived yet, all with one `archivedAt`, so a restore brings back exactly
+     * this batch. A live claim on any of them refuses it (`conflict`), except one held by the calling worker's own chat, which is
+     * released; an open task refuses it (`invalid`) unless `cancel` moves it to Canceled in the same write. Members and granted workers
+     * archive; archiving an archived task changes nothing.
+     */
+    archive(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        cancel = false,
+        execution: BackendExecution = {}
+    ): { task: BackendTask; archived: string[]; canceled: string[] } {
+        const { machine } = this.actorOf(principal, spaceId, execution);
+        // The worker's own chat may archive the task it works on: its claim is released with the archive.
+        const own = (taskId: string) =>
+            !!machine &&
+            !!execution.chatId &&
+            !!this.db
+                .query(
+                    "SELECT 1 FROM task_claims WHERE taskId=? AND state IN ('pending','accepted') AND machineId=? AND chatId=?"
+                )
+                .get(taskId, machine.id, execution.chatId);
+        return this.write(spaceId, () => {
+            const root = this.row(spaceId, reference);
+            if (this.archivedAt(root.id) !== null) return { task: this.task(root), archived: [], canceled: [] };
+            const batch = [root];
+            for (const member of batch)
+                batch.push(...this.children(member.id).filter(child => this.archivedAt(child.id) === null));
+            const key = (row: TaskRow) => `${this.prefix(spaceId)}-${row.number}`;
+            const claimed = batch.find(member => this.live(member.id) && !own(member.id));
+            if (claimed)
+                throw new BackendError('conflict', `Task ${key(claimed)} is claimed by a chat: release it first`);
+            const open = batch.filter(
+                member => !isClosedCategory(this.category(member) as BackendTaskStatus['category'])
+            );
+            if (open.length > 0 && !cancel)
+                throw invalid(
+                    `${open.slice(0, 5).map(key).join(', ')} not closed: close them first, or archive with cancel`
+                );
+            const now = Date.now();
+            const latest = (
+                this.db
+                    .query(
+                        'SELECT COALESCE(MAX(archivedAt), 0) AS latest FROM task_archive JOIN tasks ON tasks.id=task_archive.taskId WHERE tasks.spaceId=?'
+                    )
+                    .get(spaceId) as { latest: number }
+            ).latest;
+            const archivedAt = Math.max(now, latest + 1);
+            const canceled = this.status(spaceId, 'canceled').id;
+            for (const member of batch) {
+                if (open.includes(member))
+                    this.db.run('UPDATE tasks SET statusId=?, closedAt=? WHERE id=?', [canceled, now, member.id]);
+                this.db.run('UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id=?', [now, member.id]);
+                this.db.run('INSERT INTO task_archive VALUES (?,?)', [member.id, archivedAt]);
+                this.db.run(
+                    "UPDATE task_claims SET state='released', reason='Archived', updatedAt=? WHERE taskId=? AND state IN ('pending','accepted')",
+                    [now, member.id]
+                );
+            }
+            return {
+                task: this.task(this.row(spaceId, root.id)),
+                archived: batch.map(member => member.id),
+                canceled: open.map(member => member.id),
+            };
+        });
+    }
+
+    /**
+     * Restores the task with the tasks below it archived in the same batch. Refused while its parent is archived: the parent comes back
+     * first. Restoring a task on the board changes nothing.
+     */
+    unarchive(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string
+    ): { task: BackendTask; restored: string[] } {
+        this.actorOf(principal, spaceId);
+        return this.write(spaceId, () => {
+            const root = this.row(spaceId, reference);
+            const archivedAt = this.archivedAt(root.id);
+            if (archivedAt === null) return { task: this.task(root), restored: [] };
+            if (root.parentId && this.archivedAt(root.parentId) !== null)
+                throw invalid('The task is inside an archived task: restore that one first');
+            const batch = [root];
+            for (const member of batch)
+                batch.push(...this.children(member.id).filter(child => this.archivedAt(child.id) === archivedAt));
+            const now = Date.now();
+            for (const member of batch) {
+                this.db.run('DELETE FROM task_archive WHERE taskId=?', [member.id]);
+                this.db.run('UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id=?', [now, member.id]);
+            }
+            return { task: this.task(this.row(spaceId, root.id)), restored: batch.map(member => member.id) };
+        });
+    }
+
+    /** Archived tasks of the Space, the latest batch first and by number within one, `limit` at a time after the cursor `<archivedAt>.<number>`. */
+    archived(
+        principal: BackendPrincipal,
+        spaceId: string,
+        query: { limit?: string | null; after?: string | null }
+    ): { tasks: BackendTask[]; nextCursor: string | null } {
+        this.actorOf(principal, spaceId);
+        const limit = query.limit ? Number(query.limit) : 25;
+        if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIST) throw invalid(`limit is 1 to ${MAX_LIST}`);
+        const after = query.after ? /^(\d+)\.(\d+)$/.exec(query.after) : null;
+        if (query.after && !after) throw invalid('Pass the nextCursor of the previous page unchanged');
+        const rows = this.db
+            .query(
+                `SELECT tasks.*, task_archive.archivedAt AS archivedAtSort FROM tasks JOIN task_archive ON task_archive.taskId=tasks.id
+                WHERE tasks.spaceId=? ${after ? 'AND (archivedAtSort < ? OR (archivedAtSort = ? AND tasks.number > ?))' : ''}
+                ORDER BY archivedAtSort DESC, tasks.number ASC LIMIT ?`
+            )
+            .all(
+                ...(after
+                    ? [spaceId, Number(after[1]), Number(after[1]), Number(after[2]), limit + 1]
+                    : [spaceId, limit + 1])
+            ) as (TaskRow & { archivedAtSort: number })[];
+        const page = rows.slice(0, limit);
+        const last = page.at(-1);
+        return {
+            tasks: page.map(({ archivedAtSort: _, ...row }) => this.task(row)),
+            nextCursor: rows.length > limit && last ? `${last.archivedAtSort}.${last.number}` : null,
+        };
+    }
+
+    /**
+     * Deletes the task for good: tasks that depended on it lose that dependency, the tasks inside it move to its parent, and its
+     * comments, labels, references, locations, claims and chat links go with it. A live claim refuses it (`conflict`).
+     */
+    remove(principal: BackendPrincipal, spaceId: string, reference: string): { taskId: string } {
+        this.requireMember(principal, spaceId);
+        return this.write(spaceId, () => {
+            const row = this.row(spaceId, reference);
+            if (this.live(row.id))
+                throw new BackendError('conflict', 'The task is claimed by a chat: release it first');
+            const now = Date.now();
+            this.db.run(
+                'UPDATE tasks SET updatedAt=?, revision=revision+1 WHERE id IN (SELECT taskId FROM task_deps WHERE dependsOnId=?)',
+                [now, row.id]
+            );
+            this.db.run('UPDATE tasks SET parentId=?, updatedAt=?, revision=revision+1 WHERE parentId=?', [
+                row.parentId,
+                now,
+                row.id,
+            ]);
+            this.db.run('DELETE FROM task_deps WHERE taskId=? OR dependsOnId=?', [row.id, row.id]);
+            this.db.run(
+                'DELETE FROM task_comment_edits WHERE commentId IN (SELECT id FROM task_comments WHERE taskId=?)',
+                [row.id]
+            );
+            for (const table of [
+                'task_comments',
+                'task_label_links',
+                'task_references',
+                'task_locations',
+                'task_claims',
+                'task_archive',
+                'chat_tasks',
+            ])
+                this.db.run(`DELETE FROM ${table} WHERE taskId=?`, [row.id]);
+            this.db.run('DELETE FROM tasks WHERE id=?', [row.id]);
+            return { taskId: row.id };
+        });
+    }
+
+    /** Whether `actor` wrote what `author` names: the same member, or an agent on the same machine. */
+    private authored(author: BackendActor, actor: BackendActor): boolean {
+        return author.kind === 'user'
+            ? actor.kind === 'user' && actor.userId === author.userId
+            : actor.kind === 'agent' && actor.machineId === author.machineId;
+    }
+
+    private commentRow(spaceId: string, reference: string, commentId: string) {
+        const task = this.row(spaceId, reference);
+        const { editedAt, ...row } = (this.db
+            .query(
+                'SELECT task_comments.*, task_comment_edits.editedAt FROM task_comments LEFT JOIN task_comment_edits ON task_comment_edits.commentId=task_comments.id WHERE task_comments.id=? AND taskId=?'
+            )
+            .get(commentId, task.id) ?? {}) as Partial<Omit<BackendTaskComment, 'author'> & { author: string }> & {
+            editedAt?: number | null;
+        };
+        if (!row.id) throw new BackendError('not_found', 'Comment not found');
+        return {
+            ...(row as Omit<BackendTaskComment, 'author'>),
+            author: JSON.parse(row.author as string) as BackendActor,
+            ...(editedAt != null && { editedAt }),
+        };
+    }
+
+    /** Only the author edits a comment: the same member, or an agent on the same machine. The same body is no edit. */
+    editComment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        commentId: string,
+        body: unknown,
+        execution?: BackendExecution
+    ): BackendTaskComment {
+        const { actor } = this.actorOf(principal, spaceId, execution);
+        const value = text(body, 'The comment', MAX_TEXT);
+        if (!value.trim()) throw invalid('The comment is empty');
+        return this.write(spaceId, () => {
+            const comment = this.commentRow(spaceId, reference, commentId);
+            if (!this.authored(comment.author, actor))
+                throw new BackendError('forbidden', 'Only the author edits a comment');
+            if (comment.body === value) return comment;
+            const editedAt = Date.now();
+            this.db.run('UPDATE task_comments SET body=? WHERE id=?', [value, comment.id]);
+            this.db.run(
+                'INSERT INTO task_comment_edits VALUES (?,?) ON CONFLICT(commentId) DO UPDATE SET editedAt=excluded.editedAt',
+                [comment.id, editedAt]
+            );
+            return { ...comment, body: value, editedAt };
+        });
+    }
+
+    /** The author deletes a comment; a team admin deletes any. */
+    deleteComment(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        commentId: string,
+        execution?: BackendExecution
+    ): { commentId: string } {
+        const { actor, space } = this.actorOf(principal, spaceId, execution);
+        return this.write(spaceId, () => {
+            const comment = this.commentRow(spaceId, reference, commentId);
+            const admin =
+                principal.kind === 'client' &&
+                !!this.db
+                    .query("SELECT 1 FROM memberships WHERE teamId=? AND userId=? AND role='admin'")
+                    .get(space.teamId, principal.userId);
+            if (!admin && !this.authored(comment.author, actor))
+                throw new BackendError('forbidden', 'Only the author or a team admin deletes a comment');
+            this.db.run('DELETE FROM task_comment_edits WHERE commentId=?', [comment.id]);
+            this.db.run('DELETE FROM task_comments WHERE id=?', [comment.id]);
+            return { commentId: comment.id };
+        });
+    }
+
+    private labelFields(spaceId: string, input: { name?: unknown; color?: unknown }, labelId?: string) {
+        const fields: { name?: string; color?: string } = {};
+        if (input.name !== undefined) {
+            fields.name = text(input.name, 'A label', 60).trim();
+            if (!fields.name) throw invalid('A label needs a name');
+            const clash = this.db
+                .query('SELECT id FROM task_labels WHERE spaceId=? AND name=? AND id IS NOT ?')
+                .get(spaceId, fields.name, labelId ?? null);
+            if (clash) throw invalid(`The Space already has a label named ${fields.name}`);
+        }
+        if (input.color !== undefined) {
+            if (typeof input.color !== 'string' || !TASK_LABEL_COLORS.includes(input.color))
+                throw invalid(`A label color is one of ${TASK_LABEL_COLORS.join(', ')}`);
+            fields.color = input.color;
+        }
+        return fields;
+    }
+
+    createLabel(
+        principal: BackendPrincipal,
+        spaceId: string,
+        input: { name?: unknown; color?: unknown }
+    ): BackendTaskLabel {
+        this.requireMember(principal, spaceId);
+        return this.write(spaceId, () => {
+            const fields = this.labelFields(spaceId, input);
+            if (!fields.name) throw invalid('A label needs a name');
+            const count = (
+                this.db.query('SELECT COUNT(*) AS n FROM task_labels WHERE spaceId=?').get(spaceId) as { n: number }
+            ).n;
+            const label = {
+                id: newId('lbl'),
+                name: fields.name,
+                color: fields.color ?? TASK_LABEL_COLORS[count % TASK_LABEL_COLORS.length],
+            };
+            this.db.run('INSERT INTO task_labels VALUES (?,?,?,?)', [label.id, spaceId, label.name, label.color]);
+            return label;
+        });
+    }
+
+    updateLabel(
+        principal: BackendPrincipal,
+        spaceId: string,
+        labelId: string,
+        input: { name?: unknown; color?: unknown }
+    ): BackendTaskLabel {
+        this.requireMember(principal, spaceId);
+        return this.write(spaceId, () => {
+            const label = this.db
+                .query('SELECT id, name, color FROM task_labels WHERE id=? AND spaceId=?')
+                .get(labelId, spaceId) as BackendTaskLabel | null;
+            if (!label) throw new BackendError('not_found', 'Label not found');
+            const next = { ...label, ...this.labelFields(spaceId, input, label.id) };
+            this.db.run('UPDATE task_labels SET name=?, color=? WHERE id=?', [next.name, next.color, label.id]);
+            return next;
+        });
+    }
+
+    /** Deletes the label and takes it off every task that carries it. */
+    deleteLabel(principal: BackendPrincipal, spaceId: string, labelId: string): { labelId: string } {
+        this.requireMember(principal, spaceId);
+        return this.write(spaceId, () => {
+            if (!this.db.query('SELECT 1 FROM task_labels WHERE id=? AND spaceId=?').get(labelId, spaceId))
+                throw new BackendError('not_found', 'Label not found');
+            this.db.run(
+                'UPDATE tasks SET revision=revision+1, updatedAt=? WHERE id IN (SELECT taskId FROM task_label_links WHERE labelId=?)',
+                [Date.now(), labelId]
+            );
+            this.db.run('DELETE FROM task_label_links WHERE labelId=?', [labelId]);
+            this.db.run('DELETE FROM task_labels WHERE id=?', [labelId]);
+            return { labelId };
+        });
+    }
+
+    /** A worker changes the path or pull request of a place on its own machine; `prUrl: null` clears it. */
+    updateLocation(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        locationId: string,
+        input: { path?: unknown; prUrl?: unknown },
+        execution: BackendExecution
+    ): BackendTaskLocation {
+        const { machine } = this.requireWorker(principal, spaceId, execution);
+        return this.write(spaceId, () => {
+            const task = this.row(spaceId, reference);
+            const existing = this.db
+                .query('SELECT * FROM task_locations WHERE id=? AND taskId=? AND machineId=?')
+                .get(locationId, task.id, machine.id) as { path: string; prUrl: string | null } | null;
+            if (!existing) throw new BackendError('not_found', 'Location not found');
+            const path = input.path === undefined ? existing.path : this.checkoutPath(input.path);
+            const prUrl =
+                input.prUrl === null
+                    ? null
+                    : input.prUrl === undefined
+                      ? existing.prUrl
+                      : this.pullRequest(input.prUrl);
+            this.db.run('UPDATE task_locations SET path=?, prUrl=? WHERE id=?', [path, prUrl, locationId]);
+            return this.task(task).locations.find(location => location.id === locationId) as BackendTaskLocation;
+        });
+    }
+
+    private checkoutPath(value: unknown): string {
+        const path = text(value, 'The checkout path', 4096);
+        if (!path.startsWith('/') && !/^[a-z]:[\\/]/i.test(path)) throw invalid('The checkout path must be absolute');
+        return path;
+    }
+
+    private pullRequest(value: unknown): string {
+        let url: URL | undefined;
+        try {
+            url = new URL(text(value, 'The pull request URL', 2000));
+        } catch {}
+        if (!url || url.protocol !== 'https:' || url.username || url.password)
+            throw invalid('The pull request URL must be HTTPS without credentials');
+        return url.href;
+    }
+
+    /** A task a chat may list: on the board and not canceled. */
+    linkable(spaceId: string, reference: string): TaskRow {
+        const row = this.row(spaceId, reference);
+        if (this.archivedAt(row.id) !== null) throw invalid('The task is archived: restore it first');
+        if (this.category(row) === 'canceled') throw invalid('The task is canceled: reopen it first');
+        return row;
+    }
+
+    /** A worker acting for one of its own chats: a chat of this Space pinned to this machine. */
+    requireOwnChat(principal: BackendPrincipal, spaceId: string, chatId: string): void {
+        const { machine } = this.requireWorker(principal, spaceId, { chatId });
+        if (
+            !this.db
+                .query('SELECT 1 FROM chats WHERE id=? AND spaceId=? AND machineId=?')
+                .get(chatId, spaceId, machine.id)
+        )
+            throw new BackendError('not_found', 'Chat not found');
+    }
+
+    /** Lists the task in the chat's task list; repeating it changes nothing. Archived and canceled tasks are refused. */
+    link(spaceId: string, chatId: string, reference: string): void {
+        this.write(spaceId, () => {
+            const row = this.linkable(spaceId, reference);
+            this.db.run('INSERT OR IGNORE INTO chat_tasks VALUES (?,?)', [chatId, row.id]);
+        });
+    }
+
+    /** The tasks linked to a chat, archived ones included; the caller checked that the actor reads the chat. */
+    chatTasks(spaceId: string, chatId: string): BackendTask[] {
+        return (
+            this.db
+                .query(
+                    'SELECT tasks.* FROM tasks JOIN chat_tasks ON chat_tasks.taskId=tasks.id WHERE chat_tasks.chatId=? AND tasks.spaceId=? ORDER BY tasks.number'
+                )
+                .all(chatId, spaceId) as TaskRow[]
+        ).map(row => this.task(row));
+    }
+}

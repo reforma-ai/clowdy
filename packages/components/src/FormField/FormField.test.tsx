@@ -47,6 +47,38 @@ describe('FormField with a Textarea', () => {
     });
 });
 
+describe('FormField errors', () => {
+    it('reserves space and describes the control only while the error has content', () => {
+        const draw = (error: string | boolean | null | undefined) =>
+            act(() =>
+                root.render(
+                    <FormField layout="vertical">
+                        <FormField.Label>Command</FormField.Label>
+                        <Textarea />
+                        <FormField.Error>{error}</FormField.Error>
+                    </FormField>
+                )
+            );
+
+        for (const empty of [undefined, null, false, true, '']) {
+            draw(empty);
+            expect(container.querySelector('[data-has-error]')).toBeNull();
+            expect(container.querySelector('[role="alert"]')).toBeNull();
+            expect(container.querySelector('textarea')!.getAttribute('aria-describedby')).toBeNull();
+        }
+
+        draw('Enter a command');
+        const alert = container.querySelector('[role="alert"]')!;
+        expect(alert.textContent).toBe('Enter a command');
+        expect(container.querySelector('[data-has-error]')).not.toBeNull();
+        expect(container.querySelector('textarea')!.getAttribute('aria-describedby')).toBe(alert.id);
+
+        draw('');
+        expect(container.querySelector('[data-has-error]')).toBeNull();
+        expect(container.querySelector('textarea')!.getAttribute('aria-describedby')).toBeNull();
+    });
+});
+
 describe('SettingsLayout.Row', () => {
     it('names its switch by the title and describes it by the description', () => {
         act(() =>

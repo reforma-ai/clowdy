@@ -1,0 +1,127 @@
+import { formatAgo } from '../tasks/taskView';
+
+import type { ChipTone } from '@clowdy/components/Chip';
+import type {
+    BackendMachinePlatform,
+    BackendMachineView,
+    BackendTeam,
+    WorkerBackendMembership,
+} from '@clowdy/protocol';
+import type { BackendConnection } from '../../../shared/backends';
+
+/** The local connection is called what the Environments page calls this computer. */
+export const THIS_COMPUTER = 'This computer';
+
+export interface ConnectionStatusView {
+    label: string;
+    tone: ChipTone;
+    /** Why, when the main process said: shown under the row. */
+    detail?: string;
+}
+
+/** The status of a connection in words, with the tone of its chip. */
+export function connectionStatus(connection: BackendConnection): ConnectionStatusView {
+    switch (connection.status) {
+        case 'connected':
+            return { label: 'Connected', tone: 'success' };
+        case 'starting':
+            return { label: 'Starting', tone: 'accent' };
+        case 'unreachable':
+            return { label: "Can't reach it", tone: 'danger', detail: connection.detail };
+        case 'unauthorized':
+            return { label: 'Credential refused', tone: 'danger', detail: connection.detail };
+        case 'unavailable':
+            return { label: 'Not available in this build', tone: 'neutral', detail: connection.detail };
+    }
+}
+
+/** A connection that answers: its machines and Spaces can be read. */
+export const isConnected = (connection: BackendConnection): boolean =>
+    connection.status === 'connected' && connection.backendId !== null;
+
+/** The name a connection is shown under. */
+export const connectionName = (connection: BackendConnection): string =>
+    connection.kind === 'local' ? THIS_COMPUTER : connection.name;
+
+const PLATFORMS: Record<BackendMachinePlatform, string> = { darwin: 'macOS', linux: 'Linux', windows: 'Windows' };
+
+export const platformLabel = (platform: BackendMachinePlatform): string => PLATFORMS[platform];
+
+/** The platform, and for a machine that is offline when it was last seen. */
+export function machineDescription(
+    machine: Pick<BackendMachineView, 'platform' | 'online' | 'lastSeenAt'>,
+    now: number
+): string {
+    const platform = platformLabel(machine.platform);
+
+    return machine.online || machine.lastSeenAt === null
+        ? platform
+        : `${platform}, last seen ${formatAgo(machine.lastSeenAt, now)}`;
+}
+
+export interface MachineGroup {
+    /** `null` is the personal group. */
+    teamId: string | null;
+    title: string;
+    machines: BackendMachineView[];
+}
+
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+
+/**
+ * Personal machines first (only the person's own are ever listed), then one group per team by name. A team the list does not name
+ * (the person left it) is still a group, so no machine drops out of the page.
+ */
+export function groupMachines(machines: readonly BackendMachineView[], teams: readonly BackendTeam[]): MachineGroup[] {
+    const groups: MachineGroup[] = [];
+    const personal = machines.filter(machine => machine.teamId === null).sort(byName);
+
+    if (personal.length > 0) groups.push({ teamId: null, title: 'Personal', machines: personal });
+
+    const teamIds = new Set(machines.flatMap(machine => (machine.teamId === null ? [] : [machine.teamId])));
+    const named = [...teams].sort(byName).filter(team => teamIds.has(team.id));
+    const unknown = [...teamIds].filter(id => !teams.some(team => team.id === id)).sort();
+
+    for (const { id, name } of [...named, ...unknown.map(id => ({ id, name: 'Other team' }))]) {
+        groups.push({
+            teamId: id,
+            title: name,
+            machines: machines.filter(machine => machine.teamId === id).sort(byName),
+        });
+    }
+
+    return groups;
+}
+
+/** This computer's membership on a backend, or nothing when it never paired with it. */
+export const membershipOn = (
+    memberships: readonly WorkerBackendMembership[],
+    backendId: string | null
+): WorkerBackendMembership | undefined =>
+    backendId === null ? undefined : memberships.find(membership => membership.backendId === backendId);
+
+/** The machine is this computer's own on that backend: its id is the one the daemon holds as its membership. */
+export const isThisComputer = (
+    machine: Pick<BackendMachineView, 'id'>,
+    backendId: string | null,
+    memberships: readonly WorkerBackendMembership[]
+): boolean => membershipOn(memberships, backendId)?.machineId === machine.id;
+
+/**
+ * The command that pairs the machine it is run on: the code lives 10 minutes and works once. A backend with a pinned certificate
+ * authority needs the same PEM on that machine, passed with `--ca`.
+ */
+export function pairCommand(url: string, code: string, name = 'My machine', pinnedCa = false): string {
+    const command = `bun src/backend/worker/cli.ts pair ${url} ${code} '${name.replaceAll("'", "'\\''")}'`;
+
+    return pinnedCa ? `${command} --ca ca.pem` : command;
+}
+
+/** `Expires in 9 minutes`, or that it ran out. */
+export function expiryLabel(expiresAt: number, now: number): string {
+    const minutes = Math.ceil((expiresAt - now) / 60_000);
+
+    if (minutes <= 0) return 'Code expired';
+
+    return minutes === 1 ? 'Expires in 1 minute' : `Expires in ${minutes} minutes`;
+}

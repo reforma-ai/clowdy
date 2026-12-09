@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { For } from '@clowdy/components/For';
-import { ListAction, ListBox, ListBoxItem, ListGroup } from '@clowdy/components/List';
+import { ListAction, ListBox, ListBoxItem, ListGroup, RowActionButton, RowControls } from '@clowdy/components/List';
 import { OverlayTriggerStateContext, Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Show } from '@clowdy/components/Show';
@@ -8,6 +8,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/10';
+import { Close } from '@clowdy/icons/12';
 import { Check, Completed, Plus } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
@@ -37,6 +38,7 @@ import {
     pickableModels,
     type RecentModel,
     readRemembered,
+    writeRemembered,
 } from './modelSelection';
 import { ReasoningSlider } from './ReasoningSlider';
 
@@ -429,6 +431,7 @@ interface ListProps {
     active: boolean;
     explicitModelsOnly?: boolean;
     alternatives?: ModelPickerProps['alternatives'];
+    onRemoveRecent: (provider: PickerProvider, model: AgentModel) => void;
     onPickModel: (provider: PickerProvider, model: AgentModel) => void;
     onPickDefault: (provider: PickerProvider) => void;
 }
@@ -445,6 +448,7 @@ function ModelList({
     recent,
     active,
     onPickModel,
+    onRemoveRecent,
     onPickDefault,
     alternatives,
     explicitModelsOnly,
@@ -567,7 +571,26 @@ function ModelList({
                 data-engine={provider.id}
                 text={model.name}
                 icon={<ProviderIcon agentId={provider.id} size={16} aria-hidden="true" />}
-                endAffix={key === selected ? <Check aria-hidden="true" /> : undefined}
+                endAffix={
+                    recentView ? (
+                        <>
+                            {key === selected && <Check aria-hidden="true" />}
+                            <RowControls className={styles.recentRemove} data-show="item-hover">
+                                <RowActionButton
+                                    icon={<Close />}
+                                    label={`Remove ${model.name} from recent models`}
+                                    tooltip={null}
+                                    onPress={() => {
+                                        setViewed(RECENT_TAB);
+                                        onRemoveRecent(provider, model);
+                                    }}
+                                />
+                            </RowControls>
+                        </>
+                    ) : key === selected ? (
+                        <Check aria-hidden="true" />
+                    ) : undefined
+                }
                 onPointerUp={primary(() => pickKey(key))}
             />
         );
@@ -886,6 +909,15 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
                         active={picking}
                         explicitModelsOnly={directList}
                         alternatives={alternatives && { ...alternatives, onPick: pickAlternative }}
+                        onRemoveRecent={(provider, model) => {
+                            const remembered = readRemembered();
+                            const keep = (item: RecentModel) =>
+                                item.engine !== provider.id ||
+                                modelRow(provider.list.models?.models ?? [], item.model)?.id !== model.id;
+
+                            writeRemembered({ ...remembered, recent: (remembered.recent ?? []).filter(keep) });
+                            setRecent(current => current.filter(keep));
+                        }}
                         onPickModel={pickModel}
                         onPickDefault={pickDefault}
                     />

@@ -1,8 +1,12 @@
 import { Button } from '@clowdy/components/Button';
-import { ConfirmButton } from '@clowdy/components/ConfirmButton';
+import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { openConfirmModal } from '@clowdy/components/modals';
+import { Popover } from '@clowdy/components/Popover';
+import { More } from '@clowdy/icons/14';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { formatFullTime, formatMessageTime } from '../../shared/time';
+import { AgentAvatar } from '../../stream/AgentAvatar';
 import { Markdown } from '../../stream/Markdown';
 import styles from './Comment.module.css';
 import { CommentEditor } from './CommentEditor';
@@ -23,8 +27,7 @@ export interface CommentProps {
 
 /**
  * One comment: who wrote it, when, `edited` when its body was changed, and the Markdown. The person's own has Edit, which swaps the text for the editor
- * in place (the keyboard goes into it, and comes back to Edit when the edit ends), and Delete, which asks for a second press. The buttons show on hover and
- * while the keyboard is on one of them.
+ * in place (the keyboard goes into it, and comes back to Edit when the edit ends), and Delete, which asks for a second press. The actions live in a menu reachable by pointer and keyboard.
  */
 export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentProps) {
     const [isEditing, setIsEditing] = useState(false);
@@ -43,6 +46,7 @@ export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentPro
     return (
         <article className={styles.comment} data-comment-id={comment.id}>
             <header className={styles.head}>
+                <AgentAvatar role={comment.author.kind === 'user' ? 'executor' : 'orchestrator'} />
                 <span className={styles.author}>{author}</span>
                 <time
                     className={styles.time}
@@ -59,25 +63,33 @@ export function Comment({ comment, author, isOwn, onEdit, onDelete }: CommentPro
 
                 {isOwn && !isEditing && (
                     <span className={styles.actions}>
-                        <Button
-                            ref={editButton}
-                            size="xs"
-                            variant="filling"
-                            aria-label="Edit comment"
-                            onPress={() => setIsEditing(true)}
-                        >
-                            Edit
-                        </Button>
-                        <ConfirmButton
-                            size="xs"
-                            variant="filling"
-                            color="danger"
-                            confirmColor="danger"
-                            confirmVariant="filled"
-                            onConfirm={onDelete}
-                        >
-                            Delete
-                        </ConfirmButton>
+                        <MenuTrigger>
+                            <Button ref={editButton} iconOnly size="xs" variant="filling" aria-label="Comment actions">
+                                <More />
+                            </Button>
+                            <Popover placement="bottom end" spacing="xs">
+                                <Menu aria-label="Comment actions">
+                                    <MenuItem id="edit" onAction={() => setIsEditing(true)}>
+                                        Edit comment
+                                    </MenuItem>
+                                    <MenuItem
+                                        id="delete"
+                                        isDanger
+                                        onAction={() =>
+                                            openConfirmModal({
+                                                title: 'Delete comment?',
+                                                message: 'This comment will be permanently deleted',
+                                                confirmLabel: 'Delete',
+                                                destructive: true,
+                                                onConfirm: onDelete,
+                                            })
+                                        }
+                                    >
+                                        Delete comment
+                                    </MenuItem>
+                                </Menu>
+                            </Popover>
+                        </MenuTrigger>
                     </span>
                 )}
             </header>

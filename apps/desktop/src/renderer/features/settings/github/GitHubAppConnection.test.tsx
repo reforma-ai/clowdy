@@ -45,6 +45,41 @@ it('authorizes without gh, shows the device code and cancels without completing 
     expect((await base.getGitHubAppStatus()).connected).toBe(false);
 });
 
+it('keeps the settings row while checking rather than adding a loading block', async () => {
+    const base = new FixtureTransport();
+    const connected = await base.getGitHubAppStatus();
+    let resolve!: (status: typeof connected) => void;
+    const read = vi.fn(
+        () =>
+            new Promise<typeof connected>(done => {
+                resolve = done;
+            })
+    );
+    await render(overrideTransport(base, { getGitHubAppStatus: read }), true);
+    const row = container.firstElementChild;
+    const badge = () => container.querySelector('[role="status"]');
+    expect(container.children).toHaveLength(1);
+    expect(badge()?.textContent).toBe('Checking connection');
+    expect(badge()?.getAttribute('data-tone')).toBe('neutral');
+
+    await act(async () => resolve(connected));
+    expect(container.children).toHaveLength(1);
+    expect(container.firstElementChild).toBe(row);
+    expect(badge()?.textContent).toBe('Connected');
+    expect(badge()?.getAttribute('data-tone')).toBe('success');
+
+    const disconnect = [...container.querySelectorAll('button')].find(
+        button => button.textContent === 'Disconnect GitHub App'
+    );
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(badge()?.textContent).toBe('Checking connection');
+    expect(container.children).toHaveLength(1);
+    expect([...container.querySelectorAll('button')]).toContain(disconnect);
+    await act(async () => resolve(connected));
+    expect(badge()?.textContent).toBe('Connected');
+    expect(container.firstElementChild).toBe(row);
+});
+
 it('disconnects the GitHub App and keeps the disconnected state after remount', async () => {
     const base = new FixtureTransport();
     await render(base, true);

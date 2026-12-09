@@ -1,0 +1,233 @@
+import { reasonOf } from '../remote/remoteActions';
+import { isConnected, membershipOn } from './backendsView';
+
+import type { BackendMachineView, BackendPairing, BackendSpace, BackendTeam } from '@clowdy/protocol';
+import type { BackendConnection } from '../../../shared/backends';
+import type { Backends } from './backendsStore';
+
+/** Makes a one-time code on the backend, for a machine of the signed-in member. */
+export function createPairing(store: Backends, connection: BackendConnection): Promise<BackendPairing> {
+    return store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', {});
+}
+
+/**
+ * Makes this computer a machine of the backend: a code from the backend, redeemed by the daemon. A computer that already is one keeps
+ * its membership and nothing is asked. Answers the machine's id.
+ */
+export async function pairThisComputer(store: Backends, connection: BackendConnection): Promise<string> {
+    const { transport } = store;
+
+    if (!transport) throw new Error('This app is not connected to a daemon');
+
+    const known = membershipOn(store.worker.memberships, connection.backendId);
+
+    if (known) return known.machineId;
+
+    const { code } = await createPairing(store, connection);
+    const { machine } = await transport.pairBackendWorker({
+        url: connection.url,
+        code,
+        ...(connection.ca && { ca: connection.ca }),
+    });
+
+    await store.refresh();
+
+    return machine.id;
+}
+
+/** Shares a machine with one of the owner's teams, or makes it personal again (`null`). */
+export async function shareMachine(
+    store: Backends,
+    connection: BackendConnection,
+    machine: Pick<BackendMachineView, 'id'>,
+    teamId: string | null
+): Promise<void> {
+    await store.request(connection.id, 'PATCH', `/v1/machines/${encodeURIComponent(machine.id)}`, { teamId });
+    await store.refreshDirectory(connection);
+}
+
+/**
+ * Unpairs a machine: its credential stops working. This computer's own goes through main (`leave`), which revokes it on the
+ * backend and drops the daemon's membership; when the backend cannot confirm, the membership goes anyway and the revocation
+ * stays pending, which this reports as a failure rather than as done.
+ */
+export async function unpairMachine(
+    store: Backends,
+    connection: BackendConnection,
+    machine: Pick<BackendMachineView, 'id'>
+): Promise<void> {
+    if (store.workerFailed)
+        throw new Error("Can't tell whether this machine is this computer; try again once the daemon answers");
+
+    const own = membershipOn(store.worker.memberships, connection.backendId)?.machineId === machine.id;
+
+    if (own && store.bridge) {
+        const left = await store.bridge.leave(connection.id);
+
+        await store.refresh();
+
+        if (left.revocationPending)
+            throw new Error(left.detail ?? 'This computer is disconnected here but still enrolled on the backend');
+
+        return;
+    }
+
+    await store.request(connection.id, 'DELETE', `/v1/machines/${encodeURIComponent(machine.id)}`);
+    await store.refresh();
+}
+
+/** The steps of linking a Space to a backend, in the order they run. */
+export type LinkStep = 'space' | 'pair' | 'grant' | 'link';
+
+const STEP_FAILURES: Record<LinkStep, string> = {
+    space: "Couldn't create the Space on the backend",
+    pair: "Couldn't make this computer a machine of the backend",
+    grant: "Couldn't give this computer access to the Space",
+    link: "Couldn't link the Space",
+};
+
+export type LinkResult = { ok: true } | { ok: false; step: LinkStep; message: string };
+
+export interface LinkChoice {
+    connection: BackendConnection;
+    /** A Space of the backend, or one to create in `teamId`. */
+    space: { id: string } | { create: { teamId: string; name: string } };
+}
+
+/**
+ * Points a local project at a backend Space: the Space (existing or created), this computer as a machine of the backend, the
+ * machine's access to the Space, then the daemon's link. Each step runs once the one before it worked; the first to fail ends the
+ * flow and is named, and what already happened stays (a Space made, the pairing), so trying again continues from there.
+ */
+export async function linkProjectToBackend(
+    store: Backends,
+    projectId: string,
+    { connection, space }: LinkChoice
+): Promise<LinkResult> {
+    const { transport } = store;
+    let step: LinkStep = 'space';
+
+    try {
+        if (!transport || !connection.backendId) throw new Error('The backend is not connected');
+
+        const spaceId =
+            'id' in space
+                ? space.id
+                : (await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', space.create)).id;
+
+        step = 'pair';
+        const machineId = await pairThisComputer(store, connection);
+
+        step = 'grant';
+        await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machineId)}/spaces`, {
+            spaceId,
+            granted: true,
+        });
+
+        step = 'link';
+        await transport.linkProjectToBackend(projectId, { backendId: connection.backendId, spaceId });
+        await store.refreshWorker();
+
+        return { ok: true };
+    } catch (error) {
+        return { ok: false, step, message: `${STEP_FAILURES[step]}: ${reasonOf(error)}` };
+    }
+}
+
+function assertCurrentConnection(store: Backends, connection: BackendConnection): void {
+    const current = store.connectionOf(connection.id);
+    if (
+        !current ||
+        !isConnected(current) ||
+        current.backendId !== connection.backendId ||
+        current.user?.id !== connection.user?.id
+    )
+        throw new Error('Backend connection changed');
+}
+
+/** Select an authorized existing Space without enrolling or granting a remote machine. */
+export async function selectAuthorizedSpace(
+    store: Backends,
+    projectId: string,
+    choice: LinkChoice
+): Promise<LinkResult> {
+    const { connection, space } = choice;
+    try {
+        await store.refreshWorker();
+        const backendId = connection.backendId;
+        const membership = membershipOn(store.worker.memberships, backendId ?? null);
+        if (!backendId || !membership || store.workerFailed || !store.transport)
+            throw new Error('This computer is not paired with that backend');
+        if (!('id' in space)) throw new Error('Choose an existing authorized Space');
+        assertCurrentConnection(store, connection);
+        const spaces = await store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces');
+        const machines = await store.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines');
+        if (
+            !spaces.some(item => item.id === space.id) ||
+            !machines.some(machine => machine.id === membership.machineId && machine.spaceIds?.includes(space.id))
+        )
+            throw new Error('This computer does not have access to that Space');
+        assertCurrentConnection(store, connection);
+        if (
+            store.worker.links.some(
+                link => link.projectId !== projectId && link.backendId === backendId && link.spaceId === space.id
+            )
+        )
+            throw new Error('That Space is already linked to another local Space');
+        await store.transport.linkProjectToBackend(projectId, { backendId, spaceId: space.id });
+        await store.refreshWorker();
+        return { ok: true };
+    } catch (error) {
+        return { ok: false, step: 'link', message: reasonOf(error) };
+    }
+}
+
+/** Provision a new Space on the automatically paired local backend, using the existing owner's grant route. */
+export async function prepareLocalSpace(
+    store: Backends,
+    name: string
+): Promise<{ backendId: string; spaceId: string }> {
+    await store.refreshWorker();
+    const connection = store.connected.find(candidate => candidate.kind === 'local');
+    const backendId = connection?.backendId;
+    const membership = membershipOn(store.worker.memberships, backendId ?? null);
+    if (!connection || !backendId || !membership || store.workerFailed) throw new Error('Local backend unavailable');
+    const teams = await store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams');
+    if (teams.length !== 1) throw new Error('Choose an authorized Space in Settings');
+    assertCurrentConnection(store, connection);
+    const space = await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', {
+        teamId: teams[0]!.id,
+        name,
+    });
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(membership.machineId)}/spaces`, {
+        spaceId: space.id,
+        granted: true,
+    });
+    assertCurrentConnection(store, connection);
+    return { backendId, spaceId: space.id };
+}
+
+/** Takes a project back to local tasks. The backend keeps its Space and the tasks in it. */
+export async function useThisComputerOnly(store: Backends, projectId: string): Promise<void> {
+    if (!store.transport) throw new Error('This app is not connected to a daemon');
+
+    await store.transport.unlinkProjectFromBackend(projectId);
+    await store.refreshWorker();
+}
+
+/** The Spaces the member may use on a backend, and the teams a new one could belong to. */
+export async function readSpaceChoices(
+    store: Backends,
+    connection: BackendConnection
+): Promise<{ spaces: BackendSpace[]; teams: BackendTeam[] }> {
+    const [spaces, teams] = await Promise.all([
+        store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces'),
+        store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams'),
+    ]);
+
+    return { spaces, teams };
+}
+
+export const teamName = (teams: readonly BackendTeam[], id: string): string =>
+    teams.find(team => team.id === id)?.name ?? 'Unknown team';

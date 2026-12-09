@@ -110,7 +110,6 @@ export interface StreamViewProps {
     /** Shown while there are no items. */
     emptyState?: ReactNode;
     /** Rendered right after an item, in the stream's own flow. */
-    decorate?: (item: StreamItem) => ReactNode;
     /** What the text may point at in the app: a task key becomes a chip that opens the task. */
     links?: StreamLinks;
     /** A button at the end of an error, for what fixes it: a chat whose context overflowed offers Compact on its failure. */
@@ -156,7 +155,6 @@ export const StreamView = observer(function StreamView({
     onAnswer,
     onDecide,
     emptyState,
-    decorate,
     links = NO_LINKS,
     errorAction,
     messageActions,
@@ -401,7 +399,6 @@ export const StreamView = observer(function StreamView({
                                                     context={rowContext}
                                                 />
                                                 {endsHistory(block) && divider}
-                                                {decorate?.(block.item)}
                                             </Fragment>
                                         );
                                 }

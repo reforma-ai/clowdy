@@ -131,8 +131,9 @@ export class TaskTree {
         const folded = new Set(collapsed);
         const rows: TreeRow[] = [];
         const seen = new Set<TaskId>(scope === null ? [] : [scope]);
-        const walk = (parent: TaskId | null, depth: number) => {
-            for (const task of this.#shown(parent, keep)) {
+        // Each level is read once: the tasks under a row tell whether it can fold and are the next level of the walk.
+        const walk = (level: readonly Task[], depth: number) => {
+            for (const task of level) {
                 if (seen.has(task.id)) continue;
 
                 seen.add(task.id);
@@ -142,11 +143,11 @@ export class TaskTree {
 
                 rows.push({ task, depth, hasChildren: inside.length > 0, collapsed: isCollapsed });
 
-                if (!isCollapsed) walk(task.id, depth + 1);
+                if (!isCollapsed) walk(inside, depth + 1);
             }
         };
 
-        walk(scope, 0);
+        walk(this.#shown(scope, keep), 0);
 
         return rows;
     }
@@ -159,9 +160,14 @@ export class TaskTree {
 
         if (parent !== null) guard.add(parent);
 
-        return direct
-            .flatMap(child => (keep(child) ? [child] : guard.has(child.id) ? [] : this.#shown(child.id, keep, guard)))
-            .sort(this.#compare);
+        const shown = direct.flatMap(child =>
+            keep(child) ? [child] : guard.has(child.id) ? [] : this.#shown(child.id, keep, guard)
+        );
+
+        // The children are in order already: only tasks lifted from below a dropped child need the sort.
+        return shown.length === direct.length && shown.every((task, index) => task === direct[index])
+            ? shown
+            : shown.sort(this.#compare);
     }
 
     /** The tasks above `task`, the root first and the parent last: the breadcrumbs. Not the task itself. */
@@ -212,16 +218,28 @@ export class TaskTree {
      * (it is in neither number), as the progress of a chat counts. Nothing when nothing counts: a task with no tasks inside it, or only canceled ones.
      */
     rollUp(task: Pick<Task, 'id'>): Rollup | undefined {
-        const counted = this.descendantsOf(task.id).filter(
-            below => this.#categories.get(below.statusId) !== 'canceled'
-        );
+        // Counted on the walk, with no list to sort: a row asks this of every task it draws.
+        let done = 0;
+        let total = 0;
+        const seen = new Set<TaskId>([task.id]);
+        const pending = [...this.childrenOf(task.id)];
 
-        if (counted.length === 0) return undefined;
+        for (let below = pending.pop(); below !== undefined; below = pending.pop()) {
+            if (seen.has(below.id)) continue;
 
-        return {
-            done: counted.filter(below => this.#categories.get(below.statusId) === 'done').length,
-            total: counted.length,
-        };
+            seen.add(below.id);
+            pending.push(...(this.#children.get(below.id) ?? []));
+
+            const category = this.#categories.get(below.statusId);
+
+            if (category === 'canceled') continue;
+
+            total++;
+
+            if (category === 'done') done++;
+        }
+
+        return total === 0 ? undefined : { done, total };
     }
 }
 

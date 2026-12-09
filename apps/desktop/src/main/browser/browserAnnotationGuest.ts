@@ -1102,7 +1102,12 @@ function guestController(): Controller {
             [...record.removedNodes].some(node => node === element || node.contains(element))
         )
             return true;
-        return record.target === element || element.contains(record.target);
+        // Animated descendant styles do not replace the selected element or its content.
+        // Live anchor geometry is checked separately before capture and relocation.
+        return (
+            record.target === element ||
+            (element.contains(record.target) && !(record.type === 'attributes' && record.attributeName === 'style'))
+        );
     }
     function touchesAnchor(record: MutationRecord, anchor: Anchor): boolean {
         if (anchor.kind === 'element') return touchesElement(record, anchor.element);

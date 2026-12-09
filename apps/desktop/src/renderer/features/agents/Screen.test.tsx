@@ -673,6 +673,34 @@ describe('the new-chat row', () => {
         expect(container.querySelector('[data-testid="chat"]')?.getAttribute('data-chat-id')).toBe(made[0]);
     });
 
+    it('uses the app-wide choices instead of legacy space defaults for a new chat', async () => {
+        const previous = { engine: newChatDefaults.engine, mode: newChatDefaults.mode };
+        try {
+            await act(async () => {
+                await store.command({
+                    type: 'project.update',
+                    projectId: FIXTURE_PROJECT_ID,
+                    settings: { engine: 'claude', chatMode: 'autopilot' },
+                });
+                newChatDefaults.setEngine('codex');
+                newChatDefaults.setMode('default');
+            });
+            await draw(() => ui().openDraft());
+            const command = vi.spyOn(store, 'command');
+            type('Start with global preferences');
+            await pressEnter();
+            await draw();
+
+            expect(command).toHaveBeenCalledWith(
+                expect.objectContaining({ type: 'chat.create', engine: 'codex', mode: 'default' })
+            );
+            expect(project().chats.get(ui().chatId!)).toMatchObject({ engine: 'codex', mode: 'default' });
+        } finally {
+            newChatDefaults.setEngine(previous.engine);
+            newChatDefaults.setMode(previous.mode);
+        }
+    });
+
     it('locks a sending draft when returning to it and opens its chat after success', async () => {
         let release!: () => void;
         const original = store.command.bind(store);

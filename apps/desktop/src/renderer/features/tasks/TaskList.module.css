@@ -1,52 +1,57 @@
 @reference '@clowdy/styles/rulesets';
 
+/* The list takes the rest of the screen and scrolls inside itself; its width decides what a row's end shows. */
 .list {
+    display: flex;
     flex: 1;
+    flex-direction: column;
     min-height: 0;
-    padding: 0 var(--spacing-lg) var(--spacing-xxl);
+    container: task-list / inline-size;
 }
 
-.table {
-    /* Fixed columns, and a title that gets the rest: below this width the table scrolls instead of squeezing the title. */
-    min-width: 42rem;
-    table-layout: fixed;
+/* Rows, selected ones in the board's Tool Blue tint. The list's own rows are 30px, as the layout places them. */
+.grid {
+    --clowdy-listbox-item-bg--selected: var(--color-interactive-muted);
+    --clowdy-listbox-item-color--selected: var(--color-text);
+
+    flex: 1;
+    height: 100%;
 }
 
-.keyColumn {
-    width: 5rem;
+/* A short list draws every row and scrolls the same way, with the room the virtualized one keeps above the first row and below the last (`LIST_PADDING`). */
+.grid:not([data-virtualized]) {
+    overflow-y: auto;
+    padding-block: var(--spacing-8);
 }
 
-.statusColumn {
-    width: 9.5rem;
+/* Inset from the panel's edges; the indent grows by a level per `--depth`, set by the row. */
+.row {
+    width: calc(100% - 2 * var(--spacing-lg));
+    margin-inline: var(--spacing-lg);
+    padding-inline-start: calc(var(--spacing-md) + var(--depth, 0) * var(--spacing-xl));
 }
 
-.agentsColumn {
-    width: 13rem;
+/* The open task: the plate of a chosen row, under the hover plate's own colour. */
+.row[data-open]::before {
+    background-color: var(--color-secondary-muted);
 }
 
-.key {
-    font-weight: 500;
-    color: var(--color-secondary-muted-text);
+/* The keyboard cursor is where focus is, and shows as the focus ring. */
+.row[data-focus-visible] {
+    @ruleset focus-ring;
 }
 
-.title {
-    overflow: hidden;
-    color: var(--color-text);
-    font-weight: 500;
-}
-
-/* Said to a screen reader and not drawn: the row's level in the tree, which the table's rows cannot carry. */
-.level {
-    @ruleset visually-hidden;
-}
-
-/* The title with its fold and chips on one line; the indent grows by a level per `--depth`, set by the row. */
 .line {
     display: flex;
     align-items: center;
     gap: var(--spacing-md);
+    width: 100%;
     min-width: 0;
-    padding-inline-start: calc(var(--depth, 0) * var(--spacing-xxl));
+}
+
+/* Said to a screen reader and not drawn: the row's level in the tree, which a list row cannot carry. */
+.level {
+    @ruleset visually-hidden;
 }
 
 /* The room of the chevron, there or not. */
@@ -57,69 +62,94 @@
     justify-content: center;
     width: var(--spacing-16);
     height: var(--spacing-16);
+    margin-inline-end: calc(-1 * var(--spacing-xs));
 }
 
-.text {
-    min-width: 0;
+.status {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+/* Keys of one level line up: wide enough for `CLO-1234`. */
+.key {
+    @ruleset typography-text-sm;
+
+    flex-shrink: 0;
+    min-width: 4.25rem;
+    color: var(--color-secondary-muted-text);
+    font-variant-numeric: tabular-nums;
+}
+
+.title {
+    @ruleset typography-text-md;
+
+    flex: 0 1 auto;
+    min-width: 3rem;
     overflow: hidden;
+    color: var(--color-text);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.chips {
+.progress {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
     gap: var(--spacing-xs);
 }
 
+/* The title gives way last: the labels and the agents shrink several times faster. */
+.labels {
+    flex-shrink: 4;
+}
+
+/* The `+N` chip is a count: cut, it would read as something else. */
+.labels > :global([data-label-more]) {
+    flex-shrink: 0;
+}
+
+.spacer {
+    flex: 1 0 0;
+}
+
+.assignee {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.assignee:empty {
+    display: none;
+}
+
 .agents {
-    display: flex;
+    display: inline-flex;
+    flex-shrink: 4;
     gap: var(--spacing-xs);
+    min-width: 0;
+    max-width: 14rem;
     overflow: hidden;
 }
 
-/* The open task: a primary border, drawn as an outline because a row has no box of its own to put a border on. */
-.row[data-open] {
-    outline: 1px solid var(--color-primary);
-    outline-offset: -1px;
+/* A narrow list keeps the title: the labels give way first, then the assignee, then the agents. */
+@container task-list (width < 40rem) {
+    .labels {
+        display: none;
+    }
 }
 
-.row[data-open] > td {
-    background: var(--color-secondary-muted-light);
+@container task-list (width < 32rem) {
+    .assignee {
+        display: none;
+    }
+
+    .agents {
+        max-width: 8rem;
+    }
 }
 
-/* Selected, for a bulk action: the same Tool Blue tint as a board card. After the open rule, so a row that is both shows the tint. */
-.row[data-selected] > td {
-    background: var(--color-interactive-muted);
-}
-
-/*
- * The keyboard cursor is where focus is, and shows as the focus ring: Terracotta-muted, just inside the row's edge.
- * A row cannot hold a shadow, so each cell draws its part; the open row's outline stays on top of it.
- */
-.row:focus-visible:not([data-open]) {
-    outline: none;
-}
-
-.row:focus-visible > td {
-    --ring: var(--color-primary-muted-border);
-
-    box-shadow:
-        inset 0 var(--spacing-xs) 0 0 var(--ring),
-        inset 0 calc(-1 * var(--spacing-xs)) 0 0 var(--ring);
-}
-
-.row:focus-visible > td:first-child {
-    box-shadow:
-        inset 0 var(--spacing-xs) 0 0 var(--ring),
-        inset 0 calc(-1 * var(--spacing-xs)) 0 0 var(--ring),
-        inset var(--spacing-xs) 0 0 0 var(--ring);
-}
-
-.row:focus-visible > td:last-child {
-    box-shadow:
-        inset 0 var(--spacing-xs) 0 0 var(--ring),
-        inset 0 calc(-1 * var(--spacing-xs)) 0 0 var(--ring),
-        inset calc(-1 * var(--spacing-xs)) 0 0 0 var(--ring);
+@container task-list (width < 26rem) {
+    .agents,
+    .key {
+        display: none;
+    }
 }

@@ -12,6 +12,9 @@ import {
     FIXTURE_PROJECT_ID,
 } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { Backends } from '../features/backends/backendsStore';
+import { keyOf } from '../features/backends/sharedSpaceDirectory';
+import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { hotkeys } from '../hotkeys';
 import { RootStore, RootStoreProvider } from '../stores';
 import { ProjectSelect } from './ProjectSelect';
@@ -55,9 +58,13 @@ async function flush() {
     });
 }
 
-async function open(data = createFixtureData(), { pointer = false } = {}) {
-    store = new RootStore(new FixtureTransport({ data }), { storage: storage() });
+async function open(
+    data = createFixtureData(),
+    { pointer = false, backends }: { pointer?: boolean; backends?: Backends } = {}
+) {
+    store = new RootStore(new FixtureTransport({ data }), { storage: storage(), backends });
     await store.load();
+    await store.refreshSharedSpaces();
     act(() =>
         root.render(
             <RootStoreProvider value={store}>
@@ -155,6 +162,18 @@ describe('ProjectSelect', () => {
         expect(row.querySelector('[data-tone="warning"]')).not.toBeNull();
     });
 
+    it('shows the scoped activity count beneath the folders', async () => {
+        await withActivity();
+        const row = items().find(item => item.getAttribute('aria-label')?.startsWith('Car Rental'))!;
+        await act(async () =>
+            row.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 25 }))
+        );
+        const card = document.querySelector('[data-project-card]')!;
+        expect(card.textContent).toContain('1 agent, 1 unread');
+        expect(card.querySelector('ul')?.textContent).toContain('car-rental');
+        expect(card.querySelector('[data-separated]')?.textContent).toContain('1 agent, 1 unread');
+    });
+
     it('shows attention instead of the unread dot while keeping the working dot', async () => {
         await withActivity();
         act(() =>
@@ -230,6 +249,39 @@ describe('ProjectSelect', () => {
 
         expect(store.selectedProjectId).toBe(FIXTURE_EMPTY_PROJECT_ID);
         expect(items()).toHaveLength(0);
+    });
+
+    it('lists and selects same-named backend Spaces in the ordinary menu without local folders', async () => {
+        const backends = new Backends();
+        const space = { id: 'site', teamId: 'team', name: 'Website' };
+        const started = backends.start(
+            mockBackends([LOCAL, TEAM_BACKEND], {
+                'GET /v1/spaces': ok([space]),
+                'GET /v1/spaces/site/tasks': ok({
+                    space,
+                    prefix: 'WEB',
+                    revision: 1,
+                    tasks: [],
+                    statuses: [],
+                    labels: [],
+                }),
+            })
+        );
+        try {
+            await started.loaded;
+            await open(createFixtureData(), { backends });
+            const shared = items().filter(item => item.textContent?.includes('Website'));
+            expect(shared).toHaveLength(2);
+            expect(shared[0].textContent).toContain('This computer');
+            expect(shared[1].textContent).toContain('Design team');
+            await act(async () => shared[1].click());
+            expect(store.selectedProjectId).toBe(keyOf(store.sharedSpaces[1]));
+            expect(store.selectedProject?.backendOnly).toBe(true);
+            expect(store.selectedProject?.project.folders).toEqual([]);
+            expect(container.textContent).toContain('Website');
+        } finally {
+            started.stop();
+        }
     });
 
     it('shows the settings button of a row only while the pointer is over it', async () => {

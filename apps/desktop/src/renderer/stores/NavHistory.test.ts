@@ -375,14 +375,56 @@ describe('NavHistory recording', () => {
         expect(stepsBack()).toBe(1);
     });
 
-    it('does not record the side panel or what it shows: the open task, the scope of the Tasks tab, the tab and its size', () => {
+    it('returns through task, scope, archive and closed Tasks', () => {
+        ui().openSidePanelTab('tasks');
+        ui().openTask('t-24', { reveal: false });
+        ui().setTasksScope('t-24');
+        ui().setTasksArchive(true);
+        ui().closeSidePanel();
+        root.history.back();
+        expect([ui().sidePanelOpen, ui().tasksArchive]).toEqual([true, true]);
+        root.history.back();
+        expect([ui().tasksScope, ui().tasksArchive, ui().taskId]).toEqual(['t-24', false, null]);
+        root.history.back();
+        expect([ui().tasksScope, ui().taskId]).toEqual([null, 't-24']);
+        root.history.back();
+        expect(ui().taskId).toBeNull();
+        root.history.back();
+        expect(ui().sidePanelOpen).toBe(false);
+        root.history.forward();
+        expect(ui().sidePanelOpen).toBe(true);
+    });
+
+    it('does not add steps when the open task follows the cursor', () => {
         ui().openTask('t-24');
-        ui().setTasksScope('t-31');
-        ui().openTask('t-32');
-        ui().toggleSidePanelExpanded();
+        root.history.followTask('t-31');
+        root.history.followTask('t-32');
+        root.history.back();
+        expect(ui().sidePanelOpen).toBe(false);
+        root.history.forward();
+        expect(ui().taskId).toBe('t-32');
+    });
+
+    it('does not create an archive step when the backend cannot archive', () => {
+        const state = root.selectedProject!;
+        runInAction(() => {
+            state.source = { supports: () => false, dispose: () => {} } as unknown as NonNullable<typeof state.source>;
+        });
+        ui().openSidePanelTab('tasks');
+        ui().setTasksArchive(true);
+        root.history.back();
+        expect(ui().sidePanelOpen).toBe(false);
+        root.history.forward();
+        expect(ui().tasksArchive).toBe(false);
+        expect(root.history.canGoForward).toBe(false);
+    });
+
+    it('does not record display settings or other panel tabs', () => {
         ui().showSidePanelTab('files');
         ui().toggleSidePanel();
-
+        ui().toggleSidePanelExpanded();
+        ui().setTasksView('list');
+        ui().setTasksSubtasks(true);
         expect(root.history.canGoBack).toBe(false);
     });
 

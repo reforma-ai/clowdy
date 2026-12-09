@@ -92,7 +92,7 @@ export function EmptyAsk() {
                         folderId: draft.folderId ?? undefined,
                         workspace: draft.workspace ?? undefined,
                         defaults: {
-                            ...startingChoice(project.project.settings, newChatDefaults),
+                            ...startingChoice(newChatDefaults),
                             ...(engine && { engine }),
                             ...(source.chat?.mode && { mode: source.chat.mode }),
                         },

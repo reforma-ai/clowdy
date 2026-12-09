@@ -1,11 +1,11 @@
 import { parseChecklist } from '@clowdy/lib/checklist';
-import { isClosedCategory } from '@clowdy/protocol';
+import { isClosedCategory, LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 
 import { invalid } from '../errors';
 import { sameArchiveSide, TaskTree } from './taskTree';
 
 import type { Checklist } from '@clowdy/lib/checklist';
-import type { Task, TaskLabel, TaskStatus, TaskStatusCategory } from '@clowdy/protocol';
+import type { Task, TaskAssignee, TaskLabel, TaskStatus, TaskStatusCategory } from '@clowdy/protocol';
 
 /** The categories of work in flight: what `task_list` shows when it is asked for nothing else. Backlog is parked, `done` and `canceled` are closed. */
 export const OPEN_CATEGORIES: readonly TaskStatusCategory[] = ['todo', 'active', 'review'];
@@ -46,6 +46,7 @@ export interface TaskQuery {
     mine?: boolean;
     /** The ids of the labels to match: a task that carries any of them. */
     labelIds?: ReadonlySet<string>;
+    assigneeUserId?: string;
     /** Changed at or after this time (epoch milliseconds). */
     updatedSince?: number;
     sort?: TaskSort;
@@ -61,6 +62,7 @@ export interface TaskQueryContext {
     statuses: readonly TaskStatus[];
     /** The project's labels, to name the ones a row carries. */
     labels: readonly TaskLabel[];
+    assignees?: readonly TaskAssignee[];
     isRunning(taskId: string): boolean;
     linkedToChat(taskId: string): boolean;
 }
@@ -76,6 +78,7 @@ export interface TaskRow {
     dependsOn: string[];
     /** The names of the labels it carries; absent when it has none. */
     labels?: string[];
+    assignee?: { id: string; name: string };
     /** The dependencies that are not closed yet; absent when there are none. */
     blockedBy?: string[];
     /** The tasks directly inside it, counted by category (only the categories that have any); absent when there are none. An archived task counts its archived tasks. */
@@ -271,6 +274,7 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
             (!query.blocked || (open && unfinished(task).length > 0)) &&
             (!query.mine || context.linkedToChat(task.id)) &&
             (!query.labelIds || (task.labelIds ?? []).some(id => query.labelIds?.has(id))) &&
+            (query.assigneeUserId === undefined || task.assigneeUserId === query.assigneeUserId) &&
             (!query.running || context.isRunning(task.id))
         );
     });
@@ -297,6 +301,13 @@ export function queryTasks(context: TaskQueryContext, query: TaskQuery): TaskPag
                 ...(parent && { parent: parent.key }),
                 dependsOn: task.dependsOn.flatMap(id => byId.get(id)?.key ?? []),
                 ...(task.labelIds && { labels: task.labelIds.flatMap(id => labelNames.get(id) ?? []) }),
+                ...(task.assigneeUserId && {
+                    assignee:
+                        context.assignees?.find(member => member.id === task.assigneeUserId) ??
+                        (task.assigneeUserId === LOCAL_TASK_ASSIGNEE_ID
+                            ? { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' }
+                            : undefined),
+                }),
                 ...(blockedBy.length > 0 && { blockedBy }),
                 ...(children.length > 0 && { children: countByCategory(children.map(categoryOf)) }),
                 ...(checklist && { checklist }),

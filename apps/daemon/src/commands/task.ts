@@ -1,5 +1,6 @@
-import { projectChatMode } from '@clowdy/protocol';
-
+import { backendLinkOf } from '../backend/client';
+import { getLabel } from '../db/taskLabels';
+import { getTask } from '../db/tasks';
 import { choiceOf, createChat, saveChat, titleFrom } from '../domain/chats';
 import { appendItem } from '../domain/items';
 import { requireProject } from '../domain/projects';
@@ -8,12 +9,13 @@ import { addTaskComment, deleteTaskComment, editTaskComment } from '../domain/ta
 import { createLabel, deleteLabel, updateLabel } from '../domain/taskLabels';
 import { addLocation, changeLocation, removeLocation } from '../domain/taskLocations';
 import { createTask, deleteTask, linkChatTask, requireStartableTask, updateTask } from '../domain/tasks';
+import { invalid } from '../errors';
 import { requireEnabled } from '../runs/messages';
 import { firstMessage, taskMessage } from '../runs/prompts';
 
 import type { Handlers } from './context';
 
-export const taskHandlers: Pick<
+const handlers: Pick<
     Handlers,
     | 'task.location.add'
     | 'task.location.update'
@@ -70,7 +72,7 @@ export const taskHandlers: Pick<
         requireEnabled(agents, runs.resolveEngine(project, command.engine));
 
         const title = titleFrom(task.title);
-        const chat = createChat(store, { projectId: project.id, title, mode: projectChatMode(project.settings) });
+        const chat = createChat(store, { projectId: project.id, title });
         const text = taskMessage(task, project.folders);
         const run = runs.createRun({
             project,
@@ -119,3 +121,28 @@ export const taskHandlers: Pick<
         return { labelId: command.labelId };
     },
 };
+
+type TaskHandlerName = keyof typeof handlers;
+
+/**
+ * A project linked to a collaboration backend keeps its canonical tasks there, so the local task store takes no command for it:
+ * two writable stores would diverge. Members change those tasks through the backend's task routes (desktop wiring is Stage 7).
+ */
+function guarded<Name extends TaskHandlerName>(name: Name): Handlers[Name] {
+    const handler = handlers[name] as (...args: unknown[]) => unknown;
+    return ((services: Parameters<Handlers[Name]>[0], command: Record<string, unknown>) => {
+        const { store, config } = services;
+        const projectId =
+            (typeof command.projectId === 'string' && command.projectId) ||
+            (typeof command.taskId === 'string' && getTask(store.db, command.taskId)?.projectId) ||
+            (typeof command.labelId === 'string' && getLabel(store.db, command.labelId)?.projectId) ||
+            undefined;
+        if (projectId && backendLinkOf(config.dataDir, projectId))
+            throw invalid("This space's tasks live on its collaboration backend");
+        return handler(services, command);
+    }) as unknown as Handlers[Name];
+}
+
+export const taskHandlers = Object.fromEntries(
+    (Object.keys(handlers) as TaskHandlerName[]).map(name => [name, guarded(name)])
+) as typeof handlers;

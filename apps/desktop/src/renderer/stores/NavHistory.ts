@@ -2,7 +2,7 @@ import { compareStructural, makeAutoObservable, observableShallow, reaction, whe
 
 import { ancestorRuns, chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
 
-import type { ChatId, Project, ProjectId } from '@clowdy/protocol';
+import type { ChatId, Project, ProjectId, TaskId } from '@clowdy/protocol';
 import type { ProjectState } from './ProjectState';
 import type { ProjectView, UiStore } from './UiStore';
 
@@ -11,16 +11,17 @@ export const HISTORY_LIMIT = 100;
 
 /**
  * Everything the window shows, as one history entry: the selected project and its place (section and the chat or run open in it). Settings is a window over a
- * place, not a place, so it is not part of it, and neither is the side panel with what it shows (the open task and the scope of the Tasks tab among it). The
- * options of a section (finished runs, filters, the cursor and the selection) are not part of it either.
+ * place, not a place, so it is not part of it. Tasks contributes its scope, archive and open task while visible; other side panel tabs and display options do not.
  */
 interface NavSnapshot extends ProjectView {
     projectId: ProjectId;
+    tasks: { scope: TaskId | null; archive: boolean; taskId: TaskId | null } | null;
 }
 
 /** What the history needs of the root store. */
 interface NavHost {
     readonly projects: readonly Project[];
+    readonly navigationProjects?: readonly Project[];
     readonly selectedProjectId: ProjectId | null;
     readonly ui: UiStore;
     selectProject: (projectId: ProjectId) => void;
@@ -91,6 +92,15 @@ export class NavHistory {
         if (previous && projectId) this.host.ui.forProject(projectId).openChat(previous);
     }
 
+    /** Cursor movement replaces the current task without creating a navigation step. */
+    followTask(taskId: TaskId): void {
+        const projectId = this.host.selectedProjectId;
+        if (!projectId) return;
+        this.host.ui.forProject(projectId).openTask(taskId, { reveal: false });
+        const snapshot = this.#observe();
+        if (snapshot) this.entries[this.index] = snapshot;
+    }
+
     dispose(): void {
         this.#disposers.forEach(dispose => dispose());
         this.#disposers = [];
@@ -120,7 +130,20 @@ export class NavHistory {
 
         if (selectedProjectId === null) return undefined;
 
-        return { projectId: selectedProjectId, ...ui.forProject(selectedProjectId).view };
+        const projectUi = ui.forProject(selectedProjectId);
+        const state = this.host.projectState(selectedProjectId);
+        return {
+            projectId: selectedProjectId,
+            ...projectUi.view,
+            tasks:
+                projectUi.sidePanelOpen && projectUi.sidePanelTab === 'tasks'
+                    ? {
+                          scope: state ? projectUi.resolveTasksScope(state.tasks) : projectUi.tasksScope,
+                          archive: projectUi.tasksArchive && state?.source?.supports('archive') !== false,
+                          taskId: projectUi.taskId,
+                      }
+                    : null,
+        };
     }
 
     #record(snapshot: NavSnapshot): void {
@@ -129,6 +152,15 @@ export class NavHistory {
         // Going back or forward just made this the current entry.
         if (current && compareStructural(current, snapshot)) return;
 
+        if (
+            current?.tasks?.archive &&
+            snapshot.tasks &&
+            !snapshot.tasks.archive &&
+            this.host.projectState(snapshot.projectId)?.source?.supports('archive') === false
+        ) {
+            this.entries[this.index] = snapshot;
+            return;
+        }
         this.entries.splice(this.index + 1);
         this.#push(snapshot);
     }
@@ -200,11 +232,13 @@ export class NavHistory {
 
     /** A closed draft returns only to a place still visible in the current project. */
     #availableInProject(entry: NavSnapshot): boolean {
-        if (!this.host.projects.some(project => project.id === entry.projectId)) return false;
+        if (!(this.host.navigationProjects ?? this.host.projects).some(project => project.id === entry.projectId))
+            return false;
         if (entry.draft)
             return Boolean(entry.draftId && this.host.ui.forProject(entry.projectId).newChatDrafts.get(entry.draftId));
 
         const state = this.host.projectState(entry.projectId);
+        if (!this.#tasksExist(entry)) return false;
         if (state?.status !== 'ready') return false;
         if (entry.runId !== null) {
             const run = state.runs.get(entry.runId);
@@ -223,8 +257,20 @@ export class NavHistory {
     }
 
     /** Whether what the entry shows is still there: its project, and the chat or run it had open. */
-    #exists({ projectId, chatId, runId, draft, draftId }: NavSnapshot): boolean {
-        if (!this.host.projects.some(project => project.id === projectId)) return false;
+    #tasksExist(entry: NavSnapshot): boolean {
+        const state = this.host.projectState(entry.projectId);
+        if (!entry.tasks || state?.status !== 'ready') return true;
+        const { scope, taskId, archive } = entry.tasks;
+        if (archive && state.source?.supports('archive') === false) return false;
+        if (scope && (!state.tasks.has(scope) || state.tasks.get(scope)?.archivedAt !== undefined)) return false;
+        return !taskId || archive || state.tasks.has(taskId);
+    }
+
+    #exists(entry: NavSnapshot): boolean {
+        const { projectId, chatId, runId, draft, draftId } = entry;
+        if (!this.#tasksExist(entry)) return false;
+        if (!(this.host.navigationProjects ?? this.host.projects).some(project => project.id === projectId))
+            return false;
 
         if (draft && draftId) return this.host.ui.forProject(projectId).newChatDrafts.get(draftId) !== undefined;
 
@@ -252,6 +298,13 @@ export class NavHistory {
 
         if (host.selectedProjectId !== entry.projectId) host.selectProject(entry.projectId);
 
-        host.ui.restore(host.ui.forProject(entry.projectId), entry);
+        const ui = host.ui.forProject(entry.projectId);
+        host.ui.restore(ui, entry);
+        if (entry.tasks) {
+            ui.openSidePanelTab('tasks');
+            ui.tasksScope = entry.tasks.scope;
+            ui.tasksArchive = entry.tasks.archive;
+            ui.taskId = entry.tasks.taskId;
+        } else if (ui.sidePanelTab === 'tasks') ui.closeSidePanel();
     }
 }

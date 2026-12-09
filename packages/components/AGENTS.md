@@ -28,7 +28,7 @@ Layout and text
 - `Scrollable` — custom scroll chrome; headless `useScrollChrome`, `ScrollChromeRoot`, `ScrollChromeBars`, `elementScrollAxisSource` (see `src/Scrollable/README.md`).
 - `Panel` — side panel: `Panel`, `PanelHeader` (`.Actions`, `.Button`), `PanelContent`, `PanelTab`, `PanelEmptyState` (`icon`, `title` or one-line `label`, `description`, `action`, `fill`), `PanelEmptyRow`, `PanelLoadingState` (`label`), `TreeChevron`, `FoldButton` (chevron toggle with `aria-expanded`).
 - `TabStrip`, `Tab` — 40px scrolling tab row; `Tab` has `dirty` (a dot in the place of the close button) and `overlayClose` (the close button takes no room from a long label: it shows over the end of the label on hover or keyboard focus, and the label fades out under it, but only when it reaches the button; a short label keeps a place for the button after it and is not faded; the browser's tabs use it). `AddTab` is the button that adds a tab, shaped as a tab (30px tall, as wide as its plus, or as its label after it with `showLabel`) with `active` for the tab that is not opened yet; the browser's [+] is one.
-- `SettingsLayout` — the settings window and the only settings kit: `.Sidebar`, `.Content`, `.Pane`, `.Intro`, `.Empty`, `.Page`, `.Section`, `.Card`, `.Block`, `.Row` (labels and describes its control).
+- `SettingsLayout` — the settings window and the only settings kit: `.Sidebar`, `.Content`, `.Pane`, `.Intro`, `.Empty`, `.Page`, `.Section`, `.Card`, `.Block`, `.Row` (labels and describes its control). Cards divide adjacent rows by default; use `divided={false}` only for content that needs its own separators.
 - `Slot`, `AsChild`, `Pressable` — slot plumbing and React Aria's press wrapper.
 
 Actions

@@ -1,3 +1,4 @@
+import { backendLinkOf, workerStoreFor } from '../backend/client';
 import {
     addProject,
     deleteProject,
@@ -7,7 +8,7 @@ import {
     updateProjectFolder,
 } from '../domain/projects';
 import { assertProjectChatsAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
-import { conflict } from '../errors';
+import { conflict, invalid } from '../errors';
 import { activeWorkOutsideLiveWorkflows, cancelWorkflowsOfTrees, projectChatRoots } from './chat';
 
 import type { Handlers } from './context';
@@ -18,12 +19,20 @@ export const projectHandlers: Pick<
 > = {
     'project.add': ({ store, config }, command) => {
         for (const path of command.folders ?? []) assertWorkspaceAvailable(store, path);
+        const worker = command.backend ? workerStoreFor(config.dataDir) : undefined;
+        if (command.backend && !worker?.membership(command.backend.backendId))
+            throw invalid('Local backend unavailable');
         const { project, existing } = addProject(store, config, command);
+        if (!existing && command.backend && worker) {
+            worker.link(project.id, command.backend.backendId, command.backend.spaceId);
+        }
 
         return { project, ...(existing && { existing: true }) };
     },
 
-    'project.update': ({ store, runs, skills }, command) => {
+    'project.update': ({ store, runs, skills, config }, command) => {
+        if (command.aiMember && backendLinkOf(config.dataDir, command.projectId))
+            throw invalid('Manage AI members on the Space backend');
         if (command.folders) {
             assertProjectChatsAvailable(store, command.projectId);
             for (const folder of command.folders) if ('path' in folder) assertWorkspaceAvailable(store, folder.path);

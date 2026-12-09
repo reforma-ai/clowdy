@@ -3,6 +3,7 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { EditSquare, Shield, ShieldCheck, Unlock } from '@clowdy/icons/14';
 import { GLOBAL_PERMISSION_PRESETS, PERMISSION_PRESET_NAMES } from '@clowdy/protocol';
 import { useState } from 'react';
 
@@ -14,11 +15,17 @@ import type { AgentInfo, GlobalPermissionPresetId } from '@clowdy/protocol';
 /** What each choice does to every agent, in one place: provider capabilities may differ. */
 const DESCRIPTIONS: Record<GlobalPermissionPresetId, string> = {
     ask: 'Previously saved mode: every request is put to you',
-    'accept-edits':
-        'Agents apply supported edits without asking. Other requests may require approval. Providers without this mode use Approve for me or Full access.',
-    auto: 'Agents decide what is risky and ask you only about that. Agents without this mode run on Full access.',
-    full: 'Agents are never held up: every request is allowed',
+    'accept-edits': 'Automatically allow supported edits. Other actions may require approval.',
+    auto: 'Automatically allow routine actions. Ask for approval on risky ones.',
+    full: 'Automatically allow all actions without asking for your approval',
 };
+
+const ICONS = {
+    ask: Shield,
+    'accept-edits': EditSquare,
+    auto: ShieldCheck,
+    full: Unlock,
+} satisfies Record<GlobalPermissionPresetId, typeof EditSquare>;
 
 const CHOICES = GLOBAL_PERMISSION_PRESETS.filter(id => id !== 'ask').map(id => ({
     id,
@@ -86,19 +93,21 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
             title="Agent permissions"
             description="What agents may do without asking you"
             footer={
-                <>
-                    {fallbackGroups.map(({ preset, names }) => (
-                        <Text key={preset} as="p" variant="sm" color="secondary">
-                            Not available in {listOf(names)}, which {names.length === 1 ? 'runs' : 'run'} on{' '}
-                            {PERMISSION_PRESET_NAMES[preset]}
-                        </Text>
-                    ))}
-                    {overrides.length > 0 && (
-                        <Text as="p" variant="sm" color="secondary">
-                            Saved provider permissions still apply to {listOf(overrides)}
-                        </Text>
-                    )}
-                </>
+                (fallbackGroups.length > 0 || overrides.length > 0) && (
+                    <>
+                        {fallbackGroups.map(({ preset, names }) => (
+                            <Text key={preset} as="p" variant="sm" color="secondary">
+                                Not available in {listOf(names)}, which {names.length === 1 ? 'runs' : 'run'} on{' '}
+                                {PERMISSION_PRESET_NAMES[preset]}
+                            </Text>
+                        ))}
+                        {overrides.length > 0 && (
+                            <Text as="p" variant="sm" color="secondary">
+                                Saved provider permissions still apply to {listOf(overrides)}
+                            </Text>
+                        )}
+                    </>
+                )
             }
         >
             <Select
@@ -116,14 +125,19 @@ export function PermissionsRow({ agents, isDisabled }: { agents: readonly AgentI
                     if (choice && choice.id !== selected) void choose(choice.id);
                 }}
             >
-                {choice => (
-                    <ListBoxItem id={choice.id} text={choice.name} stacked>
-                        <Text slot="label">{choice.name}</Text>
-                        <Text slot="description" className={styles.permissionDescription}>
-                            {choice.description}
-                        </Text>
-                    </ListBoxItem>
-                )}
+                {choice => {
+                    const Icon = ICONS[choice.id];
+                    return (
+                        <ListBoxItem id={choice.id} text={choice.name} icon={<Icon aria-hidden />} stacked>
+                            <Text slot="label" weight="medium">
+                                {choice.name}
+                            </Text>
+                            <Text slot="description" className={styles.permissionDescription}>
+                                {choice.description}
+                            </Text>
+                        </ListBoxItem>
+                    );
+                }}
             </Select>
         </SettingsLayout.Row>
     );

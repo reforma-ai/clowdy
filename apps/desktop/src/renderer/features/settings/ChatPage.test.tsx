@@ -127,6 +127,15 @@ describe('ChatPage', () => {
         expect(input.checked).toBe(false);
     });
 
+    it('shows the global archive retention in Chat settings', async () => {
+        const archive = () => select('Delete archived chats');
+        await vi.waitFor(() => expect(archive().textContent).toContain('After 30 days'));
+        expect(archive().closest('section')?.querySelector('h2')?.textContent).toBe('Archived chats');
+        await choose('Delete archived chats', 'Never');
+        await vi.waitFor(() => expect(archive().textContent).toContain('Never'));
+        expect(await store.transport.getArchiveRetention()).toEqual({ value: 'never' });
+    });
+
     it('leaves the worktree prefix to Source Control', () => {
         expect(named(container, 'input', 'Branch prefix')).toBeNull();
     });
@@ -262,12 +271,12 @@ describe('ChatPage', () => {
 
         const command = vi.spyOn(store, 'command');
 
-        await choosePreset('Agent permissions', 'Approve for me');
+        await choosePreset('Agent permissions', 'Smart approval');
 
         expect(command).toHaveBeenCalledWith({ type: 'agents.setPermission', preset: 'auto' });
         await vi.waitFor(() => expect(store.agents.every(agent => agent.permissions?.global === 'auto')).toBe(true));
-        expect(select('Agent permissions').textContent).toBe('Approve for me');
-        // Cursor has the client's pair, which has no Approve for me.
+        expect(select('Agent permissions').textContent).toBe('Smart approval');
+        // Cursor has the client's pair, which has no Smart approval.
         expect(container.textContent).toContain('Not available in Cursor, which runs on Full access');
 
         await choosePreset('Agent permissions', 'Accept edits');
@@ -287,11 +296,18 @@ describe('ChatPage', () => {
         await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Accept edits'));
 
         await press(select('Agent permissions'));
-        expect(
-            [...document.body.querySelectorAll('[role="option"]')].map(
-                option => option.querySelector('[slot="label"]')?.textContent
-            )
-        ).toEqual(['Accept edits', 'Approve for me', 'Full access']);
+        const options = [...document.body.querySelectorAll('[role="option"]')];
+        expect(options.map(option => option.querySelector('[slot="label"]')?.textContent)).toEqual([
+            'Accept edits',
+            'Smart approval',
+            'Full access',
+        ]);
+        expect(options.map(option => option.querySelector('[slot="description"]')?.textContent)).toEqual([
+            'Automatically allow supported edits. Other actions may require approval.',
+            'Automatically allow routine actions. Ask for approval on risky ones.',
+            'Automatically allow all actions without asking for your approval',
+        ]);
+        expect(options.every(option => option.querySelector('svg'))).toBe(true);
     });
 
     it('reports a previously saved provider override', async () => {
@@ -300,8 +316,8 @@ describe('ChatPage', () => {
             await store.command({ type: 'agent.update', id: 'cursor', permission: 'ask' });
             await store.refreshAgents();
         });
-        await choosePreset('Agent permissions', 'Approve for me');
-        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Approve for me'));
+        await choosePreset('Agent permissions', 'Smart approval');
+        await vi.waitFor(() => expect(select('Agent permissions').textContent).toBe('Smart approval'));
 
         expect(container.textContent).not.toContain('Not available in');
         expect(container.textContent).toContain('Saved provider permissions still apply to Cursor');

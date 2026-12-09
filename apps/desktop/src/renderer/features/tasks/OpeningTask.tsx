@@ -37,7 +37,15 @@ export function OpeningTask({ reading, onRetry, onClose }: OpeningTaskProps) {
         <aside className={panelStyles.panel} aria-label="Task" aria-busy={reading.status === 'loading'}>
             <div className={panelStyles.head}>
                 <span />
-                <Button iconOnly size="sm" variant="filling" aria-label="Close" tooltip="Close" onPress={onClose}>
+                <Button
+                    iconOnly
+                    size="sm"
+                    variant="filling"
+                    aria-label="Close"
+                    tooltip="Close"
+                    data-detail-close=""
+                    onPress={onClose}
+                >
                     <Close />
                 </Button>
             </div>

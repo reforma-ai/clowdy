@@ -1,6 +1,6 @@
 /**
  * The daemon as JavaScript for a Bun shipped beside it: `main.js`, `mcp-stdio.js` and `clowdy.js` side by side in one folder, with every
- * dependency inlined. The MCP bridge starts `mcp-stdio.js` from the folder `main.js` runs in (`engine/acp/bridge.ts`), and the `clowdy` command the
+ * dependency inlined, and `backend.js` (the local collaboration backend, started by the app beside the daemon). The MCP bridge starts `mcp-stdio.js` from the folder `main.js` runs in (`engine/acp/bridge.ts`), and the `clowdy` command the
  * daemon writes at start runs `clowdy.js` from there (`cli/shim.ts`).
  * `version` is the bundle's (`apps/desktop/scripts/bundle.ts`); the daemon reports it as `Health.version`.
  *
@@ -24,6 +24,17 @@ export async function bundleDaemon(outdir: string, version: string): Promise<voi
     });
 
     if (!result.success) throw new AggregateError(result.logs, 'The daemon failed to bundle');
+
+    // The local collaboration backend the app starts beside the daemon: its own entry, `backend.js` next to `main.js`.
+    const backend = await Bun.build({
+        entrypoints: [path.join(src, 'backend/main.ts')],
+        outdir,
+        naming: 'backend.[ext]',
+        target: 'bun',
+        define: { __CLOWDY_BUNDLE_VERSION__: JSON.stringify(version) },
+    });
+
+    if (!backend.success) throw new AggregateError(backend.logs, 'The backend failed to bundle');
 }
 
 if (import.meta.main) {

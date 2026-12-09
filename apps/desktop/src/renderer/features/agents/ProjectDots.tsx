@@ -1,43 +1,67 @@
-import { Tooltip } from '@clowdy/components/Tooltip';
+import { useRef, useState } from 'react';
 
-import { ProjectIcon } from '../../shared/ProjectIcon';
+import { ProjectCard } from '../../shell/ProjectCard';
+import { slotOfProject } from '../../shell/projectSwitch';
 import { useRootStore } from '../../stores';
 import styles from './ProjectDots.module.css';
 
-/** A dot per space under the chat list, in menu order. It stays put while the lists slide past above it. With one space there is nothing to switch to, so it has no dots. */
+/** A dot per space under the chat list, in menu order. One card follows the hovered or focused dot. */
 export function ProjectDots() {
     const root = useRootStore();
+    const nav = useRef<HTMLElement>(null);
+    const position = useRef({ x: Number.NaN, y: Number.NaN });
+    const [row, setRow] = useState<HTMLElement | null>(null);
 
     if (root.projects.length < 2) return null;
 
+    const project = root.projects.find(candidate => candidate.id === row?.dataset.projectDot);
+
     return (
-        <nav className={styles.dots} aria-label="Switch space">
+        <nav
+            ref={nav}
+            className={styles.dots}
+            aria-label="Switch space"
+            onPointerMove={event => {
+                if (event.pointerType === 'touch') return;
+                if (event.clientX === position.current.x && event.clientY === position.current.y) return;
+                position.current = { x: event.clientX, y: event.clientY };
+                setRow((event.target as Element).closest<HTMLElement>('[data-project-dot]'));
+            }}
+            onPointerLeave={() => {
+                position.current = { x: Number.NaN, y: Number.NaN };
+                setRow(null);
+            }}
+            onFocusCapture={event => setRow((event.target as Element).closest<HTMLElement>('[data-project-dot]'))}
+            onBlurCapture={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setRow(null);
+            }}
+        >
             {[
                 ...root.projects.filter(candidate => candidate.personal),
                 ...root.projects.filter(candidate => !candidate.personal),
             ].map(candidate => (
-                <Tooltip
+                <button
                     key={candidate.id}
-                    placement="top"
-                    warmUp
-                    content={
-                        <span className={styles.tooltip}>
-                            <ProjectIcon project={candidate} />
-                            {candidate.name}
-                        </span>
-                    }
+                    type="button"
+                    className={styles.dot}
+                    data-project-dot={candidate.id}
+                    data-hovered={row?.dataset.projectDot === candidate.id || undefined}
+                    aria-label={candidate.name}
+                    aria-current={candidate.id === root.selectedProjectId ? 'true' : undefined}
+                    onClick={() => root.selectProject(candidate.id)}
                 >
-                    <button
-                        type="button"
-                        className={styles.dot}
-                        aria-label={candidate.name}
-                        aria-current={candidate.id === root.selectedProjectId ? 'true' : undefined}
-                        onClick={() => root.selectProject(candidate.id)}
-                    >
-                        <span />
-                    </button>
-                </Tooltip>
+                    <span />
+                </button>
             ))}
+            {project && row && nav.current && (
+                <ProjectCard
+                    project={project}
+                    slot={slotOfProject(root.projects, project)}
+                    row={row}
+                    anchor={nav.current}
+                    placement="top"
+                />
+            )}
         </nav>
     );
 }

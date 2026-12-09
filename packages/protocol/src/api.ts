@@ -178,6 +178,10 @@ export const ROUTES = {
     power: '/v1/power',
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',
+    backendWorker: '/v1/backend-worker',
+    backendWorkerPair: '/v1/backend-worker/pair',
+    backendWorkerMembership: (backendId: string) => `/v1/backend-worker/memberships/${encodeURIComponent(backendId)}`,
+    backendWorkerLink: (projectId: string) => `/v1/backend-worker/links/${encodeURIComponent(projectId)}`,
     browserSettings: '/v1/browser-settings',
     pullRequestAttribution: '/v1/pull-request-attribution',
     archiveRetention: '/v1/archive-retention',
@@ -425,6 +429,18 @@ export interface Health {
     cpuLoad?: number;
 }
 
+/** Incoming access state; credentials are never included in a status response. */
+export type LocalDirectStatus =
+    | { status: 'off' }
+    | { status: 'on'; host: string; port: number }
+    | { status: 'failed'; host: string; port: number; reason: string }
+    | { status: 'managed-by-env'; host: string; port: number };
+
+/** Returned only by enable and rotate, once per generated key. */
+export interface LocalDirectKey {
+    key: string;
+}
+
 /** What a client needs to find a running daemon; the daemon writes it to its data dir on start. */
 export interface DaemonInfo {
     pid: number;
@@ -432,6 +448,8 @@ export interface DaemonInfo {
     token: string;
     protocol: number;
     startedAt: number;
+    /** Address of an already configured direct listener, without credentials; null when it is disabled. */
+    directAddress?: { host: string; port: number } | null;
 }
 
 export interface TaskDetail {

@@ -95,7 +95,8 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
 const ring = () =>
     container.querySelector<HTMLElement>('[aria-label^="Compact context"], [aria-label^="Context usage"]');
 const modelPill = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Model:"]');
-const tooltip = () => document.querySelector('[role="tooltip"]');
+const tooltip = () => document.querySelector('[role="dialog"][aria-label="Context usage"]');
+const summarize = () => tooltip()?.querySelector('button');
 const meter = () => tooltip()?.querySelector<HTMLElement>('[role="meter"]');
 const arc = () => ring()!.querySelector('circle[stroke-dasharray]');
 
@@ -185,7 +186,7 @@ describe('the ring', () => {
         await mount({ chat: chatOn(), run: runOf() });
 
         expect(ring()).not.toBeNull();
-        expect(ring()!.getAttribute('aria-label')).toBe('Compact context, 21% full');
+        expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 21% full');
         expect(modelPill()!.previousElementSibling).toBe(ring());
     });
 
@@ -219,7 +220,7 @@ describe('the ring', () => {
 
         await update({ run: runOf({ context: { used: 0, size: 250_000 } }) });
 
-        expect(ring()!.getAttribute('aria-label')).toBe('Compact context, 0% full');
+        expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 0% full');
         expect(arc()).toBeNull();
     });
 
@@ -245,22 +246,35 @@ describe('its tooltip', () => {
         expect(tooltip()!.textContent).toContain('21% full');
         expect(tooltip()!.textContent).toContain('~53K / 250K');
         expect(tooltip()!.querySelectorAll('[role="meter"]')).toHaveLength(1);
-        expect(tooltip()!.querySelector('button')).toBeNull();
+        expect(summarize()?.textContent).toContain('Summarize');
         expect(meter()?.getAttribute('aria-valuenow')).toBe('21');
         expect(meter()?.querySelector<HTMLElement>('div')?.style.width).toBe('21%');
         expect(sent).toEqual([]);
     });
 
-    it('opens on keyboard focus and disappears on press', async () => {
+    it('keeps the action available while the pointer moves into the readout', async () => {
+        await mount({ chat: chatOn(), run: runOf() });
+        await act(async () => {
+            ring()!.dispatchEvent(new PointerEvent('pointerover', pointer));
+            await new Promise(resolve => setTimeout(resolve, 550));
+        });
+        await act(async () => {
+            ring()!.dispatchEvent(new PointerEvent('pointerout', pointer));
+            tooltip()!.dispatchEvent(new PointerEvent('pointerover', pointer));
+            await new Promise(resolve => setTimeout(resolve, 300));
+        });
+        expect(summarize()).not.toBeNull();
+        await press(summarize());
+        expect(sent).toHaveLength(1);
+    });
+
+    it('opens on keyboard focus and does not compact on ring press', async () => {
         await mount({ chat: chatOn(), run: runOf() });
         await focusRing();
-
-        expect(ring()!.getAttribute('aria-describedby')).toBe(tooltip()!.id);
+        expect(ring()!.getAttribute('aria-expanded')).toBe('true');
         await press(ring());
-        await settle();
-
-        expect(tooltip()).toBeNull();
-        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        expect(sent).toEqual([]);
+        expect(summarize()).not.toBeNull();
     });
 
     it.each([
@@ -282,7 +296,7 @@ describe('its tooltip', () => {
         await mount({ chat: chatOn(), run: runOf({ context: { used: 260_000, size: 200_000 } }) });
         await focusRing();
 
-        expect(ring()!.getAttribute('aria-label')).toBe('Compact context, 100% full');
+        expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 100% full');
         expect(tooltip()!.textContent).toContain('~260K / 200K');
     });
 
@@ -292,7 +306,7 @@ describe('its tooltip', () => {
 
         await update({ run: runOf({ context: { used: 200_000, size: 250_000 } }) });
 
-        expect(ring()!.getAttribute('aria-label')).toBe('Compact context, 80% full');
+        expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 80% full');
         expect(tooltip()!.textContent).toContain('80% full');
         expect(tooltip()!.textContent).toContain('~200K / 250K');
         expect(meter()?.getAttribute('data-tone')).toBe('warning');
@@ -303,11 +317,11 @@ describe('its tooltip', () => {
         expect(meter()?.getAttribute('data-tone')).toBe('normal');
     });
 
-    it('says that pressing it summarizes, when the agent can', async () => {
+    it('offers a summarize action when the agent can', async () => {
         await mount({ chat: chatOn(), run: runOf() });
         await focusRing();
 
-        expect(tooltip()!.textContent).toContain('Click to summarize');
+        expect(summarize()?.textContent).toContain('Summarize');
     });
 
     it('goes away with the reading', async () => {
@@ -319,14 +333,15 @@ describe('its tooltip', () => {
     });
 });
 
-describe('compaction from the ring', () => {
+describe('compaction from the readout', () => {
     it.each(['claude', 'codex'])('sends chat.compact directly for %s', async engine => {
         const chat = chatOn({ engine });
         await mount({ chat, run: runOf({ engine }) });
-        await press(ring());
+        await focusRing();
+        await press(summarize());
 
         expect(sent).toEqual([{ type: 'chat.compact', chatId: chat.id }]);
-        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
         expect(toasts.error).not.toHaveBeenCalled();
     });
 
@@ -341,7 +356,7 @@ describe('compaction from the ring', () => {
     ])('keeps an informational ring when compaction is unavailable', async entry => {
         await mount({ chat: chatOn(entry.chat), run: runOf(entry.run) }, entry.options);
         await focusRing();
-        expect(ring()?.getAttribute('aria-disabled')).toBe('true');
+        expect(summarize()).toBeNull();
         expect(ring()?.getAttribute('aria-label')).toBe('Context usage, 21% full');
         expect(meter()?.getAttribute('aria-valuenow')).toBe('21');
         expect(tooltip()!.textContent).not.toContain('summarize');
@@ -354,7 +369,8 @@ describe('compaction from the ring', () => {
     it("asks the chat's own agent, and the run's for a chat from before chats had one", async () => {
         const chat = chatOn({ engine: undefined });
         await mount({ chat, run: runOf({ engine: 'codex' }) }, withoutCompact('claude'));
-        await press(ring());
+        await focusRing();
+        await press(summarize());
 
         expect(sent).toEqual([{ type: 'chat.compact', chatId: chat.id }]);
     });
@@ -367,21 +383,23 @@ describe('compaction from the ring', () => {
             });
 
         await mount({ chat: chatOn(), run: runOf(), answer: onItsWay });
-        await press(ring());
+        await focusRing();
+        await press(summarize());
 
         expect(sent).toHaveLength(1);
-        expect(ring()!.hasAttribute('data-pending')).toBe(true);
-        await press(ring());
+        expect(summarize()!.hasAttribute('data-pending')).toBe(true);
+        await press(summarize());
         expect(sent).toHaveLength(1);
 
         await act(async () => answer(accepted));
 
-        expect(ring()!.hasAttribute('data-pending')).toBe(false);
+        expect(summarize()!.hasAttribute('data-pending')).toBe(false);
     });
 
     it("shows the daemon's refusal as the usual toast", async () => {
         await mount({ chat: chatOn(), run: runOf(), answer: () => refused });
-        await press(ring());
+        await focusRing();
+        await press(summarize());
 
         expect(toasts.error).toHaveBeenCalledWith({ message: refused.ok ? '' : refused.error.message });
     });
@@ -391,7 +409,8 @@ describe('compaction from the ring', () => {
         async status => {
             const chat = chatOn();
             await mount({ chat, run: runOf({ status }) });
-            await press(ring());
+            await focusRing();
+            await press(summarize());
 
             expect(sent).toEqual([{ type: 'chat.compact', chatId: chat.id }]);
         }
@@ -408,10 +427,10 @@ describe('compaction from the ring', () => {
         };
         await mount({ chat: chatOn({ queue: [queued] }), run: runOf({ status: 'running' }) });
 
-        expect(ring()!.getAttribute('aria-disabled')).toBe('true');
-        expect(ring()!.getAttribute('aria-label')).toBe('Compact context queued, 21% full');
-        expect(arc()).not.toBeNull();
         await focusRing();
+        expect(summarize()!.getAttribute('data-disabled')).toBe('true');
+        expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 21% full');
+        expect(arc()).not.toBeNull();
         expect(meter()?.getAttribute('aria-valuenow')).toBe('21');
         expect(tooltip()!.textContent).toContain('Summary queued');
 

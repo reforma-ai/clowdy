@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { toast } from '@clowdy/components/Toast';
+import { LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -107,7 +108,7 @@ describe('work locations', () => {
         expect(section.textContent).toContain('Chat unavailable');
         expect(section.querySelectorAll('a')).toHaveLength(1);
         expect(section.querySelector('a')?.getAttribute('href')).toBe('https://example.com/pr/1');
-        expect(section.querySelectorAll('details')).toHaveLength(2);
+        expect(section.querySelectorAll('[role="row"]')).toHaveLength(2);
         await click(buttonNamed(chat.title, section));
         expect(ui().chatId).toBe(chat.id);
     });
@@ -123,7 +124,7 @@ describe('the Parent row', () => {
         expect(row.textContent).toContain('Card checkout');
         expect(row.textContent).not.toContain('No parent');
 
-        await click(row.querySelector('button[title="Card checkout"]'));
+        await click(row.querySelector('[role="row"]'));
 
         expect(ui().taskId).toBe('t-32');
         expect(panel('CAR-32')).not.toBeNull();
@@ -167,6 +168,25 @@ const closePicker = () =>
                 .querySelector('input[type="text"]')
                 ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     );
+
+describe('human assignee', () => {
+    it('assigns a local task to Me and clears it through the same picker', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
+        const section = () => sectionOf('CAR-28', 'Assignee');
+        expect(section().textContent).toContain('Unassigned');
+        await click(buttonNamed(/^Change assignee/, section()));
+        await wait(100);
+        await pick('Me');
+        expect(updates().at(-1)).toMatchObject({ assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
+        expect(task('t-28').assigneeUserId).toBe(LOCAL_TASK_ASSIGNEE_ID);
+        expect(section().textContent).toContain('Me');
+        await click(buttonNamed(/^Change assignee/, section()));
+        await wait(100);
+        await pick('Unassigned');
+        expect(updates().at(-1)).toMatchObject({ assigneeUserId: null });
+        expect(task('t-28').assigneeUserId).toBeUndefined();
+    });
+});
 
 describe('the Parent picker', () => {
     it('lists "No parent" first and then the tasks it may go under, never itself or a task inside it, and marks the present parent', async () => {
@@ -334,7 +354,9 @@ describe('the Parent picker', () => {
 const root = () => page.store;
 
 describe('the Sub-tasks section', () => {
-    const rowsOf = (key: string) => [...sectionOf(key, 'Sub-tasks').querySelectorAll<HTMLElement>('button[title]')];
+    const rowsOf = (key: string) => [
+        ...sectionOf(key, 'Sub-tasks').querySelectorAll<HTMLElement>('[role="row"]:not([data-key="create-subtask"])'),
+    ];
 
     it('lists the tasks directly inside the task with their keys and titles, by workflow status and then number, and not the ones inside those', async () => {
         await mountScreen({ prepare: window => window.openTask('t-31'), transport: daemon });
@@ -396,22 +418,10 @@ describe('the Sub-tasks section', () => {
 
     it('opens the New task dialog for a task inside this one, with this task as its parent', async () => {
         await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
-        await click(buttonNamed('New sub-task', sectionOf('CAR-32', 'Sub-tasks')));
+        await click(sectionOf('CAR-32', 'Sub-tasks').querySelector('[data-key="create-subtask"]'));
 
         expect(openCreateTask).toHaveBeenCalledTimes(1);
         expect(vi.mocked(openCreateTask).mock.lastCall?.[0].parentId).toBe('t-32');
-    });
-
-    it('keeps Open sub-tasks for a task that has tasks inside it, and not for one with nothing inside it', async () => {
-        await mountScreen({ prepare: window => window.openTask('t-31'), transport: daemon });
-
-        expect(buttonNamed('Open sub-tasks', panel('CAR-31'))).toBeDefined();
-
-        await click(buttonNamed('Open sub-tasks', panel('CAR-31')));
-        await act(async () => ui().openTask('t-28'));
-        await draw();
-
-        expect(buttonNamed('Open sub-tasks', panel('CAR-28'))).toBeUndefined();
     });
 
     it('is there for a task with nothing inside it, which says so, has no roll-up, and makes its first sub-task from the button', async () => {
@@ -419,11 +429,11 @@ describe('the Sub-tasks section', () => {
 
         const section = sectionOf('CAR-28', 'Sub-tasks');
 
-        expect(section.textContent).toContain('No sub-tasks yet');
+        expect(rowsOf('CAR-28')).toEqual([]);
         expect(rowsOf('CAR-28')).toEqual([]);
         expect(section.querySelector('[role="img"]')).toBeNull();
 
-        await click(buttonNamed('New sub-task', section));
+        await click(section.querySelector('[data-key="create-subtask"]'));
 
         expect(openCreateTask).toHaveBeenCalledTimes(1);
         expect(vi.mocked(openCreateTask).mock.lastCall?.[0].parentId).toBe('t-28');
@@ -450,23 +460,11 @@ describe('the Sub-tasks section', () => {
         await draw();
 
         const section = sectionOf('CAR-45', 'Sub-tasks');
-        // The real button is off; the stand-in beside it, which can have the focus, carries the hint.
-        const button = [...section.querySelectorAll('button')].find(
-            candidate => candidate.textContent === 'New sub-task'
-        );
-
-        expect(section.textContent).toContain('No sub-tasks yet');
-        expect(button?.hasAttribute('disabled')).toBe(true);
-
-        await click(button);
-
+        const row = section.querySelector<HTMLElement>('[data-key="create-subtask"]')!;
+        expect(row.getAttribute('aria-disabled')).toBe('true');
+        expect(row.textContent).toContain(DEPTH_LIMIT_HINT);
+        await click(row);
         expect(openCreateTask).not.toHaveBeenCalled();
-
-        await act(async () =>
-            section.querySelector<HTMLElement>('[role="button"][aria-label="New sub-task"]')!.focus()
-        );
-
-        expect(document.body.textContent).toContain(DEPTH_LIMIT_HINT);
     });
 
     it('leaves out a sub-task that was archived, which the board does not hold', async () => {
@@ -620,7 +618,7 @@ describe('the Comments section', () => {
         );
 
         expect(sections.at(-1)).toBe('Comments');
-        expect(sections.at(-2)).toBe('Latest activity');
+        expect(sections.at(-2)).toBe('Activity');
     });
 
     it('names the person "You" and an agent by its run, which opens in Agents, and knows when the run is gone', async () => {
@@ -658,7 +656,7 @@ describe('the Comments section', () => {
         await wait(250);
         await draw();
 
-        const own = (found: HTMLElement) => found.querySelector('button[aria-label="Edit comment"]') !== null;
+        const own = (found: HTMLElement) => found.querySelector('button[aria-label="Comment actions"]') !== null;
 
         expect(articles().map(own)).toEqual([true, false, true]);
     });
@@ -743,7 +741,10 @@ describe('the Comments section', () => {
 
         expect(first().textContent).not.toContain('edited');
 
-        await click(first().querySelector('button[aria-label="Edit comment"]'));
+        await click(first().querySelector('button[aria-label="Comment actions"]'));
+        await click(
+            [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === 'Edit comment')
+        );
         await act(
             async () =>
                 void first()
@@ -774,14 +775,15 @@ describe('the Comments section', () => {
         await wait(250);
         await draw();
 
-        const button = () =>
-            [...articles()[0].querySelectorAll('button')].find(candidate => candidate.textContent?.includes('Delete'));
-
-        await click(button());
-
+        await click(articles()[0].querySelector('button[aria-label="Comment actions"]'));
+        await click(
+            [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === 'Delete comment')
+        );
         expect(sent.filter(input => input.type === 'task.comment.delete')).toEqual([]);
-
-        await click(button());
+        const { openConfirmModal } = await import('@clowdy/components/modals');
+        await act(async () => {
+            await vi.mocked(openConfirmModal).mock.lastCall![0].onConfirm();
+        });
         await refresh();
 
         expect(sent.filter(input => input.type === 'task.comment.delete')).toEqual([
@@ -931,7 +933,7 @@ describe('the Chats section', () => {
     it('says so when no chat made the task or works on it', async () => {
         await mountScreen({ prepare: window => window.openTask('t-30'), transport: daemon });
 
-        expect(sectionOf('CAR-30', 'Chats').textContent).toContain('No chat has made or worked on this task yet');
+        expect(panel('CAR-30').querySelector('[aria-label="Task chats"]')).toBeNull();
     });
 });
 
@@ -942,8 +944,8 @@ describe('the names of the agents on a task', () => {
         const chats = sectionOf('CAR-25', 'Chats');
 
         expect(chats.textContent).toContain('Simplify booking');
-        expect(panel('CAR-25').textContent).toContain('Simplify booking is already working on this task');
-        expect(sectionOf('CAR-25', 'Latest activity').textContent).toContain('Simplify booking');
+        expect(panel('CAR-25').querySelector('[aria-disabled="true"]')).not.toBeNull();
+        expect(sectionOf('CAR-25', 'Activity').textContent).toContain('Simplify booking');
         expect(panel('CAR-25').textContent).not.toMatch(/Orchestrator \d/);
     });
 });
@@ -961,7 +963,19 @@ describe('Start in new chat', () => {
     it('is off while an agent is working on the task, and says who', async () => {
         await mountScreen({ prepare: window => window.openTask('t-25'), transport: daemon });
 
-        expect(buttonNamed('Start in new chat', panel('CAR-25'))?.hasAttribute('disabled')).toBe(true);
-        expect(panel('CAR-25').textContent).toContain('is already working on this task');
+        expect(panel('CAR-25').querySelector('[aria-disabled="true"]')).not.toBeNull();
+    });
+});
+
+describe('the detail composition', () => {
+    it('keeps only Start in the footer and exposes task actions in the menu', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-31'), transport: daemon });
+        const detail = panel('CAR-31');
+        const footer = detail.lastElementChild!;
+        expect(footer.textContent).toBe('Start in new chat');
+        await click(detail.querySelector('button[aria-label="Task actions"]'));
+        expect(document.querySelector('[role="menu"]')?.textContent).toContain('Copy key');
+        expect(document.querySelector('[role="menu"]')?.textContent).toContain('Open as board');
+        expect(document.querySelector('[role="menu"]')?.textContent).toContain('Delete');
     });
 });

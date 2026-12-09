@@ -18,7 +18,7 @@
 .author {
     min-width: 0;
     overflow: hidden;
-    font-weight: 500;
+    font-weight: 400;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -30,17 +30,14 @@
     color: var(--color-secondary-muted-text);
 }
 
-/* Edit and Delete are at the end of the line and show with the pointer on the comment, or with the keyboard on one of them. */
+/* The menu stays visible so its actions are discoverable by pointer and keyboard. */
 .actions {
     display: inline-flex;
     flex-shrink: 0;
-    gap: var(--spacing-xs);
     margin-inline-start: auto;
-    opacity: 0;
-    transition: opacity 150ms ease-out;
 }
 
-.comment:hover .actions,
-.comment:has(:focus-visible) .actions {
-    opacity: 1;
+/* The body and the editor stand under the author's name, clear of the avatar's column. */
+.comment > :not(.head) {
+    padding-inline-start: calc(var(--spacing-28) + var(--spacing-md));
 }

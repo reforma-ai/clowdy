@@ -1,5 +1,6 @@
 import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
+import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { FoldButton, PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import { Text } from '@clowdy/components/Text';
 import { AttentionCircle, Undo } from '@clowdy/icons/14';
@@ -12,13 +13,13 @@ import { type ArchiveBatch, archiveBatches, offersRestore } from './archiveBatch
 import { TaskLabelChips } from './LabelChips';
 import { StatusPill } from './status';
 import { TaskTree } from './taskTree';
-import { formatAgo } from './taskView';
 import { ARCHIVE_PAGE_SIZE, useArchivedTasks } from './useArchivedTasks';
 
 import type { Task, TaskId, TaskStatus } from '@clowdy/protocol';
 
 export interface ArchiveViewProps {
     statuses: readonly TaskStatus[];
+    query?: string;
     /** The task the detail panel shows. */
     openId: TaskId | null;
     /** A press on a task: show it in the panel, read only. */
@@ -38,18 +39,14 @@ const archivedRow = (scope: HTMLElement, taskId: TaskId) =>
     [...scope.querySelectorAll<HTMLElement>('[data-archived-task]')].find(row => row.dataset.archivedTask === taskId) ??
     null;
 
-/** "3 archived tasks", or "Showing 50 of 120 archived tasks" while the rest is not loaded. */
-const countLine = (shown: number, total: number) =>
-    `${shown < total ? `Showing ${shown} of ${total}` : total} archived ${total === 1 ? 'task' : 'tasks'}`;
-
 /**
- * The project's archive in place of the board or the list: its tasks in the batches they were archived in, the latest batch first, each a tree as the list draws one
+ * The project's archive in place of the board or the list: its tasks grouped by local calendar day, newest first, each a tree as the list draws one
  * (folds included, kept for the visit), read only. **Restore** is on the top of a batch, the task whose parent was not archived with it, when that parent is on the board
  * (`offersRestore`), and brings back everything that went with it; the batch leaves the view when the daemon's event says so, and the focus that sat on its Restore goes to the
  * next batch (else the one before it, else the heading of the empty view), never to the page's body. A press on a task opens it in the panel. The pages come `pageSize` at a time,
  * with **Show more**.
  */
-export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_SIZE }: ArchiveViewProps) {
+export function ArchiveView({ statuses, openId, onOpen, query = '', pageSize = ARCHIVE_PAGE_SIZE }: ArchiveViewProps) {
     const { state, loadMore, retry } = useArchivedTasks(pageSize);
     const root = useRootStore();
     const project = useProjectState();
@@ -71,10 +68,8 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
         if (document.activeElement && document.activeElement !== document.body) return;
 
         const next =
-            (pending.nextId === undefined
-                ? null
-                : archivedRow(scope, pending.nextId)?.querySelector<HTMLElement>('[data-archive-open]')) ??
-            scope.querySelector<HTMLElement>('[data-archive-open], [data-archive-heading]');
+            (pending.nextId === undefined ? null : archivedRow(scope, pending.nextId)) ??
+            scope.querySelector<HTMLElement>('[data-archived-task], [data-archive-heading]');
 
         next?.focus();
     });
@@ -116,7 +111,10 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
         );
     }
 
-    const batches = archiveBatches(state.tasks);
+    const search = query.trim().toLocaleLowerCase();
+    const batches = archiveBatches(
+        state.tasks.filter(task => !search || `${task.key} ${task.title}`.toLocaleLowerCase().includes(search))
+    );
     const toggle = (taskId: TaskId) =>
         setFolded(current => {
             const next = new Set(current);
@@ -139,7 +137,10 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
             : null;
         setRestoring(task.id);
 
-        if (!(await restoreTask(root, project, task))) handoff.current = null;
+        if (!(await restoreTask(root, project, task))) {
+            handoff.current = null;
+            if (pressed instanceof HTMLElement) pressed.focus();
+        }
 
         setRestoring(null);
     };
@@ -151,18 +152,21 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
             <section
                 key={batch.archivedAt}
                 className={styles.batch}
-                aria-label={`Archived ${formatAgo(batch.archivedAt, Date.now())}`}
+                aria-label={`Archived ${new Date(batch.archivedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`}
             >
                 <header className={styles.head}>
-                    <Text variant="heading-6">{`Archived ${formatAgo(batch.archivedAt, Date.now())}`}</Text>
+                    <Text variant="heading-6">{`Archived ${new Date(batch.archivedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`}</Text>
                     <span className={styles.count}>
                         {batch.tasks.length === 1 ? '1 task' : `${batch.tasks.length} tasks`}
                     </span>
                 </header>
 
-                <ul className={styles.rows}>
+                <GridList aria-label="Archived tasks" className={styles.rows} keyboardNavigationBehavior="tab">
                     {rows.map(({ task, depth, hasChildren, collapsed }) => (
-                        <li
+                        <GridListItem
+                            id={task.id}
+                            textValue={`${task.key} ${task.title}`}
+                            onAction={() => onOpen(task.id)}
                             key={task.id}
                             className={styles.row}
                             data-archived-task={task.id}
@@ -170,7 +174,7 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
                             data-depth={depth}
                             style={{ '--depth': depth } as CSSProperties}
                         >
-                            <span className={styles.fold}>
+                            <RowControls slot="startAffix" className={styles.fold}>
                                 {hasChildren && (
                                     <FoldButton
                                         size="xxs"
@@ -179,23 +183,16 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
                                         onToggle={() => toggle(task.id)}
                                     />
                                 )}
-                            </span>
-                            <button
-                                type="button"
-                                className={styles.open}
-                                data-archive-open
-                                aria-current={task.id === openId || undefined}
-                                onClick={() => onOpen(task.id)}
-                                title={task.title}
-                            >
+                            </RowControls>
+                            <span slot="label" className={styles.open} data-archive-open title={task.title}>
                                 <span className={styles.key}>{task.key}</span>
                                 <span className={styles.title}>{task.title}</span>
-                            </button>
-                            <TaskLabelChips task={task} />
-                            <span className={styles.status}>
-                                <StatusPill status={statuses.find(status => status.id === task.statusId)} />
+                                <TaskLabelChips task={task} />
+                                <span className={styles.status}>
+                                    <StatusPill status={statuses.find(status => status.id === task.statusId)} />
+                                </span>
                             </span>
-                            <span className={styles.action}>
+                            <RowControls slot="endAffix" className={styles.action}>
                                 {depth === 0 && offersRestore(task, id => project.tasks.has(id)) && (
                                     <Button
                                         size="xs"
@@ -209,10 +206,10 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
                                         Restore
                                     </Button>
                                 )}
-                            </span>
-                        </li>
+                            </RowControls>
+                        </GridListItem>
                     ))}
-                </ul>
+                </GridList>
             </section>
         );
     };
@@ -224,7 +221,15 @@ export function ArchiveView({ statuses, openId, onOpen, pageSize = ARCHIVE_PAGE_
             </div>
 
             <footer className={styles.foot}>
-                <Text color="secondary">{countLine(state.tasks.length, state.total)}</Text>
+                {state.hasMore && (
+                    <Text color="secondary">
+                        {state.isTotalKnown
+                            ? `Showing ${state.tasks.length} of ${state.total}`
+                            : `Showing ${state.tasks.length}`}
+                    </Text>
+                )}
+                {search && <Text color="secondary">Search matches loaded tasks</Text>}
+                {batches.length === 0 && <Text color="secondary">No archived tasks match</Text>}
                 {state.moreFailed !== undefined && (
                     <Text color="secondary" role="alert">{`Couldn't load more. ${state.moreFailed}`}</Text>
                 )}

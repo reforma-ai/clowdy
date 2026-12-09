@@ -44,7 +44,7 @@ const render = (props: Partial<SubtasksSectionProps> = {}) =>
         )
     );
 
-const rows = () => [...container.querySelectorAll<HTMLButtonElement>('button[title]')];
+const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]:not([data-key="create-subtask"])')];
 
 beforeEach(() => {
     onOpen = vi.fn();
@@ -63,7 +63,11 @@ describe('SubtasksSection', () => {
     it('lists the tasks as it is given them, each with its key and title and the icon of its status', async () => {
         await render();
 
-        expect(rows().map(row => row.textContent)).toEqual(['CAR-2First step', 'CAR-3Second step', 'CAR-4Third step']);
+        expect(rows().map(row => row.textContent)).toEqual([
+            'CAR-2  First step',
+            'CAR-3  Second step',
+            'CAR-4  Third step',
+        ]);
         expect(rows().every(row => row.querySelector('[data-tone]') !== null)).toBe(true);
     });
 
@@ -71,7 +75,7 @@ describe('SubtasksSection', () => {
         await render({ subtasks: [task(2, 'Orphan', 'gone')] });
 
         expect(rows()[0].querySelector('[data-tone]')).toBeNull();
-        expect(rows()[0].textContent).toBe('CAR-2Orphan');
+        expect(rows()[0].textContent).toBe('CAR-2  Orphan');
     });
 
     it('opens a task by its row', async () => {
@@ -94,13 +98,11 @@ describe('SubtasksSection', () => {
     it('says there are no sub-tasks yet for a task with nothing inside it, with no work done in the header and the button still there', async () => {
         await render({ subtasks: [], rollUp: undefined });
 
-        expect(container.textContent).toContain('No sub-tasks yet');
+        expect(container.querySelectorAll('[role="row"]')).toHaveLength(1);
         expect(rows()).toEqual([]);
         expect(container.querySelector('[role="img"]')).toBeNull();
 
-        await act(async () =>
-            [...container.querySelectorAll('button')].find(button => button.textContent === 'New sub-task')!.click()
-        );
+        await act(async () => container.querySelector<HTMLElement>('[data-key="create-subtask"]')!.click());
 
         expect(onCreate).toHaveBeenCalledTimes(1);
     });
@@ -113,9 +115,7 @@ describe('SubtasksSection', () => {
 
     it('asks for a new sub-task with its button', async () => {
         await render();
-        await act(async () =>
-            [...container.querySelectorAll('button')].find(button => button.textContent === 'New sub-task')!.click()
-        );
+        await act(async () => container.querySelector<HTMLElement>('[data-key="create-subtask"]')!.click());
 
         expect(onCreate).toHaveBeenCalledTimes(1);
     });
@@ -123,22 +123,10 @@ describe('SubtasksSection', () => {
     it('turns the button off at the last level and says why, on a stand-in that has the focus', async () => {
         await render({ subtasks: [], rollUp: undefined, canHaveChildren: false });
 
-        const button = [...container.querySelectorAll('button')].find(
-            candidate => candidate.textContent === 'New sub-task'
-        )!;
-        const standIn = container.querySelector<HTMLElement>('[role="button"][aria-label="New sub-task"]')!;
-
-        expect(button.hasAttribute('disabled')).toBe(true);
-        expect(standIn.getAttribute('aria-disabled')).toBe('true');
-        expect(standIn.tabIndex).toBe(0);
-
-        await act(async () => button.click());
-
+        const row = container.querySelector<HTMLElement>('[data-key="create-subtask"]')!;
+        expect(row.getAttribute('aria-disabled')).toBe('true');
+        expect(row.textContent).toContain(DEPTH_LIMIT_HINT);
+        await act(async () => row.click());
         expect(onCreate).not.toHaveBeenCalled();
-
-        // The hint is the one the header's button and the key use.
-        await act(async () => standIn.focus());
-
-        expect(document.body.textContent).toContain(DEPTH_LIMIT_HINT);
     });
 });

@@ -23,6 +23,7 @@ import {
     type WebContents,
 } from 'electron';
 
+import { BACKEND_CHANNELS } from '../shared/backends';
 import { IPC_CHANNELS, type UpdateStatus } from '../shared/bridge';
 import { browserAddress } from '../shared/browser';
 import { parseDownloadPreferences } from '../shared/browserDownloads';
@@ -38,6 +39,7 @@ import { REMOTE_CHANNELS } from '../shared/remote';
 import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
+import { createBackendService } from './backends';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import { attachAnnotationSurface, registerAnnotationSurfaceIpc } from './browser/annotationSurface';
 import { BrowserViews } from './browser/browser';
@@ -66,6 +68,7 @@ import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
+import { directInterfaces } from './directInterfaces';
 import { registerIpc } from './ipc';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { attachNativeScroll } from './nativeScroll';
@@ -670,6 +673,23 @@ function start(): void {
             return undefined;
         });
         const context = currentContext(runtime);
+        // The collaboration backends: saved remote ones now, the local one once the daemon is looked for (below).
+        const backends = await createBackendService({
+            dir: path.join(app.getPath('userData'), 'backends'),
+            runtime,
+            bundleVersion: bundle.dir && bundle.version > 0 ? String(bundle.version) : undefined,
+            daemon: context,
+            remoteActive: () => remote.source() !== 'local',
+            storage: safeStorage,
+            log: message => console.info(`[backends] ${message}`),
+        });
+
+        backends.onChange(connections =>
+            BrowserWindow.getAllWindows()
+                .filter(window => !window.isDestroyed() && isTrustedUrl(window.webContents.getURL(), trustedOrigin))
+                .forEach(window => window.webContents.send(BACKEND_CHANNELS.changed, connections))
+        );
+
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const nativeComputer = new NativeComputer();
         const browserControl = new BrowserControl(
@@ -787,6 +807,23 @@ function start(): void {
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;
 
+        const directRequest = async (path: string, input?: object) => {
+            const info = await attachDaemon(context);
+            if (!info) throw new Error('Could not reach this computer’s daemon');
+            const response = await fetch(`http://127.0.0.1:${info.port}/v1/local/direct${path}`, {
+                method: path ? 'POST' : 'GET',
+                headers: { authorization: `Bearer ${info.token}`, 'content-type': 'application/json' },
+                ...(input && { body: JSON.stringify(input) }),
+                redirect: 'error',
+                signal: AbortSignal.timeout(5000),
+            });
+            if (!response.ok) {
+                const body = await response.json().catch(() => null);
+                const reason = body?.error?.message ?? body?.error;
+                throw new Error(typeof reason === 'string' ? reason : 'Could not update incoming access');
+            }
+            return response.status === 204 ? undefined : response.json();
+        };
         registerIpc(ipcMain, trustedOrigin, {
             setThemeSource: theme => {
                 nativeTheme.themeSource = theme;
@@ -803,6 +840,14 @@ function start(): void {
 
                 return info && daemonAddress(info);
             },
+            localDirectAddress: async () => (await attachDaemon(context))?.directAddress,
+            localDirectStatus: () => directRequest(''),
+            localDirectInterfaces: async () => directInterfaces(),
+            enableLocalDirectAccess: input => directRequest('/enable', input),
+            rotateLocalDirectKey: () => directRequest('/rotate'),
+            revokeLocalDirectAccess: async () => {
+                await directRequest('/revoke');
+            },
             ready: () => ota.ready(),
             restartToUpdate: () => ota.restart(),
             getUpdateStatus: () => ({ ...updateStatus }),
@@ -813,6 +858,7 @@ function start(): void {
             writeClipboardFiles: clipboardFiles.write,
             pasteClipboardFiles: clipboardFiles.paste,
             remote,
+            backends,
         });
 
         /**
@@ -854,6 +900,9 @@ function start(): void {
         const remoteSettled = remote.launch(REMOTE_LAUNCH_TIMEOUT_MS);
         // Without a runtime the app still joins a daemon that is running; when it cannot, the runtime's failure is the reason shown.
         const { error: daemonError, ours } = await connectDaemon(context, keeper);
+
+        // In the background: the window does not wait for the local backend, and a failure only shows in its connection.
+        void backends.start();
 
         if (
             !(await settleAtLaunch(remote, await remoteSettled, {

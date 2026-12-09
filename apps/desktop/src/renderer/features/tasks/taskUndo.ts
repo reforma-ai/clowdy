@@ -11,7 +11,16 @@ import type { ProjectState, RootStore } from '../../stores';
 type TaskUpdate = Extract<CommandInput, { type: 'task.update' }>;
 
 /** The fields `task.update` changes, which are the ones an undo puts back. */
-const FIELDS = ['title', 'description', 'statusId', 'dependsOn', 'parentId', 'references', 'labelIds'] as const;
+const FIELDS = [
+    'title',
+    'description',
+    'statusId',
+    'dependsOn',
+    'parentId',
+    'references',
+    'labelIds',
+    'assigneeUserId',
+] as const;
 
 type Field = (typeof FIELDS)[number];
 
@@ -19,7 +28,10 @@ type Field = (typeof FIELDS)[number];
  * The values of the fields, as `task.update` names them: `parentId` is `null` for a task that is a root, which is how the command detaches one, and `references` and `labelIds`
  * are `[]` for a task with none, since the command takes an absent list for "leave it".
  */
-type Fields = Partial<Pick<Task, Exclude<Field, 'parentId'>>> & { parentId?: TaskId | null };
+type Fields = Partial<Pick<Task, Exclude<Field, 'parentId' | 'assigneeUserId'>>> & {
+    parentId?: TaskId | null;
+    assigneeUserId?: string | null;
+};
 
 /** How long the offer to undo stays: longer than a plain toast, because it is a button the person has to reach for. */
 const UNDO_TOAST_MS = 5000;
@@ -39,7 +51,7 @@ interface Change {
  * Labels are listed in the order they were put on, so their order counts too, and a task with none holds nothing where the command says `[]`. Other fields compare as they are.
  */
 function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
-    if (field === 'parentId') return (a ?? null) === (b ?? null);
+    if (field === 'parentId' || field === 'assigneeUserId') return (a ?? null) === (b ?? null);
 
     if (field === 'references') {
         const x = (a ?? []) as TaskReference[];
@@ -78,8 +90,8 @@ function changeOf(input: TaskUpdate, task: Task | undefined): Change | null {
 
         // A root is `null`, so putting it back detaches the task: an absent `parentId` would leave it where it is. The same for the list of a task with no references.
         const previous =
-            field === 'parentId'
-                ? (task.parentId ?? null)
+            field === 'parentId' || field === 'assigneeUserId'
+                ? (task[field] ?? null)
                 : field === 'references'
                   ? (task.references ?? [])
                   : field === 'labelIds'
@@ -120,6 +132,7 @@ function describeChanges(project: ProjectState, changes: readonly Change[]): str
     if (field === 'parentId') return `Parent of ${subject} changed`;
     if (field === 'references') return `References of ${subject} changed`;
     if (field === 'labelIds') return `Labels of ${subject} changed`;
+    if (field === 'assigneeUserId') return `Assignee of ${subject} changed`;
 
     // Every task moved to the same status, which is then worth naming. A selection that steps along the workflow ends in several.
     const targets = new Set(changes.map(change => change.after.statusId));
@@ -174,7 +187,7 @@ async function restore(
     if (fresh.length === 0) return false;
 
     const inputs: TaskUpdate[] = fresh.map(({ taskId, before }) => ({ type: 'task.update', taskId, ...before }));
-    const results = await sendEach(root, inputs);
+    const results = await sendEach(root, inputs, project);
     const restored = results.filter(result => result.ok).length;
 
     if (stale.length === 0 && restored === inputs.length) showUndone(label);
@@ -329,7 +342,7 @@ export async function sendWithUndo(
     const pending = inputs.map(input =>
         input.type === 'task.update' ? changeOf(input, project.tasks.get(input.taskId)) : null
     );
-    const results = await sendEach(root, inputs);
+    const results = await sendEach(root, inputs, project);
     const changes = pending.flatMap((change, index) => (change && results[index]?.ok ? [change] : []));
 
     if (changes.length > 0) record(root, project, stack, changes);

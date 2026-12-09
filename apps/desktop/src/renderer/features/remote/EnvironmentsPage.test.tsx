@@ -316,14 +316,14 @@ describe('Environments page', () => {
         expect(buttonNamed(shown, 'Remove Build server')).toBeDefined();
     });
 
-    it('shows the command to run on the server when no daemon answers, and a way to set a server up', async () => {
+    it('shows recovery help when no daemon answers without global setup instructions', async () => {
         await draw(stateOf('env_build', { state: 'failed', failure: 'no-daemon', message: 'no daemon.json' }));
 
         expect(card('Build server').querySelector('[aria-label="Command"]')?.textContent).toBe(
             '~/.local/bin/clowdy-server status'
         );
 
-        expect(container.querySelector('a[href*="apps/daemon/server/README.md#install"]')).not.toBeNull();
+        expect(container.querySelector('a[href*="apps/daemon/server/README.md#install"]')).toBeNull();
     });
 
     it('does not offer a reinstall command on a version mismatch', async () => {

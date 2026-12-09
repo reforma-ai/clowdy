@@ -130,7 +130,7 @@ const GROUPS: FormatAction[][] = [
 ];
 
 /** Block and inline formatting for {@link MarkdownEditor}, with the state at the cursor. */
-export function MarkdownToolbar({ editor }: { editor: Editor }) {
+export function MarkdownToolbar({ editor, compact = false }: { editor: Editor; compact?: boolean }) {
     const state = useEditorState({
         editor,
         selector: ({ editor: current }) => ({
@@ -144,7 +144,13 @@ export function MarkdownToolbar({ editor }: { editor: Editor }) {
     return (
         <Toolbar aria-label="Formatting" className={styles.toolbar}>
             <MenuTrigger>
-                <Button variant="filling" color="secondary" size="sm" aria-label="Text style" tooltip="Text style">
+                <Button
+                    variant="filling"
+                    color="secondary"
+                    size={compact ? 'xs' : 'sm'}
+                    aria-label="Text style"
+                    tooltip="Text style"
+                >
                     <StyleIcon />
                     <ChevronDown />
                 </Button>
@@ -179,7 +185,7 @@ export function MarkdownToolbar({ editor }: { editor: Editor }) {
             <For each={GROUPS}>
                 {(group, groupIndex) => (
                     <Fragment key={group[0]!.label}>
-                        <Separator orientation="vertical" spacing="xxs" />
+                        {!compact && <Separator orientation="vertical" spacing="xxs" />}
 
                         <For each={group}>
                             {(action, index) => (
@@ -187,7 +193,7 @@ export function MarkdownToolbar({ editor }: { editor: Editor }) {
                                     key={action.label}
                                     variant="filling"
                                     color="secondary"
-                                    size="sm"
+                                    size={compact ? 'xs' : 'sm'}
                                     iconOnly
                                     aria-label={action.label}
                                     tooltip={tooltipWithHotkey(action.label, action.hotkey)}
@@ -202,13 +208,13 @@ export function MarkdownToolbar({ editor }: { editor: Editor }) {
                 )}
             </For>
 
-            <Separator orientation="vertical" spacing="xxs" />
+            {!compact && <Separator orientation="vertical" spacing="xxs" />}
 
             <PopoverTrigger>
                 <Button
                     variant="filling"
                     color="secondary"
-                    size="sm"
+                    size={compact ? 'xs' : 'sm'}
                     iconOnly
                     aria-label="Link"
                     tooltip="Link"

@@ -1,0 +1,11 @@
+.list {
+    max-height: 22rem;
+    overflow-y: auto;
+}
+
+.dot {
+    width: var(--spacing-md);
+    height: var(--spacing-md);
+    border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}

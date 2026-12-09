@@ -17,6 +17,7 @@ import {
 } from '../changes/sourceControlPreferences';
 import { BranchPrefixRow } from './BranchPrefixRow';
 import { GitHubSection } from './github/GitHubSection';
+import { WorktreeStartRow } from './WorktreeStartRow';
 
 import type { CommitMessageProvider } from '@clowdy/protocol';
 
@@ -192,7 +193,8 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title="New worktrees">
-                <SettingsLayout.Card>
+                <SettingsLayout.Card divided>
+                    <WorktreeStartRow />
                     <BranchPrefixRow />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>

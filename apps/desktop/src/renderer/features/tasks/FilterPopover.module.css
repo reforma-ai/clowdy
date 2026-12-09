@@ -1,50 +1,8 @@
 @reference '@clowdy/styles/rulesets';
 
-.body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-lg);
-    padding: var(--spacing-md);
-}
-
-.group {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-md);
-}
-
-.heading {
-    @ruleset typography-text-xs;
-
-    color: var(--color-secondary-muted-text);
-    font-weight: 500;
-}
-
-.agents {
-    max-height: 12rem;
-    overflow-y: auto;
-}
-
-.option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md);
-    width: 100%;
-    min-width: 0;
-}
-
-.optionLabel {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-md);
-    min-width: 0;
-}
-
-.none {
-    @ruleset typography-text-sm;
-
-    color: var(--color-secondary-muted-text);
+/* The count sits in the trigger's flow; on the icon alone it rides the top end corner. */
+.trigger {
+    position: relative;
 }
 
 .count {
@@ -60,4 +18,69 @@
     background-color: var(--color-primary);
     color: var(--color-primary-content);
     font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+
+.count[data-compact] {
+    position: absolute;
+    top: calc(-1 * var(--spacing-xs));
+    right: calc(-1 * var(--spacing-xs));
+    min-width: var(--spacing-14);
+    height: var(--spacing-14);
+    padding-inline: var(--spacing-2);
+    box-shadow: 0 0 0 var(--spacing-2) var(--color-surface);
+    font-size: var(--text-xxs);
+}
+
+.list {
+    padding: var(--spacing-xs);
+}
+
+/* Every option's icon in the same 14px box, so the names line up. */
+.icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-secondary-muted-text);
+}
+
+.nobody {
+    opacity: 0.6;
+}
+
+.end {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.matches {
+    @ruleset typography-text-sm;
+
+    color: var(--color-secondary-muted-text);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The check keeps its room when off, so the counts of chosen and unchosen options line up. */
+.check {
+    flex-shrink: 0;
+    color: var(--color-text);
+    visibility: hidden;
+}
+
+.check[data-on] {
+    visibility: visible;
+}
+
+.footer {
+    display: flex;
+    padding: var(--spacing-xs);
+    border-top: 1px solid var(--color-secondary-muted);
+}
+
+.clear {
+    flex: 1;
 }

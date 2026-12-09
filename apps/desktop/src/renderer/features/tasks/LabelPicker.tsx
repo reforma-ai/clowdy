@@ -20,6 +20,8 @@ export interface LabelPickerProps {
     /** Puts the task's labels as this whole list. */
     onChange: (labelIds: TaskLabelId[]) => void;
     onClose: () => void;
+    /** The person may make, change and delete labels. Off for a Space of a backend, which makes labels by name when a task carries one it lacks. On when absent. */
+    canAdminister?: boolean;
 }
 
 /**
@@ -29,20 +31,20 @@ export interface LabelPickerProps {
 function labelOptions(
     labels: readonly TaskLabel[],
     typed: string,
-    onEdit: (labelId: TaskLabelId) => void
+    onEdit: ((labelId: TaskLabelId) => void) | undefined
 ): PickerOption[] {
     const options: PickerOption[] = labels.map(label => ({
         id: label.id,
         label: label.name,
         icon: <LabelDot color={label.color} />,
-        action: (
+        action: onEdit && (
             <RowControls>
                 <RowActionButton icon={<Edit />} label={`Edit label ${label.name}`} onPress={() => onEdit(label.id)} />
             </RowControls>
         ),
     }));
 
-    if (typed !== '' && !labelNamed(labels, typed))
+    if (onEdit && typed !== '' && !labelNamed(labels, typed))
         options.push({ id: CREATE_LABEL, label: `Create label "${typed}"`, icon: <Plus aria-hidden /> });
 
     return options;
@@ -53,7 +55,7 @@ function labelOptions(
  * words that are no label's name offer **Create label**, which makes the label and then puts it on the task, and says the daemon's refusal in the picker (a name too long, say). The
  * button at the end of a row opens that label's form in the same popover (`LabelForm`). The labels are put on by the owner's `onChange`, which sends the whole new list.
  */
-export function LabelPicker({ anchor, labelIds, onChange, onClose }: LabelPickerProps) {
+export function LabelPicker({ anchor, labelIds, onChange, onClose, canAdminister = true }: LabelPickerProps) {
     const root = useRootStore();
     const project = useProjectState();
     const [query, setQuery] = useState('');
@@ -62,15 +64,19 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose }: LabelPicker
     const anchorRef = useMemo(() => ({ current: anchor }), [anchor]);
     const typed = query.trim();
     const options = useMemo(
-        () => labelOptions(project.labels, typed, setEditing),
+        () => labelOptions(project.labels, typed, canAdminister ? setEditing : undefined),
         // `project.labels` is replaced whole on each label event.
-        [project.labels, typed]
+        [project.labels, typed, canAdminister]
     );
     // A label that went away while its form was open leaves the list on show.
     const label = editing === null ? undefined : project.labelById.get(editing);
 
     const create = async (name: string) => {
-        const result = await root.command({ type: 'task.label.create', projectId: project.id, name });
+        const result = await root.commandForProject(project, {
+            type: 'task.label.create',
+            projectId: project.id,
+            name,
+        });
 
         if (!result.ok) return setError(result.error.message);
 
@@ -111,8 +117,9 @@ export function LabelPicker({ anchor, labelIds, onChange, onClose }: LabelPicker
                     <PickerList
                         options={options}
                         selectedIds={labelIds}
+                        empty={canAdminister ? 'Type a name to create a label' : 'No labels found'}
                         aria-label="Labels"
-                        placeholder="Find or create a label…"
+                        placeholder={canAdminister ? 'Find or create a label…' : 'Find a label…'}
                         onQueryChange={value => {
                             setQuery(value);
                             setError(undefined);

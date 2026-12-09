@@ -11,7 +11,7 @@ import {
     STOPPED_TOOL,
 } from '@clowdy/protocol';
 
-import { chatIsBeingEmptied } from '../db/appSettings';
+import { chatIsBeingEmptied, readWorktreeStart } from '../db/appSettings';
 import { getChat, listChats } from '../db/chats';
 import { getProject } from '../db/projects';
 import { getRunWork } from '../db/runs';
@@ -329,7 +329,9 @@ export interface RepositoryFacts {
     head?: Head;
     /** The branches by ref, local (`refs/heads/…`) and the remotes' (`refs/remotes/…`). */
     refs: ReadonlySet<string>;
-    /** The base of a worktree whose choice names none, as `baseOf` says it. */
+    /** An explicitly requested full commit ID, verified locally before the creation transaction. */
+    verifiedBaseCommit?: string;
+    /** The folder's configured comparison base, as `baseOf` says it. */
     base?: string;
     /** The worktrees `git worktree list` names: an existing one a chat picks has to be one of them. */
     worktrees: readonly ListedWorktree[];
@@ -361,7 +363,11 @@ async function readHead(path: string): Promise<Head | undefined> {
 }
 
 /** Reads `RepositoryFacts` of the folder with the async git. */
-export async function readRepository(folder: ProjectFolder): Promise<RepositoryFacts> {
+export async function readRepository(folder: ProjectFolder, requestedBase?: string): Promise<RepositoryFacts> {
+    const verifiedBaseCommit =
+        requestedBase && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(requestedBase)
+            ? await gitLine(folder.path, ['rev-parse', '--verify', '--end-of-options', `${requestedBase}^{commit}`])
+            : undefined;
     const [top, head, refs, base, worktrees] = await Promise.all([
         gitLine(folder.path, ['rev-parse', '--show-toplevel']),
         readHead(folder.path),
@@ -375,20 +381,11 @@ export async function readRepository(folder: ProjectFolder): Promise<RepositoryF
         root: top !== undefined && samePlace(top, folder.path),
         ...(head && { head }),
         refs: parseRefs(refs ?? ''),
+        ...(verifiedBaseCommit &&
+            verifiedBaseCommit.toLowerCase() === requestedBase?.toLowerCase() && { verifiedBaseCommit }),
         ...(base !== undefined && { base }),
         worktrees: parseWorktrees(worktrees ?? ''),
     };
-}
-
-/** Where the worktree at `path` has HEAD, when it is there and the root of a checkout: what a thread of a chat that works in it starts from (`threadBase`). */
-export async function readWorktreeHead(path: string): Promise<Head | undefined> {
-    if (!existsSync(path)) {
-        return undefined;
-    }
-
-    const [top, head] = await Promise.all([gitLine(path, ['rev-parse', '--show-toplevel']), readHead(path)]);
-
-    return top !== undefined && samePlace(top, path) ? head : undefined;
 }
 
 /*
@@ -416,7 +413,7 @@ const baseRefs = (base: string): [ref: string, remote: boolean][] => [
 ];
 
 /** A base that is a commit's hash (the short one a detached HEAD gives). */
-const isHash = (text: string): boolean => /^[0-9a-f]{7,40}$/i.test(text);
+const isHash = (text: string): boolean => /^(?:[0-9a-f]{7,40}|[0-9a-f]{64})$/i.test(text);
 
 /** What a base names: the commit, and whether it is a remote's branch (which a worktree fetches first). */
 interface ResolvedBase {
@@ -429,6 +426,7 @@ function hasBase(repository: RepositoryFacts, base: string): boolean {
     const { head } = repository;
 
     return (
+        repository.verifiedBaseCommit?.toLowerCase() === base.toLowerCase() ||
         baseRefs(base).some(([ref]) => repository.refs.has(ref)) ||
         (isHash(base) && head?.detached === true && head.commit.startsWith(base.toLowerCase()))
     );
@@ -436,6 +434,12 @@ function hasBase(repository: RepositoryFacts, base: string): boolean {
 
 /** A base resolved in the repository when the worktree is made. A hash is any commit of it: it was checked when the chat was made. */
 async function resolveBase(folder: string, base: string): Promise<ResolvedBase | undefined> {
+    if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(base)) {
+        const commit = (
+            await gitOutput(folder, ['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`])
+        )?.trim();
+        return commit?.toLowerCase() === base.toLowerCase() ? { commit, remote: false } : undefined;
+    }
     for (const [ref, remote] of baseRefs(base)) {
         const found = (await gitOutput(folder, ['show-ref', '--verify', '--hash', ref]))?.trim();
 
@@ -499,7 +503,7 @@ export async function createStandaloneWorktree(
 
     return exclusive(store, pathKey(path), undefined, async () => {
         const gitWarning = await exclusive(store, `repository:${pathKey(root)}`, undefined, async () => {
-            const base = await baseOf(folder);
+            const base = defaultWorktreeBase(store, await readRepository(folder));
             const start = base && (await resolveBase(root, base));
 
             if (!base || !start) throw invalid('The repository has no commit to start a worktree from');
@@ -543,7 +547,17 @@ export async function createStandaloneWorktree(
             try {
                 await mustGit(
                     root,
-                    ['-c', 'core.longpaths=true', 'worktree', 'add', '-b', branch, '--', path, start.commit],
+                    [
+                        '-c',
+                        'core.longpaths=true',
+                        'worktree',
+                        'add',
+                        '-b',
+                        branch,
+                        '--',
+                        path,
+                        `${start.commit}^{commit}`,
+                    ],
                     { log },
                     ADD_TIMEOUT_MS,
                     'create the worktree'
@@ -681,6 +695,19 @@ function dropIdleWorkspaces(store: Store, projectId: string, now: number): void 
     }
 }
 
+/** A detached or missing checkout falls back to the configured repository base. */
+export function defaultWorktreeBase(store: Store, repository: RepositoryFacts): string | undefined {
+    const head = repository.head;
+    if (
+        readWorktreeStart(store.db) === 'checkout' &&
+        head &&
+        !head.detached &&
+        repository.refs.has(`refs/heads/${head.branch}`)
+    )
+        return head.branch;
+    return repository.base;
+}
+
 function createNewWorkspace(
     store: Store,
     config: Pick<Config, 'workspacesDir'>,
@@ -698,7 +725,7 @@ function createNewWorkspace(
         throw invalid(problem);
     }
 
-    const base = choice.base ?? repository.base;
+    const base = choice.base ?? defaultWorktreeBase(store, repository);
 
     if (!base) {
         throw invalid('The repository has no commit to start a worktree from');
@@ -1058,71 +1085,6 @@ export function inheritWorkspace(
     return toChatWorkspace(record);
 }
 
-/**
- * The base of a thread's own worktree when its parent works in `workspace`: the branch the parent's worktree has checked out now (an agent may have switched
- * since the row recorded one, and the work is on the branch it is on), read as an exact local ref (every worktree of a repository shares its branches), so the
- * thread starts from what the parent has committed there. When the parent's worktree is not there to ask, the recorded branch stands in. A parent whose worktree
- * is not made yet has no branch: it will be made from its own base and nothing is committed in it, so that base is the same commit. Anything else (a detached
- * HEAD, a branch the repository no longer has) is `invalid` with nothing made, since a thread started from some other commit would work on a tree without the
- * parent's work. `repository` is what was read of the worktree's folder, and `head` of the worktree itself (`readWorktreeHead`), before the transaction.
- */
-export function threadBase(
-    store: Store,
-    project: Project,
-    workspace: ChatWorkspace,
-    repository: RepositoryFacts,
-    head: Head | undefined
-): string {
-    const folder = project.folders.find(candidate => candidate.id === workspace.folderId);
-
-    if (!folder) {
-        throw invalid('The folder of your worktree is no longer part of the space');
-    }
-
-    if (repository.path !== folder.path) {
-        throw conflict('The folder changed while its repository was read: try again');
-    }
-
-    if (head?.detached || (head === undefined && workspace.branch === undefined)) {
-        throw invalid(
-            'Your worktree is on a detached HEAD, so there is no branch of yours to start the thread from: name the branch to start it from with base'
-        );
-    }
-
-    const branch = head?.branch ?? workspace.branch;
-
-    if (branch !== undefined && repository.refs.has(`refs/heads/${branch}`)) {
-        return branch;
-    }
-
-    const base = getWorkspace(store.db, workspace.id)?.base;
-
-    if (!workspace.ready && base !== undefined) {
-        return base;
-    }
-
-    throw invalid(
-        `Your branch ${branch} is not in the repository any more, so there is nothing to start the thread from`
-    );
-}
-
-/**
- * The branch a folder's own checkout has now, which a thread made for a parent that works there starts from: what the parent has committed on it, and not the repository's
- * default branch. `undefined` for a checkout on a detached HEAD or with no commit, whose base is the folder's own (`createWorkspace` picks it). `invalid` for a folder that is no
- * repository's root, as `createWorkspace` would. `repository` is what was read of the folder before (`readRepository`).
- */
-export function checkoutBranch(
-    project: Project,
-    folderId: string | undefined,
-    repository: RepositoryFacts
-): string | undefined {
-    repositoryFolder(project, folderId, repository);
-
-    const { head } = repository;
-
-    return head && !head.detached ? head.branch : undefined;
-}
-
 /** Whether a chat's first turn (or a later one) has to run `Prepare workspace`: the worktree is not set up yet, or Clowdy made it and it is gone from the disk. */
 export function needsPreparing(workspace: Pick<ChatWorkspace, 'path' | 'managed' | 'ready'>): boolean {
     return !workspace.ready || (workspace.managed && !existsSync(workspace.path));
@@ -1337,7 +1299,7 @@ export async function ensureWorktree(options: EnsureWorktreeOptions): Promise<'t
                 'core.longpaths=true',
                 'worktree',
                 'add',
-                ...(commit ? ['-b', branch, path, commit] : [path, branch]),
+                ...(commit ? ['-b', branch, path, `${commit}^{commit}`] : [path, branch]),
             ],
             options,
             ADD_TIMEOUT_MS,

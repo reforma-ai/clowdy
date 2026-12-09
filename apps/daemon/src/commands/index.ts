@@ -1,4 +1,5 @@
-import { writeBranchPrefix, writeDelegation, writeThreadLimit } from '../db/appSettings';
+import { writeBranchPrefix, writeDelegation, writeThreadLimit, writeWorktreeStart } from '../db/appSettings';
+import { listProjects } from '../db/projects';
 import { writeWorkflowConcurrency } from '../db/workflowSettings';
 import { CommandError, errorMessage } from '../errors';
 import { agentsHandlers } from './agents';
@@ -20,6 +21,13 @@ const handlers: Handlers = {
     'settings.setThreadLimit': ({ store }, { key, value }) => ({ value: writeThreadLimit(store.db, key, value) }),
     'settings.setDelegation': ({ store }, { settings }) => ({ settings: writeDelegation(store.db, settings) }),
     'settings.setBranchPrefix': ({ store }, { prefix }) => ({ prefix: writeBranchPrefix(store.db, prefix) }),
+    'settings.setWorktreeStart': ({ store }, { value }) => {
+        const saved = writeWorktreeStart(store.db, value);
+        for (const project of listProjects(store.db)) {
+            store.emit(project.id, { type: 'settings.worktreeStart.changed', value: saved });
+        }
+        return { value: saved };
+    },
     ...projectHandlers,
     ...chatHandlers,
     ...taskHandlers,

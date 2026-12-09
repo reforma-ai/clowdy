@@ -51,10 +51,10 @@ export function DraftChat({
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
-    // What the project asks a new chat to start with, or the app's choice where it follows the app; what neither names starts where the last chat left off. A page opened for an
+    // What Settings > Chat asks a new chat to start with; what it leaves out starts where the last chat left off. A page opened for an
     // agent (a hand-off to another one, `ui.draftEngine`) starts on it, whatever those say; the person's own pick in the box comes before all of them.
     const defaults = {
-        ...startingChoice(project.project.settings, newChatDefaults),
+        ...startingChoice(newChatDefaults),
         ...(ui.draftEngine && { engine: ui.draftEngine }),
     };
     const composer = useRef<ComposerHandle>(null);
@@ -254,6 +254,7 @@ export function DraftChat({
                                         />
                                     )}
                                     <WorkspaceChips
+                                        worktreeStart={root.worktreeStart}
                                         folderHead={folderHead}
                                         workspaceHead={workspaceHead}
                                         onOpen={() => refreshFolderGit(project.id, target.folder.id)}

@@ -164,7 +164,7 @@ export function pickDefaultBranch(
 }
 
 /**
- * The ref a new worktree of the folder's repository starts from: the branch `origin/HEAD` names (`main`, `master`, `next`… as the remote has it), else `origin/main` or
+ * The repository's default branch: the branch `origin/HEAD` names (`main`, `master`, `next`… as the remote has it), else `origin/main` or
  * `origin/master`, else a local `main` or `master`, else the branch that is checked out (a short hash on a detached HEAD). Nothing in a repository with no commit.
  * Only refs the repository already has are read: there is no fetch, so `origin/HEAD` is what the last clone or fetch left. The answer is a short name, not a ref git can
  * always take bare (a tag may be called `main` too): whoever starts a worktree from it spells it `refs/heads/<name>` or `refs/remotes/<name>`.
@@ -194,7 +194,7 @@ export function pickBase(
 }
 
 /**
- * The ref a new worktree of the project's folder starts from: the folder's own `settings.baseBranch` when its repository has that branch (local or a remote's), else
+ * The folder's configured comparison base: the folder's own `settings.baseBranch` when its repository has that branch (local or a remote's), else
  * `defaultBranchOf`. Like it, a short name that whoever starts a worktree spells `refs/heads/<name>` or `refs/remotes/<name>`, nothing in a repository with no commit, and
  * no network.
  */

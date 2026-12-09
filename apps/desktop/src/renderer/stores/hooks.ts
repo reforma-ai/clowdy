@@ -1,4 +1,3 @@
-import { mainFolder } from '@clowdy/protocol';
 import { createContext, use, useEffect } from 'react';
 
 import type { AgentInfo, Chat, Project, RunId } from '@clowdy/protocol';
@@ -110,11 +109,11 @@ export function useAgentModels(agentId: string | undefined): AgentModelList | un
  */
 export function useProjectIcon(project: Project): string | undefined {
     const icons = useRootStore().projectIcons;
-    const folder = mainFolder(project).path;
+    const folder = project.folders[0]?.path;
     const wanted = icons.wantsFound(project);
 
     useEffect(() => {
-        if (wanted) void icons.load(project.id, folder);
+        if (wanted && folder !== undefined) void icons.load(project.id, folder);
     }, [icons, project.id, folder, wanted]);
 
     return icons.src(project);

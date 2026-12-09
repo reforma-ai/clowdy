@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 
 import { clearChatFolders, getChat, getChatLastRun, setChatLastRun, upsertChat } from '../src/db/chats';
 import { openDatabase } from '../src/db/connection';
@@ -48,6 +49,32 @@ const tables = (db: Database) =>
 const version = (db: Database) => (db.query('PRAGMA user_version').get() as { user_version: number }).user_version;
 
 describe('migrations', () => {
+    test('version 56 preserves old tasks and keeps a human assignment across reopen', () => {
+        const path = join(tempDir(), 'clowdy.db');
+        const before = openDatabase(
+            path,
+            MIGRATIONS.filter(migration => migration.version < 56)
+        );
+        before.run("INSERT INTO projects (id, name, task_prefix, created_at) VALUES ('prj_1', 'Old', 'OLD', 1)");
+        before.run(
+            "INSERT INTO task_statuses (id, project_id, name, category, position) VALUES ('sts_1', 'prj_1', 'To do', 'todo', 0)"
+        );
+        before.run(
+            'INSERT INTO tasks (id, project_id, number, title, status_id, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            ['tsk_1', 'prj_1', 1, 'Existing task', 'sts_1', '{"kind":"user"}', 1, 1]
+        );
+        before.close();
+        const db = openDatabase(path);
+        const task = getTask(db, 'tsk_1')!;
+        expect(task.title).toBe('Existing task');
+        expect(task.assigneeUserId).toBeUndefined();
+        upsertTask(db, { ...task, assigneeUserId: LOCAL_TASK_ASSIGNEE_ID });
+        db.close();
+        const reopened = openDatabase(path);
+        expect(getTask(reopened, 'tsk_1')?.assigneeUserId).toBe(LOCAL_TASK_ASSIGNEE_ID);
+        reopened.close();
+    });
+
     test('version 55 leaves older thread roles unknown and keeps new role labels across reopen', () => {
         const path = join(tempDir(), 'clowdy.db');
         const before = openDatabase(

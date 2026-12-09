@@ -299,3 +299,9 @@
 .revealChevron[data-expanded] {
     transform: rotate(180deg);
 }
+
+:global([role='option'][data-focus-visible]) .recentRemove,
+.recentRemove:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+}

@@ -84,7 +84,7 @@ describe('the page of a daemon that cannot be reached, on a remote environment',
 
         await press(buttonNamed(container, 'Open environments'));
 
-        expect([store.ui.settingsOpen, store.ui.settingsPage]).toEqual([true, 'environments']);
+        expect([store.ui.settingsOpen, store.ui.settingsPage]).toEqual([true, 'machines']);
     });
 
     it('gives a failure the words of the Environments notices, with its message, its command and a way to try again', async () => {

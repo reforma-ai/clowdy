@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { alwaysShowInfo } from './alwaysShowInfo';
 import { panelOrder } from './panelOrder';
 import { SidePanelLayout } from './SidePanelLayout';
 import { SidePanelRail } from './SidePanelRail';
@@ -59,6 +60,7 @@ const panel = () => container.querySelector<HTMLElement>('aside[aria-label="Pane
 const ui = () => store.ui.forProject(store.selectedProjectId!);
 
 beforeEach(async () => {
+    alwaysShowInfo.setEnabled(false);
     panelOrder.reset();
     store = new RootStore(new FixtureTransport(), { storage: memory() });
     await store.load();

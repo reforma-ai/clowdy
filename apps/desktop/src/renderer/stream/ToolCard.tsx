@@ -275,6 +275,7 @@ export function ToolImage({
     plain?: boolean;
 }) {
     const { transport } = useRootStore();
+    const { machineContentUnavailable } = use(StreamLinksContext);
     const [src, setSrc] = useState<string>();
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
@@ -285,7 +286,10 @@ export function ToolImage({
 
         setSrc(undefined);
         setFailed(false);
-        if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(image.mimeType)) {
+        if (
+            machineContentUnavailable ||
+            !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(image.mimeType)
+        ) {
             setFailed(true);
             return () => {
                 cancelled = true;
@@ -315,13 +319,15 @@ export function ToolImage({
             request.cancel();
             if (url) URL.revokeObjectURL(url);
         };
-    }, [transport, item.runId, item.id, image.id, image.mimeType, attempt]);
+    }, [transport, machineContentUnavailable, item.runId, item.id, image.id, image.mimeType, attempt]);
 
     const sourceKey = JSON.stringify([item.runId, item.id, image.id, index]);
     useEffect(() => {
         if (src && !failed) onSourceChange?.(sourceKey, src);
         return () => onSourceChange?.(sourceKey);
     }, [src, failed, sourceKey, onSourceChange]);
+
+    if (machineContentUnavailable) return <span role="status">Image {index + 1} unavailable</span>;
 
     if (failed && plain)
         return (

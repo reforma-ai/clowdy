@@ -1,7 +1,7 @@
 import { SettingsLayout, type SettingsNavItem } from '@clowdy/components/SettingsLayout';
 import {
     Book,
-    Cloud,
+    Devices,
     Folder,
     Globe,
     Info,
@@ -10,14 +10,16 @@ import {
     Page,
     PaintBucket,
     RobotMessage,
+    Server,
     Version,
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 
 import { type SettingsPage, useRootStore } from '../../stores';
+import { AddBackendButton, BackendsPage, MachinesPage } from '../backends';
 import { BrowserSettings } from '../browser/BrowserSettings';
-import { AddEnvironmentButton, EnvironmentsPage } from '../remote/EnvironmentsPage';
+import { AddEnvironmentButton } from '../remote/EnvironmentsPage';
 import { AboutPage } from './AboutPage';
 import { AppearancePage } from './AppearancePage';
 import { ChatPage } from './ChatPage';
@@ -73,13 +75,8 @@ const PAGES: readonly PageView[] = [
         render: () => <ShortcutsPage />,
     },
     { id: 'projects', label: 'Spaces', group: 'Workspace', icon: <Folder />, render: () => <ProjectsPage /> },
-    {
-        id: 'environments',
-        label: 'Environments',
-        group: 'Workspace',
-        icon: <Cloud />,
-        render: () => <EnvironmentsPage />,
-    },
+    { id: 'backends', label: 'Backends', group: 'Workspace', icon: <Server />, render: () => <BackendsPage /> },
+    { id: 'machines', label: 'Machines', group: 'Workspace', icon: <Devices />, render: () => <MachinesPage /> },
     {
         id: 'providers',
         label: 'Providers',
@@ -114,7 +111,9 @@ function NotificationsSettings() {
 function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {
     if (page === 'projects' && !projectOpen) return <AddProjectButton />;
 
-    return page === 'environments' ? <AddEnvironmentButton /> : undefined;
+    if (page === 'backends') return <AddBackendButton />;
+
+    return page === 'machines' ? <AddEnvironmentButton /> : undefined;
 }
 
 /**
@@ -123,7 +122,7 @@ function headerAction(page: SettingsPage, projectOpen: boolean): ReactNode {
  * Nothing here belongs to a project.
  */
 export const SettingsWindow = observer(function SettingsWindow() {
-    const { ui, projects } = useRootStore();
+    const { ui, navigationProjects: projects } = useRootStore();
     const page = PAGES.find(candidate => candidate.id === ui.settingsPage) ?? PAGES[0]!;
     const project =
         page.id === 'projects' && ui.settingsProjectId
@@ -140,7 +139,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsLayout.Sidebar aria-label="Settings pages" />
-            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Environments has Add environment. */}
+            {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it; Machines has Add remote server. */}
             <SettingsLayout.Content headerRight={headerAction(page.id, project !== undefined)}>
                 {page.render()}
             </SettingsLayout.Content>

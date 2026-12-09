@@ -28,8 +28,8 @@ const scopes = new WeakMap<FileManager, ExplorerScope>();
 
 /**
  * The part of the file tree the Docs tab draws: the roots the project has (Briefback, `.clowdy/docs`, Spec Kit, OpenSpec, Kiro: `docSourcesOf` over the entries the tree holds,
- * so a root that an agent creates later shows up through the file manager's watch), each under a gray label, with its Markdown files and the folders that hold them in
- * the file tree's own rows, whatever the hidden globs say of the dot folder a root is in. A new file is a document: it gets `.md` when the name has no Markdown extension.
+ * so a root that an agent creates later shows up through the file manager's watch), each under a gray label, with every file and folder below it (a document's
+ * pages, images and data sit beside it) in the file tree's own rows, whatever the hidden globs say of the dot folder a root is in. A new file is a document: it gets `.md` when the name has no Markdown extension.
  * One scope for each manager, so that the explorer sees the same object while the manager lives. A folder that has no source yet has `.clowdy/docs` for its only root (a
  * root that holds nothing is not drawn, but a new file can be made in it), so the first document can be made from the tab.
  */
@@ -47,7 +47,6 @@ export function docsScopeOf(manager: FileManager): ExplorerScope {
                 return found.length > 0 ? found : [{ id: 'documents', label: 'Documents', root: DOCS_ROOT }];
             },
             label: 'Documents',
-            include: (path, kind) => kind === 'directory' || isMarkdownFile(path),
             fileName: name => (isMarkdownFile(name) ? name : `${name}.md`),
         };
         scopes.set(manager, scope);

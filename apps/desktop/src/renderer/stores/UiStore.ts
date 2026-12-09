@@ -30,7 +30,8 @@ export const SETTINGS_PAGES = [
     'source-control',
     'shortcuts',
     'projects',
-    'environments',
+    'backends',
+    'machines',
     'providers',
     'delegation',
     'skills',
@@ -61,12 +62,12 @@ export type SidePanelSize = 'hide' | 'half' | 'wide';
 export type NoHalfReason = 'tab' | 'window';
 
 /** The tabs whose view is always the size of the chat's place, whatever the project chose for the others (`ProjectUi.sidePanelIsFull`). */
-const FULL_TABS: readonly SidePanelTab[] = ['tasks'];
+const FULL_TABS: readonly SidePanelTab[] = [];
 
 /** The tabs that are a list beside a view (Files and Docs: the tree and the editor; Changes: the sidebar and the diffs): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
-const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes'];
+const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
 
-/** Where a project's window is: the chat or run open in it. History walks these; the view options of the Tasks tab, the side panel and what it shows are not places. */
+/** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
 export interface ProjectView {
     chatId: ChatId | null;
     runId: RunId | null;
@@ -204,7 +205,7 @@ export class ProjectUi {
     draftWorkspaceRow: ChatWorkspace | null = null;
     /**
      * Agents: the agent the new-chat page's chat starts on, when the page was opened for one (a hand-off to another agent): the message box starts its picker there, on that
-     * agent's default model, as long as the agent can be used and until the person picks something else. `null` leaves the choice to the project's settings and the last pick.
+     * agent's default model, as long as the agent can be used and until the person picks something else. `null` leaves the choice to the app-wide settings and the last pick.
      * Not kept between sessions.
      */
     draftEngine: string | null = null;
@@ -247,7 +248,7 @@ export class ProjectUi {
     sidePanelExpandedTabs: Partial<Record<SidePanelTab, boolean>> = {};
 
     get sidePanelExpanded(): boolean {
-        return this.sidePanelExpandedTabs[this.sidePanelTab] === true;
+        return this.sidePanelExpandedTabs[this.sidePanelTab] ?? this.sidePanelTab === 'tasks';
     }
 
     set sidePanelExpanded(expanded: boolean) {
@@ -392,7 +393,7 @@ export class ProjectUi {
             if (stored.sidePanelExpandedTabs && typeof stored.sidePanelExpandedTabs === 'object') {
                 for (const [tab, expanded] of Object.entries(stored.sidePanelExpandedTabs)) {
                     const knownTab = SIDE_PANEL_TABS.find(candidate => candidate === tab);
-                    if (knownTab && expanded === true) this.sidePanelExpandedTabs[knownTab] = true;
+                    if (knownTab && typeof expanded === 'boolean') this.sidePanelExpandedTabs[knownTab] = expanded;
                 }
             } else if (stored.sidePanelExpanded === true) {
                 this.sidePanelExpandedTabs[this.sidePanelTab] = true;
@@ -694,11 +695,8 @@ export class ProjectUi {
     }
 
     /**
-     * Shows the task in the Tasks tab of the side panel, which it opens; `null` closes the task's detail, and leaves the panel as it is. The task is made visible in one change with the opening:
-     * the scope stays when the task is inside it and moves to the task's parent when it is not (`revealTask`), and the folds above the task open.
-     * `reveal: false` is for the Tasks screen opening a task it draws already (a click on a card, a key on the cursor task): with a filter on, a card can be drawn away
-     * from its parent, and opening it must not move the screen. `madeIn` is for a task that was just made inside a task (`null`: a root) and may not have reached the
-     * project yet, since the daemon's event can come after the reply to the command: the screen is put where the task will show, and not left where it is.
+     * Opens a task over the current scope. External links leave the archive; clicks within Tasks keep it.
+     * A newly created task may reveal its creation scope before its event arrives.
      */
     openTask(
         taskId: TaskId | null,
@@ -708,7 +706,8 @@ export class ProjectUi {
 
         if (taskId !== null) this.openSidePanelTab('tasks');
 
-        if (taskId !== null && reveal) this.#reveal(taskId, madeIn);
+        if (taskId !== null && reveal && this.#tasks?.()?.has(taskId)) this.tasksArchive = false;
+        if (taskId !== null && madeIn !== undefined) this.#reveal(taskId, madeIn);
     }
 
     /** Puts the screen where the task shows: its scope, and its folds. Nothing changes without the project's tasks, or for a task they do not hold. */
@@ -866,8 +865,7 @@ export class ProjectUi {
 
     /**
      * Sets the panel to one of the three sizes the corner button's menu offers: hidden, beside the chat (`half`), or in the chat's place (`wide`). Hiding keeps the choice of
-     * the expanded size, so the panel comes back in it by the keys. The Tasks tab has no size of its own to choose: any size but hidden shows it, in the chat's place, and the
-     * other tabs' choices are left as they were.
+     * the expanded size, so the panel comes back in it by the keys. Each tab keeps its own size choice.
      */
     setSidePanelSize(size: SidePanelSize): void {
         this.sidePanelOpen = size !== 'hide';
@@ -877,14 +875,14 @@ export class ProjectUi {
     }
 
     /**
-     * The tab the panel shows is the size of the chat's place, so it has no expanded size to choose: the Tasks tab always is, and a tab with a tree beside a view (Files, Docs, Changes) is
-     * where the window is too narrow for it beside the chat (`UiStore.windowFitsHalf`). Nothing is kept for it: in a wider window the project's own choice is back.
+     * A content-heavy tab covers the chat where the window is too narrow for half width.
+     * In a wider window the project's own choice is back.
      */
     get sidePanelTabIsFull(): boolean {
         return this.sidePanelNoHalf !== null;
     }
 
-    /** Why the tab the panel shows cannot be beside the chat, or `null` when it can: it is the Tasks tab, or the window is too narrow for a tree beside the chat. */
+    /** Why the tab the panel shows cannot be beside the chat, or `null` when it can: the window is too narrow for its content beside the chat. */
     get sidePanelNoHalf(): NoHalfReason | null {
         if (FULL_TABS.includes(this.sidePanelTab)) return 'tab';
 
@@ -972,11 +970,12 @@ export class ProjectUi {
     }
 
     /**
-     * Shows the insides of a task on the Tasks screen, or the project's roots with `null`. Only the scope: the panel stays as it is, and so does the open task.
-     * Not a place of the history: the side panel's state is not.
+     * Shows the insides of a task on the Tasks screen, or the project's roots with `null`. The panel stays open; the task detail and archive close in the same navigation step.
      */
     setTasksScope(scope: TaskId | null): void {
         this.tasksScope = scope;
+        this.taskId = null;
+        this.tasksArchive = false;
     }
 
     /**
@@ -992,6 +991,7 @@ export class ProjectUi {
     /** Shows the project's archive in place of the scope, or the scope again. */
     setTasksArchive(show: boolean): void {
         this.tasksArchive = show;
+        this.taskId = null;
     }
 
     /** Shows the sub-tasks of the scope flattened onto the board, or only the tasks directly inside it. */

@@ -38,6 +38,7 @@
     }
 
     .header {
+        position: relative;
         display: flex;
         flex-direction: column;
         flex-shrink: 0;
@@ -58,12 +59,14 @@
 
     .description:not(:empty) {
         margin-top: var(--spacing-xs);
-        padding-bottom: var(--spacing-xl);
-        border-bottom: 1px solid var(--color-secondary-muted-border);
     }
 
-    .header:has(.description:not(:empty)) {
-        padding-bottom: 0;
+    .header:has(.description:not(:empty))::after {
+        content: '';
+        position: absolute;
+        inset-inline: var(--spacing-40);
+        bottom: 0;
+        border-bottom: 1px solid var(--color-secondary-muted-border);
     }
 
     /* What it is for stops well short of the column's right edge, so its lines stay short enough to read and never run under the header's action. The hairline still spans the column. */

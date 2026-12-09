@@ -29,6 +29,7 @@ import { git, gitLine } from './git';
 import { addBlockedLabel } from './taskLabels';
 
 import type {
+    AiMember,
     Project,
     ProjectFolder,
     ProjectFolderInfo,
@@ -310,6 +311,7 @@ export interface ProjectPatch {
     /** The whole new list, in order. */
     folders?: readonly FolderEntry[];
     settings?: SettingsPatch;
+    aiMember?: AiMember;
 }
 
 /** What a project's removal or move must tell the services that watch its folder. */
@@ -436,6 +438,10 @@ export function updateProject(
             settings: mergeSettings(current.settings, patch.settings),
         };
 
+        if (patch.aiMember) {
+            const members = (current.settings.aiMembers ?? []).filter(member => member.id !== patch.aiMember?.id);
+            next.settings.aiMembers = [...members, patch.aiMember];
+        }
         upsertProject(store.db, next);
         publishProject(store, next);
 

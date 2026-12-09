@@ -6,12 +6,14 @@ import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
+import { Robot2 } from '@clowdy/icons/14';
 import { type FormEvent, useId, useState } from 'react';
 
 import styles from './CreateTaskDialog.module.css';
 import { DependencyList } from './DependencyList';
 import { NO_PARENT, parentOptions } from './pickerOptions';
 import { StatusIcon } from './status';
+import { assigneeOptions, UNASSIGNED_ID } from './taskAssignees';
 import { parentCandidates } from './taskTree';
 import { createdTaskId, dependencyCandidates } from './taskView';
 
@@ -57,6 +59,7 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
     );
     const [chosenParentId, setChosenParentId] = useState<TaskId | null>(parentId ?? null);
     const [dependsOn, setDependsOn] = useState<string[]>([]);
+    const [assigneeUserId, setAssigneeUserId] = useState<string | null>(null);
     const [error, setError] = useState('');
     const [isPending, setIsPending] = useState(false);
     const canSubmit = title.trim() !== '';
@@ -71,7 +74,7 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
         setIsPending(true);
         setError('');
 
-        const result = await root.command({
+        const result = await root.commandForProject(project, {
             type: 'task.create',
             projectId: project.id,
             title: title.trim(),
@@ -79,6 +82,7 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
             statusId,
             dependsOn: dependsOn.length > 0 ? dependsOn : undefined,
             parentId: chosenParentId ?? undefined,
+            ...(assigneeUserId !== null && { assigneeUserId }),
         });
 
         if (result.ok) {
@@ -129,19 +133,42 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
                 />
             </div>
 
-            <FormField layout="vertical">
-                <FormField.Label>Status</FormField.Label>
-                <Select
-                    aria-label="Status"
-                    items={project.statuses}
-                    selectedKey={statusId}
-                    onSelectionChange={(key: unknown) => typeof key === 'string' && setStatusId(key)}
-                >
-                    {item => (
-                        <ListBoxItem id={item.id} text={item.name} icon={<StatusIcon category={item.category} />} />
-                    )}
-                </Select>
-            </FormField>
+            <div className={styles.pair}>
+                <FormField layout="vertical">
+                    <FormField.Label>Status</FormField.Label>
+                    <Select
+                        aria-label="Status"
+                        items={project.statuses}
+                        selectedKey={statusId}
+                        onSelectionChange={(key: unknown) => typeof key === 'string' && setStatusId(key)}
+                    >
+                        {item => (
+                            <ListBoxItem id={item.id} text={item.name} icon={<StatusIcon category={item.category} />} />
+                        )}
+                    </Select>
+                </FormField>
+
+                <FormField layout="vertical">
+                    <FormField.Label>Assignee</FormField.Label>
+                    <Select
+                        aria-label="Assignee"
+                        items={assigneeOptions(project.source, project.project.settings)}
+                        selectedKey={assigneeUserId ?? UNASSIGNED_ID}
+                        isDisabled={project.source?.unavailable !== undefined}
+                        onSelectionChange={(key: unknown) =>
+                            typeof key === 'string' && setAssigneeUserId(key === UNASSIGNED_ID ? null : key)
+                        }
+                    >
+                        {item => (
+                            <ListBoxItem
+                                id={item.id}
+                                text={item.label}
+                                icon={item.kind === 'ai' ? <Robot2 /> : undefined}
+                            />
+                        )}
+                    </Select>
+                </FormField>
+            </div>
 
             <FormField layout="vertical">
                 <FormField.Label>Parent</FormField.Label>

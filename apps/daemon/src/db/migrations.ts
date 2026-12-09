@@ -927,4 +927,10 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE chats ADD COLUMN delegation_role TEXT');
         },
     },
+    {
+        version: 56,
+        up(db) {
+            db.run('ALTER TABLE tasks ADD COLUMN assignee_user_id TEXT');
+        },
+    },
 ];

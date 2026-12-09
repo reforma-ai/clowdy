@@ -1,4 +1,4 @@
-import { isClosedCategory, MAX_TASK_DEPTH } from '@clowdy/protocol';
+import { isClosedCategory, localTaskAssignees, MAX_TASK_DEPTH } from '@clowdy/protocol';
 
 import { chatIdsOfTask, insertChatTaskLink } from '../db/chats';
 import { listStatuses, takeTaskNumber } from '../db/projects';
@@ -218,9 +218,17 @@ export interface NewTask {
     parentId?: string;
     /** The ids of the labels it carries; each must be a label of the project (`checkLabelIds`). */
     labelIds?: string[];
+    assigneeUserId?: string | null;
     createdBy: Actor;
     /** The chat to link the task to. */
     chatId?: string;
+}
+
+function localAssignee(project: Project, id: string | null): string | undefined {
+    if (id === null) return undefined;
+    if (!localTaskAssignees(project.settings).some(member => member.id === id && !member.archived))
+        throw invalid('The assignee must be a member of this Space');
+    return id;
 }
 
 export function createTask(store: Store, input: NewTask): Task {
@@ -271,6 +279,8 @@ export function createTask(store: Store, input: NewTask): Task {
             task.labelIds = labelIds;
         }
 
+        if (input.assigneeUserId != null) task.assigneeUserId = localAssignee(project, input.assigneeUserId);
+
         upsertTask(store.db, task);
         store.emit(project.id, { type: 'task.upserted', task });
 
@@ -293,6 +303,7 @@ export interface TaskPatch {
     parentId?: string | null;
     /** The whole new list of label ids, in order (`checkLabelIds`); `[]` takes them all off, absent leaves them. */
     labelIds?: string[];
+    assigneeUserId?: string | null;
 }
 
 export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task {
@@ -332,6 +343,10 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
             }
         }
 
+        if (patch.assigneeUserId === null) delete next.assigneeUserId;
+        else if (patch.assigneeUserId !== undefined)
+            next.assigneeUserId = localAssignee(requireProject(store, task.projectId), patch.assigneeUserId);
+
         // A parent that does not change is not checked again: an edit of something else must not be refused for a tree that was fine when it was made.
         if (patch.parentId === null) {
             delete next.parentId;
@@ -346,6 +361,7 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
             next.dependsOn.join() === task.dependsOn.join() &&
             sameReferences(next.references, task.references) &&
             next.parentId === task.parentId &&
+            next.assigneeUserId === task.assigneeUserId &&
             (next.labelIds ?? []).join() === (task.labelIds ?? []).join()
         ) {
             return task;

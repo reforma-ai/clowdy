@@ -11,9 +11,13 @@ import { BUILD, mockBridge, press, settle, stateOf, type } from './testing';
 const field = (label: string) => document.body.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const errors = () => [...document.body.querySelectorAll('[role="alert"]')].map(node => node.textContent);
 const submit = () => press(document.body.querySelector('button[type="submit"]'));
-const open = async (props: Parameters<typeof openEnvironmentDialog>[0]) => {
+const open = async (props: Parameters<typeof openEnvironmentDialog>[0], direct = false) => {
     act(() => openEnvironmentDialog(props));
     await settle();
+    if (!props.environment && !direct) {
+        await press([...document.body.querySelectorAll('button')].find(button => button.textContent === 'SSH'));
+        await settle();
+    }
 };
 
 beforeEach(() => {
@@ -31,29 +35,18 @@ afterEach(async () => {
 describe('Add environment', () => {
     it('offers direct connection with a masked token and saves its target', async () => {
         const bridge = mockBridge(stateOf(null));
-        await open({ bridge });
-        await act(async () => {
-            Modal.opened[0].selectTab('direct');
-        });
-        await settle();
-        expect(field('Server token').type).toBe('password');
+        await open({ bridge }, true);
+        expect(field('API key').type).toBe('password');
         expect(field('Identity file')).toBeNull();
-        const releases = document.body.querySelector<HTMLAnchorElement>(
-            'a[href="https://github.com/reforma-ai/clowdy/releases"]'
+        const guide = document.body.querySelector<HTMLAnchorElement>(
+            'a[href$="#direct-connections-on-a-trusted-network"]'
         );
-        expect(releases?.textContent).toContain('Download server archive');
-        const commands = [...document.body.querySelectorAll('code')].map(node => node.textContent);
-        expect(commands).toContain('uname -m');
-        expect(commands).toContain('tar -xzf clowdy-server-<version>-linux-<arch>.tar.gz');
-        expect(commands).toContain('./clowdy-server-<version>-linux-<arch>/install.sh');
-        expect(commands).toContain('~/.local/bin/clowdy-server direct-enable <ip> <port>');
-        expect(commands).toContain('~/.local/bin/clowdy-server restart');
-        expect(commands).toContain('~/.local/bin/clowdy-server token-show');
+        expect(guide?.textContent).toContain('Direct connection setup');
         await type(field('Host'), '10.1.2.3');
         await type(field('Port'), '8080');
         await submit();
         expect(errors()).toContain('Enter the server token');
-        await type(field('Server token'), 'a'.repeat(64));
+        await type(field('API key'), 'a'.repeat(64));
         await submit();
         expect(bridge.save).toHaveBeenCalledWith({
             id: undefined,
@@ -70,11 +63,9 @@ describe('Add environment', () => {
         ['a'.repeat(64), 'Enter the port'],
     ])('identifies missing direct fields', async (token, message) => {
         const bridge = mockBridge(stateOf(null));
-        await open({ bridge });
-        await act(async () => Modal.opened[0].selectTab('direct'));
-        await settle();
+        await open({ bridge }, true);
         await type(field('Host'), '10.1.2.3');
-        await type(field('Server token'), token);
+        await type(field('API key'), token);
         await submit();
         expect(errors()).toContain(message);
         expect(bridge.save).not.toHaveBeenCalled();
@@ -83,7 +74,7 @@ describe('Add environment', () => {
     it('asks for the fields of an environment', async () => {
         await open({ bridge: mockBridge(stateOf(null)) });
 
-        expect(document.body.textContent).toContain('Add remote server');
+        expect(document.body.textContent).toContain('Add machine');
         expect(['Name', 'Host', 'User', 'Port', 'Identity file'].map(label => field(label) !== null)).toEqual([
             true,
             true,
@@ -227,7 +218,7 @@ describe('Edit environment', () => {
         await submit();
         expect(bridge.save).not.toHaveBeenCalled();
         expect(errors()).toContain('Enter the server token');
-        await type(field('Server token'), 'b'.repeat(64));
+        await type(field('API key'), 'b'.repeat(64));
         await submit();
         expect(bridge.save).toHaveBeenCalledWith({
             id: environment.id,

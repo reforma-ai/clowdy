@@ -47,7 +47,10 @@ export function focusZoneOf(active: Element | null, region: Element | null): Foc
 
 export interface TaskCommandDeps {
     cursor: ListCursor;
-    ui: Pick<ProjectUi, 'taskId' | 'openTask'> & { openDoc: (path: string) => void };
+    ui: Pick<ProjectUi, 'taskId' | 'openTask'> & {
+        followTask?: (taskId: TaskId) => void;
+        openDoc: (path: string) => void;
+    };
     /** Shows a chat in the Agents section, bringing it out of the archive first when it is in it. */
     openChat: (chatId: ChatId) => void;
     /** Whether the task still exists. The open task can be one that is gone, and then there is no panel to follow with. */
@@ -95,6 +98,8 @@ export interface TaskCommandDeps {
      * that cancels. The daemon's refusals and the undo are its own (`archiveTasks`).
      */
     archive: (tasks: readonly Task[]) => void;
+    /** Whether the project's tasks can do it: a Space of a backend may lack some (`BackendTaskSource.supports`). Everything is on when absent. */
+    supports?: (capability: 'archive' | 'delete' | 'start') => boolean;
     /** Opens a picker beside the cursor task. */
     openPicker: (request: PickerRequest) => void;
     /** Asks before something that cannot be undone. `onConfirm` runs when the person agrees, and the dialog stays until it settles. */
@@ -139,7 +144,7 @@ function onTargets(deps: TaskCommandDeps, act: () => void) {
 function settle({ cursor, ui, hasTask, revealCursor }: TaskCommandDeps) {
     const { cursorId } = cursor;
 
-    if (cursorId !== null && ui.taskId !== null && hasTask(ui.taskId)) ui.openTask(cursorId);
+    if (cursorId !== null && ui.taskId !== null && hasTask(ui.taskId)) (ui.followTask ?? ui.openTask)(cursorId);
 
     revealCursor();
 }
@@ -486,7 +491,12 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
             when: () => {
                 const taskId = startTarget(deps);
 
-                return taskId !== null && hasTask(taskId) && startBlocked(taskId) === null;
+                return (
+                    deps.supports?.('start') !== false &&
+                    taskId !== null &&
+                    hasTask(taskId) &&
+                    startBlocked(taskId) === null
+                );
             },
             focus: () => inList(deps),
             handler: () => {
@@ -509,6 +519,7 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
             keys: 'e',
             scope: TASKS_SCOPE,
             ...onTheList(deps),
+            when: () => deps.supports?.('archive') !== false && hasCursor(deps),
             handler: () =>
                 onTargets(deps, () => {
                     const targets = targetTasks(deps);
@@ -523,6 +534,7 @@ function actionCommands(deps: TaskCommandDeps): Command[] {
             keys: { mac: '$mod+Backspace', win: '$mod+Delete' },
             scope: TASKS_SCOPE,
             ...onTheList(deps),
+            when: () => deps.supports?.('delete') !== false && hasCursor(deps),
             handler: () =>
                 onTargets(deps, () => {
                     const targets = targetTasks(deps);

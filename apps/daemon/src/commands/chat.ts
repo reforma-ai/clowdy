@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { isTerminalRunStatus, projectChatMode } from '@clowdy/protocol';
+import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
@@ -183,7 +183,6 @@ function makeChat(services: Services, command: CommandOf<'chat.create'>, reposit
             ...(task && !command.title?.trim() && { title: titleFrom(task.title) }),
             ...(worktree && { workspace: worktree }),
             ...(repository && { repository }),
-            mode: command.mode ?? projectChatMode(project.settings),
         },
         config
     );
@@ -369,7 +368,7 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
                 throw invalid(`The folder ${folder.path} is missing`);
             }
 
-            const repository = await readRepository(folder);
+            const repository = await readRepository(folder, choice.mode === 'new' ? choice.base : undefined);
 
             return () => {
                 const chat = makeChat(services, command, repository);

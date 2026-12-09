@@ -31,7 +31,7 @@ function Details({ environment, status }: { environment: RemoteEnvironment; stat
 
 /**
  * Which environment the window works on, always in the title band while it is not this computer, and quiet: a dot in the tone of the connection, the environment's name and the
- * word for its state. A press opens Settings > Environments, where the state is explained. It draws nothing while the window works on this computer's own daemon.
+ * word for its state. A press opens Settings > Machines, where the state is explained. It draws nothing while the window works on this computer's own daemon.
  */
 export function RemoteIndicator() {
     const root = useRootStore();
@@ -51,7 +51,7 @@ export function RemoteIndicator() {
             tooltipPlacement="bottom"
             aria-label={`Working on ${environment.name}: ${label}`}
             data-tone={tone}
-            onPress={() => root.ui.openSettings('environments')}
+            onPress={() => root.ui.openSettings('machines')}
         >
             <StatusDot tone={tone} />
             <Text truncate className={styles.name}>

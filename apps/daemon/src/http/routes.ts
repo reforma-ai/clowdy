@@ -51,6 +51,7 @@ import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
+import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
 import { commandResponse, failure, json } from './responses';
 import { serverRoutes } from './servers';
@@ -318,6 +319,7 @@ export function createRoutes(context: RouteContext): Route[] {
 
     return [
         ...serverRoutes(context),
+        ...backendWorkerRoutes(context),
         {
             method: 'GET',
             pattern: /^\/v1\/health$/,

@@ -191,7 +191,7 @@ describe('agent commands', () => {
         h.ok('agents.setPermission', { preset: 'auto' });
 
         expect(await presets('claude')).toMatchObject({ global: 'auto', effective: 'auto' });
-        // `mine` has no Approve for me and a choice of its own: the choice stands.
+        // `mine` has no Smart approval and a choice of its own: the choice stands.
         expect(await presets('mine')).toMatchObject({ global: 'auto', effective: 'ask', value: 'ask' });
         expect(await presets('opencode')).toMatchObject({ global: 'auto', effective: 'full' });
 
@@ -229,9 +229,7 @@ describe('agent commands', () => {
         const { h, project, add } = await setup();
 
         add();
-        h.ok('project.update', { projectId: project.id, settings: { engine: 'mine' } });
-
-        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'mine' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'say it works' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the run on the added agent', 15_000);

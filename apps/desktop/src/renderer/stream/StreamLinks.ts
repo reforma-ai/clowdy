@@ -4,6 +4,10 @@ import type { Attachment, BrowserAnnotation, Chat, ChatId, RunId, SkillEntry, Ta
 
 /** What a message's text may point at inside the app. Without it, task keys and chat references stay plain text and a thread's name opens nothing. */
 export interface StreamLinks {
+    /** The transcript belongs to a different machine: do not resolve paths or image references on this computer. */
+    machineContentUnavailable?: boolean;
+    /** Display name of a member who wrote a shared message. */
+    authorOfMessage?: (itemId: string) => string | undefined;
     /** Working directory of the chat whose stream is displayed. */
     cwd?: string;
     /** Reads an image inside the chat's workspace; the result is the current file, which can differ from what the agent viewed. */

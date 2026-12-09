@@ -35,6 +35,7 @@ import type {
     GitHead,
     GitWorktree,
     ProjectFolder,
+    WorktreeStart,
 } from '@clowdy/protocol';
 import type { BranchSwitch } from '../changes/BranchSwitch';
 import type { BranchListing } from '../changes/branchChoices';
@@ -79,16 +80,16 @@ function usersLine(chats: readonly Chat[]): string {
  * The refs a new worktree may start from, as a list of the folder's branches in two groups, `Local` and `Remote` (one list with no headings when the folder has only the one kind), the
  * default one marked. On a detached HEAD the default is the commit, which is no branch of the list, and is listed first.
  */
-function baseOptions(git: Repository): PickerOption[] {
+function baseOptions(git: Repository, defaultBase: string | undefined): PickerOption[] {
     const options: PickerOption[] = git.branches.map(branch => ({
         id: branch.name,
         label: branch.name,
-        description: branch.name === git.defaultBranch ? 'Default' : undefined,
+        description: branch.name === defaultBase ? 'Default' : undefined,
         group: branch.remote ? 'Remote' : 'Local',
     }));
 
-    if (git.defaultBranch !== undefined && !options.some(option => option.id === git.defaultBranch))
-        options.unshift({ id: git.defaultBranch, label: git.defaultBranch, description: 'Default', group: 'Local' });
+    if (defaultBase !== undefined && !options.some(option => option.id === defaultBase))
+        options.unshift({ id: defaultBase, label: defaultBase, description: 'Default', group: 'Local' });
 
     const local = options.filter(option => option.group === 'Local');
     const remote = options.filter(option => option.group === 'Remote');
@@ -131,6 +132,7 @@ interface FolderChoices {
 }
 
 interface WorkspaceChipProps extends FolderChoices {
+    worktreeStart: WorktreeStart;
     restoreRef: (element: HTMLButtonElement | HTMLAnchorElement | null) => void;
     /** The repository the folder is. */
     git: Repository;
@@ -170,6 +172,7 @@ interface WorkspaceChipProps extends FolderChoices {
  */
 function WorkspaceChip({
     git,
+    worktreeStart,
     folderHead,
     workspaceHead,
     loading = false,
@@ -274,9 +277,11 @@ function WorkspaceChip({
                   head: workspaceHead.detached ? workspaceHead.branch : undefined,
               }
             : known;
-    const base = choice?.mode === 'new' ? (choice.base ?? git.defaultBranch) : git.defaultBranch;
-    const canMakeOne = loading || git.defaultBranch !== undefined;
     const branch = folderHead?.branch ?? git.branch;
+    const detached = folderHead?.detached ?? git.detached;
+    const defaultBase = worktreeStart === 'checkout' && !detached ? (branch ?? git.defaultBranch) : git.defaultBranch;
+    const base = choice?.mode === 'new' ? (choice.base ?? defaultBase) : defaultBase;
+    const canMakeOne = loading || defaultBase !== undefined;
     const selected = choice?.mode === 'new' ? 'new' : chosen ? worktreeKey(chosen.path) : 'checkout';
     // The base at the end of the row is pressed, and so is the row under it: react-aria's row takes the release of a press that began on the base as its own and acts. The row's
     // action then leaves the choice alone, since the press was the base's, which opens the list itself.
@@ -545,7 +550,7 @@ function WorkspaceChip({
                                     head={main?.head}
                                     anchor={listAnchor}
                                     placement="right top"
-                                    options={baseOptions(git)}
+                                    options={baseOptions(git, defaultBase)}
                                     selectedIds={base === undefined ? [] : [base]}
                                     aria-label="Branches"
                                     placeholder="Search branches"
@@ -601,6 +606,7 @@ function RowButton({
 }
 
 export interface WorkspaceChipsProps extends FolderChoices {
+    worktreeStart: WorktreeStart;
     folderHead?: { branch?: string; detached?: boolean };
     workspaceHead?: { branch?: string; detached?: boolean; gone?: boolean };
     /** What the daemon says of the folder the new chat is for. */
@@ -635,6 +641,7 @@ export interface WorkspaceChipsProps extends FolderChoices {
  * hover. The lists come from `useFolderRepository`.
  */
 export function WorkspaceChips({
+    worktreeStart,
     folderHead,
     workspaceHead,
     repository,
@@ -674,6 +681,7 @@ export function WorkspaceChips({
     if (git || loading || choice?.mode === 'new')
         return (
             <WorkspaceChip
+                worktreeStart={worktreeStart}
                 folderHead={folderHead}
                 workspaceHead={workspaceHead}
                 git={

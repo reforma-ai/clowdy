@@ -3,6 +3,7 @@ import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import { Close, Folder } from '@clowdy/icons/14';
 
+import { CardRow } from '../shared/CardRow';
 import { PathText } from '../shared/PathText';
 import styles from './FolderRow.module.css';
 
@@ -21,6 +22,8 @@ export interface FolderRowProps {
     /** Absent: the folder cannot be removed here, and the row has no Remove button. */
     onRemove?: () => void;
     isRemoveDisabled?: boolean;
+    /** Use the same individual card surface as the Spaces list. */
+    separateCard?: boolean;
 }
 
 /**
@@ -36,7 +39,51 @@ export function FolderRow({
     actions,
     onRemove,
     isRemoveDisabled = false,
+    separateCard = false,
 }: FolderRowProps) {
+    const title = (
+        <Text variant="md" weight="medium" truncate>
+            {name}
+        </Text>
+    );
+    const mark = isMain && (
+        <Badge size="xs" textValue="Main">
+            Main
+        </Badge>
+    );
+    const controls = (actions || onRemove) && (
+        <>
+            {actions}
+            {onRemove && (
+                <Button
+                    iconOnly
+                    size="sm"
+                    variant="filling"
+                    color="secondary"
+                    aria-label={`Remove ${name}`}
+                    isDisabled={isRemoveDisabled}
+                    onPress={onRemove}
+                >
+                    <Close />
+                </Button>
+            )}
+        </>
+    );
+    const details = (
+        <>
+            <PathText path={path} variant="sm" color="secondary" />
+            {children}
+        </>
+    );
+
+    if (separateCard) {
+        return (
+            <CardRow data-folder-path={path} icon={<Folder />} title={title} marks={mark} actions={controls}>
+                {details}
+            </CardRow>
+        );
+    }
+
     return (
         <div className={styles.row} data-folder-path={path}>
             <span className={styles.icon}>
@@ -44,36 +91,12 @@ export function FolderRow({
             </span>
             <span className={styles.text}>
                 <span className={styles.title}>
-                    <Text variant="md" weight="medium" truncate>
-                        {name}
-                    </Text>
-                    {isMain && (
-                        <Badge size="xs" textValue="Main">
-                            Main
-                        </Badge>
-                    )}
+                    {title}
+                    {mark}
                 </span>
-                <PathText path={path} variant="sm" color="secondary" />
-                {children}
+                {details}
             </span>
-            {(actions || onRemove) && (
-                <span className={styles.actions}>
-                    {actions}
-                    {onRemove && (
-                        <Button
-                            iconOnly
-                            size="sm"
-                            variant="filling"
-                            color="secondary"
-                            aria-label={`Remove ${name}`}
-                            isDisabled={isRemoveDisabled}
-                            onPress={onRemove}
-                        >
-                            <Close />
-                        </Button>
-                    )}
-                </span>
-            )}
+            {controls && <span className={styles.actions}>{controls}</span>}
         </div>
     );
 }

@@ -1,0 +1,55 @@
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { toast } from '@clowdy/components/Toast';
+import { useState } from 'react';
+
+import { useRootStore } from '../../stores';
+
+import type { WorktreeStart } from '@clowdy/protocol';
+
+const CHOICES = [
+    { id: 'checkout', label: 'Default checkout' },
+    { id: 'base', label: 'Base branch' },
+] as const;
+
+export function WorktreeStartRow() {
+    const root = useRootStore();
+    const [saving, setSaving] = useState(false);
+
+    async function choose(value: WorktreeStart) {
+        if (value === root.worktreeStart || saving) return;
+        const revision = root.worktreeStartRevision;
+        setSaving(true);
+        try {
+            const result = await root.command({ type: 'settings.setWorktreeStart', value });
+            if (result.ok) root.setWorktreeStart(value, revision);
+            else toast.error({ message: result.error.message });
+        } catch {
+            toast.error({ message: 'Could not save worktree start setting' });
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    return (
+        <SettingsLayout.Row
+            title="Start from"
+            description="Branch for new worktrees, including those created by agents"
+        >
+            <Select
+                aria-label="Start from"
+                size="sm"
+                isDisabled={saving}
+                aria-busy={saving || undefined}
+                items={CHOICES}
+                selectedKey={root.worktreeStart}
+                onSelectionChange={(key: unknown) => {
+                    if (key === 'checkout' || key === 'base') void choose(key);
+                }}
+            >
+                {choice => <ListBoxItem id={choice.id} text={choice.label} />}
+            </Select>
+        </SettingsLayout.Row>
+    );
+}

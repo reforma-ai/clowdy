@@ -5,6 +5,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { useState } from 'react';
 
 import { isValidRemoteHost } from '../../../shared/remote';
@@ -37,13 +38,15 @@ export function openEnvironmentDialog(props: EnvironmentDialogProps): void {
     } else {
         openFormDialog({
             width: 480,
-            ariaLabel: 'Add remote server',
-            tabs: [
-                { id: 'ssh', title: 'SSH', component: <EnvironmentForm {...props} direct={false} /> },
-                { id: 'direct', title: 'Direct', component: <EnvironmentForm {...props} direct /> },
-            ],
+            ariaLabel: 'Add machine',
+            component: <AddMachineForm {...props} />,
         });
     }
+}
+
+function AddMachineForm(props: EnvironmentDialogProps) {
+    const [direct, setDirect] = useState(true);
+    return <EnvironmentForm key={direct ? 'direct' : 'ssh'} {...props} direct={direct} onModeChange={setDirect} />;
 }
 
 /** One text field of the form, with its label, a line of help, and the error it is shown with. */
@@ -92,7 +95,12 @@ function Field({
     );
 }
 
-function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps & { direct: boolean }) {
+function EnvironmentForm({
+    bridge,
+    environment,
+    direct,
+    onModeChange,
+}: EnvironmentDialogProps & { direct: boolean; onModeChange?: (direct: boolean) => void }) {
     const { modal } = useModalContext();
     const [fields, setFields] = useState<EnvironmentFields>(() => fieldsOf(environment));
     // A field shows its error once the person has left it, and every field does after a first try to save.
@@ -183,12 +191,7 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
     return (
         <DialogLayout
             className={styles.layout}
-            title={environment ? 'Edit remote server' : 'Add remote server'}
-            description={
-                direct
-                    ? 'Connect to a server on a network you trust'
-                    : 'Connect to a Linux server over SSH with a key that needs no prompt'
-            }
+            title={environment ? 'Edit machine' : 'Add machine'}
             onSubmit={() => void submit()}
             actions={
                 <Button type="submit" color="primary" fullWidth isPending={isPending}>
@@ -196,6 +199,24 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                 </Button>
             }
         >
+            {onModeChange && (
+                <ToggleButtonGroup
+                    aria-label="Connection type"
+                    variant="text"
+                    selectedKeys={[direct ? 'direct' : 'ssh']}
+                    isDisabled={isPending}
+                    onSelectionChange={keys => onModeChange(keys.has('direct'))}
+                >
+                    <ToggleButtonGroupItem value="direct">Direct</ToggleButtonGroupItem>
+                    <ToggleButtonGroupItem value="ssh">SSH</ToggleButtonGroupItem>
+                </ToggleButtonGroup>
+            )}
+            <Text variant="sm" color="secondary">
+                {direct
+                    ? 'Connect to a configured server on a trusted network. This connection does not encrypt traffic or verify server identity. '
+                    : 'Install Clowdy on a Linux machine over SSH. '}
+                <SetupGuide direct={direct} />
+            </Text>
             <Field
                 label="Name"
                 description="Optional, defaults to the host"
@@ -206,72 +227,34 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
             <div className={direct ? styles.pair : undefined}>
                 <Field
                     label="Host"
-                    description={
-                        direct
-                            ? 'The server address on your trusted network'
-                            : 'A host name, SSH target or alias from your ~/.ssh/config'
-                    }
-                    placeholder={direct ? '10.0.0.1' : 'deploy@build.example.com'}
+                    description={direct ? undefined : 'A host name, SSH target or alias from your ~/.ssh/config'}
+                    placeholder={direct ? '100.64.0.54' : 'deploy@build.example.com'}
                     {...field('host')}
                     onBlur={() => {
                         if (!direct) setFields(normalizeTarget);
                         leave('host')();
                     }}
                 />
-                {direct && <Field label="Port" inputMode="numeric" {...field('port')} />}
+                {direct && <Field label="Port" placeholder="49152" inputMode="numeric" {...field('port')} />}
             </div>
             {direct ? (
                 <>
+                    <Text variant="sm" color="secondary">
+                        Use Tailscale or a similar private network when your machines are on different networks
+                    </Text>
                     <Field
-                        label="Server token"
+                        label="API key"
+                        placeholder="64 hexadecimal characters"
                         type="password"
                         value={token}
                         onChange={setToken}
                         onBlur={() => undefined}
                         description={
                             environment
-                                ? 'Leave blank to keep the token. Enter it again when changing the host or port.'
-                                : 'Enter the token from your server'
+                                ? 'Leave blank to keep the API key. Enter it again when changing the host or port.'
+                                : 'Enter the API key from the other computer'
                         }
                     />
-                    <Text variant="sm" color="secondary">
-                        Clowdy does not encrypt this connection or verify your VPN or server identity. Use a network you
-                        trust.
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        Find your app bundle in Settings &gt; About, then choose its server-&lt;bundle&gt; release or
-                        app release with the same bundle. Direct connections require a server release with direct
-                        support; older releases may not have it. Choose linux-x64 for x86_64 or linux-arm64 for aarch64
-                        or arm64 (<code>uname -m</code>), then copy the archive to the server.
-                    </Text>
-                    <Text as="div" variant="sm">
-                        <Button
-                            variant="inline"
-                            color="primary"
-                            size="sm"
-                            href="https://github.com/reforma-ai/clowdy/releases"
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            Download server archive from GitHub Releases
-                        </Button>
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        On the server, replace &lt;version&gt; and &lt;arch&gt; with the package values and run:
-                        <br />
-                        <code>tar -xzf clowdy-server-&lt;version&gt;-linux-&lt;arch&gt;.tar.gz</code>
-                        <br />
-                        <code>./clowdy-server-&lt;version&gt;-linux-&lt;arch&gt;/install.sh</code>
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        Use the server's trusted-network IP and a free port, then copy the token securely:
-                        <br />
-                        <code>~/.local/bin/clowdy-server direct-enable &lt;ip&gt; &lt;port&gt;</code>
-                        <br />
-                        <code>~/.local/bin/clowdy-server restart</code>
-                        <br />
-                        <code>~/.local/bin/clowdy-server token-show</code>
-                    </Text>
                 </>
             ) : (
                 <>
@@ -281,7 +264,7 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                     </div>
                     <Field
                         label="Identity file"
-                        description="The private key SSH uses, or empty for your agent and default keys"
+                        description="Optional, uses your default SSH key"
                         placeholder="~/.ssh/id_ed25519"
                         {...field('identityFile')}
                     />
@@ -293,5 +276,24 @@ function EnvironmentForm({ bridge, environment, direct }: EnvironmentDialogProps
                 </Text>
             )}
         </DialogLayout>
+    );
+}
+
+function SetupGuide({ direct = false }: { direct?: boolean }) {
+    return (
+        <Button
+            variant="inline"
+            color="primary"
+            size="sm"
+            href={
+                direct
+                    ? 'https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#direct-connections-on-a-trusted-network'
+                    : 'https://github.com/reforma-ai/clowdy/blob/next/apps/daemon/server/README.md#install'
+            }
+            target="_blank"
+            rel="noreferrer"
+        >
+            {direct ? 'Direct connection setup' : 'Linux setup guide'}
+        </Button>
     );
 }

@@ -166,6 +166,11 @@ import type {
     TerminalId,
     TerminalInfo,
     ThreadNotice,
+    WorkerBackendLink,
+    WorkerBackendLinkRequest,
+    WorkerBackendPairRequest,
+    WorkerBackendPairResult,
+    WorkerBackendState,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
@@ -433,6 +438,8 @@ export class FixtureTransport implements Transport {
         }
     }
 
+    #worktreeStart: import('@clowdy/protocol').WorktreeStart = 'checkout';
+
     async getRootSnapshot(): Promise<RootSnapshot> {
         const byId = new Map(this.#data.chats.map(chat => [chat.id, chat]));
         const visible = new Set(this.#data.chats.filter(chat => chat.archivedAt === undefined).map(chat => chat.id));
@@ -496,6 +503,7 @@ export class FixtureTransport implements Transport {
                     ),
             },
             home: '/Users/dev',
+            worktreeStart: this.#worktreeStart,
             delegation: this.#delegation,
             threadLimits: this.#threadLimits,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
@@ -2302,6 +2310,52 @@ export class FixtureTransport implements Transport {
         return { before: sizeOf(before), after: sizeOf(await this.getDatabaseInfo()), durationMs: 7_000 };
     }
 
+    #backendWorker: WorkerBackendState = { memberships: [], links: [] };
+
+    async getBackendWorker(): Promise<WorkerBackendState> {
+        return structuredClone(this.#backendWorker);
+    }
+
+    async pairBackendWorker(request: WorkerBackendPairRequest): Promise<WorkerBackendPairResult> {
+        const backendId = `backend_${request.url}`;
+        const machineId = `machine_fixture_${this.#backendWorker.memberships.length + 1}`;
+
+        this.#backendWorker.memberships = [
+            ...this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
+            { backendId, url: request.url, machineId, pinnedCa: request.ca !== undefined },
+        ];
+
+        return {
+            backendId,
+            machine: {
+                id: machineId,
+                name: request.name ?? 'This computer',
+                ownerUserId: 'user_fixture',
+                platform: 'darwin',
+                arch: 'arm64',
+            },
+        };
+    }
+
+    async leaveBackendWorker(backendId: string): Promise<void> {
+        this.#backendWorker = {
+            memberships: this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
+            links: this.#backendWorker.links.filter(link => link.backendId !== backendId),
+        };
+    }
+
+    async linkProjectToBackend(projectId: string, request: WorkerBackendLinkRequest): Promise<WorkerBackendLink> {
+        const link = { projectId, ...request };
+
+        this.#backendWorker.links = [...this.#backendWorker.links.filter(item => item.projectId !== projectId), link];
+
+        return link;
+    }
+
+    async unlinkProjectFromBackend(projectId: string): Promise<void> {
+        this.#backendWorker.links = this.#backendWorker.links.filter(link => link.projectId !== projectId);
+    }
+
     #archiveRetention: ArchiveRetention = DEFAULT_ARCHIVE_RETENTION;
 
     async getArchiveRetention(): Promise<ArchiveRetentionSettings> {
@@ -2865,6 +2919,12 @@ export class FixtureTransport implements Transport {
                     else if (value !== undefined) Object.assign(settings, { [key]: value });
                 }
 
+                if (command.aiMember) {
+                    settings.aiMembers = [
+                        ...(settings.aiMembers ?? []).filter(member => member.id !== command.aiMember?.id),
+                        command.aiMember,
+                    ];
+                }
                 Object.assign(project, { name: command.name ?? project.name, folders: nextFolders, settings });
                 this.#emit(project.id, {
                     type: 'project.upserted',
@@ -3082,8 +3142,20 @@ export class FixtureTransport implements Transport {
 
                     workspace = structuredClone(made.workspace);
 
-                    if (command.workspace.mode === 'new')
-                        this.#bases.set(workspace.id, command.workspace.base ?? 'origin/main');
+                    if (command.workspace.mode === 'new') {
+                        const repository = fixtureFolderGit(
+                            folder.path,
+                            data.git[folder.path],
+                            folder.settings?.baseBranch,
+                            data.worktreeEdits?.[folder.path]
+                        );
+                        const start = repository.isRepository
+                            ? this.#worktreeStart === 'checkout' && !repository.detached
+                                ? (repository.branch ?? repository.defaultBranch)
+                                : repository.defaultBranch
+                            : undefined;
+                        this.#bases.set(workspace.id, command.workspace.base ?? start ?? 'origin/main');
+                    }
                 }
 
                 const now = Date.now();
@@ -3490,6 +3562,12 @@ export class FixtureTransport implements Transport {
             case 'settings.setDelegation':
                 this.#delegation = structuredClone(command.settings);
                 return ok({ settings: command.settings });
+            case 'settings.setWorktreeStart':
+                this.#worktreeStart = command.value;
+                data.projects.forEach(project =>
+                    this.#emit(project.id, { type: 'settings.worktreeStart.changed', value: command.value })
+                );
+                return ok({ value: command.value });
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
             case 'agents.setPermission': {

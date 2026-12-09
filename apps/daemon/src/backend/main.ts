@@ -1,0 +1,86 @@
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { acquireLock } from '../instance';
+import { configuredGitHubIssuer } from './githubExecution';
+import { startBackend } from './server';
+import { BackendStore } from './store';
+
+/** Set by `scripts/bundle.ts`: the version of the app bundle this backend was built into; absent when run from the sources. */
+declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
+const bundleVersion = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_BUNDLE_VERSION__ : undefined;
+
+const configuredDirectory = process.env.CLOWDY_BACKEND_DATA_DIR;
+if (!configuredDirectory) throw new Error('CLOWDY_BACKEND_DATA_DIR is required');
+const directory = resolve(configuredDirectory);
+const releaseLock = acquireLock(directory);
+let store: BackendStore | undefined;
+let server: ReturnType<typeof startBackend> | undefined;
+const endpoint = join(directory, 'endpoint.json');
+try {
+    store = new BackendStore(directory);
+    store.bootstrap(bootstrap => {
+        // This runs inside the bootstrap transaction: a failed file write rolls it back.
+        const path = join(directory, 'local-credentials.json');
+        const temporary = `${path}.${process.pid}.tmp`;
+        try {
+            writeFileSync(temporary, JSON.stringify(bootstrap), { mode: 0o600, flag: 'wx' });
+            const fd = openSync(temporary, 'r');
+            try {
+                fsyncSync(fd);
+            } finally {
+                closeSync(fd);
+            }
+            renameSync(temporary, path);
+        } finally {
+            rmSync(temporary, { force: true });
+        }
+    });
+    const port = Number(process.env.CLOWDY_BACKEND_PORT ?? 0);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid backend port');
+    // Beyond loopback only with TLS: CLOWDY_BACKEND_HOST, CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY (PEM files), and
+    // CLOWDY_BACKEND_ALLOWED_HOSTS (comma-separated names the backend is reached by, such as a Tailscale name).
+    const hostname = process.env.CLOWDY_BACKEND_HOST?.trim() || '127.0.0.1';
+    const cert = process.env.CLOWDY_BACKEND_TLS_CERT;
+    const key = process.env.CLOWDY_BACKEND_TLS_KEY;
+    if (!cert !== !key) throw new Error('CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY go together');
+    const allowedHosts = (process.env.CLOWDY_BACKEND_ALLOWED_HOSTS ?? '')
+        .split(',')
+        .map(host => host.trim())
+        .filter(Boolean);
+    server = startBackend(store, {
+        port,
+        hostname,
+        ...(cert && key && { tls: { cert: readFileSync(cert, 'utf8'), key: readFileSync(key, 'utf8') } }),
+        allowedHosts,
+        githubIssuer: configuredGitHubIssuer(store),
+    });
+    const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;
+    const url = `${cert ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${server.port}`;
+    // `version` lets the app replace a backend left running by an older bundle; a run from the sources has none.
+    writeFileSync(
+        endpoint,
+        JSON.stringify({
+            backendId: store.backendId,
+            port: server.port,
+            url,
+            pid: process.pid,
+            ...(bundleVersion && { version: bundleVersion }),
+        }),
+        { mode: 0o600 }
+    );
+    console.log(JSON.stringify({ backendId: store.backendId, port: server.port, url }));
+} catch (error) {
+    server?.stop(true);
+    store?.close();
+    releaseLock();
+    throw error;
+}
+for (const signal of ['SIGINT', 'SIGTERM'] as const)
+    process.on(signal, () => {
+        server?.stop(true);
+        store?.close();
+        rmSync(endpoint, { force: true });
+        releaseLock();
+        process.exit(0);
+    });

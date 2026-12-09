@@ -1,98 +1,205 @@
 import { Button } from '@clowdy/components/Button';
-import { Checkbox } from '@clowdy/components/Checkbox';
-import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
-import { Sliders } from '@clowdy/icons/14';
+import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '@clowdy/components/List';
+import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
+import { Check, Robot2, Sliders, User } from '@clowdy/icons/14';
+import { useMemo } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
-import { RunStatusPill, useRunLabel } from '../../shared';
+import { useProjectState } from '../../stores';
 import styles from './FilterPopover.module.css';
+import { LabelDot } from './LabelChips';
 import { StatusIcon } from './status';
-import { facetCount, NO_FILTER, type TaskFilter } from './taskView';
+import { assigneeOptions, UNASSIGNED_ID } from './taskAssignees';
+import { facetCount, facetCounts, NO_FILTER, type TaskFilter } from './taskView';
 
-import type { Run, TaskStatus } from '@clowdy/protocol';
+import type { TaskStatus } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
+import type { Key, Selection } from 'react-aria-components';
 
 export interface FilterPopoverProps {
     filter: TaskFilter;
     onChange: (filter: TaskFilter) => void;
     statuses: readonly TaskStatus[];
-    /** The agents a person may filter by. */
-    agents: readonly Run[];
     /** Whether the popover is open, for a key that opens it. Without it the popover keeps its own state. */
     isOpen?: boolean;
     onOpenChange?: (isOpen: boolean) => void;
+    /** The trigger is the icon alone, with the count of filters on it: for a narrow header. */
+    compact?: boolean;
+    /** A class for the trigger's word, for a header that hides it by its own width (a container query) rather than by `compact`. */
+    labelClassName?: string;
 }
 
-function toggle<T>(list: readonly T[], value: T): T[] {
-    return list.includes(value) ? list.filter(item => item !== value) : [...list, value];
+/** The facets of the filter, each the field of `TaskFilter` it fills. An option's key is its facet and its id, so one list holds the three. */
+const FACETS = { status: 'statusIds', assignee: 'assigneeIds', label: 'labelIds' } as const;
+
+type Facet = keyof typeof FACETS;
+
+const keyOf = (facet: Facet, id: string) => `${facet}:${id}`;
+
+/** The filter a set of chosen options makes, with the search as it was. */
+function filterOf(keys: Iterable<Key>, query: string): TaskFilter {
+    const filter = { query, statusIds: [] as string[], assigneeIds: [] as string[], labelIds: [] as string[] };
+
+    for (const key of keys) {
+        const [facet, ...rest] = String(key).split(':');
+
+        if (facet in FACETS) filter[FACETS[facet as Facet]].push(rest.join(':'));
+    }
+
+    return filter;
 }
 
-/** "Filter": status and agent checkboxes in a popover. Nothing checked in a group means no narrowing by it. */
-export function FilterPopover({ filter, onChange, statuses, agents, isOpen, onOpenChange }: FilterPopoverProps) {
+interface Option {
+    key: string;
+    name: string;
+    icon: ReactNode;
+    /** How many of the project's tasks the option matches. */
+    count: number;
+}
+
+/**
+ * "Filter": the project's statuses, the people a task can be assigned to and its labels, as one list of options in a popover, each with the number of tasks it
+ * matches. Options of one facet are alternatives (a task in Todo or In progress); the facets narrow together (in Todo and assigned to me). Nothing chosen in a
+ * facet means no narrowing by it. The trigger counts the facets that narrow, and "Clear filters" takes them all off, the search staying as it is.
+ */
+export function FilterPopover({
+    filter,
+    onChange,
+    statuses,
+    isOpen,
+    onOpenChange,
+    compact,
+    labelClassName,
+}: FilterPopoverProps) {
     const facets = facetCount(filter);
-    const labelOf = useRunLabel();
+    const { source, project, taskList, labels } = useProjectState();
+    const counts = useMemo(() => facetCounts(taskList), [taskList]);
+    const selected = useMemo(
+        () =>
+            new Set([
+                ...filter.statusIds.map(id => keyOf('status', id)),
+                ...filter.assigneeIds.map(id => keyOf('assignee', id)),
+                ...filter.labelIds.map(id => keyOf('label', id)),
+            ]),
+        [filter]
+    );
+
+    // Me first, then nobody, then the Space's other members: a local project has only the first two.
+    const people = assigneeOptions(source, project.settings, true);
+    const isMe = (person: (typeof people)[number]) => person.id !== UNASSIGNED_ID && person.label === 'Me';
+    const assignees: Option[] = [
+        ...people.filter(isMe),
+        ...people.filter(person => person.id === UNASSIGNED_ID),
+        ...people.filter(person => person.id !== UNASSIGNED_ID && !isMe(person)),
+    ].map(person => ({
+        key: keyOf('assignee', person.id),
+        name: person.label,
+        icon:
+            person.kind === 'ai' ? (
+                <Robot2 />
+            ) : (
+                <User className={person.id === UNASSIGNED_ID ? styles.nobody : undefined} />
+            ),
+        count: counts.assignees.get(person.id) ?? 0,
+    }));
+
+    const groups: { id: Facet; title: string; options: Option[] }[] = [
+        {
+            id: 'status',
+            title: 'Status',
+            options: statuses.map(status => ({
+                key: keyOf('status', status.id),
+                name: status.name,
+                icon: <StatusIcon category={status.category} />,
+                count: counts.statuses.get(status.id) ?? 0,
+            })),
+        },
+        { id: 'assignee', title: 'Assignee', options: assignees },
+        {
+            id: 'label',
+            title: 'Labels',
+            options: labels.map(label => ({
+                key: keyOf('label', label.id),
+                name: label.name,
+                icon: <LabelDot color={label.color} />,
+                count: counts.labels.get(label.id) ?? 0,
+            })),
+        },
+    ];
+
+    const onSelectionChange = (keys: Selection) => {
+        if (keys !== 'all') onChange(filterOf(keys, filter.query));
+    };
 
     return (
         <PopoverTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
             <Button
                 variant="bordered"
                 size="sm"
-                aria-label={facets > 0 ? `Filter, ${facets} active` : 'Filter'}
+                iconOnly={compact}
+                className={styles.trigger}
+                aria-label={facets > 0 ? `Filter, ${facets} on` : 'Filter'}
                 tooltip={commandTooltip('Filter', 'tasks.filter')}
                 data-filter-trigger
             >
                 <Sliders />
-                Filter
-                {facets > 0 && <span className={styles.count}>{facets}</span>}
+                {!compact && <span className={labelClassName}>Filter</span>}
+                {facets > 0 && (
+                    <span className={styles.count} data-compact={compact || undefined} aria-hidden>
+                        {facets}
+                    </span>
+                )}
             </Button>
-            <Popover placement="bottom end" width={300} spacing="md" aria-label="Filter tasks">
-                <div className={styles.body}>
-                    <div className={styles.group}>
-                        <span className={styles.heading}>Status</span>
-                        {statuses.map(status => (
-                            <Checkbox
-                                key={status.id}
-                                size="sm"
-                                isSelected={filter.statusIds.includes(status.id)}
-                                onChange={() => onChange({ ...filter, statusIds: toggle(filter.statusIds, status.id) })}
-                            >
-                                <span className={styles.optionLabel}>
-                                    <StatusIcon category={status.category} />
-                                    {status.name}
-                                </span>
-                            </Checkbox>
-                        ))}
-                    </div>
-
-                    <div className={styles.group}>
-                        <span className={styles.heading}>Agent</span>
-                        {agents.length === 0 && <span className={styles.none}>No agent has worked on a task yet</span>}
-                        <div className={styles.agents}>
-                            {agents.map(run => (
-                                <Checkbox
-                                    key={run.id}
-                                    size="sm"
-                                    isSelected={filter.runIds.includes(run.id)}
-                                    onChange={() => onChange({ ...filter, runIds: toggle(filter.runIds, run.id) })}
-                                >
-                                    <span className={styles.option}>
-                                        <span className={styles.optionLabel}>{labelOf(run)}</span>
-                                        <RunStatusPill run={run} />
-                                    </span>
-                                </Checkbox>
+            <Popover placement="bottom end" width={264} spacing="xs" aria-label="Filter tasks">
+                <PopoverScroll maxHeight="min(70vh, 40rem)">
+                    <ListBox
+                        aria-label="Filter tasks"
+                        size="sm"
+                        autoFocus
+                        selectionMode="multiple"
+                        selectedKeys={selected}
+                        onSelectionChange={onSelectionChange}
+                        className={styles.list}
+                    >
+                        {groups
+                            .filter(group => group.options.length > 0)
+                            .map(group => (
+                                <ListBoxSection key={group.id} id={group.id} aria-label={group.title}>
+                                    <ListBoxHeader>{group.title}</ListBoxHeader>
+                                    {group.options.map(option => (
+                                        <ListBoxItem
+                                            key={option.key}
+                                            id={option.key}
+                                            text={option.name}
+                                            icon={<span className={styles.icon}>{option.icon}</span>}
+                                            endAffix={
+                                                <span className={styles.end}>
+                                                    <span className={styles.matches}>{option.count}</span>
+                                                    <Check
+                                                        className={styles.check}
+                                                        data-on={selected.has(option.key) || undefined}
+                                                        aria-hidden
+                                                    />
+                                                </span>
+                                            }
+                                        />
+                                    ))}
+                                </ListBoxSection>
                             ))}
-                        </div>
-                    </div>
-
-                    {facets > 0 && (
+                    </ListBox>
+                </PopoverScroll>
+                {facets > 0 && (
+                    <div className={styles.footer}>
                         <Button
-                            variant="filling"
+                            variant="ghost"
                             size="sm"
+                            className={styles.clear}
                             onPress={() => onChange({ ...NO_FILTER, query: filter.query })}
                         >
                             Clear filters
                         </Button>
-                    )}
-                </div>
+                    </div>
+                )}
             </Popover>
         </PopoverTrigger>
     );

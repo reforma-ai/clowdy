@@ -6,8 +6,8 @@
     --clowdy-textarea-padding-block: var(--spacing-xs);
     --clowdy-textarea-border-hover: transparent;
 
-    margin-inline: calc(var(--spacing-md) * -1);
-    width: calc(100% + var(--spacing-md) * 2);
+    margin-inline: 0;
+    width: 100%;
 }
 
 .titleText {

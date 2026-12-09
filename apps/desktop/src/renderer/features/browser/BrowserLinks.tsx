@@ -14,7 +14,7 @@ export function BrowserLinks() {
         const stop = reaction(
             // With the built-in browser off, or no space open, there is no panel to show a link in: main then sends every link to the system browser.
             () =>
-                root.selectedProjectId && root.browserSettings.enabled
+                root.selectedProjectId && !root.selectedProject?.backendOnly && root.browserSettings.enabled
                     ? browserPreference.destinations
                     : SYSTEM_LINK_DESTINATIONS,
             destinations => void browser.setLinkDestinations(destinations),
@@ -22,18 +22,21 @@ export function BrowserLinks() {
         );
         // The browser shows the tabs of the space the window shows, and a tab opened now belongs to it.
         const stopSpace = reaction(
-            () => root.selectedProjectId ?? null,
+            () => (root.selectedProject?.backendOnly ? null : (root.selectedProjectId ?? null)),
             space => void browser.command({ type: 'space', space }).catch(() => undefined),
             { fireImmediately: true }
         );
         const stopChat = reaction(
-            () => (root.selectedProjectId ? root.ui.forProject(root.selectedProjectId).chatId : null),
+            () =>
+                root.selectedProjectId && !root.selectedProject?.backendOnly
+                    ? root.ui.forProject(root.selectedProjectId).chatId
+                    : null,
             chatId => void browser.setActiveChat?.(chatId),
             { fireImmediately: true }
         );
         const off = browser.onOpenLink(url => {
             // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
-            if (!root.browserSettings.enabled) {
+            if (!root.browserSettings.enabled || root.selectedProject?.backendOnly) {
                 window.open(url, '_blank', 'noopener');
                 return;
             }
@@ -44,7 +47,12 @@ export function BrowserLinks() {
         });
         const offControl = browser.onControlRequested?.(chatId => {
             const projectId = root.selectedProjectId;
-            if (root.browserSettings.enabled && projectId && root.ui.forProject(projectId).chatId === chatId)
+            if (
+                root.browserSettings.enabled &&
+                !root.selectedProject?.backendOnly &&
+                projectId &&
+                root.ui.forProject(projectId).chatId === chatId
+            )
                 root.ui.forProject(projectId).openSidePanelTab('browser');
         });
         return () => {

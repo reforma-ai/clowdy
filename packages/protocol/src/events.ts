@@ -18,6 +18,7 @@ import type {
     WorkflowCall,
     WorkflowRun,
     WorkflowRunId,
+    WorktreeStart,
 } from './domain';
 
 /**
@@ -37,6 +38,7 @@ export type EventData =
     | { type: 'project.upserted'; project: Project; statuses: TaskStatus[] }
     /** The project (the event's `projectId`) and everything in it is gone from the daemon; its folder is untouched. */
     | { type: 'project.deleted' }
+    | { type: 'settings.worktreeStart.changed'; value: WorktreeStart }
     | { type: 'chat.upserted'; chat: Chat }
     /** The chat and `runIds` (its orchestrator and every run below it, with their streams and task links) are gone. */
     | { type: 'chat.deleted'; chatId: string; runIds: string[] }
@@ -117,6 +119,7 @@ export interface RootSnapshot {
     threadLimits?: { maxThreadDepth: number; maxActiveThreads: number; maxThreads: number };
     workflowMaxConcurrentAgents?: number;
     branchPrefix?: string;
+    worktreeStart?: WorktreeStart;
     cursor: number;
     projects: Project[];
     /** Compact chat and run data for activity across spaces, at the same cursor. */

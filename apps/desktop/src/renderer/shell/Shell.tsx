@@ -6,6 +6,8 @@ import { useEffect } from 'react';
 import { Screen as AgentsScreen } from '../features/agents';
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { SharedHistory } from '../features/backends/SharedHistory';
+import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BrowserDownloads } from '../features/browser/BrowserDownloads';
 import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
@@ -34,6 +36,12 @@ export function Shell() {
     const panel = useSidePanel();
 
     useWindowFitsHalf();
+    useEffect(() => {
+        const timer = setInterval(() => {
+            if (document.visibilityState === 'visible') void root.refreshSharedSpaces();
+        }, 3000);
+        return () => clearInterval(timer);
+    }, [root]);
     useEffect(() => installDispatcher(hotkeys), []);
     useEffect(() => {
         root.setSpaceSwitch(spaceSwitch);
@@ -42,7 +50,10 @@ export function Shell() {
     useCommands('app', shellCommands(root));
     useCommands(
         'app',
-        quickSearchCommands({ available: () => root.showsProjectScreen, open: tab => openQuickSearch(root, tab) })
+        quickSearchCommands({
+            available: () => root.showsProjectScreen && !root.selectedProject?.backendOnly,
+            open: tab => openQuickSearch(root, tab),
+        })
     );
 
     return (
@@ -102,6 +113,10 @@ function Outlet() {
 
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
 
+    if (project.backendOnly) {
+        const choice = root.sharedSpaces.find(choice => keyOf(choice) === project.id);
+        return choice ? <SharedHistory choice={choice} /> : null;
+    }
     return <ProjectScreen />;
 }
 

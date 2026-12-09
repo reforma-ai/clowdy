@@ -1,7 +1,8 @@
 import { Image } from '@clowdy/components/Image';
 import { HomeFilled } from '@clowdy/icons/14';
 
-import { useProjectIcon } from '../stores';
+import { keyOf } from '../features/backends/sharedSpaceDirectory';
+import { useProjectIcon, useRootStore } from '../stores';
 import styles from './ProjectIcon.module.css';
 
 import type { Project } from '@clowdy/protocol';
@@ -18,12 +19,15 @@ export interface ProjectIconProps {
 /** A project's picture, or a colored initial when it has none. */
 export function ProjectIcon({ project, size = 16 }: ProjectIconProps) {
     const src = useProjectIcon(project);
+    const root = useRootStore();
+    const shared = root.sharedSpaces.find(choice => keyOf(choice) === project.id);
 
     if (!src) {
         if (project.personal) return <HomeFilled />;
         const name = project.name.trim();
         let hash = 0;
-        for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0;
+        const colorKey = shared ? `${name}:${shared.connection.backendId}` : name;
+        for (const char of colorKey) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0;
         return (
             <span
                 className={styles.initial}

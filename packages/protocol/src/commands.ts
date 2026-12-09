@@ -15,6 +15,14 @@ import {
  * Everything a client may ask the daemon to do. Each command carries a `requestId`; sending the same id again
  * returns the first result instead of acting twice, so a retry after a dropped response is safe.
  */
+export const aiMemberSchema = z.strictObject({
+    id: z.string().regex(/^ai_[a-f0-9-]{36}$/),
+    name: z.string().trim().min(1).max(100),
+    role: z.string().trim().min(1).max(100),
+    instructions: z.string().max(16000),
+    archived: z.boolean().optional(),
+});
+
 const base = { requestId: z.string().min(8).max(100) };
 
 const chatMode = z.enum(['autopilot', 'default']);
@@ -414,6 +422,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     z.object({
         ...base,
         type: z.literal('project.add'),
+        backend: z.object({ backendId: z.string().min(1).max(200), spaceId: z.string().min(1).max(200) }).optional(),
         name: z.string().min(1).optional(),
         folders: z.array(z.string().min(1)).max(MAX_PROJECT_FOLDERS).optional(),
     }),
@@ -422,15 +431,16 @@ export const commandSchema = z.discriminatedUnion('type', [
      * `{ id, path }` moves a folder it has to another place on the disk (the same checks), for a folder that was moved or renamed outside
      * Clowdy: the folder keeps its id, so its chats stay with it, and a session that cannot be resumed from the new place starts again from
      * the record of the conversation. A new main folder, and a move of the main folder, wait until no run of the project is unfinished. `name`,
-     * `folders` and an icon are refused for the personal space. A settings field set to `null` is cleared, so the project follows the daemon's own
-     * choice again (and `icon: null` shows the found icon or the folder icon again; `NO_PROJECT_ICON` shows the folder icon). The model and the
-     * reasoning level belong to the project's agent: changing that agent, and changing the model, drops a level the same update does not name
-     * again. The app resolves an omitted engine and `LAST_USED` differently, so changing either selection also clears the old choice.
+     * `folders` and an icon are refused for the personal space. A settings field set to `null` is cleared
+     * (`icon: null` shows the found icon or the folder icon again; `NO_PROJECT_ICON` shows the folder icon). Legacy space-specific agent, mode, model and
+     * reasoning fields are accepted for compatibility, but ignored for new chats. The stored legacy model and reasoning level are still cleared when their
+     * respective agent or model changes, unless the same update explicitly names the dependent value.
      */
     z.object({
         ...base,
         type: z.literal('project.update'),
         projectId: z.string(),
+        aiMember: aiMemberSchema.optional(),
         name: z.string().min(1).optional(),
         folders: z
             .array(
@@ -739,6 +749,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         parentId: z.string().optional(),
         /** The labels the new task carries, by id (`TaskLabel`); refused (`invalid`) for a label of another project. */
         labelIds: z.array(z.string()).optional(),
+        assigneeUserId: z.string().nullable().optional(),
         /** Link the new task to this chat, as if the orchestrator had created it there. */
         chatId: z.string().optional(),
     }),
@@ -761,6 +772,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         parentId: z.string().nullable().optional(),
         /** The whole new list of the task's labels, by id (`TaskLabel`), in order: `[]` takes them all off, absent leaves them. Refused (`invalid`) for a label of another project. */
         labelIds: z.array(z.string()).optional(),
+        assigneeUserId: z.string().nullable().optional(),
     }),
     /** Deletes the task; the tasks inside it move up to its own parent (a root's become roots). */
     z.object({ ...base, type: z.literal('task.delete'), taskId: z.string() }),
@@ -976,6 +988,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         value: z.number().int().positive().safe(),
     }),
     z.object({ ...base, type: z.literal('settings.setBranchPrefix'), prefix: z.string().max(500) }),
+    z.object({ ...base, type: z.literal('settings.setWorktreeStart'), value: z.enum(['checkout', 'base']) }),
 
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */

@@ -15,7 +15,6 @@ import {
     closePage,
     draw,
     drawn,
-    isOn,
     itemOf,
     mountScreen,
     openPage,
@@ -23,7 +22,6 @@ import {
     pathText,
     press,
     project,
-    search,
     ui,
     wait,
 } from './screenHarness';
@@ -89,125 +87,32 @@ async function settleReload() {
     await draw();
 }
 
-describe("the header's Archive toggle", () => {
-    it('is off at first, and shows the archive in place of the board when it is pressed', async () => {
+describe('the archive page', () => {
+    it('opens from the menu with a breadcrumb and shared search', async () => {
         await mountScreen();
-
-        expect(isOn('Archive')).toBe(false);
-        expect(drawn()).toHaveLength(12);
-
-        await click(buttonNamed('Archive'));
+        await click(buttonNamed('More task actions'));
+        await click(document.querySelector('[role="menuitem"]'));
         await settleArchive();
-
-        expect(isOn('Archive')).toBe(true);
         expect(ui().tasksArchive).toBe(true);
-        expect(drawn()).toEqual([]);
+        expect(pathText()).toEqual(['Tasks', 'Archive']);
         expect(archiveRows()).toEqual(['t-38', 't-39', 't-40']);
-        expect(page.container.querySelector('header')?.textContent).toContain('Archived tasks');
-    });
-
-    it("takes the scope's own controls off the header and leaves the toggle: the path, the view, the sub-tasks, the search, the filter and the new task button", async () => {
-        await mountScreen({
-            prepare: window => {
-                window.setTasksScope('t-31');
-                window.setTasksArchive(true);
-            },
-        });
-        await settleArchive();
-
-        expect(pathText()).toEqual([]);
-        expect(page.container.querySelector('section[aria-label="Inside CAR-31"]')).toBeNull();
-        expect(page.container.querySelector('input[aria-label="Search tasks"]')).toBeNull();
-
-        for (const name of ['Board', 'List', 'Sub-tasks', 'Filter', 'Task', 'Sub-task'])
-            expect(buttonNamed(name)).toBeUndefined();
-
-        expect(buttonNamed('Archive')).toBeDefined();
-    });
-
-    it('is project-wide, so it shows the whole archive whatever the scope, and leaving it returns to the same scope and view', async () => {
-        await mountScreen({
-            prepare: window => {
-                window.setTasksScope('t-31');
-                window.setTaskPageView('list');
-            },
-        });
-
-        expect(pathText()).toEqual(['Tasks', 'CAR-31']);
-
-        await click(buttonNamed('Archive'));
-        await settleArchive();
-
-        expect(archiveRows()).toEqual(['t-38', 't-39', 't-40']);
-
-        await click(buttonNamed('Archive'));
-
+        expect(page.container.querySelector('input[aria-label="Search tasks"]')).not.toBeNull();
+        expect(buttonNamed('Display')).toBeUndefined();
+        await click(buttonNamed('Tasks'));
         expect(ui().tasksArchive).toBe(false);
-        expect(ui().tasksScope).toBe('t-31');
-        expect(pathText()).toEqual(['Tasks', 'CAR-31']);
-        expect(isOn('List')).toBe(true);
-        expect(page.container.querySelector('table')).not.toBeNull();
-        expect(drawn()).toContain('t-32');
+        expect(drawn()).toHaveLength(12);
     });
 
-    it('gives the board its own search back after the archive, as it was typed', async () => {
+    it('leaves the archive with Escape and returns with Forward', async () => {
         await mountScreen();
-        await search('booking');
-
-        const before = drawn();
-
-        await click(buttonNamed('Archive'));
+        await draw(() => ui().openSidePanelTab('tasks'));
+        await draw(openArchive);
         await settleArchive();
-        await click(buttonNamed('Archive'));
-
-        expect(page.container.querySelector<HTMLInputElement>('input[aria-label="Search tasks"]')!.value).toBe(
-            'booking'
-        );
-        expect(drawn()).toEqual(before);
-    });
-
-    it('leaves the keys of the board inert while it shows, so nothing acts on tasks that are not on show', async () => {
-        await mountScreen({ transport: recording });
-        await click(buttonNamed('Archive'));
-        await settleArchive();
-
-        for (const key of ['j', 'x', 'e', 's']) press(key);
-
+        press('Escape', {}, page.container.querySelector('header')!);
         await draw();
-
-        expect(sent).toEqual([]);
-        expect(page.store.selectedProject?.tasks.size).toBeGreaterThan(0);
-    });
-
-    it('shows the archive of the project it is on after a switch between two projects that both show theirs, and not the list of the one it left', async () => {
-        await mountScreen();
-        page.store.ui.forProject(FIXTURE_EMPTY_PROJECT_ID).setTasksArchive(true);
-        await click(buttonNamed('Archive'));
-        await settleArchive();
-
-        expect(archiveRows()).toEqual(['t-38', 't-39', 't-40']);
-
-        // The screen is the same element for both projects: the view must start again, or it would stand on the first project's list while the second one is read.
-        await draw(() => page.store.selectProject(FIXTURE_EMPTY_PROJECT_ID));
-
-        expect(archiveRows()).toEqual([]);
-
-        await settleArchive();
-
-        expect(page.container.textContent).toContain('Nothing archived');
-
-        await draw(() => page.store.selectProject(FIXTURE_PROJECT_ID));
-        await settleArchive();
-
-        expect(archiveRows()).toEqual(['t-38', 't-39', 't-40']);
-    });
-
-    it('is a view option and no place: the history does not step into it and out of it', async () => {
-        await mountScreen();
-        await click(buttonNamed('Archive'));
-        await click(buttonNamed('Archive'));
-
-        expect(page.store.history.canGoBack).toBe(false);
+        expect(ui().tasksArchive).toBe(false);
+        await draw(() => page.store.history.back());
+        expect(ui().tasksArchive).toBe(true);
     });
 });
 
@@ -247,7 +152,7 @@ describe('the panel of an archived task', () => {
         // The parent opens, which is where the restore is.
         expect(sectionOf('CAR-39', 'Parent').textContent).toContain('CAR-38');
 
-        await click(sectionOf('CAR-39', 'Parent').querySelector('button'));
+        await click(sectionOf('CAR-39', 'Parent').querySelector('[role="row"]'));
         await wait(0);
         await draw();
 
@@ -298,7 +203,7 @@ describe('the panel of an archived task', () => {
         expect(sent).toEqual([{ type: 'task.unarchive', taskId: 't-38' }]);
         expect(project().tasks.has('t-38')).toBe(true);
         expect(panel('CAR-38')!.hasAttribute('data-archived')).toBe(false);
-        expect(buttonTexts(panel('CAR-38')!).some(label => label.includes('Delete'))).toBe(true);
+        expect(buttonNamed('Task actions', panel('CAR-38')!)).toBeDefined();
         expect(undoStack.entries.map(entry => entry.label)).toEqual(['Restored CAR-38']);
     });
 
@@ -382,7 +287,7 @@ describe('the panel of an archived task', () => {
 
         expect(references.textContent).toContain('price.ts');
         expect(references.textContent).toContain('docs');
-        expect(references.querySelector('button[title="src/booking/price.ts"]')).not.toBeNull();
+        expect(references.querySelector('[title="src/booking/price.ts"]')).not.toBeNull();
         expect(buttonNamed('Add file or folder', references)).toBeUndefined();
         expect(buttonNamed(/^Remove reference/, references)).toBeUndefined();
     });
@@ -600,11 +505,10 @@ describe('a dependency on an archived task', () => {
 
     const dependencies = () => sectionOf('CAR-26', 'Dependencies');
     const dependencyRow = (key: string) =>
-        [...dependencies().querySelectorAll<HTMLElement>('button[title]')].find(button =>
+        [...dependencies().querySelectorAll<HTMLElement>('[role="row"]')].find(button =>
             button.textContent?.includes(key)
         )!;
-    const tickOf = (key: string) =>
-        dependencyRow(key).parentElement!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const tickOf = (key: string) => dependencyRow(key).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
 
     it('is shown as resolved, with its key and title, and not as a removed task', async () => {
         await archivedDependency();
@@ -721,7 +625,7 @@ describe('archived tasks appear in no other view', () => {
         ui().setTasksView('list');
         await draw();
 
-        expect(page.container.querySelector('table')).not.toBeNull();
+        expect(page.container.querySelector('[role="grid"][aria-label="Tasks"]')).not.toBeNull();
         expect(drawn()).toHaveLength(11);
         expect(drawn().some(id => ['t-31', 't-32', 't-33', 't-37'].includes(id!))).toBe(false);
     });

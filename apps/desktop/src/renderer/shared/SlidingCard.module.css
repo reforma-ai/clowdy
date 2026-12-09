@@ -1,4 +1,4 @@
-/* The white card that one list shares between its rows: it stays mounted while the pointer moves, and only `top` eases. */
+/* One card per list, sliding along the active axis without remounting. */
 .card {
     position: fixed;
     z-index: var(--z-popover);
@@ -15,7 +15,9 @@
     box-shadow: var(--shadow-xl);
     overflow-wrap: anywhere;
     pointer-events: none;
-    transition: top 0.16s ease-out;
+    transition:
+        top 0.16s ease-out,
+        left 0.16s ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -136,6 +136,14 @@ describe('Markdown', () => {
         expect(out).toContain('aria-label="Copy code"');
     });
 
+    it('keeps Mermaid source available before a diagram can render', () => {
+        const out = html('```mermaid\nflowchart TD\nA --> B\n```');
+
+        expect(out).toContain('flowchart TD');
+        expect(out).toContain('aria-label="Copy code"');
+        expect(out).not.toContain('data:image/svg+xml');
+    });
+
     it('renders attachment references only in the context of their message', () => {
         const text = 'See `attachment:att_first:Image 1`';
         const render = (files: { id: string; name: string; mediaType: string; size: number }[]) =>

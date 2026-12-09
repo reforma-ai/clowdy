@@ -9,6 +9,8 @@ import {
 } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
+import { Backends } from '../features/backends/backendsStore';
+import { LOCAL, mockBackends, ok } from '../features/backends/testing';
 import { BANNER_DELAY_MS, RootStore } from './RootStore';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
@@ -235,6 +237,44 @@ describe('RootStore', () => {
         ]);
         expect(root.selectedProject?.project.name).toBe('Garden Planner');
         expect(root.selectedProject?.project.taskPrefix).toBe('GAR');
+        root.dispose();
+    });
+
+    it('uses the local backend for a new local Space, without falling back when unavailable', async () => {
+        const base = new FixtureTransport();
+        const command = vi.fn(base.command.bind(base));
+        const backends = new Backends();
+        const bridge = mockBackends([LOCAL], {
+            'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
+            'POST /v1/spaces': ok({ id: 'new', teamId: 'personal', name: 'Garden' }),
+            'POST /v1/machines/local_machine/spaces': ok({}),
+        });
+        const transport = overrideTransport(base, {
+            command,
+            getBackendWorker: async () => ({
+                memberships: [
+                    { backendId: 'backend_local', url: LOCAL.url, machineId: 'local_machine', pinnedCa: false },
+                ],
+                links: [],
+            }),
+        });
+        await backends.start(bridge, transport).loaded;
+        const root = new RootStore(transport, { storage: memoryStorage(), backends, canonicalLocalSpaces: true });
+        await root.load();
+        expect(await root.addProject({ name: 'Garden', folders: [] })).toMatchObject({ ok: true });
+        expect(command).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: 'project.add',
+                backend: { backendId: 'backend_local', spaceId: 'new' },
+            })
+        );
+        command.mockClear();
+        backends.apply([]);
+        expect(await root.addProject({ name: 'Unavailable', folders: [] })).toMatchObject({
+            ok: false,
+            error: { code: 'unavailable' },
+        });
+        expect(command).not.toHaveBeenCalled();
         root.dispose();
     });
 

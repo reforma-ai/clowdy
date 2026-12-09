@@ -1,5 +1,8 @@
 import { Button } from '@clowdy/components/Button';
 import { FileIcon } from '@clowdy/components/FileIcon';
+import { Input } from '@clowdy/components/Input';
+import { GridList, GridListItem, ListBoxItem, RowActionButton, RowControls } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { Close, Plus } from '@clowdy/icons/14';
 import { folderNames, MAX_TASK_REFERENCES } from '@clowdy/protocol';
 import { useRef, useState } from 'react';
@@ -23,6 +26,7 @@ export interface ReferencesSectionProps {
     onRemove: (reference: TaskReference) => void;
     /** The list is only read: a task that is archived has no Add and no Remove. */
     isReadOnly?: boolean;
+    canOpen?: boolean;
 }
 
 /**
@@ -36,71 +40,79 @@ export function ReferencesSection({
     onAdd,
     onRemove,
     isReadOnly = false,
+    canOpen = true,
 }: ReferencesSectionProps) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [anchor, setAnchor] = useState<Element | null>(null);
     const names = folderNames(folders);
     const isFull = references.length >= MAX_TASK_REFERENCES;
+    const [folderId, setFolderId] = useState<string>();
+    const [path, setPath] = useState('');
+    const chosenFolder = folders.find(folder => folder.id === folderId) ?? folders[0];
+    const trimmed = path.trim();
+    const validPath =
+        trimmed !== '' &&
+        !trimmed.startsWith('/') &&
+        !trimmed.includes('\\') &&
+        !trimmed.includes(':') &&
+        !trimmed.split('/').some(part => part === '..' || part === '.');
+    const addPortable = () => {
+        if (!chosenFolder || !validPath) return;
+        onAdd({ folderId: chosenFolder.id, path: trimmed });
+        setPath('');
+        setAnchor(null);
+    };
 
     return (
         <Section title="References" count={references.length}>
             {references.length === 0 && <None>No files or documents linked yet</None>}
 
             {references.length > 0 && (
-                <div className={styles.list}>
+                <GridList aria-label="References" className={styles.list}>
                     {references.map(reference => {
                         const index = folders.findIndex(folder => folder.id === reference.folderId);
                         // A space with one folder has nothing to tell apart; with several, the path starts with the folder's name.
                         const place = folders.length > 1 && index !== -1 ? `${names[index]}/` : '';
                         const name = referenceName(reference);
-                        const content = (
-                            <>
-                                <span aria-hidden className={styles.icon}>
+                        return (
+                            <GridListItem
+                                key={`${reference.folderId}:${reference.path}`}
+                                id={`${reference.folderId}:${reference.path}`}
+                                textValue={name}
+                                icon={
                                     <FileIcon
                                         path={relativeOf(reference)}
                                         kind={isFolderReference(reference) ? 'directory' : 'file'}
                                     />
+                                }
+                                description={`${place}${referenceDirectory(reference)}`}
+                                onAction={index !== -1 && canOpen ? () => onOpen(reference) : undefined}
+                                endAffix={
+                                    !isReadOnly && (
+                                        <RowControls>
+                                            <RowActionButton
+                                                icon={<Close />}
+                                                label={`Remove reference ${name}`}
+                                                onPress={() => onRemove(reference)}
+                                            />
+                                        </RowControls>
+                                    )
+                                }
+                            >
+                                <span
+                                    title={
+                                        index === -1
+                                            ? 'Its folder is no longer in the space'
+                                            : `${place}${relativeOf(reference)}`
+                                    }
+                                    data-reference-name
+                                >
+                                    {name}
                                 </span>
-                                <span className={styles.name}>{name}</span>
-                                <span className={styles.directory}>{`${place}${referenceDirectory(reference)}`}</span>
-                            </>
-                        );
-
-                        return (
-                            <div key={`${reference.folderId}:${reference.path}`} className={styles.row}>
-                                {index === -1 ? (
-                                    <span
-                                        className={`${styles.open} ${styles.gone}`}
-                                        title="Its folder is no longer in the space"
-                                    >
-                                        {content}
-                                    </span>
-                                ) : (
-                                    <button
-                                        type="button"
-                                        className={styles.open}
-                                        title={`${place}${relativeOf(reference)}`}
-                                        onClick={() => onOpen(reference)}
-                                    >
-                                        {content}
-                                    </button>
-                                )}
-                                {!isReadOnly && (
-                                    <Button
-                                        iconOnly
-                                        size="xs"
-                                        variant="filling"
-                                        className={styles.remove}
-                                        aria-label={`Remove reference ${name}`}
-                                        onPress={() => onRemove(reference)}
-                                    >
-                                        <Close />
-                                    </Button>
-                                )}
-                            </div>
+                            </GridListItem>
                         );
                     })}
-                </div>
+                </GridList>
             )}
 
             {!isReadOnly && (
@@ -110,7 +122,7 @@ export function ReferencesSection({
                         variant="bordered"
                         size="sm"
                         aria-label="Add file or folder"
-                        isDisabled={isFull}
+                        isDisabled={isFull || (!canOpen && folders.length === 0)}
                         disabledReason={`A task holds at most ${MAX_TASK_REFERENCES} files and folders`}
                         onPress={() => setAnchor(trigger.current)}
                     >
@@ -120,7 +132,29 @@ export function ReferencesSection({
                 </div>
             )}
 
-            {anchor && (
+            {anchor && !canOpen && (
+                <div className={styles.list}>
+                    <Select
+                        aria-label="Folder"
+                        selectedKey={chosenFolder?.id}
+                        items={folders.map((folder, index) => ({ id: folder.id, label: names[index] }))}
+                        onSelectionChange={(key: unknown) => setFolderId(String(key))}
+                    >
+                        {item => <ListBoxItem id={item.id} text={item.label} />}
+                    </Select>
+                    <Input
+                        type="text"
+                        aria-label="Relative path"
+                        placeholder="Relative path"
+                        value={path}
+                        onChange={setPath}
+                    />
+                    <Button size="sm" isDisabled={!chosenFolder || !validPath} onPress={addPortable}>
+                        Add reference
+                    </Button>
+                </div>
+            )}
+            {anchor && canOpen && (
                 <ReferencePicker anchor={anchor} taken={references} onPick={onAdd} onClose={() => setAnchor(null)} />
             )}
         </Section>

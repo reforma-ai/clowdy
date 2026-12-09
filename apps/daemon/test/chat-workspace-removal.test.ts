@@ -225,7 +225,8 @@ describe('what GET /v1/chats/:id/workspace says', () => {
     });
 
     test("says no for a worktree on a base that was not fetched yet: the remote's branch as last fetched is what the work is compared with", async () => {
-        const { repo, start, removal } = await setup({ origin: true });
+        const { h, repo, start, removal } = await setup({ origin: true });
+        h.ok('settings.setWorktreeStart', { value: 'base' });
         const chat = await start();
         const { path, branch } = chat.workspace!;
 

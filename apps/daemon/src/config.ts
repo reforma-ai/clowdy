@@ -15,7 +15,7 @@ export interface Config {
     /** 0 picks a random free port. */
     port: number;
     token: string;
-    direct?: { host: string; port: number };
+    direct?: { host: string; port: number; token?: string };
     /** Origins besides `app://clowdy` that may call the API from a browser page, for development tools: a Vite dev server, say. */
     corsOrigins: string[];
     engine: EngineId;
@@ -130,7 +130,7 @@ const UNSPECIFIED_ADDRESSES = new Set(['0.0.0.0', '::', '::ffff:0:0']);
  * The host a direct listener may bind, in canonical form, or nothing when it is not one specific address.
  * A zone id is rejected: it is not a stable address, and the URL parser throws on it.
  */
-function directHostAddress(host: string): string | undefined {
+export function directHostAddress(host: string): string | undefined {
     if (host.includes('%')) return undefined;
 
     const kind = isIP(host);
@@ -177,8 +177,9 @@ export function loadConfig(
 
     const host = env.CLOWDY_DIRECT_HOST;
     const port = env.CLOWDY_DIRECT_PORT;
+    const directToken = env.CLOWDY_DIRECT_TOKEN;
     let direct: Config['direct'];
-    if (host !== undefined || port !== undefined) {
+    if (host !== undefined || port !== undefined || directToken !== undefined) {
         const bindHost = host ? directHostAddress(host) : undefined;
 
         if (!host || !port || bindHost === undefined) {
@@ -189,10 +190,13 @@ export function loadConfig(
         if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
             throw new ConfigError('CLOWDY_DIRECT_PORT must be a fixed port from 1 to 65535');
         }
-        if (!/^[a-f0-9]{64}$/.test(env.CLOWDY_TOKEN ?? '')) {
-            throw new ConfigError('Direct access requires a persistent 32-byte random hex CLOWDY_TOKEN');
+        if (!/^[a-f0-9]{64}$/.test(directToken ?? env.CLOWDY_TOKEN ?? '')) {
+            throw new ConfigError('Direct access requires a persistent 32-byte random hex token');
         }
-        direct = { host: bindHost, port: Number(port) };
+        if (directToken !== undefined && directToken === env.CLOWDY_TOKEN) {
+            throw new ConfigError('The direct access token must differ from the local daemon token');
+        }
+        direct = { host: bindHost, port: Number(port), ...(directToken !== undefined && { token: directToken }) };
     }
 
     return {

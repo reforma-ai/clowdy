@@ -104,6 +104,11 @@ import type {
     TerminalCreate,
     TerminalId,
     TerminalInfo,
+    WorkerBackendLink,
+    WorkerBackendLinkRequest,
+    WorkerBackendPairRequest,
+    WorkerBackendPairResult,
+    WorkerBackendState,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -1066,6 +1071,37 @@ export class HttpTransport implements Transport {
 
     previewArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionPreview> {
         return this.#get(ROUTES.archiveRetentionPreview(value));
+    }
+
+    getBackendWorker(): Promise<WorkerBackendState> {
+        return this.#read(ROUTES.backendWorker);
+    }
+
+    pairBackendWorker(request: WorkerBackendPairRequest): Promise<WorkerBackendPairResult> {
+        return this.#write(ROUTES.backendWorkerPair, request);
+    }
+
+    async leaveBackendWorker(backendId: string): Promise<void> {
+        const route = ROUTES.backendWorkerMembership(backendId);
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async linkProjectToBackend(projectId: string, request: WorkerBackendLinkRequest): Promise<WorkerBackendLink> {
+        const route = ROUTES.backendWorkerLink(projectId);
+        const response = await this.#fetch(this.#base + route, {
+            method: 'PUT',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(request),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as WorkerBackendLink;
+    }
+
+    async unlinkProjectFromBackend(projectId: string): Promise<void> {
+        const route = ROUTES.backendWorkerLink(projectId);
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
     }
 
     getDatabaseInfo(): Promise<DatabaseInfo> {

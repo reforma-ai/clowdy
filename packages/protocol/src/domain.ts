@@ -16,6 +16,9 @@ export type ArtifactId = string;
 /** How a chat's orchestrator works: decides alone, or asks the user about significant forks. */
 export type ChatMode = 'autopilot' | 'default';
 
+/** Where an implicitly based new worktree starts. */
+export type WorktreeStart = 'checkout' | 'base';
+
 export interface Project {
     id: ProjectId;
     name: string;
@@ -143,29 +146,45 @@ export interface ProjectWorkspaceInfo {
     detached?: true;
 }
 
+/** A persistent Space member profile; it has no credentials or execution authority. */
+export interface AiMember {
+    id: string;
+    name: string;
+    role: string;
+    instructions: string;
+    archived?: boolean;
+}
+
+export interface TaskAssignee {
+    id: string;
+    name: string;
+    kind?: 'ai';
+    archived?: boolean;
+}
+
+export function localTaskAssignees(settings?: ProjectSettings): TaskAssignee[] {
+    return [
+        { id: LOCAL_TASK_ASSIGNEE_ID, name: 'Me' },
+        ...(settings?.aiMembers ?? []).map(({ id, name, archived }) => ({
+            id,
+            name,
+            kind: 'ai' as const,
+            ...(archived && { archived }),
+        })),
+    ];
+}
+
 export interface ProjectSettings {
+    aiMembers?: AiMember[];
     /** Concurrent runs for this project; the daemon also applies a global cap. */
     maxParallelRuns?: number;
-    /**
-     * The agent of a new chat in this project, or `LAST_USED`. Left out, the project follows the app's own choice (Settings > Chat). The daemon reads an
-     * agent only (`projectEngine`), for a chat that names none.
-     */
+    /** @deprecated Legacy space default; new chats use the app-wide or daemon default. */
     engine?: EngineId | typeof LAST_USED;
-    /**
-     * The mode of a new chat in this project, or `LAST_USED`; left out, the app's own choice. The daemon reads a mode only (`projectChatMode`): for the
-     * chats it opens itself (a started task) and for `chat.create` without one, which then default to autopilot.
-     */
+    /** @deprecated Legacy space default; new chats use the app-wide mode. */
     chatMode?: ChatMode | typeof LAST_USED;
-    /**
-     * The model of a new chat that runs on this project's agent, in that agent's own spelling. It belongs to the agent
-     * `projectEngine` names when a daemon starts a chat. The app resolves an omitted engine and `LAST_USED` separately on each computer.
-     * Changing the selection drops the model unless the same update names it again. A started chat keeps its own model.
-     */
+    /** @deprecated Legacy model for the former space-specific agent. */
     model?: string;
-    /**
-     * The reasoning level of that model, in the agent's own spelling. It belongs to the model above, so a different agent or a
-     * different model drops it unless the same update names the level again. A chat that already has its own level is left as it is.
-     */
+    /** @deprecated Legacy reasoning level for the former space-specific model. */
     effort?: string;
     /**
      * The picture the person uploaded for the project, as the app made it: a small square PNG as a `data:image/png;base64,` URL. The project
@@ -181,7 +200,7 @@ export interface ProjectSettings {
 export type EngineId = string;
 
 /**
- * A project's choice for its new chats that keeps what the person picked last on their computer, in place of an agent or a mode. Only the app knows
+ * The new-chat preference that keeps what the person picked last on their computer, in place of an agent or a mode. Only the app knows
  * what that was, so the daemon reads it as no choice. It cannot be an agent's id, which never starts with `~`.
  */
 export const LAST_USED = '~last-used';
@@ -189,12 +208,12 @@ export const LAST_USED = '~last-used';
 /** `ProjectSettings.icon` of a project the person took the icon from: it shows the folder icon, even with a favicon in its main folder. */
 export const NO_PROJECT_ICON = 'none';
 
-/** The agent a project names for its new chats, leaving out `LAST_USED`, which only the app can resolve. */
+/** @deprecated Reads the legacy setting for compatibility; not used to resolve new chats. */
 export function projectEngine(settings: ProjectSettings): EngineId | undefined {
     return settings.engine === LAST_USED ? undefined : settings.engine;
 }
 
-/** The mode a project names for its new chats, leaving out `LAST_USED`, which only the app can resolve. */
+/** @deprecated Reads the legacy setting for compatibility; not used to resolve new chats. */
 export function projectChatMode(settings: ProjectSettings): ChatMode | undefined {
     return settings.chatMode === LAST_USED ? undefined : settings.chatMode;
 }
@@ -319,7 +338,7 @@ export interface ChatWorkspace {
 }
 
 /**
- * Where a new chat works: in a new worktree started from `base` (the folder's default branch when absent) on the branch `<branchPrefix>/<branchName>`
+ * Where a new chat works: in a new worktree started from `base` (the daemon's worktree start policy when absent) on the branch `<branchPrefix>/<branchName>`
  * (`DEFAULT_BRANCH_PREFIX` when the prefix is absent or empty; the chat's id8 when there is no name, which is what a chat the person starts has), in a worktree that exists, or
  * in the folder's own checkout on `branch` (`main`): the daemon changes the checkout to that branch first, as the Changes sidebar's branch button does (`POST .../git/switch`,
  * with all of its refusals: a tree with any change, an operation under way, a chat working there, a branch another worktree holds) and makes the chat only once that is done, so a
@@ -579,6 +598,9 @@ export interface TaskLocation {
     prUrl?: string;
 }
 
+/** The single human identity of a Space that still uses the local task store. */
+export const LOCAL_TASK_ASSIGNEE_ID = 'local-user';
+
 export interface Task {
     id: TaskId;
     projectId: ProjectId;
@@ -597,6 +619,8 @@ export interface Task {
     locations?: TaskLocation[];
     /** The labels the task carries (`TaskLabel.id` of its project), in the order they were put on; absent when it has none. Archiving or closing the task keeps them. */
     labelIds?: TaskLabelId[];
+    /** Space member id (human or AI). The historical field name is retained on the wire. */
+    assigneeUserId?: string;
     createdBy: Actor;
     external?: TaskExternalRef;
     createdAt: number;

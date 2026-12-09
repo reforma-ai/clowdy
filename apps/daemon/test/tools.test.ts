@@ -168,6 +168,7 @@ describe('the tool vocabulary', () => {
         expect(names(orchestrator)).toEqual([
             'git_pr_attribution',
             ...sharedShellTools,
+            'task_assignees',
             'task_get',
             'task_list',
             'task_comments',
@@ -194,6 +195,7 @@ describe('the tool vocabulary', () => {
         expect(asking.toolsOf(asking.orchestrator).map(tool => tool.name)).toEqual([
             'git_pr_attribution',
             ...sharedShellTools,
+            'task_assignees',
             'task_get',
             'task_list',
             'task_comments',
@@ -234,6 +236,7 @@ describe('the tool vocabulary', () => {
                 .filter(tool => tool.cli)
                 .map(tool => tool.name);
         const taskTools = [
+            'task_assignees',
             'task_get',
             'task_list',
             'task_comments',
@@ -311,6 +314,49 @@ describe('the tool vocabulary', () => {
         } finally {
             bridge.stop();
         }
+    });
+
+    test('local task tools can list, assign, filter and unassign the human owner', async () => {
+        const { exec, orchestrator, task } = await setup();
+        expect(await exec(orchestrator, 'task_assignees')).toEqual({ users: [{ id: 'local-user', name: 'Me' }] });
+        const assigned = await task('Mine', { assignee: 'Me' });
+        await task('Other');
+        expect((await exec(orchestrator, 'task_list', { assignee: 'Me' })).tasks).toMatchObject([
+            { key: assigned.key, assignee: { id: 'local-user', name: 'Me' } },
+        ]);
+        expect((await exec(orchestrator, 'task_get', { taskId: assigned.key })).task.assignee).toEqual({
+            id: 'local-user',
+            name: 'Me',
+        });
+        await exec(orchestrator, 'task_update', { taskId: assigned.key, unassign: true });
+        expect((await exec(orchestrator, 'task_list', { assignee: 'Me' })).tasks).toEqual([]);
+    });
+
+    test('local AI member profiles can be assigned and renamed without losing task ownership', async () => {
+        const { h, project, exec, orchestrator, task } = await setup();
+        const member = {
+            id: `ai_${crypto.randomUUID()}`,
+            name: 'Maya',
+            role: 'Marketing',
+            instructions: 'Prepare campaign drafts',
+        };
+        const saved = h.ok('project.update', { projectId: project.id, aiMember: member }).project;
+        expect(saved.settings.aiMembers).toEqual([member]);
+        expect(await exec(orchestrator, 'task_assignees')).toEqual({
+            users: [
+                { id: 'local-user', name: 'Me' },
+                { id: member.id, name: 'Maya', kind: 'ai' },
+            ],
+        });
+        const assigned = await task('Campaign', { assignee: 'Maya' });
+        expect(assigned.assignee).toMatchObject({ id: member.id, name: 'Maya', kind: 'ai' });
+        h.ok('project.update', { projectId: project.id, aiMember: { ...member, name: 'Maya Chen', archived: true } });
+        expect((await exec(orchestrator, 'task_list', { assignee: member.id })).tasks).toMatchObject([
+            { key: assigned.key, assignee: { id: member.id, name: 'Maya Chen', archived: true } },
+        ]);
+        await expect(task('New', { assignee: member.id })).rejects.toThrow('member of this Space');
+        await exec(orchestrator, 'task_update', { taskId: assigned.key, unassign: true });
+        expect((await exec(orchestrator, 'task_list', { assignee: member.id })).tasks).toEqual([]);
     });
 
     test('tasks come back with key, status name and category, dependencies and dependents as key, title and status, and active runs; task_list adds the statuses', async () => {
