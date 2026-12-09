@@ -1,5 +1,13 @@
 import { parseChecklist } from '@clowdy/lib/checklist';
-import { BLOCKED_LABEL, labelKey, localTaskAssignees, MAX_TASK_DEPTH, shownRunStatus } from '@clowdy/protocol';
+import {
+    BLOCKED_LABEL,
+    labelKey,
+    localTaskAssignees,
+    MAX_TASK_DEPTH,
+    shownRunStatus,
+    taskEstimate,
+    taskPriority,
+} from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { taskIdsOfChat } from '../db/chats';
@@ -209,6 +217,8 @@ export function describeTask({ store, runs }: ToolDeps, task: Task) {
         id: task.id,
         key: task.key,
         title: task.title,
+        priority: task.priority,
+        estimate: task.estimate,
         description: task.description,
         ...(checklist && { checklist }),
         status: statusName(task),
@@ -308,6 +318,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                         `Only open tasks with an unfinished dependency; the dependency does not block startup (a task waiting for the user carries the ${BLOCKED_LABEL} label: use label)`
                     ),
                 running: z.boolean().optional().describe('Only tasks a run is working on now'),
+                priority: z.array(z.enum([...taskPriority.options, 'none'])).optional(),
                 assignee: z.string().optional().describe('Only tasks assigned to this member, by name or id'),
                 label: z
                     .array(z.string())
@@ -366,6 +377,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                               )
                             : undefined,
                         labelIds: input.label?.length ? new Set(labelsFiltered(labels, input.label)) : undefined,
+                        priority: input.priority === undefined ? undefined : new Set(input.priority),
                         assigneeUserId: assigneeId(store, run.projectId, input.assignee),
                         updatedSince: input.updatedSince === undefined ? undefined : parseSince(input.updatedSince),
                     }
@@ -583,6 +595,8 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                 references: referencesField,
                 labels: labelsField,
                 status: statusField,
+                priority: z.enum([...taskPriority.options, 'none']).optional(),
+                estimate: z.enum([...taskEstimate.options, 'none']).optional(),
                 assignee: z.string().optional().describe('A human or AI member by name or id'),
             }),
             input =>
@@ -598,6 +612,8 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         dependsOn: idsOf(store, run, input.dependsOn),
                         references: referencesOf(store, run, input.references),
                         labelIds: labelsNamed(store, run.projectId, input.labels ?? []).map(label => label.id),
+                        priority: input.priority === 'none' ? undefined : input.priority,
+                        estimate: input.estimate === 'none' ? undefined : input.estimate,
                         assigneeUserId: assigneeId(store, run.projectId, input.assignee),
                         parentId:
                             input.parent === undefined ? undefined : resolveTask(store, run.projectId, input.parent).id,
@@ -665,6 +681,8 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .optional()
                     .describe('Labels to take off the task, by name in any case; one it does not carry is skipped'),
                 status: statusField,
+                priority: z.enum([...taskPriority.options, 'none']).optional(),
+                estimate: z.enum([...taskEstimate.options, 'none']).optional(),
                 assignee: z.string().optional().describe('A human or AI member by name or id'),
                 unassign: z.boolean().optional().describe('Remove the assignee'),
             }),
@@ -708,6 +726,8 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
                     const task = resolveTask(store, run.projectId, input.taskId);
                     const updated = updateTask(store, task.id, {
+                        priority: input.priority === 'none' ? null : input.priority,
+                        estimate: input.estimate === 'none' ? null : input.estimate,
                         title: input.title,
                         description: input.description,
                         statusId:

@@ -207,6 +207,8 @@ function cleanTitle(title: string): string {
 }
 
 export interface NewTask {
+    priority?: Task['priority'];
+    estimate?: Task['estimate'];
     projectId: string;
     title: string;
     description?: string;
@@ -252,6 +254,8 @@ export function createTask(store: Store, input: NewTask): Task {
             number,
             key: `${project.taskPrefix}-${number}`,
             title: cleanTitle(input.title),
+            ...(input.priority && { priority: input.priority }),
+            ...(input.estimate && { estimate: input.estimate }),
             description: input.description ?? '',
             statusId: status.id,
             dependsOn: [],
@@ -293,6 +297,8 @@ export function createTask(store: Store, input: NewTask): Task {
 }
 
 export interface TaskPatch {
+    priority?: Task['priority'] | null;
+    estimate?: Task['estimate'] | null;
     title?: string;
     description?: string;
     statusId?: string;
@@ -343,6 +349,11 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
             }
         }
 
+        if (patch.priority === null) delete next.priority;
+        else if (patch.priority !== undefined) next.priority = patch.priority;
+        if (patch.estimate === null) delete next.estimate;
+        else if (patch.estimate !== undefined) next.estimate = patch.estimate;
+
         if (patch.assigneeUserId === null) delete next.assigneeUserId;
         else if (patch.assigneeUserId !== undefined)
             next.assigneeUserId = localAssignee(requireProject(store, task.projectId), patch.assigneeUserId);
@@ -355,6 +366,8 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
         }
 
         if (
+            next.priority === task.priority &&
+            next.estimate === task.estimate &&
             next.title === task.title &&
             next.description === task.description &&
             next.statusId === task.statusId &&
