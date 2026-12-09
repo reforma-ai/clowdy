@@ -79,7 +79,8 @@ export function TasksHeader(props: TasksHeaderProps & { task?: Task; onCloseTask
     } = props;
     const [searching, setSearching] = useState(false);
     return (
-        <header className={styles.header} data-searching={searching || undefined}>
+        // A narrow header folds the search into its button, but never while a query narrows the list: the query stays in sight.
+        <header className={styles.header} data-searching={searching || filter.query !== '' || undefined}>
             <div className={styles.titles}>
                 {isArchive || path || task ? (
                     <Breadcrumb aria-label="Task path">
@@ -107,7 +108,14 @@ export function TasksHeader(props: TasksHeaderProps & { task?: Task; onCloseTask
                             ) : (
                                 <Breadcrumb.Page key={path.task.id}>{path.task.key}</Breadcrumb.Page>
                             ))}
-                        {isArchive && <Breadcrumb.Page key="archive">Archive</Breadcrumb.Page>}
+                        {isArchive &&
+                            (task ? (
+                                <Breadcrumb.Link key="archive" onPress={onCloseTask}>
+                                    Archive
+                                </Breadcrumb.Link>
+                            ) : (
+                                <Breadcrumb.Page key="archive">Archive</Breadcrumb.Page>
+                            ))}
                         {task && <Breadcrumb.Page>{task.key}</Breadcrumb.Page>}
                     </Breadcrumb>
                 ) : (

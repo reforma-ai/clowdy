@@ -238,13 +238,32 @@ export function Screen() {
         else revealCursor();
     };
 
+    // The panel's Close, its Delete and the header's crumb take the sheet away with the focus in it, and the focus would fall to the page: it goes back to the
+    // cursor, or in the archive to the row of the task that was open. Esc has put it there already.
+    const shownTask = useRef<TaskId | null>(null);
+    useEffect(() => {
+        const closed = shownTask.current;
+
+        shownTask.current = hasDetail ? ui.taskId : null;
+
+        if (closed === null || hasDetail) return;
+
+        setTimeout(() => {
+            if (!isFocusLost()) return;
+
+            if (isArchive)
+                screen.current?.querySelector<HTMLElement>(`[data-archived-task="${CSS.escape(closed)}"]`)?.focus();
+            else revealCursor();
+        });
+    });
+
     useHotkeyScope(TASKS_SCOPE);
     useCommands(
         TASKS_SCOPE,
         taskCommands({
             cursor,
             ...commandDeps,
-            ui: { ...nav, followTask: id => root.history.followTask(id) },
+            ui: nav,
             hasTask: taskId => project.tasks.has(taskId),
             focusZone,
             isCursorFocused: () => cursor.cursorId !== null && taskIdOf(document.activeElement) === cursor.cursorId,
@@ -314,19 +333,6 @@ export function Screen() {
 
     // Enter saves a title and Esc drops the edit, and both leave the field. The capture runs before the field's own handler blurs it.
     const onKeyDownCapture = (event: KeyboardEvent) => {
-        if (
-            event.key === 'Escape' &&
-            !document.querySelector('[data-modal-clickout-layer]') &&
-            !event.defaultPrevented &&
-            isArchive &&
-            ui.taskId === null &&
-            !(event.target instanceof HTMLInputElement)
-        ) {
-            event.preventDefault();
-            event.stopPropagation();
-            showArchive(false);
-            return;
-        }
         if (
             renaming.current &&
             event.target === titleField.current &&

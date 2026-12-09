@@ -95,12 +95,22 @@ export function useTasksScope({ cursor, filter }: UseTasksScopeOptions) {
     // What the Tasks commands ask of the scope: the view, the tree's folds, going into a task and up.
     const commandDeps: Pick<
         TaskCommandDeps,
-        'view' | 'setView' | 'scope' | 'isArchive' | 'rows' | 'setFolded' | 'openScope' | 'goUp' | 'canHaveChildren'
+        | 'view'
+        | 'setView'
+        | 'scope'
+        | 'isArchive'
+        | 'leaveArchive'
+        | 'rows'
+        | 'setFolded'
+        | 'openScope'
+        | 'goUp'
+        | 'canHaveChildren'
     > = {
         view: () => view,
         setView,
         scope: () => scopeId,
         isArchive: () => isArchive,
+        leaveArchive: () => ui.setTasksArchive(false),
         rows: () => content.rows,
         setFolded: (taskId, folded) => {
             if (ui.tasksCollapsed.includes(taskId) !== folded) ui.toggleTaskCollapsed(taskId);

@@ -116,6 +116,61 @@ describe('the archive page', () => {
     });
 });
 
+describe('the archive page with a task open', () => {
+    /** The screen measures itself narrow, so the open task is a page of its own under the header's path. */
+    const narrow = () =>
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(private readonly report: ResizeObserverCallback) {}
+                observe() {
+                    this.report([{ contentRect: { width: 500 } } as ResizeObserverEntry], this as never);
+                }
+                disconnect() {}
+            }
+        );
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('goes back to the archive list by its crumb, with the focus on the row of the task', async () => {
+        narrow();
+        await mountScreen({ prepare: openArchive });
+        await settleArchive();
+        await click(titleOf('t-38'));
+        await draw();
+
+        expect(pathText()).toEqual(['Tasks', 'Archive', 'CAR-38']);
+
+        const crumb = page.container.querySelectorAll('nav[aria-label="Task path"] li')[1];
+        await click(crumb.querySelector<HTMLElement>('a, [role="link"], button, span[tabindex]'));
+        await wait(0);
+
+        expect([ui().taskId, ui().tasksArchive]).toEqual([null, true]);
+        expect(document.activeElement).toBe(rowOf('t-38'));
+    });
+
+    it('puts the focus back on the row when the panel is closed by its button', async () => {
+        await mountScreen({ prepare: openArchive });
+        await settleArchive();
+        await click(titleOf('t-38'));
+        await draw();
+        await click(buttonNamed('Close', panel('CAR-38')!));
+        await wait(0);
+
+        expect(document.activeElement).toBe(rowOf('t-38'));
+    });
+
+    it('leaves the archive with Escape when nothing has the focus', async () => {
+        await mountScreen({ prepare: openArchive });
+        await settleArchive();
+        await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+        press('Escape', {}, document.body);
+        await draw();
+
+        expect(ui().tasksArchive).toBe(false);
+    });
+});
+
 describe('the panel of an archived task', () => {
     it('opens read only when a task of the archive is pressed, with its archive status and Restore, and nothing to edit', async () => {
         await mountScreen({ prepare: openArchive });

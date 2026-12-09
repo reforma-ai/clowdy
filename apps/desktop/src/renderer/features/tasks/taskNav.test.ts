@@ -137,3 +137,21 @@ describe('opening a reference of a task', () => {
         expect(await tabsOf({ folder: FOLDER }, 'files')).toEqual(['README.md']);
     });
 });
+
+describe('the navigation of the Tasks screen', () => {
+    it('reads the open task when asked, and follows the cursor without a step of its own', () => {
+        const nav = taskNav(store, project(), ui(), { reveal: false });
+
+        nav.openTask('t-24');
+        expect(nav.taskId).toBe('t-24');
+
+        nav.followTask('t-25');
+        expect(nav.taskId).toBe('t-25');
+
+        nav.openTask(null);
+        expect(nav.taskId).toBeNull();
+
+        store.history.back();
+        expect(ui().taskId).toBe('t-25');
+    });
+});

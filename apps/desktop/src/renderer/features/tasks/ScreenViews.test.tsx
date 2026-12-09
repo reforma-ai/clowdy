@@ -823,3 +823,18 @@ describe('a task that is deleted or archived while it is drawn', () => {
         ]);
     });
 });
+
+describe('the search of a narrow header', () => {
+    it('stays unfolded while a query narrows the list', async () => {
+        await mountScreen();
+        const header = () => page.container.querySelector('header')!;
+
+        expect(header().hasAttribute('data-searching')).toBe(false);
+        await search('door');
+        await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+
+        expect(header().hasAttribute('data-searching')).toBe(true);
+        await search('');
+        expect(header().hasAttribute('data-searching')).toBe(false);
+    });
+});
