@@ -198,11 +198,13 @@ export function registerIpc(
         assertTrustedSender(event, trustedOrigin);
         if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');
         const screenStatus = systemPreferences.getMediaAccessStatus('screen');
+        const microphoneStatus = systemPreferences.getMediaAccessStatus('microphone');
         const issue = computerIssue();
         return {
             accessibility: systemPreferences.isTrustedAccessibilityClient(false) ? 'allowed' : 'unknown',
             // macOS can report an ungranted screen preflight before the first request.
             screen: screenStatus === 'granted' ? 'allowed' : 'unknown',
+            microphone: microphoneStatus === 'granted' ? 'allowed' : microphoneStatus,
             ...(issue && { computerIssue: issue }),
         };
     });
@@ -212,6 +214,7 @@ export function registerIpc(
         const panes: Record<string, string> = {
             accessibility: 'Privacy_Accessibility',
             screen: 'Privacy_ScreenCapture',
+            microphone: 'Privacy_Microphone',
             notifications: 'Notifications',
             disk: 'Privacy_AllFiles',
         };

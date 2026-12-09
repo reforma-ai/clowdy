@@ -247,10 +247,11 @@ export interface CommunicationDiagnostic {
  * What the preload exposes as `window.desktop`. Keep it minimal: the renderer is untrusted and
  * business logic lives behind the daemon's contract, not behind Electron IPC.
  */
-export type SystemAccessKind = 'accessibility' | 'screen' | 'notifications' | 'disk';
+export type SystemAccessKind = 'accessibility' | 'screen' | 'microphone' | 'notifications' | 'disk';
 export interface SystemAccessStatus {
     accessibility: 'allowed' | 'unknown';
     screen: 'allowed' | 'unknown';
+    microphone?: 'allowed' | 'denied' | 'restricted' | 'not-determined' | 'unknown';
     computerIssue?: 'accessibility' | 'screen' | 'window' | 'helper' | 'other';
 }
 
