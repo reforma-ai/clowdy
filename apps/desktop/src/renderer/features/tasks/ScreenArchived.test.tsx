@@ -146,7 +146,7 @@ describe("the header's Archive toggle", () => {
         expect(ui().tasksScope).toBe('t-31');
         expect(pathText()).toEqual(['Tasks', 'CAR-31']);
         expect(isOn('List')).toBe(true);
-        expect(page.container.querySelector('table')).not.toBeNull();
+        expect(page.container.querySelector('[role="grid"][aria-label="Tasks"]')).not.toBeNull();
         expect(drawn()).toContain('t-32');
     });
 
@@ -721,7 +721,7 @@ describe('archived tasks appear in no other view', () => {
         ui().setTasksView('list');
         await draw();
 
-        expect(page.container.querySelector('table')).not.toBeNull();
+        expect(page.container.querySelector('[role="grid"][aria-label="Tasks"]')).not.toBeNull();
         expect(drawn()).toHaveLength(11);
         expect(drawn().some(id => ['t-31', 't-32', 't-33', 't-37'].includes(id!))).toBe(false);
     });

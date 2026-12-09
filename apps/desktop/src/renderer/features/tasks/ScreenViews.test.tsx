@@ -54,7 +54,7 @@ const chipOf = (taskId: string) =>
     itemOf(taskId)!.querySelector<HTMLElement>('button[aria-label^="Open sub-tasks of"]');
 const checklistOf = (taskId: string) => itemOf(taskId)!.querySelector<HTMLElement>('[title$="steps done"]');
 const rowDepths = () =>
-    [...page.container.querySelectorAll<HTMLElement>('tr[data-task-id]')].map(row => [
+    [...page.container.querySelectorAll<HTMLElement>('[role="row"][data-task-id]')].map(row => [
         row.dataset.taskId,
         Number(row.dataset.depth),
     ]);
@@ -63,7 +63,7 @@ const selected = () =>
         .filter(item => item.hasAttribute('data-selected') || item.getAttribute('aria-selected') === 'true')
         .map(item => item.dataset.taskId);
 const chevronOf = (taskId: string) => itemOf(taskId)!.querySelector<HTMLElement>('button[aria-expanded]')!;
-const isTable = () => page.container.querySelector('table') !== null;
+const isTable = () => page.container.querySelector('[role="grid"][aria-label="Tasks"]') !== null;
 
 /** A window inside a task, with the list: a task's own page has a view of its own, which `tasksView` of the roots does not set. */
 const listInside = (scope: string = 't-31') => ({
@@ -187,7 +187,8 @@ describe('the list as a tree', () => {
             ['t-37', 0],
         ]);
 
-        const status = (taskId: string) => itemOf(taskId)!.querySelectorAll('td')[2].textContent;
+        const status = (taskId: string) =>
+            itemOf(taskId)!.querySelector('[data-status-id]')?.getAttribute('aria-label')?.replace('Status ', '');
 
         expect([
             status('t-35'),
@@ -212,8 +213,8 @@ describe('the list as a tree', () => {
     it('says the level of every row to a screen reader, which a table row cannot carry, counted from the first level the list shows', async () => {
         await mountScreen({ prepare: window => window.setTasksView('list') });
 
-        // The first cell of the title is the words for a screen reader: not drawn, before the line the title is on.
-        const level = (taskId: string) => itemOf(taskId)!.querySelector<HTMLElement>('td:nth-of-type(2) > span');
+        // The first words of the row are for a screen reader: not drawn, before the fold and the title.
+        const level = (taskId: string) => itemOf(taskId)!.querySelector<HTMLElement>('[data-level]');
 
         expect([level('t-24'), level('t-31'), level('t-32'), level('t-33')].map(item => item?.textContent)).toEqual([
             'Level 1',
@@ -221,15 +222,16 @@ describe('the list as a tree', () => {
             'Level 2',
             'Level 3',
         ]);
-        expect(itemOf('t-33')!.querySelector('td:nth-of-type(2) > div')?.textContent).not.toContain('Level');
+        expect(itemOf('t-33')!.querySelector('[data-task-title]')?.textContent).not.toContain('Level');
     });
 
     it('counts the levels from the scope: the tasks inside a task start at Level 1', async () => {
         await mountScreen(listInside());
 
-        expect(
-            ['t-32', 't-33'].map(taskId => itemOf(taskId)!.querySelector('td:nth-of-type(2) > span')?.textContent)
-        ).toEqual(['Level 1', 'Level 2']);
+        expect(['t-32', 't-33'].map(taskId => itemOf(taskId)!.querySelector('[data-level]')?.textContent)).toEqual([
+            'Level 1',
+            'Level 2',
+        ]);
     });
 
     it('has no sub-tasks toggle, since it is always a tree', async () => {
@@ -286,7 +288,7 @@ describe('the list as a tree', () => {
 
     it('opens the row when the room of a chevron that is not there is pressed: it is part of the row', async () => {
         await mountScreen(listInside());
-        await click(itemOf('t-35')!.querySelector('td:nth-of-type(2) div > span'));
+        await click(itemOf('t-35')!.querySelector('[data-fold]'));
 
         expect(ui().taskId).toBe('t-35');
     });

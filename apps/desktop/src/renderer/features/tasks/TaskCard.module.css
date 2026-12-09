@@ -12,6 +12,9 @@
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-surface-float);
     cursor: grab;
+    /* A column of hundreds lays out and paints only the cards near the view; the size of one not drawn is the size it had, or a card of two lines. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 5.5rem;
     transition:
         border-color 150ms ease-out,
         opacity 150ms ease-out;
