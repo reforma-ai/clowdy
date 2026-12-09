@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { SideChatsView } from './SideChatsView';
 import { sideChatsOf } from './sideChatsStore';
 
@@ -100,6 +101,34 @@ it('shows a pending creation while retaining the current conversation', async ()
     expect(container.querySelector('[role="status"][aria-label="Opening chat"]')).not.toBeNull();
     expect(container.textContent).toContain('Simplify booking');
     act(() => side.finish());
+});
+
+it.each([
+    [true, 1],
+    [false, 0],
+])('closes Ask with its last tab only when the preference is on (%s)', async (enabled, closes) => {
+    const side = sideChatsOf(root.selectedProjectId!);
+    const onClose = vi.fn();
+    closeWithLastTab.setEnabled(enabled);
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+        side.pending = 0;
+        side.add('c-1');
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked onDock={() => {}} onClose={onClose} />
+            </RootStoreProvider>
+        )
+    );
+
+    await press(container.querySelector<HTMLElement>('[aria-label="Close Simplify booking"]')!);
+
+    expect(side.tabs).toEqual([]);
+    expect(onClose).toHaveBeenCalledTimes(closes);
+    closeWithLastTab.setEnabled(true);
 });
 
 it('starts a side chat from the empty composer after the last tab closes', async () => {

@@ -12,6 +12,7 @@ import { fitViewport } from '../../../shared/browserDevices';
 import { useProjectUi, useRootStore } from '../../stores';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { annotationOwner, useBrowserAnnotations } from './BrowserAnnotations';
 import { BrowserFavicon } from './BrowserFavicon';
 import { BrowserFindBar } from './BrowserFindBar';
@@ -180,7 +181,7 @@ export default function BrowserTab() {
         const previous = seenTabCount.current;
 
         seenTabCount.current = tabCount;
-        if (previous > 0 && tabCount === 0) projectUi.closeSidePanel();
+        if (previous > 0 && tabCount === 0 && closeWithLastTab.enabled) projectUi.closeSidePanel();
     }, [tabCount, projectUi]);
     useEffect(() => {
         if (!ui.settingsOpen && welcomeOpen && !shouldOfferBrowserImport()) setWelcomeOpen(false);

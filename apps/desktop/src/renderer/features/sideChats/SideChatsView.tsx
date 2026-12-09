@@ -9,6 +9,7 @@ import { Dock, Plus, Undock } from '@clowdy/icons/16';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { ChatView } from '../chats/ChatView';
+import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { EmptyAsk } from './EmptyAsk';
 import styles from './SideChatsView.module.css';
 import { isSideChat, sideChatsOf } from './sideChatsStore';
@@ -121,7 +122,10 @@ export function SideChatsView({
                             active={store.selected === id}
                             closeLabel={`Close ${label}`}
                             onSelect={() => store.select(id)}
-                            onClose={() => store.close(id)}
+                            onClose={() => {
+                                store.close(id);
+                                if (store.tabs.length === 0 && closeWithLastTab.enabled) onClose();
+                            }}
                         />
                     );
                 })}
