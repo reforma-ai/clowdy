@@ -25,8 +25,8 @@
     background: currentColor;
     opacity: 0.4;
     transition:
-        width 150ms ease-out,
-        opacity 150ms ease-out;
+        width 220ms var(--ease),
+        opacity 120ms ease-out;
 }
 
 .dot[aria-current] span {

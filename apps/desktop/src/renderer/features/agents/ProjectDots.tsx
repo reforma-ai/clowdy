@@ -19,7 +19,8 @@ export function ProjectDots() {
                 <Tooltip
                     key={candidate.id}
                     placement="top"
-                    warmUp
+                    delay={0}
+                    closeDelay={0}
                     content={
                         <span className={styles.tooltip}>
                             <ProjectIcon project={candidate} />
