@@ -25,6 +25,14 @@ describe('startingChoice', () => {
 });
 
 describe('NewChatDefaults', () => {
+    it('defaults to Autopilot off and keeps explicitly selected On', () => {
+        const storage = memoryStorage();
+        const first = new NewChatDefaults(storage);
+        expect(first.mode).toBe('default');
+        first.setMode('autopilot');
+        expect(new NewChatDefaults(storage).mode).toBe('autopilot');
+    });
+
     it("keeps the app's choice on this computer, and Last used clears it", () => {
         const storage = memoryStorage();
         const first = new NewChatDefaults(storage);

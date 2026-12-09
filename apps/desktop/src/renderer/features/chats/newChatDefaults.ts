@@ -26,9 +26,10 @@ export class NewChatDefaults {
     constructor(storage: KeyValueStorage | undefined) {
         this.#storage = storage;
         const engine = readStored(storage, ENGINE_KEY);
+        const mode = readStored(storage, MODE_KEY);
 
         this.engine = typeof engine === 'string' && engine !== '' ? engine : undefined;
-        this.mode = MODES.find(mode => mode === readStored(storage, MODE_KEY));
+        this.mode = mode === null ? undefined : (MODES.find(choice => choice === mode) ?? 'default');
         this.worktree = WORKTREES.find(choice => choice === readStored(storage, WORKTREE_KEY)) ?? 'current';
         makeAutoObservable(this);
     }
