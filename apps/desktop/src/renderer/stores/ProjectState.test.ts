@@ -606,7 +606,7 @@ describe('ProjectState', () => {
 
                         reads.push(key);
 
-                        return { taskId: task.id, task, chatIds: [], runIds: [], artifacts: [] };
+                        return { taskId: task.id, task, chatIds: [], runIds: [], artifacts: [], attachments: [] };
                     },
                 });
 
