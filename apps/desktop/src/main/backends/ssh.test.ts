@@ -444,3 +444,44 @@ test('removing a connection whose credential update was interrupted leaves no ma
     await service.remove(connection.id);
     await expect(access(marker)).rejects.toThrow();
 });
+
+test('an SSH edit with the credential left empty reuses the saved one only for the same host and address', async () => {
+    const connection = await add();
+    const before = seen.length;
+    const edited = await service.addRemote({ ...input(), id: connection.id, name: 'Renamed', token: '' });
+    expect(edited.name).toBe('Renamed');
+    expect(seen.length).toBeGreaterThan(before);
+
+    const sent = seen.length;
+    await expect(
+        service.addRemote({ ...input(), id: connection.id, ssh: { host: 'other-alias' }, token: '' })
+    ).rejects.toThrow('changed host or address');
+    await expect(
+        service.addRemote({ ...input(), id: connection.id, url: 'http://127.0.0.1:9877', token: '' })
+    ).rejects.toThrow('changed host or address');
+    await expect(
+        service.addRemote({ ...input(), id: connection.id, ssh: { host: 'fixture.test', user: 'other' }, token: '' })
+    ).rejects.toThrow('changed host or address');
+    expect(seen.length).toBe(sent);
+    expect(store.get(connection.id)?.ssh).toEqual({ host: 'fixture.test' });
+});
+
+test('an SSH edit with the credential left empty does not reuse it after an identity mismatch', async () => {
+    const connection = await add();
+    backendId = 'other-backend';
+    await service.request({ connectionId: connection.id, method: 'GET', path: '/v1/spaces' });
+    backendId = 'backend-one';
+    const sent = seen.length;
+    await expect(service.addRemote({ ...input(), id: connection.id, token: '' })).rejects.toThrow(
+        'changed host or address'
+    );
+    expect(seen.length).toBe(sent);
+});
+
+test('an SSH edit with the credential left empty and none saved asks for it', async () => {
+    const connection = await add();
+    await service.signOut(connection.id);
+    await expect(service.addRemote({ ...input(), id: connection.id, token: '' })).rejects.toThrow(
+        'Enter the member credential'
+    );
+});

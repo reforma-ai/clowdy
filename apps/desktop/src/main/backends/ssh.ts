@@ -1,3 +1,4 @@
+import { SSH_FINGERPRINT_PROMPT } from '../../shared/backends';
 import { isValidRemoteHost, isValidRemotePort, isValidRemoteUser } from '../../shared/remote';
 import { resolveHost } from '../remote/connection';
 import { freeLoopbackPort, getLoopback } from '../remote/probe';
@@ -77,9 +78,7 @@ export class BackendTunnels {
                 );
             if (!fingerprint) {
                 const scan = await scanHostKeys(this.runner, host.config.hostname, host.config.port);
-                throw new Error(
-                    `Verify the SSH host fingerprint independently, then enter it to confirm: ${scan.best.fingerprint}`
-                );
+                throw new Error(`${SSH_FINGERPRINT_PROMPT}: ${scan.best.fingerprint}`);
             }
             await confirmHostKey(
                 this.runner,

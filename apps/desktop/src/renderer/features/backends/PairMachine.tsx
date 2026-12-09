@@ -37,6 +37,7 @@ export function PairMachine({ store, connection }: { store: Backends; connection
     const paired = membershipOn(store.worker.memberships, connection.backendId) !== undefined;
     const local = connection.kind === 'local';
 
+    const pinnedCa = connection.ca !== null;
     const enrollmentUrl = connection.ssh ? undefined : local ? connection.networkUrl : connection.url;
 
     const run = async (kind: 'code' | 'self', action: () => Promise<void>) => {
@@ -155,17 +156,21 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                     {local && (
                         <Text variant="sm" color="secondary">
                             If this backend uses a private certificate authority, copy its public CA certificate to the
-                            other computer and append --ca /path/to/ca.pem to the command
+                            other computer as ca.pem and add --ca ca.pem to the command
                         </Text>
                     )}
                     <CopyField
-                        label="Pair command"
-                        value={pairCommand(
-                            enrollmentUrl ?? connection.url,
-                            pairing.code,
-                            '<name>',
-                            connection.ca !== null
-                        )}
+                        label="Pair command for a Linux server"
+                        value={pairCommand(enrollmentUrl ?? connection.url, pairing.code, { pinnedCa })}
+                    />
+                    <Text variant="sm" color="secondary">
+                        Run it on a server set up with the Clowdy server package. The machine is named after its host.
+                        On a computer with the Clowdy app, add this backend in Settings &gt; Backends and choose Add
+                        this computer instead.
+                    </Text>
+                    <CopyField
+                        label="From a source checkout, in apps/daemon"
+                        value={pairCommand(enrollmentUrl ?? connection.url, pairing.code, { pinnedCa, form: 'source' })}
                     />
                 </SettingsLayout.Block>
             )}

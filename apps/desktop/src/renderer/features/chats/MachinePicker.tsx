@@ -11,7 +11,12 @@ import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerName } from '../remote/remoteView';
 import { ComposerPill } from './ComposerPill';
 
+import type { BackendConnection } from '../../../shared/backends';
 import type { Backends } from '../backends/backendsStore';
+
+/** The backend a group of machines is on, in a phrase: the local one is this computer's own. */
+const backendLabel = (connection: BackendConnection): string =>
+    connection.kind === 'local' ? 'this computer' : connection.name;
 
 /**
  * The active daemon owns chat creation in a local Space. Directory machines take chats only through a backend Space's own chat
@@ -55,9 +60,9 @@ export function MachinePicker({ store = backends, projectId }: { store?: Backend
                             return groupMachines(directory.machines, directory.teams).map(group => (
                                 <MenuSection
                                     key={`${connection.id}:${group.teamId}`}
-                                    aria-label={`${group.title} (${connection.name})`}
+                                    aria-label={`${group.title} on ${backendLabel(connection)}`}
                                 >
-                                    <MenuHeader>{`${group.title} (${connection.name})`}</MenuHeader>
+                                    <MenuHeader>{`${group.title} on ${backendLabel(connection)}`}</MenuHeader>
                                     {group.machines.map(machine => {
                                         const current =
                                             !store.workerFailed &&

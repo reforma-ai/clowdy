@@ -18,6 +18,7 @@ import type {
     BackendResponse,
     BackendSignInInput,
     BackendSignInPending,
+    BackendSsh,
     BackendsBridge,
 } from '../../shared/backends';
 import type { BackendCall } from './client';
@@ -258,15 +259,24 @@ export class BackendService implements BackendsBridge {
 
         const name = checkName(input.name);
         const url = checkBackendUrl(input.url);
-        const token = typeof input.token === 'string' ? input.token.trim() : '';
+        const ca = checkCa(input.ca);
+        const existing = input.id === undefined ? undefined : this.#remote(input.id);
+        const ssh = input.ssh === undefined ? undefined : checkBackendSsh(input.ssh);
+        let token = typeof input.token === 'string' ? input.token.trim() : '';
+
+        // An edit that leaves the credential empty keeps the saved one, but only for the same address, certificate authority and
+        // SSH target: a credential is never sent to a host or address it was not saved for.
+        if (!token && existing) {
+            if (!this.#sameTarget(existing, url, ca, ssh)) {
+                throw new BackendInputError('Enter the member credential to connect to a changed host or address');
+            }
+
+            token = await this.#savedToken(existing.id);
+        }
 
         if (!BACKEND_TOKEN.test(token)) throw new BackendInputError('Enter the member credential');
 
-        const ca = checkCa(input.ca);
-
-        const existing = input.id === undefined ? undefined : this.#remote(input.id);
         const id = existing?.id ?? newBackendConnectionId(candidate => this.#store.get(candidate) !== undefined);
-        const ssh = input.ssh === undefined ? undefined : checkBackendSsh(input.ssh);
         if (ssh && !this.#tunnels) throw new BackendInputError('SSH transport is unavailable');
         if (existing) this.#tunnels?.close(id);
         const endpoint = ssh ? await this.#tunnels!.open(id, ssh, url, input.fingerprint) : url;
@@ -346,6 +356,30 @@ export class BackendService implements BackendsBridge {
             this.#tunnels?.close(id);
             throw error;
         }
+    }
+
+    /** The edit points at what the connection was saved for, and the connection is not quarantined after an identity mismatch. */
+    #sameTarget(stored: StoredConnection, url: string, ca: string | null, ssh: BackendSsh | undefined): boolean {
+        const a = stored.ssh;
+
+        return (
+            !stored.identityRejected &&
+            !this.#blocked.has(stored.id) &&
+            stored.url === url &&
+            stored.ca === ca &&
+            (a === undefined
+                ? ssh === undefined
+                : ssh !== undefined &&
+                  a.host === ssh.host &&
+                  a.user === ssh.user &&
+                  a.port === ssh.port &&
+                  a.identityFile === ssh.identityFile)
+        );
+    }
+
+    /** The saved credential of a connection, or an empty string when this computer holds none. */
+    async #savedToken(id: string): Promise<string> {
+        return this.#tokens.get(id) ?? (await this.#secrets.get(id).catch(() => undefined)) ?? '';
     }
 
     async rename(id: string, name: string): Promise<BackendConnection> {

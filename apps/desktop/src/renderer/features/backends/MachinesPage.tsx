@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { EnvironmentsPage } from '../remote/EnvironmentsPage';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
-import { connectionStatus, isThisComputer } from './backendsView';
+import { connectionNextStep, connectionStatus, isThisComputer } from './backendsView';
 import { MachineRow } from './MachineRow';
 import { PairMachine } from './PairMachine';
 import { Waiting } from './Waiting';
@@ -50,11 +50,11 @@ function BackendMachines({ store, connection }: { store: Backends; connection: B
             <SettingsLayout.Card>
                 <SettingsLayout.Row
                     title={connection.name}
-                    description={`${connection.kind === 'local' ? 'Local backend' : 'Hosted backend'}: ${connection.url}`}
+                    description={`${connection.kind === 'local' ? 'Local backend' : 'Hosted backend'}: ${connection.url}${connection.ssh ? ` via SSH ${connection.ssh.host}` : ''}`}
                 />
                 <SettingsLayout.Row
                     title={connection.user?.name ?? 'Account unavailable'}
-                    description={connection.user?.id ?? 'Sign in in Settings > Backends'}
+                    description={connection.user?.id ?? connectionNextStep(connection) ?? 'Account unavailable'}
                 />
             </SettingsLayout.Card>
             <PairMachine
@@ -149,7 +149,9 @@ function BackendMachineSections() {
                     <SettingsLayout.Card key={connection.id}>
                         <SettingsLayout.Row
                             title={connection.name}
-                            description={`${connectionStatus(connection).label}. Retry or sign in in Settings > Backends`}
+                            description={[connectionStatus(connection).label, connectionNextStep(connection)]
+                                .filter(Boolean)
+                                .join(': ')}
                         />
                         {connection.detail && (
                             <SettingsLayout.Block>

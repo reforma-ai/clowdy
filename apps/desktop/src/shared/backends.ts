@@ -65,6 +65,12 @@ export interface BackendConnection {
 }
 
 /** Adding a self-hosted backend. The token is a member credential printed by `admin.ts user-create`. */
+/**
+ * How main starts its refusal of an SSH host that is new to this computer, followed by the fingerprint it saw. The form shows it as
+ * the trust step it is, not as a failure, and never fills the field from it: the person checks the fingerprint independently.
+ */
+export const SSH_FINGERPRINT_PROMPT = 'Verify the SSH host fingerprint independently, then enter it to confirm';
+
 export interface BackendRemoteInput {
     id?: string;
     ssh?: BackendSsh;

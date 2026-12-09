@@ -94,7 +94,9 @@ export const SharedChatStart = observer(function SharedChatStart({
             ? 'No machines on this backend'
             : !selected
               ? machineId === undefined
-                  ? 'Choose a machine'
+                  ? choices.every(item => item.block)
+                      ? 'No machine can run this chat now. Bring one online, or add one to this Space in Settings > Machines.'
+                      : 'Choose a machine'
                   : 'The chosen machine is no longer available, choose another'
               : selected.block
                 ? `${selected.machine.name}: ${selected.block}`

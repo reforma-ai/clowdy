@@ -225,16 +225,16 @@ describe('Machines page', () => {
 
         expect(body).toContain('K7QX-92MD');
         expect(body).toMatch(/Expires in (9|10) minutes/);
-        expect(body).toContain("bun src/backend/worker/cli.ts pair https://backend.example:8443 K7QX-92MD '<name>'");
+        expect(body).toContain('clowdy-server machine pair https://backend.example:8443 K7QX-92MD');
+        expect(body).toContain('bun src/backend/worker/cli.ts pair https://backend.example:8443 K7QX-92MD');
+        expect(body).not.toContain('<name>');
         expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
     });
 
     it('uses the advertised TLS address for another machine while local enrollment retains loopback', async () => {
         await draw([{ ...LOCAL, networkUrl: 'https://studio.example:8443' }]);
         await press(buttonNamed(container, 'Pair a machine'));
-        expect(text(container)).toContain(
-            "bun src/backend/worker/cli.ts pair https://studio.example:8443 K7QX-92MD '<name>'"
-        );
+        expect(text(container)).toContain('clowdy-server machine pair https://studio.example:8443 K7QX-92MD');
         await press(buttonNamed(container, 'Add this computer'));
         expect(daemon.pairBackendWorker).toHaveBeenCalledWith({ url: LOCAL.url, code: 'K7QX-92MD' });
     });

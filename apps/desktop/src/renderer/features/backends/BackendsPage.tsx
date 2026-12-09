@@ -10,7 +10,7 @@ import { reasonOf } from '../remote/remoteActions';
 import { openAddBackendDialog, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
-import { connectionName, connectionStatus } from './backendsView';
+import { connectionName, connectionStatus, needsCredential } from './backendsView';
 import { ManageAdministration } from './ManageAdministration';
 import { RowTitle } from './RowTitle';
 import { SignInWaiting } from './SignInWaiting';
@@ -110,6 +110,8 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
     const signedOut = connection.status === 'signedOut';
     const ssh = !!connection.ssh;
     const needsSignIn = !local && (signedOut || connection.status === 'unauthorized');
+    // SSH has no browser sign-in: a member credential entered in the edit form is the way back.
+    const enterCredential = needsCredential(connection);
 
     return (
         <SettingsLayout.Card as="section" aria-label={name}>
@@ -179,6 +181,16 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                             </Button>
                         </>
                     )}
+                    {enterCredential && (
+                        <Button
+                            variant="bordered"
+                            color="secondary"
+                            size="sm"
+                            onPress={() => openRenameBackendDialog(bridge, connection, 'credential')}
+                        >
+                            Enter credential
+                        </Button>
+                    )}
                     {!local && !signedOut && !signingIn && (
                         <Button
                             variant="bordered"
@@ -207,7 +219,7 @@ function BackendRow({ bridge, connection }: { bridge: BackendsBridge; connection
                                 color="secondary"
                                 size="sm"
                                 iconOnly
-                                aria-label={`Rename ${connection.name}`}
+                                aria-label={ssh ? `Edit ${connection.name}` : `Rename ${connection.name}`}
                                 tooltip={ssh ? 'Edit' : 'Rename'}
                                 onPress={() => openRenameBackendDialog(bridge, connection)}
                             >

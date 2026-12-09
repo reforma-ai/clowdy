@@ -253,7 +253,7 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                             </div>
                             {rows ? (
                                 <StreamView
-                                    key={chat.id}
+                                    key={`stream-${chat.id}`}
                                     items={responses.items}
                                     onAnswer={responses.onAnswer}
                                     onDecide={responses.onDecide}
@@ -271,7 +271,7 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                                 <PanelLoadingState label="Loading messages…" />
                             )}
                             <SharedChatReply
-                                key={chat.id}
+                                key={`reply-${chat.id}`}
                                 choice={choice}
                                 chat={chat}
                                 commands={commands?.chatId === chat.id ? commands.list : []}

@@ -94,9 +94,8 @@ export function MachineRow({ store, connection, machine, teams, isThisComputer, 
                     ? 'Personal'
                     : `Organization: ${teams.find(team => team.id === machine.teamId)?.name ?? 'Other team'}`}
                 {', '}
-                {connection.kind === 'local'
-                    ? machineDescription(machine, now)
-                    : `${machineDescription(machine, now)}, ${connection.name}`}
+                {/* The backend is the heading of the section the row is in: naming it again reads as one more attribute. */}
+                {machineDescription(machine, now)}
             </Text>
         </CardRow>
     );

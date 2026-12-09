@@ -165,6 +165,90 @@ describe('Backends page', () => {
     });
 });
 
+describe('Edit SSH backend', () => {
+    const SSH = { ...TEAM_BACKEND, name: 'Lab', url: 'http://127.0.0.1:8443', ssh: { host: 'build-host' } };
+    const submit = () => press(document.body.querySelector('button[type="submit"]'));
+    const edit = async (connection: typeof SSH, button = 'Edit Lab') => {
+        const bridge = mockBackends([LOCAL, connection]);
+
+        await draw(bridge);
+        await press(buttonNamed(row('Lab'), button));
+        await settle();
+
+        return bridge;
+    };
+
+    it('renames without the credential and sends nothing to the backend', async () => {
+        const bridge = await edit(SSH);
+
+        expect(text(document.body)).toContain('Leave empty to keep the saved credential');
+        await type(field('Name'), 'Build lab');
+        await submit();
+
+        expect(bridge.rename).toHaveBeenCalledWith('team', 'Build lab');
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+    });
+
+    it('keeps the saved credential for a new fingerprint on the same host, leaving the check to main', async () => {
+        const bridge = await edit(SSH);
+
+        await type(field('Verified host fingerprint'), 'SHA256:verified');
+        await submit();
+
+        expect(bridge.addRemote).toHaveBeenCalledWith(
+            expect.objectContaining({
+                id: 'team',
+                token: '',
+                ssh: { host: 'build-host' },
+                fingerprint: 'SHA256:verified',
+            })
+        );
+    });
+
+    it('asks for the credential again before a changed host or address is used', async () => {
+        const bridge = await edit(SSH);
+
+        await type(field('SSH host'), 'other-host');
+        expect(text(document.body)).toContain('Required when the host or address changes');
+        await submit();
+
+        expect(text(document.body)).toContain('Enter the member credential');
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+
+        await type(field('Member credential'), 'secret');
+        await submit();
+
+        expect(bridge.addRemote).toHaveBeenCalledWith(
+            expect.objectContaining({ token: 'secret', ssh: { host: 'other-host' } })
+        );
+    });
+
+    it('offers Enter credential on a signed-out or refused SSH row, with no browser sign-in', async () => {
+        const bridge = await edit({ ...SSH, status: 'signedOut' }, 'Enter credential');
+
+        expect(text(row('Lab'))).toContain('Enter a member credential to connect');
+        expect(buttonNamed(row('Lab'), 'Sign in')).toBeUndefined();
+        expect(text(document.body)).toContain('Required: no credential is saved on this computer');
+
+        await submit();
+        expect(text(document.body)).toContain('Enter the member credential');
+        expect(bridge.addRemote).not.toHaveBeenCalled();
+
+        await type(field('Member credential'), 'secret');
+        await submit();
+        expect(bridge.addRemote).toHaveBeenCalledWith(expect.objectContaining({ id: 'team', token: 'secret' }));
+    });
+
+    it('says a refused credential needs a new one', async () => {
+        await edit(
+            { ...SSH, status: 'unauthorized', detail: 'The backend refused the credential' },
+            'Enter credential'
+        );
+
+        expect(text(document.body)).toContain('Required: the backend refused the saved credential');
+    });
+});
+
 describe('Add backend', () => {
     const open = async (bridge = mockBackends([LOCAL]), mode: 'browser' | 'credential' = 'credential') => {
         await draw(bridge);
@@ -182,15 +266,16 @@ describe('Add backend', () => {
 
     it('adds SSH through the credential flow while preserving the remote address and explicit trust input', async () => {
         const bridge = await open(undefined, 'browser');
-        await press(buttonNamed(document.body, 'Transport: HTTPS'));
+        await press(buttonNamed(document.body, 'SSH'));
         await settle();
+        expect(field('Certificate authority')).toBeNull();
         await type(field('SSH host'), 'backend-alias');
         await type(field('Verified host fingerprint'), 'SHA256:verified');
-        await type(field('URL'), 'http://127.0.0.1:9876');
+        await type(field('Backend address on the SSH host'), 'http://127.0.0.1:9876');
         await type(field('Member credential'), 'secret');
         await submit();
         expect(bridge.addRemote).toHaveBeenCalledWith({
-            name: '127.0.0.1:9876',
+            name: 'backend-alias',
             url: 'http://127.0.0.1:9876',
             token: 'secret',
             ssh: { host: 'backend-alias' },

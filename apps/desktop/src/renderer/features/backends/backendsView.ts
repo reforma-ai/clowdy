@@ -33,7 +33,32 @@ export function connectionStatus(connection: BackendConnection): ConnectionStatu
         case 'unavailable':
             return { label: 'Not available in this build', tone: 'neutral', detail: connection.detail };
         case 'signedOut':
-            return { label: 'Signed out', tone: 'neutral' };
+            return {
+                label: 'Signed out',
+                tone: 'neutral',
+                ...(connection.ssh && { detail: 'Enter a member credential to connect' }),
+            };
+    }
+}
+
+/** A connection over SSH that waits for a member credential: it has no browser sign-in, so Enter credential is its way back. */
+export const needsCredential = (connection: BackendConnection): boolean =>
+    connection.kind === 'remote' &&
+    !!connection.ssh &&
+    (connection.status === 'signedOut' || connection.status === 'unauthorized');
+
+/** What to do about a connection that is not connected, from the pages outside Settings > Backends. */
+export function connectionNextStep(connection: BackendConnection): string | undefined {
+    if (needsCredential(connection)) return 'Enter a member credential in Settings > Backends';
+
+    switch (connection.status) {
+        case 'signedOut':
+        case 'unauthorized':
+            return 'Sign in from Settings > Backends';
+        case 'unreachable':
+            return 'Retry from Settings > Backends';
+        default:
+            return undefined;
     }
 }
 
@@ -110,11 +135,18 @@ export const isThisComputer = (
 ): boolean => membershipOn(memberships, backendId)?.machineId === machine.id;
 
 /**
- * The command that pairs the machine it is run on: the code lives 10 minutes and works once. A backend with a pinned certificate
- * authority needs the same PEM on that machine, passed with `--ca`.
+ * The command that pairs the machine it is run on: the code lives 10 minutes and works once. `server` is the Linux server package's
+ * `clowdy-server machine pair`; `source` is the same pairing from a checkout of the repository, run in `apps/daemon`. Without a name
+ * the machine takes its host name. A backend with a pinned certificate authority needs the same PEM on that machine, passed with `--ca`.
  */
-export function pairCommand(url: string, code: string, name = 'My machine', pinnedCa = false): string {
-    const command = `bun src/backend/worker/cli.ts pair ${url} ${code} '${name.replaceAll("'", "'\\''")}'`;
+export function pairCommand(
+    url: string,
+    code: string,
+    { name, pinnedCa = false, form = 'server' }: { name?: string; pinnedCa?: boolean; form?: 'server' | 'source' } = {}
+): string {
+    const program = form === 'server' ? 'clowdy-server machine pair' : 'bun src/backend/worker/cli.ts pair';
+    const named = name === undefined ? '' : ` '${name.replaceAll("'", "'\\''")}'`;
+    const command = `${program} ${url} ${code}${named}`;
 
     return pinnedCa ? `${command} --ca ca.pem` : command;
 }
