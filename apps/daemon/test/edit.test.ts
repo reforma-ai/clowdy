@@ -12,6 +12,7 @@ import {
     cleanTempDirs,
     command,
     latch,
+    restartHarness,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -680,6 +681,205 @@ describe('chat.edit refusals', () => {
                 'the new turn to end'
             );
         }
+    });
+
+    test('a stopped prompt that never got a slot can be edited on the same session even without a preceding rewind point', async () => {
+        const gate = latch();
+        const { h, engine, project, chat, turn, send, read } = await setup(async function* ({ number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 2) await gate.wait(options.signal);
+            yield* say(`answer ${number}`);
+            yield { type: 'done' };
+        });
+
+        const runId = await turn('first');
+        h.ok('project.update', { projectId: project.id, settings: { maxParallelRuns: 1 } });
+        const blocker = chatOf(h, engine, project.id, 'fake').send('hold the slot').runId;
+        await waitFor(() => engine.turns.length === 2 && h.run(blocker).status === 'running', 'the slot to be held');
+
+        send('unfinished');
+        await waitFor(() => h.run(runId).status === 'queued', 'the prompt to wait for the slot');
+        const pending = (await read()).at(-1)!;
+        expect(pending.canEdit).toBeUndefined();
+        const cursor = h.store.headCursor();
+
+        h.ok('run.cancel', { runId });
+        expect((await read()).at(-1)).toMatchObject({ id: pending.id, canEdit: true });
+        expect(h.events(cursor).map(event => event.data)).toContainEqual({
+            type: 'stream.item',
+            item: { ...pending, canEdit: true },
+        });
+        expect((await edit(h, chat.id, pending.id, 'finished')).ok).toBe(true);
+        expect((await read()).map(textOf)).toEqual(['first', 'answer 1', 'finished']);
+
+        gate.release();
+        await waitFor(() => engine.turns.length === 3 && h.run(runId).status === 'succeeded', 'the edited turn to end');
+        expect(engine.forked).toEqual([]);
+        expect(engine.turns[2]).toMatchObject({ resumeSessionId: 's1', prompt: withAttribution('finished') });
+        expect((await read()).map(textOf)).toEqual(['first', 'answer 1', 'finished', 'answer 3']);
+    });
+
+    test('an undelivered stopped prompt is still editable after a restart, but loses its flag when another message is sent', async () => {
+        const gate = latch();
+        const { h, engine, project, chat, turn, send, read } = await setup(async function* ({ number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 2) await gate.wait(options.signal);
+            yield* say(`answer ${number}`);
+            yield { type: 'done' };
+        });
+        const runId = await turn('first');
+        h.ok('project.update', { projectId: project.id, settings: { maxParallelRuns: 1 } });
+        const blocker = chatOf(h, engine, project.id, 'fake').send('hold the slot').runId;
+        await waitFor(() => h.run(blocker).status === 'running', 'the slot to be held');
+        send('unfinished');
+        await waitFor(() => h.run(runId).status === 'queued', 'the prompt to wait for the slot');
+        h.ok('run.cancel', { runId });
+        const previous = (await read()).at(-1)!;
+
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        const restartedRead = async () =>
+            (await (await restarted.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
+        expect((await restartedRead()).at(-1)).toMatchObject({ id: previous.id, canEdit: true });
+
+        const cursor = restarted.store.headCursor();
+        restarted.ok('chat.send', { chatId: chat.id, text: 'another' });
+        await waitFor(() => restarted.run(runId).status === 'succeeded', 'the new turn to end');
+
+        const history = await restartedRead();
+        expect(history.find(item => item.id === previous.id)?.canEdit).toBeUndefined();
+        expect(restarted.events(cursor).map(event => event.data)).toContainEqual({
+            type: 'stream.item',
+            item: { id: previous.id, runId, seq: previous.seq, at: previous.at, body: previous.body },
+        });
+        expect(errorOf(await edit(restarted, chat.id, previous.id, 'not eligible'))).toBe('invalid');
+        expect(history.map(textOf)).toEqual(['first', 'answer 1', 'unfinished', 'another', 'answer 3']);
+    });
+
+    test('a late stream item revokes the exceptional pending edit flag in both reads and live events', async () => {
+        const gate = latch();
+        const { h, engine, project, chat, turn, send, read } = await setup(async function* ({ number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 2) await gate.wait(options.signal);
+            yield* say(`answer ${number}`);
+            yield { type: 'done' };
+        });
+        const runId = await turn('first');
+        h.ok('project.update', { projectId: project.id, settings: { maxParallelRuns: 1 } });
+        const blocker = chatOf(h, engine, project.id, 'fake').send('hold the slot').runId;
+        await waitFor(() => h.run(blocker).status === 'running', 'the slot to be held');
+        send('unfinished');
+        await waitFor(() => h.run(runId).status === 'queued', 'the prompt to wait for the slot');
+        h.ok('run.cancel', { runId });
+        const previous = (await read()).at(-1)!;
+        expect(previous.canEdit).toBe(true);
+        const cursor = h.store.headCursor();
+
+        appendItem(h.store, runId, { kind: 'note', text: 'Late background event' });
+
+        expect((await read()).find(item => item.id === previous.id)?.canEdit).toBeUndefined();
+        expect(h.events(cursor).map(event => event.data)).toContainEqual({
+            type: 'stream.item',
+            item: { id: previous.id, runId, seq: previous.seq, at: previous.at, body: previous.body },
+        });
+        expect(errorOf(await edit(h, chat.id, previous.id, 'not eligible'))).toBe('invalid');
+        gate.release();
+    });
+
+    test('a stopped batch of steers is not treated as a single editable pending prompt', async () => {
+        const gate = latch();
+        const blockerGate = latch();
+        const { h, engine, project, chat, send, read } = await setup(async function* ({ number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 1) await gate.wait(options.signal);
+            if (number === 2) await blockerGate.wait(options.signal);
+            yield* say(`answer ${number}`);
+            yield { type: 'done' };
+        });
+        engine.steerAnswer = () => false;
+        h.ok('project.update', { projectId: project.id, settings: { maxParallelRuns: 1 } });
+        const runId = send('first').runId;
+        await waitFor(() => engine.turns.length === 1, 'the first turn to start');
+        const blocker = chatOf(h, engine, project.id, 'fake').send('hold the slot').runId;
+        await waitFor(() => h.run(blocker).status === 'queued', 'the blocker to wait for the slot');
+        send('steer one', { mode: 'steer' });
+        send('steer two', { mode: 'steer' });
+
+        gate.release();
+        await waitFor(
+            () => h.run(blocker).status === 'running' && h.run(runId).status === 'queued',
+            'the batch to wait for the slot'
+        );
+        h.ok('run.cancel', { runId });
+
+        const items = await read();
+        expect(items.map(textOf)).toEqual(['first', 'answer 1', 'steer one', 'steer two']);
+        expect(items.slice(-2).map(item => item.canEdit)).toEqual([undefined, undefined]);
+        expect(errorOf(await edit(h, chat.id, items.at(-1)!.id, 'not eligible'))).toBe('invalid');
+        blockerGate.release();
+    });
+
+    test('an early stop after the agent has started requires an existing rewind point, even before the agent writes', async () => {
+        const gate = latch();
+        const { h, engine, chat, turn, send, read } = await setup(async function* ({ number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 2) await gate.wait(options.signal);
+            yield* say(`answer ${number}`);
+            yield { type: 'done' };
+        });
+        const runId = await turn('first');
+        send('unfinished');
+        await waitFor(() => engine.turns.length === 2, 'the prompt to reach the agent');
+        h.ok('run.cancel', { runId });
+
+        const pending = (await read()).at(-1)!;
+        expect(pending).toMatchObject({ body: { kind: 'user', text: 'unfinished' } });
+        expect(pending.canEdit).toBeUndefined();
+        expect(errorOf(await edit(h, chat.id, pending.id, 'finished'))).toBe('invalid');
+        expect((await read()).map(textOf)).toEqual(['first', 'answer 1', 'unfinished']);
+    });
+
+    test('an early stopped first message remains editable without a prior session to rewind', async () => {
+        const gate = latch();
+        const { h, engine, chat, send, read } = await setup(async function* ({ number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 1) await gate.wait(options.signal);
+            yield* say(`answer ${number}`, `m${number}`);
+            yield { type: 'done' };
+        });
+        const runId = send('unfinished').runId;
+        await waitFor(() => engine.turns.length === 1, 'the prompt to reach the agent');
+        h.ok('run.cancel', { runId });
+
+        const pending = (await read()).at(-1)!;
+        expect(pending).toMatchObject({ canEdit: true, body: { kind: 'user', text: 'unfinished' } });
+        expect((await edit(h, chat.id, pending.id, 'finished')).ok).toBe(true);
+        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'the edited turn to end');
+        expect(engine.forked).toEqual([]);
+        expect(engine.turns[1].resumeSessionId).toBeUndefined();
+        expect((await read()).map(textOf)).toEqual(['finished', 'answer 2']);
+    });
+
+    test('an early stopped later message with a rewind point opens an ordinary edit', async () => {
+        const gate = latch();
+        const { h, engine, chat, turn, send, read } = await setup(async function* ({ number, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? `s${number}` };
+            if (number === 2) await gate.wait(options.signal);
+            yield* say(`answer ${number}`, `m${number}`);
+            yield { type: 'done' };
+        });
+        const runId = await turn('first');
+        send('unfinished');
+        await waitFor(() => engine.turns.length === 2, 'the prompt to reach the agent');
+        h.ok('run.cancel', { runId });
+
+        const pending = (await read()).at(-1)!;
+        expect(pending).toMatchObject({ canEdit: true, body: { kind: 'user', text: 'unfinished' } });
+        expect((await edit(h, chat.id, pending.id, 'finished')).ok).toBe(true);
+        await waitFor(() => engine.turns.length === 3 && h.run(runId).status === 'succeeded', 'the edited turn to end');
+        expect(engine.forked[0]).toMatchObject({ sessionId: 's1', ref: 'm1' });
+        expect((await read()).map(textOf)).toEqual(['first', 'answer 1', 'finished', 'answer 3']);
     });
 
     test('a failed fork of the agent changes nothing: no row, file or event, and the same request can be tried again', async () => {

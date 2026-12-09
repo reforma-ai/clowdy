@@ -503,9 +503,7 @@ export class ChatQueue {
             )
         );
 
-        if (!isCompact(item)) {
-            for (const entry of batch) appendItem(store, run.id, userItemOf(entry));
-        }
+        const messages = isCompact(item) ? [] : batch.map(entry => appendItem(store, run.id, userItemOf(entry)));
 
         // A turn that stop and send ended: the agent is told it did not end it itself.
         const stopped = run.status === 'cancelled' && run.statusReason === STOPPED_TO_SEND_REASON && !isCompact(item);
@@ -517,7 +515,8 @@ export class ChatQueue {
             batch.flatMap(entry => [
                 ...(entry.annotations ?? []).map(annotation => annotation.screenshotId),
                 ...(entry.attachments ?? []).map(file => file.id),
-            ])
+            ]),
+            messages.length === 1 && !stopped ? messages[0] : undefined
         );
         driver.launch(run.id);
     }

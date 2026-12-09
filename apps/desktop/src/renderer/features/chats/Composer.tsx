@@ -282,6 +282,8 @@ export interface ComposerProps {
     editMode?: EditMode;
     /** The history editor takes precedence over suggestions in the bottom composer. */
     suppressSuggestions?: boolean;
+    /** Recall the last message, or open its edit frame and consume the arrow instead. */
+    recallMessage?: () => ComposerDoc | true | undefined;
     /** What the line under the box holds at its start (where the chat works); the mode stands at its end. An edit frame has no line. */
     controls?: ReactNode;
     /** Called when a valid new message is sent from this composer. */
@@ -310,6 +312,7 @@ export function Composer({
     minLines,
     editMode,
     suppressSuggestions,
+    recallMessage,
     controls,
     onSendMessage,
     hidden,
@@ -544,11 +547,56 @@ export function Composer({
                   : undefined
             : undefined;
 
+    // Only the recall insertion (not a later editor update, even an undo) arms Down.
+    const recalled = useRef<{ key: string; doc: ComposerDoc } | undefined>(undefined);
+    const insertingRecall = useRef(false);
     const edit = (next: ComposerDoc) => {
+        recalled.current = insertingRecall.current ? { key, doc: next } : undefined;
+        insertingRecall.current = false;
         dismissSuggestion.current?.();
         saveDraft(key, next);
         start?.onDraftChange?.(next);
         setShown({ key, doc: next });
+    };
+
+    const historyArrow = (arrow: 'ArrowUp' | 'ArrowDown', doc: ComposerDoc, empty: boolean) => {
+        if (
+            !chat ||
+            !recallMessage ||
+            editMode ||
+            suppressSuggestions ||
+            hidden ||
+            draftLocked ||
+            inFlight ||
+            checking ||
+            isStopping ||
+            dictating ||
+            hasOther ||
+            filesOf(key).length ||
+            replyQuoteOf(key) ||
+            annotationsOf(key).length ||
+            annotationDraftOf(key).annotationEdit
+        ) {
+            recalled.current = undefined;
+            return undefined;
+        }
+
+        if (arrow === 'ArrowUp' && empty) {
+            recalled.current = undefined;
+            const result = recallMessage();
+            insertingRecall.current = Boolean(result && result !== true);
+            return result;
+        }
+
+        if (
+            arrow === 'ArrowDown' &&
+            recalled.current?.key === key &&
+            JSON.stringify(recalled.current.doc) === JSON.stringify(doc)
+        ) {
+            recalled.current = undefined;
+            return emptyComposerDoc();
+        }
+        return undefined;
     };
 
     // Dictated text goes to the end of the draft the box shows when it arrives, through the same save path as typing; the bar's Send then sends the
@@ -1594,6 +1642,7 @@ export function Composer({
                                     editMode ? submitEdit(next) : void send(next, origin?.mod === true)
                                 }
                                 onEscape={editMode?.onCancel}
+                                onHistoryArrow={recallMessage && historyArrow}
                                 // Files before text, as the zone around the page does: a file copied in Finder also puts its name on the clipboard as text.
                                 onPasteFiles={pasted}
                             />

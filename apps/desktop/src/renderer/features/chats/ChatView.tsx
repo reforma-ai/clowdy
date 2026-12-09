@@ -20,6 +20,7 @@ import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
 import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
+import { docOfMessage, isDoc, messageOf } from './composerDrafts';
 import { LastRunBanner } from './LastRunBanner';
 import { clearMessageTarget, useMessageTarget } from './messageNavigation';
 import { chatProgress } from './progress';
@@ -148,6 +149,34 @@ export function ChatView({
                 : undefined,
         [editedId, editDraftKey, edit.cancel, edit.submit, edit.pending, chat, run]
     );
+    const recallMessage = () => {
+        if (stream?.status !== 'ready') return undefined;
+        const items = stream.items;
+        const previous = items.findLast(
+            item => item.body.kind === 'user' && !item.body.from && item.seq > (chat.forkedFrom?.atSeq ?? 0)
+        );
+        if (previous?.body.kind !== 'user') return undefined;
+
+        if (
+            run?.status === 'cancelled' &&
+            (run.statusReason === 'Cancelled by user' ||
+                (run.statusReason === undefined && chat.queuePaused === 'stopped')) &&
+            !items.some(item => item.seq > previous.seq)
+        ) {
+            // Never duplicate an interrupted prompt that we should amend. A provider without
+            // a safe rewind point cannot edit it yet.
+            if (!previous.canEdit) return undefined;
+            edit.begin(previous.id);
+            return true as const;
+        }
+
+        const { text, handoffDoc, attachments } = previous.body;
+        if (!text.trim()) return undefined;
+        return !attachments?.length && isDoc(handoffDoc) && messageOf(handoffDoc, chat.engine ?? undefined) === text
+            ? handoffDoc
+            : docOfMessage(text);
+    };
+
     const errorAction = useCallback(
         (item: StreamItem) => (item.id === overflowAt ? <CompactAction chatId={chat.id} /> : null),
         [overflowAt, chat.id]
@@ -230,6 +259,7 @@ export function ChatView({
                                 hideContextRing={summaryColumn && !!run?.context && run.context.size > 0}
                                 suppressSuggestions={edit.session !== undefined}
                                 onSendMessage={followLatest}
+                                recallMessage={recallMessage}
                                 hidden={asked !== undefined}
                             />
                         ) : (
