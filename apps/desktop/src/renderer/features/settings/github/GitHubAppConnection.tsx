@@ -25,6 +25,7 @@ export function GitHubAppConnection({
     settings?: boolean;
 }) {
     const [status, setStatus] = useState<GitHubAppStatus>();
+    const [checking, setChecking] = useState(true);
     const [error, setError] = useState('');
     const [pending, setPending] = useState(false);
     const generation = useRef(0);
@@ -33,6 +34,7 @@ export function GitHubAppConnection({
     changed.current = onChanged;
     const refresh = useCallback(async () => {
         const request = ++generation.current;
+        setChecking(true);
         try {
             const result = await transport.getGitHubAppStatus();
             if (request !== generation.current) return;
@@ -42,6 +44,8 @@ export function GitHubAppConnection({
             lastConnected.current = result.connected;
         } catch (failure) {
             if (request === generation.current) setError(failure instanceof Error ? failure.message : String(failure));
+        } finally {
+            if (request === generation.current) setChecking(false);
         }
     }, [transport]);
 
@@ -108,7 +112,7 @@ export function GitHubAppConnection({
 
     const details = (
         <Box gap="sm">
-            {!status && !error && (
+            {!settings && !status && !error && (
                 <Text role="status" variant="sm">
                     Checking GitHub App connection…
                 </Text>
@@ -199,18 +203,28 @@ export function GitHubAppConnection({
                 title={
                     <Box as="span" direction="row" align="center" gap="sm" wrap>
                         Clowdy GitHub App
-                        {status?.connected && (
-                            <Chip tone="success" size="xs">
-                                Connected
-                            </Chip>
-                        )}
+                        <Chip
+                            tone={!checking && !error && status?.connected ? 'success' : 'neutral'}
+                            size="xs"
+                            role="status"
+                        >
+                            {checking
+                                ? 'Checking connection'
+                                : error
+                                  ? 'Check failed'
+                                  : status?.connected
+                                    ? 'Connected'
+                                    : status?.authorizing || status?.authorization
+                                      ? 'Authorizing'
+                                      : 'Not connected'}
+                        </Chip>
                     </Box>
                 }
                 description="An alternative to GitHub CLI with access limited to selected repositories"
             >
                 {actions}
             </SettingsLayout.Row>
-            {(!status || error || status.failure || status.authorization) && (
+            {(error || status?.failure || status?.authorization) && (
                 <SettingsLayout.Block>{details}</SettingsLayout.Block>
             )}
         </>
