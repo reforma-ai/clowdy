@@ -1,8 +1,8 @@
 import path from 'node:path';
 
 import {
+    SPEECH_BRIDGE_MAX_SECONDS,
     SPEECH_CANCELLED,
-    SPEECH_MAX_SECONDS,
     SPEECH_SAMPLE_RATE,
     type SpeechModelStatus,
     type SpeechState,
@@ -11,6 +11,7 @@ import { modelInfo, type SpeechModel } from './catalog';
 import { type Fetch, installModel, modelDir, modelInstalled, removeModel } from './install';
 
 import type { RecognizerSetup, TranscribeRequest, WorkerReply } from './protocol';
+import type { VoiceActivityService } from './voiceService';
 
 /** The part of Electron's `UtilityProcess` the service uses, so tests can stand in for it. */
 export interface SpeechWorker {
@@ -25,6 +26,7 @@ export type SpeechRuntime = { addon: string } | { unsupported: string };
 
 export interface SpeechServiceOptions {
     model: SpeechModel;
+    voice?: VoiceActivityService;
     /** The app's speech folder: models live in `models/<id>` under it. */
     root: string;
     runtime: SpeechRuntime;
@@ -69,6 +71,19 @@ export class SpeechService {
     private readonly cancelledEarly = new Set<string>();
 
     constructor(private readonly options: SpeechServiceOptions) {}
+
+    voiceActivity(owner: string, id: string, samples: Float32Array): Promise<boolean[]> {
+        if (!this.options.voice) return Promise.reject(new Error('Voice detection is unavailable'));
+        return this.options.voice.activity(owner, id, samples);
+    }
+
+    closeVoiceActivity(owner: string, id: string): void {
+        this.options.voice?.close(owner, id);
+    }
+
+    closeVoiceOwner(owner: string): void {
+        this.options.voice?.closeOwner(owner);
+    }
 
     async state(): Promise<SpeechState> {
         return { model: modelInfo(this.options.model), install: await this.status() };
@@ -167,7 +182,7 @@ export class SpeechService {
 
     /** Transcribes a clip of mono samples at `SPEECH_SAMPLE_RATE`. */
     async transcribe(id: string, samples: Float32Array): Promise<string> {
-        if (samples.length > (SPEECH_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE)
+        if (samples.length > (SPEECH_BRIDGE_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE)
             throw new Error('The recording is too long');
         if (this.pending.has(id) || this.active?.id === id || this.queue.some(job => job.id === id))
             throw new Error('This clip is already being transcribed');
@@ -236,6 +251,7 @@ export class SpeechService {
 
     /** Stops the worker for good: the app is quitting. */
     dispose(): void {
+        this.options.voice?.dispose();
         this.download?.controller.abort();
         void this.stopWorker(new Error(SPEECH_CANCELLED));
     }

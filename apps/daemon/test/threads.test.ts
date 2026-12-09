@@ -437,6 +437,8 @@ describe('thread_spawn', () => {
         expect(weight(20)).toBeGreaterThan(weight(70));
         expect(weight(70)).toBeGreaterThan(weight(80));
         expect(weight(80) - weight(90)).toBeGreaterThan(weight(70) - weight(80));
+        expect(weight(94)).toBeLessThan(0.02);
+        expect(weight(99)).toBeLessThan(0.001);
         expect(weight(100)).toBe(0);
     });
 
@@ -473,7 +475,7 @@ describe('thread_spawn', () => {
             { id: 'weekly', label: 'Week', usedPercent: 100, resetsAt: 10 },
             { id: 'weekly:opus', label: 'Opus', kind: 'scoped' as const, usedPercent: 100 },
         ];
-        expect(delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, 10)).toBeCloseTo(0.275);
+        expect(delegationWeight({ state: 'ok', windows }, 'sonnet', 80, 100, 10)).toBeCloseTo(0.06875);
         expect(delegationWeight({ state: 'ok', windows }, 'opus', 80, 100, 10)).toBe(0);
         expect(delegationWeight(undefined, 'sonnet', 80, 100, 10)).toBe(1);
         expect(delegationWeight({ state: 'error', windows }, 'opus', 80, 100, 10)).toBe(1);
@@ -533,7 +535,7 @@ describe('thread_spawn', () => {
         });
         try {
             const selection = () => threads.resolveSelection(run, getProject(h.store.db, project.id)!, {});
-            Math.random = () => 0.1;
+            Math.random = () => 0.03;
             expect(selection().model).toBe('opus');
             Math.random = () => 0.3;
             expect(selection().model).toBe('sonnet');

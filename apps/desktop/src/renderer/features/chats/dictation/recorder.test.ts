@@ -191,39 +191,136 @@ describe('the live tap', () => {
             disconnect: vi.fn(),
         };
         const source = { connect: vi.fn(), disconnect: vi.fn() };
+        const stateListeners: (() => void)[] = [];
         const context = {
             sampleRate,
             state: 'running' as AudioContextState,
+            /** Unset: the drain trusts what came; set, in seconds rendered, it waits for the samples rendered before it. */
+            currentTime: undefined as number | undefined,
             destination: {},
             close: vi.fn(async () => {
                 context.state = 'closed';
             }),
             resume: vi.fn(async () => undefined),
+            addEventListener: (_type: string, listener: () => void) => stateListeners.push(listener),
+            removeEventListener: vi.fn(),
             createMediaStreamSource: () => source,
             createScriptProcessor: () => processor,
         };
-        const feed = (samples: number[]) =>
-            processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(samples) } });
+        const feed = (samples: ArrayLike<number>) =>
+            processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => Float32Array.from(samples) } });
+        const changeState = (state: AudioContextState) => {
+            context.state = state;
+            for (const listener of stateListeners) listener();
+        };
 
-        return { context, processor, source, feed };
+        return { context, processor, source, feed, changeState };
     }
 
-    it('collects what the microphone hears at 16 kHz and lets it go with the recording', async () => {
-        const fake = fakeEnvironment();
-        const tap = tapContext();
-        const recording = await openRecording({
+    /** Opens a recording whose tap hears `first` as its first buffer, which lets the clip start. */
+    async function open(tap: ReturnType<typeof tapContext>, fake = fakeEnvironment(), first: number[] = [0.1, 0.2]) {
+        const opening = openRecording({
             ...fake.environment,
             createTapContext: () => tap.context as unknown as AudioContext,
         });
 
-        tap.feed([0.1, 0.2]);
+        await vi.waitFor(() => expect(tap.processor.onaudioprocess).not.toBeNull());
+
+        let opened = false;
+
+        void opening.then(() => {
+            opened = true;
+        });
+        await Promise.resolve();
+        // The clip records already; the recording is handed over only once the tap hears.
+        expect(fake.recorder.start).toHaveBeenCalled();
+        expect(opened).toBe(false);
+        tap.feed(first);
+
+        return { recording: await opening, fake };
+    }
+
+    it('hands the recording over only once the tap hears, and lets the tap go with it', async () => {
+        const tap = tapContext();
+        const { recording, fake } = await open(tap);
+
+        expect(fake.recorder.start).toHaveBeenCalled();
         tap.feed([0.3]);
         expect(Array.from(recording.heard!())).toEqual([0.1, 0.2, 0.3].map(Math.fround));
+        expect(Array.from((await recording.drain!())!)).toEqual([0.1, 0.2, 0.3].map(Math.fround));
 
         await recording.stop();
         expect(tap.context.close).toHaveBeenCalled();
         expect(tap.processor.onaudioprocess).toBeNull();
         expect(recording.heard!()).toHaveLength(0);
+        expect(await recording.drain!()).toBeUndefined();
+    });
+
+    it('records without the tap when it does not start in time', async () => {
+        vi.useFakeTimers();
+
+        try {
+            const fake = fakeEnvironment();
+            const tap = tapContext();
+            const opening = openRecording({
+                ...fake.environment,
+                createTapContext: () => tap.context as unknown as AudioContext,
+            });
+
+            await vi.advanceTimersByTimeAsync(1500);
+
+            const recording = await opening;
+
+            expect(recording.heard).toBeUndefined();
+            expect(recording.drain).toBeUndefined();
+            expect(tap.context.close).toHaveBeenCalled();
+            expect(fake.recorder.start).toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('waits on Stop for the samples rendered before it', async () => {
+        const tap = tapContext();
+
+        tap.context.currentTime = 4096 / 16_000;
+
+        const { recording } = await open(tap, undefined, Array(4096).fill(0.1));
+
+        // The context rendered another buffer: the drain waits until the tap has it.
+        tap.context.currentTime = 8192 / 16_000;
+
+        let drained: Float32Array | undefined;
+        const draining = recording.drain!().then(samples => {
+            drained = samples;
+        });
+
+        await Promise.resolve();
+        expect(drained).toBeUndefined();
+        tap.feed(Array(4096).fill(0.2));
+        await draining;
+        expect(drained).toHaveLength(8192);
+    });
+
+    it('does not vouch for a tap that got a buffer too late', async () => {
+        const tap = tapContext();
+
+        tap.context.currentTime = 4096 / 16_000;
+
+        const { recording } = await open(tap, undefined, Array(4096).fill(0.1));
+
+        // A buffer lost on a busy page: three rendered, two received.
+        tap.context.currentTime = (3 * 4096 + 1) / 16_000;
+        tap.feed(Array(4096).fill(0.2));
+        expect(await recording.drain!()).toBeUndefined();
+    });
+
+    it('does not vouch for a tap whose audio stopped running', async () => {
+        const tap = tapContext();
+        const { recording } = await open(tap);
+
+        tap.changeState('suspended');
+        expect(await recording.drain!()).toBeUndefined();
     });
 
     it('has no live text when the tap cannot run at 16 kHz, and records as before', async () => {
@@ -239,15 +336,19 @@ describe('the live tap', () => {
         expect(fake.recorder.start).toHaveBeenCalled();
     });
 
-    it('closes the tap on cancel', async () => {
-        const fake = fakeEnvironment();
+    it('closes the tap on cancel, and a drain under way gets nothing', async () => {
         const tap = tapContext();
-        const recording = await openRecording({
-            ...fake.environment,
-            createTapContext: () => tap.context as unknown as AudioContext,
-        });
+
+        tap.context.currentTime = 4096 / 16_000;
+
+        const { recording } = await open(tap, undefined, Array(4096).fill(0.1));
+
+        tap.context.currentTime = 8192 / 16_000;
+
+        const draining = recording.drain!();
 
         recording.cancel();
+        expect(await draining).toBeUndefined();
         expect(tap.context.close).toHaveBeenCalled();
         expect(tap.source.disconnect).toHaveBeenCalled();
     });

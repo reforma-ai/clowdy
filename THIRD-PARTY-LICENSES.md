@@ -24,6 +24,10 @@ Clowdy ships the Apache-2.0 edition of RTK: <https://github.com/rtk-ai/rtk>. Its
 
 Dictation runs on Sherpa-ONNX's Node addon, which ships with the app as the k2-fsa project's npm package `sherpa-onnx-<platform>-<arch>`: <https://github.com/k2-fsa/sherpa-onnx>. Sherpa-ONNX is released under the Apache License 2.0: <https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE>. The package carries ONNX Runtime, Copyright (c) Microsoft Corporation, under the MIT license: <https://github.com/microsoft/onnxruntime/blob/main/LICENSE>.
 
+## Silero voice activity model
+
+Live dictation includes the Silero VAD v5.1 ONNX model, Copyright (c) 2020-present Silero Team, under the MIT license. The unchanged model and its license are pinned to [revision 84768cefdf5a3852400e9d8237f7315d14b64a08](https://github.com/snakers4/silero-vad/tree/84768cefdf5a3852400e9d8237f7315d14b64a08). The model's complete MIT notice ships in `Resources/speech/vad/LICENSE`; its SHA-256 and original path are recorded in `Resources/speech/vad/SOURCE.md`. The MIT license text is under License texts below.
+
 ## Parakeet speech model
 
 The speech model is not part of the app: the person downloads it from the app when they first use dictation. It is NVIDIA's Parakeet TDT 0.6B v3, <https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3>, released under the Creative Commons Attribution 4.0 license (CC BY 4.0), <https://creativecommons.org/licenses/by/4.0/>, in the int8 ONNX export the Sherpa-ONNX project publishes, <https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8>. The export converts and quantizes the weights; the app uses them unchanged.

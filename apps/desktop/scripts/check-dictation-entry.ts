@@ -14,6 +14,7 @@ import { isTrustedUrl, originOf, restrictPermissions } from '../src/main/securit
 import { PARAKEET_V3 } from '../src/main/speech/catalog';
 import { registerSpeechIpc } from '../src/main/speech/ipc';
 import { SpeechService, type SpeechWorker } from '../src/main/speech/service';
+import { VoiceActivityService, type VoiceWorker } from '../src/main/speech/voiceService';
 import { IPC_CHANNELS } from '../src/shared/bridge';
 
 interface CheckInput {
@@ -22,6 +23,10 @@ interface CheckInput {
     model: string;
     addon: string;
     worker: string;
+    /** The voice detector's worker and model; unset to answer as a shell without it. */
+    voice?: { worker: string; model: string };
+    /** The page's bridge as a shell without the detector has it: no voice methods. */
+    oldShell?: boolean;
     preload: string;
     seconds: number;
     expect: string[];
@@ -61,6 +66,17 @@ app.whenReady().then(async () => {
         model: PARAKEET_V3,
         root: path.join(userData, 'speech'),
         runtime: { addon: input.addon },
+        voice:
+            input.voice &&
+            new VoiceActivityService({
+                addon: input.addon,
+                model: input.voice.model,
+                fork: () =>
+                    utilityProcess.fork(input.voice!.worker, [], {
+                        serviceName: 'Clowdy Voice Detection check',
+                        stdio: 'inherit',
+                    }) as unknown as VoiceWorker,
+            }),
         fetch: (url, init) => net.fetch(url, init),
         threads: 4,
         fork: () =>
@@ -72,15 +88,27 @@ app.whenReady().then(async () => {
             BrowserWindow.getAllWindows().forEach(window => window.webContents.send('desktop:speech-changed', state)),
     });
     const transcribed: string[] = [];
+    /** The decodes sent after Stop was pressed: what finishing the text cost. */
+    const afterStop: string[] = [];
+    let stoppedAt: number | undefined;
+    let voiceCalls = 0;
     const transcribe = speech.transcribe.bind(speech);
+    const voiceActivity = speech.voiceActivity.bind(speech);
 
     speech.transcribe = async (id, samples) => {
         const started = Date.now();
         const text = await transcribe(id, samples);
+        const line = `${(samples.length / 16_000).toFixed(2)}s in ${Date.now() - started} ms: ${text}`;
 
-        transcribed.push(`${(samples.length / 16_000).toFixed(1)}s in ${Date.now() - started} ms: ${text}`);
+        transcribed.push(line);
+        if (stoppedAt !== undefined && started >= stoppedAt) afterStop.push(line);
 
         return text;
+    };
+    speech.voiceActivity = (owner, id, samples) => {
+        voiceCalls++;
+
+        return voiceActivity(owner, id, samples);
     };
 
     // The app's own rule, for the dev server's origin: audio only, top frame. The system prompt is not part of this check.
@@ -134,6 +162,13 @@ app.whenReady().then(async () => {
         console.error('Loaded');
         await waitFor(`!!document.querySelector('[aria-label="Dictate"]')`, 30_000);
 
+        if (input.oldShell) {
+            await page<void>(
+                `(() => { const { voiceActivity, closeVoiceActivity, ...bridge } = window.desktop.speech; window.__clowdy.dictation.start(bridge); })()`
+            );
+            await waitFor(`window.__clowdy.dictation.ready && !window.__clowdy.dictation.bridge.voiceActivity`, 10_000);
+        }
+
         if (input.prefill) {
             await page<void>(
                 `(() => { const editor = document.querySelector('[contenteditable="true"]'); editor.focus(); document.execCommand('insertText', false, ${JSON.stringify(input.prefill)}); })()`
@@ -143,8 +178,13 @@ app.whenReady().then(async () => {
 
         const before = await draft();
 
+        const pressed = Date.now();
+
         await press('Dictate');
         await waitFor(`!!document.querySelector('[aria-label="Stop and add to draft"]')`, 10_000);
+
+        // From Dictate to the recording on show: the file plays from the start of this, so speech in it before then is not one a person would make.
+        const openMs = Date.now() - pressed;
 
         const recordingStarted = Date.now();
         // The meter's loudest reading while the file plays: the live level the person sees. The live words as they change, with the time they
@@ -167,6 +207,8 @@ app.whenReady().then(async () => {
 
         const stopped = Date.now();
 
+        stoppedAt = stopped;
+
         await press('Stop and add to draft');
         await waitFor(
             `!document.querySelector('[aria-label="Stop and add to draft"], [aria-label="Cancel transcription"]')`,
@@ -184,7 +226,22 @@ app.whenReady().then(async () => {
         const kept = !input.prefill || after.startsWith(input.prefill);
 
         finish(
-            { before, after, kept, transcribed, level, phase, missing, live, draftChanged, liveLeft, finalMs },
+            {
+                before,
+                after,
+                kept,
+                transcribed,
+                afterStop,
+                voiceCalls,
+                level,
+                phase,
+                missing,
+                live,
+                draftChanged,
+                liveLeft,
+                finalMs,
+                openMs,
+            },
             missing.length === 0 && kept && level > 0 && !draftChanged && !liveLeft ? 0 : 1
         );
     } catch (error) {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 /**
@@ -13,6 +14,7 @@ export async function buildMain(outdir: string, define: Record<string, string> =
             path.join(src, 'main/index.ts'),
             path.join(src, 'main/browser/browser-import/firefoxStorageWorker.ts'),
             path.join(src, 'main/speech/speechWorker.ts'),
+            path.join(src, 'main/speech/voiceWorker.ts'),
             path.join(src, 'preload/index.ts'),
             path.join(src, 'preload/browserPopup.ts'),
             path.join(src, 'preload/browserCapture.ts'),
@@ -29,6 +31,16 @@ export async function buildMain(outdir: string, define: Record<string, string> =
     });
 
     if (!result.success) throw new AggregateError(result.logs, 'Main or preload failed to bundle');
+    for (const file of ['silero_vad.onnx', 'LICENSE', 'SOURCE.md']) {
+        const source = await Bun.file(path.join(src, 'main/speech/vad', file)).arrayBuffer();
+        if (
+            file === 'silero_vad.onnx' &&
+            createHash('sha256').update(new Uint8Array(source)).digest('hex') !==
+                '2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f'
+        )
+            throw new Error('Bundled Silero VAD model failed its integrity check');
+        await Bun.write(path.join(outdir, 'main/speech/vad', file), source);
+    }
     await Bun.write(
         path.join(outdir, 'main/BB-LICENSE.txt'),
         Bun.file(path.join(src, 'main/browser/browser-import/BB-LICENSE.txt'))

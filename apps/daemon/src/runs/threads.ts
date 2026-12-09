@@ -227,7 +227,7 @@ export function delegationWeight(
                     : 1;
             // Keep a usage penalty even just before reset, and accelerate it above the reduction threshold.
             const base = 1 - 0.5 * (used / stop) * (0.25 + 0.75 * remaining);
-            return used <= reduce ? base : base * ((stop - used) / (stop - reduce));
+            return used <= reduce ? base : base * ((stop - used) / (stop - reduce)) ** 3;
         })
     );
 }

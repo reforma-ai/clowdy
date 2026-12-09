@@ -99,6 +99,8 @@ async function invokePlain<T>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 const speech: SpeechBridge = {
+    voiceActivity: (id, samples) => invokePlain(SPEECH_CHANNELS.voiceActivity, id, samples),
+    closeVoiceActivity: id => invokePlain(SPEECH_CHANNELS.closeVoiceActivity, id),
     state: async () => {
         const state = parseSpeechState(await invokePlain(SPEECH_CHANNELS.state));
 

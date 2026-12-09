@@ -16,6 +16,12 @@ export interface Recording {
      * microphone that way; the clip of `stop` is what the draft gets either way.
      */
     heard?: () => Float32Array;
+    /**
+     * For Stop and Send: waits until the tap holds what the microphone heard up to this call, and resolves with all of it, from before the clip
+     * started (`heard` from then on reads the same). Resolves with nothing when the tap cannot vouch for that: it stalled, a buffer came too late to
+     * trust, its audio stopped running, or the recording ended. The microphone stays on until `stop` or `cancel`. Set with `heard`.
+     */
+    drain?: () => Promise<Float32Array | undefined>;
 }
 
 /** What turns the microphone into clips and clips into samples: the browser's, or a fake in tests and on the fixture page. */
@@ -80,21 +86,36 @@ const browserEnvironment = (): RecorderEnvironment => ({
     createTapContext: () => new AudioContext({ sampleRate: SPEECH_SAMPLE_RATE }),
 });
 
-/** The most the tap keeps: the longest clip and a second more. */
+/** The most the tap keeps: the longest recording and a second more (about 19 MB at `SPEECH_MAX_SECONDS` of 300). */
 const TAP_CAPACITY = (SPEECH_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE;
 
 /** Samples per callback of the tap: a quarter of a second at `SPEECH_SAMPLE_RATE`. */
 const TAP_FRAMES = 4096;
 
+/** How long the tap may take to hear its first buffer before the clip starts without it (no live text, the whole clip on Stop), in ms. */
+const TAP_START_MS = 1500;
+
+/** How long Stop waits for the tap to catch up with the moment it was pressed before it trusts the clip instead, in ms. */
+const TAP_DRAIN_MS = 1000;
+
+interface Tap {
+    heard: () => Float32Array;
+    /** True once the first buffer came: everything the microphone hears from now on reaches the tap. False when it did not start in time. */
+    ready: Promise<boolean>;
+    drain: () => Promise<Float32Array | undefined>;
+    close: () => void;
+}
+
 /**
  * The microphone as raw samples while it records, for the live text: `MediaRecorder`'s chunks are compressed and cannot be decoded reliably before the
  * clip ends. A context of its own at `SPEECH_SAMPLE_RATE` lets the browser resample, and a `ScriptProcessorNode` (no module to load) copies what it
- * hears into a buffer of the longest clip. It plays nothing: its output stays silent. Unset when the page cannot build it.
+ * hears into a buffer of the longest recording. It plays nothing: its output stays silent. Unset when the page cannot build it.
+ *
+ * Its buffers come on the page's thread, so a busy page can lose one: the browser fills the next while the page still holds the last. The tap counts
+ * the samples the context has rendered (`currentTime`) against the ones it got: a buffer that arrives more than a buffer late may have been lost or
+ * overwritten, and from then on the tap no longer vouches for its audio (`drain` resolves with nothing), as it does not when its audio stops running.
  */
-function openTap(
-    environment: RecorderEnvironment,
-    stream: MediaStream
-): { heard: () => Float32Array; close: () => void } | undefined {
+function openTap(environment: RecorderEnvironment, stream: MediaStream): Tap | undefined {
     if (!environment.createTapContext) return undefined;
 
     let context: AudioContext | undefined;
@@ -104,33 +125,109 @@ function openTap(
 
         if (context.sampleRate !== SPEECH_SAMPLE_RATE) throw new Error('The tap runs at another rate');
 
+        const opened = context;
         const source = context.createMediaStreamSource(stream);
         const processor = context.createScriptProcessor(TAP_FRAMES, 1, 1);
         const buffer = new Float32Array(TAP_CAPACITY);
+        /** Samples kept, and samples received (more once the buffer is full). */
         let length = 0;
+        let received = 0;
+        /** The fewest samples the context had rendered beyond the ones received, at any buffer: the tap's own delay at best. */
+        let offset = Number.POSITIVE_INFINITY;
+        let started = false;
+        let broken = false;
+        let closed = false;
+        const waiters = new Set<() => void>();
+        const rendered = () =>
+            typeof opened.currentTime === 'number' && Number.isFinite(opened.currentTime)
+                ? Math.round(opened.currentTime * SPEECH_SAMPLE_RATE)
+                : undefined;
+        const wake = () => {
+            for (const waiter of [...waiters]) waiter();
+        };
+        let markStarted: (value: boolean) => void = () => undefined;
+        const ready = new Promise<boolean>(resolve => {
+            markStarted = resolve;
+        });
 
         processor.onaudioprocess = event => {
             const input = event.inputBuffer.getChannelData(0);
             const room = Math.min(input.length, buffer.length - length);
 
-            if (room <= 0) return;
+            if (room > 0) {
+                buffer.set(room === input.length ? input : input.subarray(0, room), length);
+                length += room;
+            }
 
-            buffer.set(room === input.length ? input : input.subarray(0, room), length);
-            length += room;
+            received += input.length;
+
+            const now = rendered();
+
+            if (now !== undefined) {
+                const late = now - received;
+
+                if (late > offset + TAP_FRAMES) broken = true;
+
+                offset = Math.min(offset, late);
+            }
+
+            started = true;
+            markStarted(true);
+            wake();
         };
+        // A context that stops running (a device change, the system taking the audio) hears nothing more while the clip goes on.
+        const onState = () => {
+            if (started && opened.state !== 'running') {
+                broken = true;
+                wake();
+            }
+        };
+
+        opened.addEventListener?.('statechange', onState);
         source.connect(processor);
         processor.connect(context.destination);
         void context.resume?.().catch(() => undefined);
 
-        const opened = context;
-
         return {
             heard: () => buffer.subarray(0, length),
+            ready: new Promise<boolean>(resolve => {
+                const timer = setTimeout(() => resolve(started), TAP_START_MS);
+
+                void ready.then(value => {
+                    clearTimeout(timer);
+                    resolve(value);
+                });
+            }),
+            drain: () => {
+                const at = rendered();
+
+                return new Promise(resolve => {
+                    const done = (result: Float32Array | undefined) => {
+                        waiters.delete(check);
+                        clearTimeout(timer);
+                        resolve(result);
+                    };
+                    // Everything the context had rendered when Stop was pressed, less the tap's own delay, has come in.
+                    const check = () => {
+                        if (closed || broken || !started) done(undefined);
+                        else if (at === undefined || !Number.isFinite(offset) || received >= at - offset)
+                            done(buffer.subarray(0, length));
+                    };
+                    const timer = setTimeout(() => done(undefined), TAP_DRAIN_MS);
+
+                    waiters.add(check);
+                    check();
+                });
+            },
             close: () => {
+                closed = true;
                 processor.onaudioprocess = null;
+                opened.removeEventListener?.('statechange', onState);
                 source.disconnect();
                 processor.disconnect();
                 closeQuietly(opened);
+                markStarted(false);
+                wake();
             },
         };
     } catch {
@@ -185,7 +282,6 @@ export async function openRecording(
         const chunks: Blob[] = [];
         let level = 0;
 
-        // Before the clip starts, so the live words miss no more of its start than the clip does.
         tap = openTap(environment, stream);
         recorder = environment.createMediaRecorder(stream);
         recorder.addEventListener('dataavailable', event => {
@@ -193,12 +289,20 @@ export async function openRecording(
         });
         recorder.start();
 
+        // The recording is on only once the tap hears too, so the live words miss nothing said after the person is told it records; the clip
+        // starts a little earlier still. A tap that does not start in time is dropped: the clip is then the only record, transcribed whole on Stop.
+        if (tap && !(await tap.ready)) {
+            tap.close();
+            tap = undefined;
+        }
+
         const active = recorder;
         const live = tap;
 
         return {
             fellBack,
             heard: live && (() => (released ? new Float32Array() : live.heard())),
+            drain: live && (() => (released ? Promise.resolve(undefined) : live.drain())),
             level: () => {
                 if (released) return 0;
 

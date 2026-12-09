@@ -19,35 +19,47 @@ describe('withDictatedText', () => {
         ]);
     });
 
-    it('adds a space after a word', () => {
+    it('starts a new line after a word, keeping a space typed at the end', () => {
         expect(lastParagraph(withDictatedText(paragraph(text('Fix it')), 'please')).content).toEqual([
-            text('Fix it please'),
+            text('Fix it'),
+            { type: 'hardBreak' },
+            text('please'),
         ]);
-    });
-
-    it('adds no second space after one that is there', () => {
         expect(lastParagraph(withDictatedText(paragraph(text('Fix it ')), 'please')).content).toEqual([
-            text('Fix it please'),
+            text('Fix it '),
+            { type: 'hardBreak' },
+            text('please'),
         ]);
     });
 
-    it('keeps a chip and its space, and the words before it', () => {
+    it('keeps a chip at the end, and the words before it, and starts a new line after it', () => {
         const doc = paragraph(
             text('Look at '),
             ...mentionNodes({ id: 'a.ts', label: 'a.ts', kind: 'file', trigger: '@' })
         );
-        const next = withDictatedText(doc, 'and fix it');
-        const content = lastParagraph(next).content!;
+        const content = lastParagraph(withDictatedText(doc, 'and fix it')).content!;
+        const chip = doc.content![0]!.content!.slice(1);
 
-        expect(content[0]).toEqual(text('Look at '));
-        expect(content[1]!.type).toBe('composerMention');
-        expect(content[2]).toEqual(text(' and fix it'));
+        expect(content).toEqual([text('Look at '), ...chip, { type: 'hardBreak' }, text('and fix it')]);
+        expect(content.some(node => node.type === 'composerMention')).toBe(true);
     });
 
-    it('adds no space after a line break', () => {
+    it('adds no blank line after a line break at the end', () => {
         const next = withDictatedText(paragraph(text('One'), { type: 'hardBreak' }), 'two');
 
         expect(lastParagraph(next).content).toEqual([text('One'), { type: 'hardBreak' }, text('two')]);
+    });
+
+    it('adds no blank line after an empty line at the end', () => {
+        const doc: ComposerDoc = {
+            type: 'doc',
+            content: [{ type: 'paragraph', content: [text('One')] }, { type: 'paragraph' }],
+        };
+
+        expect(withDictatedText(doc, 'two').content).toEqual([
+            { type: 'paragraph', content: [text('One')] },
+            { type: 'paragraph', content: [text('two')] },
+        ]);
     });
 
     it('starts a new line after a quote at the end, keeping the quote', () => {
@@ -60,7 +72,11 @@ describe('withDictatedText', () => {
     it('puts the words on one line and ignores blank text', () => {
         const doc = paragraph(text('A'));
 
-        expect(lastParagraph(withDictatedText(doc, ' b\n c ')).content).toEqual([text('A b c')]);
+        expect(lastParagraph(withDictatedText(doc, ' b\n c ')).content).toEqual([
+            text('A'),
+            { type: 'hardBreak' },
+            text('b c'),
+        ]);
         expect(withDictatedText(doc, ' \n ')).toBe(doc);
     });
 
