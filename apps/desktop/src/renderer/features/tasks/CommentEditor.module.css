@@ -1,12 +1,6 @@
 .editor {
     display: flex;
-    flex-direction: row;
-    align-items: flex-end;
-    gap: var(--spacing-md);
-}
-
-.editor > :first-child {
-    flex: 1;
+    flex-direction: column;
     min-width: 0;
 }
 
@@ -14,13 +8,7 @@
     --clowdy-markdown-page-padding: var(--spacing-lg);
 }
 
-.editor:focus-within > :first-child {
-    min-height: 5rem;
-}
-
-.actions {
-    display: flex;
-    flex: none;
-    justify-content: flex-end;
-    gap: var(--spacing-md);
+/* Room to write once the composer has the keyboard, as a comment box opens up. */
+.editor:focus-within > * {
+    min-height: 6rem;
 }

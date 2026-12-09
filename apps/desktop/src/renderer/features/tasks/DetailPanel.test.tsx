@@ -667,7 +667,9 @@ describe('the Comments section', () => {
         await draw();
 
         await write('Ship it.');
-        await click([...panel('CAR-32').querySelectorAll('button')].find(button => button.textContent === 'Send'));
+        await click(
+            [...panel('CAR-32').querySelectorAll('button')].find(button => button.getAttribute('aria-label') === 'Send')
+        );
         await refresh();
 
         expect(sent.filter(input => input.type === 'task.comment.add')).toEqual([
