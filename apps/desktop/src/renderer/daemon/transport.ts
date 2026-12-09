@@ -439,6 +439,8 @@ export interface Transport {
     command: (command: CommandInput) => Promise<CommandResult>;
     getPromptSuggestion: (runId: string) => Promise<RunPromptSuggestion | null>;
     getItems: (target: StreamTarget, afterSeq?: number) => Promise<StreamItem[]>;
+    uploadTaskAttachment: (taskId: TaskId, file: File) => Promise<import('@clowdy/protocol').TaskAttachment>;
+    getTaskAttachment: (taskId: TaskId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
     getTaskDetail: (taskId: TaskId) => Promise<TaskDetail>;
     /**
      * `getTaskDetail` for the task a key such as `CAR-12` names in the project, an archived one too: how a key met in a message is read when the window does not hold the task.

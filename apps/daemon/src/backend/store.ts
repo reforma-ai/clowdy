@@ -68,6 +68,13 @@ export class BackendStore {
         `);
         this.db.exec(MACHINE_SCHEMA);
         this.db.exec(TASK_SCHEMA);
+        const taskColumns = this.db.query('PRAGMA table_info(tasks)').all() as { name: string }[];
+        if (!taskColumns.some(column => column.name === 'priority'))
+            this.db.exec(
+                "ALTER TABLE tasks ADD COLUMN priority TEXT CHECK(priority IN ('urgent','high','medium','low'))"
+            );
+        if (!taskColumns.some(column => column.name === 'estimate'))
+            this.db.exec("ALTER TABLE tasks ADD COLUMN estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl'))");
         this.db.exec(CHAT_SCHEMA);
         this.db.exec(
             'CREATE TABLE IF NOT EXISTS scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))'

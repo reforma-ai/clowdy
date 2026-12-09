@@ -1,8 +1,10 @@
 import { Button } from '@clowdy/components/Button';
+import { FileDropOverlay } from '@clowdy/components/FileDropOverlay';
+import { useFileDrag } from '@clowdy/components/hooks';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
-import { Archive, Close, Layers, More } from '@clowdy/icons/14';
+import { Archive, ArrowUpRight, Clip, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
 
 import { commandTooltip } from '../../hotkeys';
@@ -27,6 +29,7 @@ import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
 import { StatusProperty } from './StatusProperty';
 import { SubtasksSection } from './SubtasksSection';
+import { pickTaskAttachments, TaskAttachments } from './TaskAttachments';
 import { ChecklistChip } from './TaskChips';
 import { taskChatRows } from './taskChats';
 import { createCommand } from './taskDraft';
@@ -76,6 +79,13 @@ type TaskChanges = Partial<
  */
 export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, tree }: DetailPanelProps) {
     const [condensed, setCondensed] = useState(false);
+    const [intake, setIntake] = useState<{ files: readonly File[]; at: number }>();
+    const [fileOver, setFileOver] = useState(false);
+    const fileDrag = useFileDrag({
+        enabled: true,
+        onFileDragOver: setFileOver,
+        onFilesDropped: files => setIntake({ files, at: Date.now() }),
+    });
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -122,7 +132,8 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     };
 
     return (
-        <aside className={styles.panel} aria-label={`Task ${task.key}`}>
+        <aside {...fileDrag} className={styles.panel} aria-label={`Task ${task.key}`}>
+            <FileDropOverlay open={fileOver} label="Attach files" />
             <div className={styles.head}>
                 <div className={styles.crumbs}>{crumbs}</div>
                 <span className={styles.condensed} data-visible={condensed || undefined}>
@@ -210,6 +221,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                 <Section title="Description">
                     <DescriptionField value={task.description} onSave={description => update({ description })} />
                 </Section>
+                <TaskAttachments key={task.id} taskId={task.id} intake={intake} />
                 <SubtasksSection
                     task={task}
                     subtasks={tree.childrenOf(task.id)}
@@ -275,8 +287,15 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                         <Popover placement="top end" spacing="xs">
                             <Menu aria-label="Task actions" size="sm">
                                 <MenuItem
+                                    id="attach"
+                                    text="Attach files"
+                                    icon={<Clip />}
+                                    onAction={() => pickTaskAttachments(task.id)}
+                                />
+                                <MenuItem
                                     id="copy"
                                     text="Copy key"
+                                    icon={<Copy />}
                                     onAction={() => copyWithToast(task.key, 'Task key copied')}
                                 />
                                 {onOpenSubtasks && (
@@ -291,6 +310,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                     <MenuItem
                                         id="external"
                                         text={`Open in ${link.label}`}
+                                        icon={<ArrowUpRight />}
                                         href={link.url}
                                         target="_blank"
                                         rel="noreferrer"
@@ -307,6 +327,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                 <MenuItem
                                     id="delete"
                                     text="Delete"
+                                    icon={<Trash />}
                                     isDisabled={!canDelete}
                                     onAction={() =>
                                         openConfirmModal({

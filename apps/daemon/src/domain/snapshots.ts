@@ -1,7 +1,9 @@
 import { homedir } from 'node:os';
 
+import { toTaskAttachment } from '../attachments/service';
 import { readBranchPrefix, readDelegation, readWorktreeStart } from '../db/appSettings';
 import { listArtifactsOfTask } from '../db/artifacts';
+import { listTaskAttachments } from '../db/attachments';
 import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
 import { clean, parseJson } from '../db/json';
 import { listProjects, listStatuses } from '../db/projects';
@@ -121,5 +123,6 @@ function detailOf(store: Store, task: Task): TaskDetail {
         chatIds: chatIdsOfTask(store.db, task.id),
         runIds: runIdsOfTask(store.db, task.id),
         artifacts: listArtifactsOfTask(store.db, task.id),
+        attachments: listTaskAttachments(store.db, task.id).map(toTaskAttachment),
     };
 }

@@ -1109,3 +1109,53 @@ describe('the detail composition', () => {
         expect(document.querySelector('[role="menu"]')?.textContent).toContain('Delete');
     });
 });
+
+describe('task attachments', () => {
+    it('reads attachments from detail and removes them with undo', async () => {
+        const data = createFixtureData();
+        const task = data.tasks[0];
+        await mountScreen({ data, transport: daemon, prepare: window => window.openTask(task.id) });
+        await wait(300);
+        expect(page.container.textContent).toContain('Product brief.pdf');
+        await click(buttonNamed('Actions for Product brief.pdf'));
+        const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes('Remove')
+        )!;
+        await click(remove);
+        await wait(300);
+        expect(sent).toContainEqual({ type: 'task.attachment.remove', taskId: task.id, attachmentId: 'att_demo_pdf' });
+        await act(async () => {
+            await undoStack.undoLatest(project().id);
+        });
+        await wait(300);
+        expect(page.container.textContent).toContain('Product brief.pdf');
+    });
+});
+
+it('uploads picked files and follows attachment events from another client', async () => {
+    let base!: FixtureTransport;
+    const data = createFixtureData();
+    const task = data.tasks[0];
+    await mountScreen({
+        data,
+        prepare: window => window.openTask(task.id),
+        transport: transport => {
+            base = transport;
+            return daemon(transport);
+        },
+    });
+    await wait(300);
+    const picker = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(['hello'], 'Notes.txt', { type: 'text/plain' });
+    Object.defineProperty(picker, 'files', { configurable: true, value: [file] });
+    await act(async () => {
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await wait(300);
+    expect(page.container.textContent).toContain('Notes.txt');
+    await act(async () => {
+        await base.uploadTaskAttachment(task.id, new File(['other'], 'Shared.txt'));
+    });
+    await wait(300);
+    expect(page.container.textContent).toContain('Shared.txt');
+});

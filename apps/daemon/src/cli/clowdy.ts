@@ -2,7 +2,7 @@
  * `clowdy`, the program an agent runs in its shell to use the runtime's commands (`clowdy thread spawn ...`). It reaches the daemon over the tool
  * bridge's loopback listener with the credential of the session it runs in (`CLOWDY_CLI_URL`, `CLOWDY_CLI_AUTH`, both set by the daemon for the agent
  * process), lists the commands the session may use (`GET /cli/tools`), and calls the one named (`POST /call`). It runs in the agent's process tree,
- * started by the shim the daemon writes (`shim.ts`), and imports nothing of the daemon's but the parser.
+ * started by the shim the daemon writes (`shim.ts`), and imports nothing of the daemon's but the parser and the size format of files (`task-files.ts`).
  */
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -12,6 +12,7 @@ import { isatty } from 'node:tty';
 
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
+import { resolveTaskFilePaths, taskFilesText } from './task-files';
 
 import type { CliTool } from './args';
 
@@ -63,6 +64,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task create "Wire the button" --parent CLW-3                 # a task inside CLW-3, such as a stage of an epic',
         'clowdy task create "Sync the cache" --references .briefback/cache/plan.md,.briefback/cache/research/   # the files and folders it works from, listed on the task',
         'clowdy task create "Pick a payment vendor" --labels Blocked,design   # a name no label has yet makes one; Blocked marks a task that waits for the user',
+        'clowdy task create "Fix the crash" --attach ./shot.png               # files uploaded to the task once it exists',
     ],
     task_update: [
         'clowdy task update CLW-3 --status review',
@@ -71,8 +73,13 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task update CLW-7 --clear-parent     # makes it a top-level task again',
         'clowdy task update CLW-3 --add-references .briefback/cache/plan.md   # a file or folder the task points at; the user opens it from the task',
         'clowdy task update CLW-3 --remove-references .briefback/cache/plan.md',
+        'clowdy task update CLW-3 --attach ./shot.png,./log.txt   # uploads more files to the task',
         'clowdy task update CLW-3 --add-labels Blocked --remove-labels design   # Blocked: not finished, and it waits for a decision or input only the user can give',
     ],
+    task_attach: [
+        'clowdy task attach CLW-3 ./shot.png /tmp/spec.pdf   # uploads the files to the task; a file the user sent in this chat is linked, not copied',
+    ],
+    task_detach: ['clowdy task detach CLW-3 shot.png        # by its id or its exact name, as task get lists them'],
     task_comment: [
         'clowdy task comment CLW-3 "The cache key ignores the locale: fixed in the next commit"   # a note on the task, in Markdown',
         "clowdy task comment CLW-3 --body-file - <<'EOF'",
@@ -340,6 +347,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 
         input = parsed.arguments;
         if (tool.name === 'board_post') input.cwd = process.cwd();
+        resolveTaskFilePaths(tool.name, input, process.cwd());
 
         for (const [name, source] of Object.entries(parsed.files)) {
             input[name] = await io.readText(source);
@@ -409,7 +417,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     await io.stdout(
         json
             ? JSON.stringify({ ok: true, result: parseResult(answer.text), ...(imagePath && { imagePath }) })
-            : `${answer.text}${imagePath ? `\nScreenshot saved to ${imagePath}; read it with an image tool and run clowdy computer cleanup --path <path> when finished` : ''}`
+            : `${taskFilesText(tool.name, parseResult(answer.text)) ?? answer.text}${imagePath ? `\nScreenshot saved to ${imagePath}; read it with an image tool and run clowdy computer cleanup --path <path> when finished` : ''}`
     );
 
     return EXIT.done;

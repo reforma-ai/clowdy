@@ -5,6 +5,7 @@ import { choiceOf, createChat, saveChat, titleFrom } from '../domain/chats';
 import { appendItem } from '../domain/items';
 import { requireProject } from '../domain/projects';
 import { archiveTask, unarchiveTask } from '../domain/taskArchive';
+import { addTaskAttachment, refuseSpaceAttachments, removeTaskAttachment } from '../domain/taskAttachments';
 import { addTaskComment, deleteTaskComment, editTaskComment } from '../domain/taskComments';
 import { createLabel, deleteLabel, updateLabel } from '../domain/taskLabels';
 import { addLocation, changeLocation, removeLocation } from '../domain/taskLocations';
@@ -29,6 +30,8 @@ const handlers: Pick<
     | 'task.comment.add'
     | 'task.comment.edit'
     | 'task.comment.delete'
+    | 'task.attachment.add'
+    | 'task.attachment.remove'
     | 'task.label.create'
     | 'task.label.update'
     | 'task.label.delete'
@@ -42,8 +45,8 @@ const handlers: Pick<
 
     'task.update': ({ store }, command) => ({ task: updateTask(store, command.taskId, command) }),
 
-    'task.delete': ({ store }, command) => {
-        deleteTask(store, command.taskId);
+    'task.delete': ({ store, attachments }, command) => {
+        deleteTask(store, command.taskId, attachments);
 
         return { taskId: command.taskId };
     },
@@ -107,6 +110,17 @@ const handlers: Pick<
         return { taskId: command.taskId, commentId: command.commentId };
     },
 
+    // A command comes from the person's app, so the file is put there by the person; an agent attaches through the `task_attach` tool.
+    'task.attachment.add': ({ store, attachments }, command) => ({
+        attachment: addTaskAttachment(store, attachments, command.taskId, command.attachmentId, { kind: 'user' }),
+    }),
+
+    'task.attachment.remove': ({ store, attachments }, command) => {
+        removeTaskAttachment(store, attachments, command.taskId, command.attachmentId);
+
+        return { taskId: command.taskId, attachmentId: command.attachmentId };
+    },
+
     'task.label.create': ({ store }, command) => ({
         label: createLabel(store, { projectId: command.projectId, name: command.name, color: command.color }),
     }),
@@ -137,6 +151,7 @@ function guarded<Name extends TaskHandlerName>(name: Name): Handlers[Name] {
             (typeof command.taskId === 'string' && getTask(store.db, command.taskId)?.projectId) ||
             (typeof command.labelId === 'string' && getLabel(store.db, command.labelId)?.projectId) ||
             undefined;
+        if (projectId && name.startsWith('task.attachment.')) refuseSpaceAttachments(config.dataDir, projectId);
         if (projectId && backendLinkOf(config.dataDir, projectId))
             throw invalid("This space's tasks live on its collaboration backend");
         return handler(services, command);
