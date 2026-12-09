@@ -1,6 +1,7 @@
 @reference '@clowdy/styles/rulesets';
 
 .row {
+    container: property-pills / inline-size;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -49,4 +50,43 @@
     border-radius: var(--radius-full);
     font-weight: 500;
     color: var(--color-text);
+}
+
+/* Folded to the icon: a round pill as wide as it is tall. The text stays in the accessible name and the tooltip. */
+@container property-pills (width < 32rem) {
+    .pill[data-empty] .text,
+    .static[data-empty] .text {
+        display: none;
+    }
+
+    .pill[data-empty] {
+        --clowdy-button-padding-inline: 0;
+
+        width: var(--spacing-30);
+    }
+
+    .static[data-empty] {
+        justify-content: center;
+        width: var(--spacing-30);
+        padding-inline: 0;
+    }
+}
+
+@container property-pills (width < 24rem) {
+    .pill:not([data-keeps-text]) .text,
+    .static:not([data-keeps-text]) .text {
+        display: none;
+    }
+
+    .pill:not([data-keeps-text]) {
+        --clowdy-button-padding-inline: 0;
+
+        width: var(--spacing-30);
+    }
+
+    .static:not([data-keeps-text]) {
+        justify-content: center;
+        width: var(--spacing-30);
+        padding-inline: 0;
+    }
 }

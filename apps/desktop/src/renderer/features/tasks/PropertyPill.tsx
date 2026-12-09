@@ -26,6 +26,8 @@ export interface PropertyPillProps {
     isDisabled?: boolean;
     disabledReason?: ReactNode;
     isPending?: boolean;
+    /** The pill keeps its text when the row is too narrow for the others' (the status): see `PropertyPills`. */
+    keepsText?: boolean;
 }
 
 /**
@@ -45,6 +47,7 @@ export function PropertyPill({
     isDisabled,
     disabledReason,
     isPending,
+    keepsText,
 }: PropertyPillProps) {
     const label = `${name}, ${spoken ?? text}`;
     const content = (
@@ -62,7 +65,13 @@ export function PropertyPill({
         return (
             <Tooltip content={name}>
                 {/* As a static chip: the tooltip makes it focusable, and `img` keeps the label as its name. */}
-                <span role="img" aria-label={label} className={styles.static} data-empty={isEmpty || undefined}>
+                <span
+                    role="img"
+                    aria-label={label}
+                    className={styles.static}
+                    data-empty={isEmpty || undefined}
+                    data-keeps-text={keepsText || undefined}
+                >
                     {content}
                 </span>
             </Tooltip>
@@ -78,6 +87,7 @@ export function PropertyPill({
             color={color}
             className={styles.pill}
             data-empty={isEmpty || undefined}
+            data-keeps-text={keepsText || undefined}
             aria-label={label}
             tooltip={name}
             isDisabled={isDisabled}
@@ -90,7 +100,10 @@ export function PropertyPill({
     );
 }
 
-/** The task's properties under its title, side by side and wrapping onto a second line when the panel is narrow. */
+/**
+ * The task's properties side by side, wrapping onto a second line when they do not fit. A row with little room folds pills to their icon, which keeps the tooltip and
+ * the name a screen reader hears: under 32rem the pills that only say their property's name, under 24rem every pill but the one that `keepsText`.
+ */
 export function PropertyPills({ children }: { children: ReactNode }) {
     return (
         <div role="group" aria-label="Properties" className={styles.row}>

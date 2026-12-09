@@ -28,6 +28,7 @@ export function StatusProperty({ statusId, statuses, onChange }: StatusPropertyP
                 text={status?.name ?? 'Unknown'}
                 icon={status && <StatusIcon category={status.category} />}
                 isStatic={!onChange}
+                keepsText
                 onPress={() => setAnchor(trigger.current)}
             />
 
