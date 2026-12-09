@@ -75,9 +75,10 @@ app.whenReady().then(async () => {
     const transcribe = speech.transcribe.bind(speech);
 
     speech.transcribe = async (id, samples) => {
+        const started = Date.now();
         const text = await transcribe(id, samples);
 
-        transcribed.push(`${(samples.length / 16_000).toFixed(1)}s: ${text}`);
+        transcribed.push(`${(samples.length / 16_000).toFixed(1)}s in ${Date.now() - started} ms: ${text}`);
 
         return text;
     };
@@ -143,34 +144,48 @@ app.whenReady().then(async () => {
         const before = await draft();
 
         await press('Dictate');
-        await waitFor(`!!document.querySelector('[aria-label="Stop dictation"]')`, 10_000);
+        await waitFor(`!!document.querySelector('[aria-label="Stop and add to draft"]')`, 10_000);
 
-        // The meter's loudest reading while the file plays: the live level the person sees.
+        const recordingStarted = Date.now();
+        // The meter's loudest reading while the file plays: the live level the person sees. The live words as they change, with the time they
+        // showed, and whether any of them reached the draft while recording (they must not).
         let level = 0;
+        const live: string[] = [];
+        let draftChanged = false;
 
         for (const end = Date.now() + input.seconds * 1000; Date.now() < end; await delay(100)) {
-            const value = await page<string | null>(
-                `document.querySelector('[aria-label="Microphone level"]')?.getAttribute('aria-valuenow') ?? null`
+            level = Math.max(level, await page<number>('window.__clowdy?.dictation?.level?.() ?? 0'));
+
+            const words = await page<string>(
+                `document.querySelector('[data-dictation-provisional]')?.textContent ?? ''`
             );
 
-            level = Math.max(level, Number(value ?? 0));
+            if (words && words !== live[live.length - 1]?.replace(/^[\d.]+s: /, ''))
+                live.push(`${((Date.now() - recordingStarted) / 1000).toFixed(1)}s: ${words}`);
+            if ((await draft()) !== before) draftChanged = true;
         }
 
-        await press('Stop dictation');
+        const stopped = Date.now();
+
+        await press('Stop and add to draft');
         await waitFor(
-            `!document.querySelector('[aria-label="Stop dictation"], [aria-label="Cancel dictation"]')`,
+            `!document.querySelector('[aria-label="Stop and add to draft"], [aria-label="Cancel transcription"]')`,
             60_000
         );
+
+        const finalMs = Date.now() - stopped;
+
         await delay(300);
 
         const after = await draft();
+        const liveLeft = await page<boolean>(`!!document.querySelector('[data-dictation-provisional]')`);
         const phase = await page<string>('window.__clowdy?.dictation?.phase?.kind ?? "unknown"');
         const missing = input.expect.filter(word => !after.toLowerCase().includes(word.toLowerCase()));
         const kept = !input.prefill || after.startsWith(input.prefill);
 
         finish(
-            { before, after, kept, transcribed, level, phase, missing },
-            missing.length === 0 && kept && level > 0 ? 0 : 1
+            { before, after, kept, transcribed, level, phase, missing, live, draftChanged, liveLeft, finalMs },
+            missing.length === 0 && kept && level > 0 && !draftChanged && !liveLeft ? 0 : 1
         );
     } catch (error) {
         finish({ error: String(error), transcribed, draft: await draft().catch(() => null) }, 1);

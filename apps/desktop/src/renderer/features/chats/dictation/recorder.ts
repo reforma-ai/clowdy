@@ -1,3 +1,4 @@
+import { SPEECH_MAX_SECONDS, SPEECH_SAMPLE_RATE } from '../../../../shared/speech';
 import { levelOf, rms, smoothLevel, toSpeechSamples } from './audio';
 
 /** One clip being recorded from the microphone. Every way it ends (`stop`, `cancel`) turns the microphone off and closes its audio graph. */
@@ -10,6 +11,11 @@ export interface Recording {
     cancel: () => void;
     /** The chosen microphone was not there, so the system's default input records instead. */
     fellBack?: boolean;
+    /**
+     * What was heard so far as `SPEECH_SAMPLE_RATE` mono samples, for the live text (a view: copy what is kept). Unset when the page cannot tap the
+     * microphone that way; the clip of `stop` is what the draft gets either way.
+     */
+    heard?: () => Float32Array;
 }
 
 /** What turns the microphone into clips and clips into samples: the browser's, or a fake in tests and on the fixture page. */
@@ -63,13 +69,76 @@ export interface RecorderEnvironment {
     getUserMedia: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
     createAudioContext: () => AudioContext;
     createMediaRecorder: (stream: MediaStream) => MediaRecorder;
+    /** A context at `SPEECH_SAMPLE_RATE` for the live text's tap; without it there is no live text. */
+    createTapContext?: () => AudioContext;
 }
 
 const browserEnvironment = (): RecorderEnvironment => ({
     getUserMedia: constraints => navigator.mediaDevices.getUserMedia(constraints),
     createAudioContext: () => new AudioContext(),
     createMediaRecorder: stream => new MediaRecorder(stream),
+    createTapContext: () => new AudioContext({ sampleRate: SPEECH_SAMPLE_RATE }),
 });
+
+/** The most the tap keeps: the longest clip and a second more. */
+const TAP_CAPACITY = (SPEECH_MAX_SECONDS + 1) * SPEECH_SAMPLE_RATE;
+
+/** Samples per callback of the tap: a quarter of a second at `SPEECH_SAMPLE_RATE`. */
+const TAP_FRAMES = 4096;
+
+/**
+ * The microphone as raw samples while it records, for the live text: `MediaRecorder`'s chunks are compressed and cannot be decoded reliably before the
+ * clip ends. A context of its own at `SPEECH_SAMPLE_RATE` lets the browser resample, and a `ScriptProcessorNode` (no module to load) copies what it
+ * hears into a buffer of the longest clip. It plays nothing: its output stays silent. Unset when the page cannot build it.
+ */
+function openTap(
+    environment: RecorderEnvironment,
+    stream: MediaStream
+): { heard: () => Float32Array; close: () => void } | undefined {
+    if (!environment.createTapContext) return undefined;
+
+    let context: AudioContext | undefined;
+
+    try {
+        context = environment.createTapContext();
+
+        if (context.sampleRate !== SPEECH_SAMPLE_RATE) throw new Error('The tap runs at another rate');
+
+        const source = context.createMediaStreamSource(stream);
+        const processor = context.createScriptProcessor(TAP_FRAMES, 1, 1);
+        const buffer = new Float32Array(TAP_CAPACITY);
+        let length = 0;
+
+        processor.onaudioprocess = event => {
+            const input = event.inputBuffer.getChannelData(0);
+            const room = Math.min(input.length, buffer.length - length);
+
+            if (room <= 0) return;
+
+            buffer.set(room === input.length ? input : input.subarray(0, room), length);
+            length += room;
+        };
+        source.connect(processor);
+        processor.connect(context.destination);
+        void context.resume?.().catch(() => undefined);
+
+        const opened = context;
+
+        return {
+            heard: () => buffer.subarray(0, length),
+            close: () => {
+                processor.onaudioprocess = null;
+                source.disconnect();
+                processor.disconnect();
+                closeQuietly(opened);
+            },
+        };
+    } catch {
+        if (context) closeQuietly(context);
+
+        return undefined;
+    }
+}
 
 /** Closes a context and swallows the refusal of one that is closed already. */
 function closeQuietly(context: BaseAudioContext & { close?: () => Promise<void> }): void {
@@ -89,6 +158,7 @@ export async function openRecording(
     const { stream, fellBack } = await openStream(environment, deviceId);
     let context: AudioContext | undefined;
     let recorder: MediaRecorder | undefined;
+    let tap: ReturnType<typeof openTap>;
     let released = false;
 
     const release = () => {
@@ -99,6 +169,8 @@ export async function openRecording(
         for (const track of stream.getTracks()) track.stop();
 
         if (context) closeQuietly(context);
+
+        tap?.close();
     };
 
     try {
@@ -113,6 +185,8 @@ export async function openRecording(
         const chunks: Blob[] = [];
         let level = 0;
 
+        // Before the clip starts, so the live words miss no more of its start than the clip does.
+        tap = openTap(environment, stream);
         recorder = environment.createMediaRecorder(stream);
         recorder.addEventListener('dataavailable', event => {
             if (event.data.size > 0) chunks.push(event.data);
@@ -120,9 +194,11 @@ export async function openRecording(
         recorder.start();
 
         const active = recorder;
+        const live = tap;
 
         return {
             fellBack,
+            heard: live && (() => (released ? new Float32Array() : live.heard())),
             level: () => {
                 if (released) return 0;
 

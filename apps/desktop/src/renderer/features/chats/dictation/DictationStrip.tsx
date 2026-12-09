@@ -164,6 +164,23 @@ export function DictationBar({ target, sendLabel = 'Send' }: { target: Dictation
     );
 }
 
+/**
+ * The words heard so far while the box dictates (experimental live text): under the draft, muted and slanted, so they read as not yet written. They
+ * are never part of the draft: Stop and Send add the text of the whole recording, Cancel drops them. Only the last lines show. Hidden from screen
+ * readers, which would read every change; the live region says when the text is added.
+ */
+export function DictationProvisional({ target }: { target: DictationTarget }) {
+    const text = dictation.provisionalFor(target.instance, target.key);
+
+    if (!text) return null;
+
+    return (
+        <div className={styles.provisional} data-dictation-provisional="" aria-hidden="true">
+            <span>{text}</span>
+        </div>
+    );
+}
+
 /** Why a dictation of the draft the box shows failed, above the box's controls, until it is dismissed (Escape or its cross). */
 export function DictationError({ target }: { target: DictationTarget }) {
     const strip = useRef<HTMLDivElement>(null);

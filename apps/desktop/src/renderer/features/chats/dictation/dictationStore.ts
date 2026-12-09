@@ -1,6 +1,7 @@
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
 import { SPEECH_CANCELLED, SPEECH_MAX_SECONDS, SPEECH_SAMPLE_RATE } from '../../../../shared/speech';
+import { type LiveRequest, LiveTranscript } from './liveTranscript';
 import { microphoneChoice } from './microphoneChoice';
 import { browserRecorder } from './recorder';
 
@@ -60,10 +61,24 @@ export interface DictationEnvironment {
     setInterval: (callback: () => void, ms: number) => unknown;
     clearInterval: (handle: unknown) => void;
     newId: () => string;
+    /** Whether the words show while recording (experimental). The draft gets the text of the whole recording either way. */
+    live: boolean;
 }
 
 /** How often the elapsed time is read while recording, in ms. */
 const TICK = 250;
+
+/** The least time between the end of one live decode and the start of the next, in ms; a slow decode waits as long as it took. */
+const LIVE_GAP = 500;
+
+/** Live text while recording: one decode at a time, a rest after each, and off for the rest of the recording after a failure. */
+interface LiveSession {
+    transcript: LiveTranscript;
+    busy: boolean;
+    failed: boolean;
+    /** When the next decode may start (`environment.now()`). */
+    readyAt: number;
+}
 
 export const MICROPHONE_DENIED = 'Allow Clowdy to use the microphone in your system settings';
 export const NO_MICROPHONE = 'No microphone was found';
@@ -97,6 +112,7 @@ const defaultEnvironment = (): DictationEnvironment => ({
     setInterval: (callback, ms) => window.setInterval(callback, ms),
     clearInterval: handle => window.clearInterval(handle as number),
     newId: () => crypto.randomUUID(),
+    live: true,
 });
 
 /**
@@ -115,6 +131,11 @@ export class Dictation {
     elapsed = 0;
     /** The last change worth saying out loud, and the dictation it belongs to: the box that shows its draft says it (`announcementFor`). */
     announcement: { owner: DictationOwner; text: string } | undefined = undefined;
+    /**
+     * The words heard so far, decoded while recording and kept on show while the whole recording is transcribed: provisional, never written to the
+     * draft. Empty when there are none or live text is off.
+     */
+    provisional = '';
 
     private environment: DictationEnvironment;
     /** Bumped by every start and cancel: an answer that comes back for an older session is ignored. */
@@ -123,12 +144,13 @@ export class Dictation {
     private transcriptionId: string | undefined;
     private ticker: unknown;
     private stopListening: (() => void) | undefined;
+    private live: LiveSession | undefined;
 
     constructor(environment: Partial<DictationEnvironment> = {}) {
         this.environment = { ...defaultEnvironment(), ...environment };
         makeAutoObservable<
             Dictation,
-            'environment' | 'session' | 'recording' | 'transcriptionId' | 'ticker' | 'stopListening'
+            'environment' | 'session' | 'recording' | 'transcriptionId' | 'ticker' | 'stopListening' | 'live'
         >(this, {
             bridge: false,
             state: observableRef,
@@ -141,6 +163,7 @@ export class Dictation {
             transcriptionId: false,
             ticker: false,
             stopListening: false,
+            live: false,
         });
     }
 
@@ -220,6 +243,11 @@ export class Dictation {
         return this.owner && shows(this.owner, instance, key) ? this.phase : { kind: 'idle' };
     }
 
+    /** The provisional words of a dictation of the draft the box `instance` showing `key` shows; empty for every other box and draft. */
+    provisionalFor(instance: object, key: string): string {
+        return this.owner && shows(this.owner, instance, key) ? this.provisional : '';
+    }
+
     /** What the live region of the box `instance` showing `key` says: the last announcement of a dictation of that draft. */
     announcementFor(instance: object, key: string): string {
         const { announcement } = this;
@@ -270,6 +298,11 @@ export class Dictation {
             runInAction(() => {
                 this.recording = recording;
                 this.elapsed = 0;
+                this.provisional = '';
+                this.live =
+                    this.environment.live && recording.heard
+                        ? { transcript: new LiveTranscript(), busy: false, failed: false, readyAt: 0 }
+                        : undefined;
                 this.phase = { kind: 'recording', startedAt: this.environment.now() };
                 this.announce('Recording');
             });
@@ -295,6 +328,8 @@ export class Dictation {
 
         this.stopTicker();
         this.recording = undefined;
+        // The live text stays on show while the whole recording is transcribed; a live decode still running is ignored when it ends.
+        this.live = undefined;
         this.transcriptionId = id;
         this.phase = { kind: 'transcribing', delivery };
         this.announce(delivery === 'send' ? 'Transcribing and sending' : 'Transcribing');
@@ -343,6 +378,8 @@ export class Dictation {
         this.stopTicker();
         this.recording?.cancel();
         this.recording = undefined;
+        this.live = undefined;
+        this.provisional = '';
 
         if (phase.kind === 'transcribing' && this.transcriptionId)
             void this.bridge?.cancelTranscription(this.transcriptionId).catch(() => undefined);
@@ -421,6 +458,53 @@ export class Dictation {
 
         if (whole !== this.elapsed) this.elapsed = whole;
         if (seconds >= SPEECH_MAX_SECONDS) void this.finish();
+        else this.pumpLive();
+    }
+
+    /**
+     * Starts the next live decode when none runs, the rest after the last is over and enough new audio came. It goes through the same bridge as the
+     * final clip, so the final one waits at most for the one decode under way; that one is never cancelled (cancelling ends the worker, and the
+     * model would load again). Its answer counts only while the same recording goes on.
+     */
+    private pumpLive(): void {
+        const { live, recording, bridge } = this;
+
+        if (!live || live.busy || live.failed || !recording?.heard || !bridge) return;
+        if (this.environment.now() < live.readyAt) return;
+
+        const heard = recording.heard();
+        const request = live.transcript.next(heard);
+
+        if (!request) return;
+
+        const samples = heard.slice(request.from, request.to);
+        const started = this.environment.now();
+
+        live.busy = true;
+        void bridge.transcribe(this.environment.newId(), samples).then(
+            text => this.liveAnswered(live, request, text, started),
+            () => this.liveAnswered(live, request, undefined, started)
+        );
+    }
+
+    private liveAnswered(live: LiveSession, request: LiveRequest, text: string | undefined, started: number): void {
+        const now = this.environment.now();
+
+        live.busy = false;
+        live.readyAt = now + Math.max(LIVE_GAP, now - started);
+
+        if (live !== this.live) return;
+
+        if (text === undefined) {
+            // Off for the rest of this recording: Stop still transcribes the whole of it.
+            live.failed = true;
+            this.provisional = '';
+
+            return;
+        }
+
+        live.transcript.accept(request, text.trim());
+        this.provisional = live.transcript.text;
     }
 
     private stopTicker(): void {
@@ -452,6 +536,7 @@ export class Dictation {
         }
 
         this.transcriptionId = undefined;
+        this.provisional = '';
         this.phase = { kind: 'idle' };
         this.owner = undefined;
 
@@ -462,6 +547,8 @@ export class Dictation {
         this.stopTicker();
         this.recording?.cancel();
         this.recording = undefined;
+        this.live = undefined;
+        this.provisional = '';
         this.transcriptionId = undefined;
         this.phase = { kind: 'error', message: reason };
         this.announce(reason);

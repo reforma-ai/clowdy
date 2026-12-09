@@ -86,7 +86,13 @@ import {
     useReplyQuote,
 } from './composerQuotes';
 import { DictationButton } from './dictation/DictationButton';
-import { DictationBar, DictationError, DictationLive, isDictating } from './dictation/DictationStrip';
+import {
+    DictationBar,
+    DictationError,
+    DictationLive,
+    DictationProvisional,
+    isDictating,
+} from './dictation/DictationStrip';
 import { dictation } from './dictation/dictationStore';
 import { withDictatedText } from './dictation/insertion';
 import { useDictationTarget } from './dictation/useDictationTarget';
@@ -1592,6 +1598,7 @@ export function Composer({
                                 onPasteFiles={pasted}
                             />
                         </div>
+                        <DictationProvisional target={dictationTarget} />
                         {(canCollapse || collapsed) && (
                             <Button
                                 className={styles.collapse}

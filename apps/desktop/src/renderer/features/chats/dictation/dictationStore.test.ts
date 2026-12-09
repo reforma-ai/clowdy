@@ -42,6 +42,8 @@ function setup(
         samples?: number;
         device?: string;
         fellBack?: boolean;
+        /** What the microphone's tap heard so far: set for live text. */
+        heard?: () => Float32Array;
     } = {}
 ) {
     let state: SpeechState = { model: MODEL, install: options.status ?? { status: 'ready' } };
@@ -73,6 +75,7 @@ function setup(
     const open = vi.fn(async (_deviceId?: string) => {
         const recording = {
             fellBack: options.fellBack,
+            heard: options.heard,
             level: () => 0.5,
             stop: vi.fn(async () => new Blob(['clip'])),
             cancel: vi.fn(),
@@ -671,5 +674,166 @@ describe("a chat's draft", () => {
 
         kit.dictation.release(owner.instance);
         expect(kit.dictation.phase.kind).toBe('idle');
+    });
+});
+
+describe('live text', () => {
+    /** A recording whose tap has heard `seconds` so far, moved by hand. */
+    function live() {
+        let heard = new Float32Array();
+        const kit = setup({ heard: () => heard });
+
+        return {
+            ...kit,
+            hear: (seconds: number) => {
+                heard = new Float32Array(Math.round(seconds * SPEECH_SAMPLE_RATE)).fill(0.1);
+            },
+        };
+    }
+
+    async function recording(kit: ReturnType<typeof live>, key = 'chat-1') {
+        const owner = kit.owner(key);
+
+        await flush();
+        await kit.dictation.begin(owner);
+
+        return owner;
+    }
+
+    it('decodes what was heard, one decode at a time, and shows it only in the box of its draft', async () => {
+        const kit = live();
+        const owner = await recording(kit);
+
+        kit.hear(0.5);
+        kit.advance(250);
+        expect(kit.transcriptions).toHaveLength(0);
+
+        kit.hear(1.5);
+        kit.advance(250);
+        expect(kit.transcriptions).toHaveLength(1);
+        expect(kit.transcriptions[0]!.samples.length).toBe(1.5 * SPEECH_SAMPLE_RATE);
+
+        // Busy: more audio waits for the answer.
+        kit.hear(4);
+        kit.advance(250);
+        expect(kit.transcriptions).toHaveLength(1);
+
+        kit.transcriptions[0]!.answer.resolve(' hello ');
+        await flush();
+        expect(kit.dictation.provisionalFor(owner.instance, 'chat-1')).toBe('hello');
+        expect(kit.dictation.provisionalFor({}, 'chat-1')).toBe('');
+        expect(kit.dictation.provisionalFor(owner.instance, 'chat-2')).toBe('');
+        expect(owner.append).not.toHaveBeenCalled();
+
+        // A rest after each decode, then the next one takes everything heard.
+        kit.advance(250);
+        expect(kit.transcriptions).toHaveLength(1);
+        kit.advance(500);
+        expect(kit.transcriptions).toHaveLength(2);
+        expect(kit.transcriptions[1]!.samples.length).toBe(4 * SPEECH_SAMPLE_RATE);
+    });
+
+    it('freezes the start of a long recording so each decode stays bounded', async () => {
+        const kit = live();
+
+        await recording(kit);
+        kit.hear(20);
+        kit.advance(250);
+        expect(kit.transcriptions[0]!.samples.length).toBeLessThanOrEqual(15 * SPEECH_SAMPLE_RATE);
+
+        kit.transcriptions[0]!.answer.resolve('first part');
+        await flush();
+        kit.advance(1000);
+        expect(kit.transcriptions[1]!.samples.length).toBeLessThanOrEqual(9 * SPEECH_SAMPLE_RATE);
+
+        kit.transcriptions[1]!.answer.resolve('second part');
+        await flush();
+        expect(kit.dictation.provisional).toBe('first part second part');
+    });
+
+    it('sends the whole recording on Stop, and a live answer that comes after it changes nothing', async () => {
+        const kit = live();
+        const owner = await recording(kit);
+
+        kit.hear(2);
+        kit.advance(250);
+        kit.transcriptions[0]!.answer.resolve('early words');
+        await flush();
+        kit.hear(4);
+        kit.advance(1000);
+        expect(kit.transcriptions).toHaveLength(2);
+
+        const finished = kit.dictation.finish('draft');
+
+        await flush();
+        // The final clip is the decode of the recorded clip, not of the tap.
+        expect(kit.transcriptions).toHaveLength(3);
+        expect(kit.transcriptions[2]!.samples.length).toBe(SPEECH_SAMPLE_RATE);
+        // Still on show while the whole recording is transcribed; the live decode under way is not cancelled.
+        expect(kit.dictation.provisional).toBe('early words');
+        expect(kit.bridge.cancelTranscription).not.toHaveBeenCalled();
+
+        kit.transcriptions[1]!.answer.resolve('late partial');
+        await flush();
+        expect(kit.dictation.provisional).toBe('early words');
+
+        kit.transcriptions[2]!.answer.resolve('the final text');
+        await finished;
+        expect(owner.append).toHaveBeenCalledWith('the final text', 'draft');
+        expect(kit.dictation.provisional).toBe('');
+    });
+
+    it('drops the live text on Cancel and ignores an answer for the cancelled recording', async () => {
+        const kit = live();
+        const owner = await recording(kit);
+
+        kit.hear(2);
+        kit.advance(250);
+        kit.transcriptions[0]!.answer.resolve('first');
+        await flush();
+        kit.hear(4);
+        kit.advance(1000);
+
+        kit.dictation.cancel();
+        expect(kit.dictation.provisional).toBe('');
+
+        // A new recording right away: the old answer must not show in it.
+        const next = await recording(kit, 'chat-2');
+
+        kit.transcriptions[1]!.answer.resolve('stale words');
+        await flush();
+        expect(kit.dictation.provisional).toBe('');
+        expect(kit.dictation.provisionalFor(next.instance, 'chat-2')).toBe('');
+        expect(owner.append).not.toHaveBeenCalled();
+    });
+
+    it('turns live text off after a failed decode and still transcribes the whole recording', async () => {
+        const kit = live();
+        const owner = await recording(kit);
+
+        kit.hear(2);
+        kit.advance(250);
+        kit.transcriptions[0]!.answer.reject(new Error('Speech recognition failed: boom'));
+        await flush();
+        kit.hear(5);
+        kit.advance(2000);
+        expect(kit.transcriptions).toHaveLength(1);
+        expect(kit.dictation.phase.kind).toBe('recording');
+
+        const finished = kit.dictation.finish('draft');
+
+        await flush();
+        kit.transcriptions[1]!.answer.resolve('final');
+        await finished;
+        expect(owner.append).toHaveBeenCalledWith('final', 'draft');
+    });
+
+    it('keeps the final-only path when the recorder has no tap', async () => {
+        const kit = setup();
+
+        await flush();
+        expect(await kit.dictation.begin(kit.owner())).toBe(true);
+        kit.advance(5000);
+        expect(kit.transcriptions).toHaveLength(0);
     });
 });
