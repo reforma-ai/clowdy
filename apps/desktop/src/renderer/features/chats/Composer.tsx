@@ -283,7 +283,10 @@ export interface ComposerProps {
     /** The history editor takes precedence over suggestions in the bottom composer. */
     suppressSuggestions?: boolean;
     /** Recall the last message, or open its edit frame and consume the arrow instead. */
-    recallMessage?: () => ComposerDoc | true | undefined;
+    recallMessage?: (
+        arrow: 'ArrowUp' | 'ArrowDown',
+        currentId?: string
+    ) => { id?: string; doc: ComposerDoc } | true | undefined;
     /** What the line under the box holds at its start (where the chat works); the mode stands at its end. An edit frame has no line. */
     controls?: ReactNode;
     /** Called when a valid new message is sent from this composer. */
@@ -548,11 +551,11 @@ export function Composer({
             : undefined;
 
     // Only the recall insertion (not a later editor update, even an undo) arms Down.
-    const recalled = useRef<{ key: string; doc: ComposerDoc } | undefined>(undefined);
-    const insertingRecall = useRef(false);
+    const recalled = useRef<{ key: string; id: string; doc: ComposerDoc } | undefined>(undefined);
+    const insertingRecall = useRef<string | undefined>(undefined);
     const edit = (next: ComposerDoc) => {
-        recalled.current = insertingRecall.current ? { key, doc: next } : undefined;
-        insertingRecall.current = false;
+        recalled.current = insertingRecall.current ? { key, id: insertingRecall.current, doc: next } : undefined;
+        insertingRecall.current = undefined;
         dismissSuggestion.current?.();
         saveDraft(key, next);
         start?.onDraftChange?.(next);
@@ -581,22 +584,21 @@ export function Composer({
             return undefined;
         }
 
-        if (arrow === 'ArrowUp' && empty) {
-            recalled.current = undefined;
-            const result = recallMessage();
-            insertingRecall.current = Boolean(result && result !== true);
-            return result;
+        const current = recalled.current;
+        const untouched = current?.key === key && JSON.stringify(current.doc) === JSON.stringify(doc);
+        if (!untouched && !(arrow === 'ArrowUp' && empty)) return undefined;
+
+        const result = recallMessage(arrow, untouched ? current.id : undefined);
+        if (!result || result === true) return result;
+
+        if (result.id && JSON.stringify(result.doc) === JSON.stringify(doc)) {
+            recalled.current = { key, id: result.id, doc };
+            return true;
         }
 
-        if (
-            arrow === 'ArrowDown' &&
-            recalled.current?.key === key &&
-            JSON.stringify(recalled.current.doc) === JSON.stringify(doc)
-        ) {
-            recalled.current = undefined;
-            return emptyComposerDoc();
-        }
-        return undefined;
+        insertingRecall.current = result.id;
+        recalled.current = undefined;
+        return result.doc;
     };
 
     // Dictated text goes to the end of the draft the box shows when it arrives, through the same save path as typing; the bar's Send then sends the

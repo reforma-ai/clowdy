@@ -1556,6 +1556,55 @@ describe('Edit in a chat', () => {
             expect(bottomField()?.editor.getText()).toBe('');
         });
 
+        it('walks older and newer prompts only from the respective cursor boundaries', async () => {
+            await start(undefined, withTurns());
+            await draw('c-2');
+
+            const field = bottomField()!;
+            await press(field, 'ArrowUp');
+            expect(field.editor.getText()).toBe(STEER);
+            await press(field, 'ArrowUp');
+            expect(field.editor.getText()).toBe(STEER);
+            await act(async () => {
+                field.editor.commands.setTextSelection(1);
+            });
+            await press(field, 'ArrowUp');
+            expect(field.editor.getText()).toBe(SECOND);
+            await act(async () => {
+                field.editor.commands.setTextSelection(1);
+            });
+            await press(field, 'ArrowDown');
+            expect(field.editor.getText()).toBe(SECOND);
+            await act(async () => {
+                field.editor.commands.focus('end');
+            });
+            await press(field, 'ArrowDown');
+            expect(field.editor.getText()).toBe(STEER);
+            await press(field, 'ArrowDown');
+            expect(field.editor.getText()).toBe('');
+        });
+
+        it('advances past consecutive identical prompts', async () => {
+            await start(undefined, fixtures => {
+                withTurns()(fixtures);
+                const items = fixtures.items['r-orch-2'];
+                const last = items.at(-1)!;
+                items.push({ ...last, id: 'repeated-steer', seq: last.seq + 1 });
+            });
+            await draw('c-2');
+            const field = bottomField()!;
+            await press(field, 'ArrowUp');
+            await act(async () => {
+                field.editor.commands.setTextSelection(1);
+            });
+            await press(field, 'ArrowUp');
+            await act(async () => {
+                field.editor.commands.setTextSelection(1);
+            });
+            await press(field, 'ArrowUp');
+            expect(field.editor.getText()).toBe(SECOND);
+        });
+
         it('does not replace an existing draft or erase an edited recall', async () => {
             await start(undefined, withTurns());
             await draw('c-2');

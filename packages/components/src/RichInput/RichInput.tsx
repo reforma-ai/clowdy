@@ -590,7 +590,11 @@ export function RichInput({
                         bridge.onHistoryArrow &&
                         view.editable &&
                         !bridge.getMenu() &&
-                        (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+                        view.state.selection.empty &&
+                        ((event.key === 'ArrowUp' &&
+                            view.state.selection.from === Selection.atStart(view.state.doc).from) ||
+                            (event.key === 'ArrowDown' &&
+                                view.state.selection.from === Selection.atEnd(view.state.doc).from)) &&
                         !event.defaultPrevented &&
                         !event.shiftKey &&
                         !event.altKey &&
