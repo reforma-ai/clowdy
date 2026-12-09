@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { Screen as AgentsScreen } from '../features/agents';
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { linkedSharedChats, linkedSpaceChoice } from '../features/backends/linkedSharedChats';
 import { SharedHistory } from '../features/backends/SharedHistory';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BrowserDownloads } from '../features/browser/BrowserDownloads';
@@ -121,6 +122,12 @@ function Outlet() {
 }
 
 function ProjectScreen() {
+    const project = useRootStore().selectedProject;
+    // A linked project's shared chats replace its local chats only while its backend account is signed in.
+    const choice = project ? linkedSpaceChoice(project.id, project.project.name) : undefined;
+    const shown = project ? linkedSharedChats.of(project.id, choice) : undefined;
+    if (project && shown && choice)
+        return <SharedHistory choice={choice} start={shown} onLocalChats={() => linkedSharedChats.hide(project.id)} />;
     return <AgentsScreen />;
 }
 

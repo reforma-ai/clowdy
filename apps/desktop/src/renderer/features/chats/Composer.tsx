@@ -1702,7 +1702,7 @@ export function Composer({
                         )
                     }
                 >
-                    {!chat && <MachinePicker />}
+                    {!chat && <MachinePicker projectId={start?.projectId} />}
                     {controls}
                 </ChatControls>
             )}

@@ -18,9 +18,12 @@ import header from '../chats/ConversationHeader.module.css';
 import { Screen as TasksScreen } from '../tasks/Screen';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
+import { useMachinesPolling } from './MachinesPage';
+import { SharedChatReply } from './SharedChatReply';
+import { SharedChatStart } from './SharedChatStart';
 import { keyOf } from './sharedSpaceDirectory';
 
-import type { BackendChat, BackendChatItem } from '@clowdy/protocol';
+import type { BackendChat, BackendChatCommand, BackendChatItem } from '@clowdy/protocol';
 import type { SharedSpace } from './sharedSpaceDirectory';
 
 function isCurrent(choice: SharedSpace) {
@@ -31,11 +34,21 @@ function isCurrent(choice: SharedSpace) {
 }
 
 // Leaving the identity, even temporarily, unmounts the transcript rather than retaining private rows for a reconnect.
-export const SharedHistory = observer(function SharedHistory({ choice }: { choice: SharedSpace }) {
-    return isCurrent(choice) ? <History key={keyOf(choice)} choice={choice} /> : null;
+interface HistoryProps {
+    choice: SharedSpace;
+    /** A linked local project: opens on the new-chat form on this machine (`at` reopens it for a repeated pick). */
+    start?: { machineId?: string; at: number };
+    /** A linked local project: goes back to its local chats. */
+    onLocalChats?: () => void;
+}
+
+export const SharedHistory = observer(function SharedHistory(props: HistoryProps) {
+    return isCurrent(props.choice) ? (
+        <History key={`${keyOf(props.choice)}:${props.start?.at ?? ''}`} {...props} />
+    ) : null;
 });
 
-const History = observer(function History({ choice }: { choice: SharedSpace }) {
+const History = observer(function History({ choice, start, onLocalChats }: HistoryProps) {
     const project = useProjectState();
     const ui = useProjectUi();
     const [chats, setChats] = useState<BackendChat[]>([]);
@@ -44,9 +57,12 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
     const [error, setError] = useState('');
     const [loaded, setLoaded] = useState(false);
     const [tasks, setTasks] = useState(false);
+    const [starting, setStarting] = useState(Boolean(start?.machineId));
+    const [commands, setCommands] = useState<{ chatId: string; list: BackendChatCommand[] }>();
     const path = `/v1/spaces/${encodeURIComponent(choice.space.id)}/chats`;
     const { id, backendId, user } = choice.connection;
 
+    useMachinesPolling(backends);
     useEffect(() => project.source?.watch(), [project.source]);
     useEffect(() => {
         let active = true;
@@ -95,6 +111,15 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
                 }
                 after = result.seq;
                 setError('');
+                // Command states only explain sends; the transcript stays readable when they cannot be read.
+                const detail = await backends
+                    .request<{ chat: BackendChat; commands: BackendChatCommand[] }>(
+                        id,
+                        'GET',
+                        `${path}/${encodeURIComponent(selected.id)}`
+                    )
+                    .catch(() => undefined);
+                if (current() && detail) setCommands({ chatId: selected.id, list: detail.commands });
             } catch (failure) {
                 if (!current()) return;
                 byId.clear();
@@ -130,6 +155,12 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
           backends.directories.get(id)?.machines.find(machine => machine.id === chat.machineId)?.name ??
           'Machine')
         : undefined;
+    const started = (created: BackendChat) => {
+        setChats(list => (list.some(item => item.id === created.id) ? list : [created, ...list]));
+        setChatId(created.id);
+        setStarting(false);
+        setTasks(false);
+    };
     const openTask = (taskId: string) => {
         ui.openTask(taskId);
         setTasks(true);
@@ -146,6 +177,21 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
                         className={rail.heading}
                         title={spaceSwitcher.mode === 'rail' ? choice.space.name : <ProjectSelect />}
                     >
+                        <Button
+                            size="sm"
+                            variant="bordered"
+                            onPress={() => {
+                                setStarting(true);
+                                setTasks(false);
+                            }}
+                        >
+                            New chat
+                        </Button>
+                        {onLocalChats && (
+                            <Button size="sm" variant="bordered" onPress={onLocalChats}>
+                                Local chats
+                            </Button>
+                        )}
                         <Button size="sm" variant="bordered" onPress={() => setTasks(value => !value)}>
                             {tasks ? 'Chats' : 'Tasks'}
                         </Button>
@@ -155,11 +201,12 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
                             aria-label="Shared chats"
                             selectionMode="single"
                             disallowEmptySelection
-                            selectedKeys={!tasks && chatId ? [chatId] : []}
+                            selectedKeys={!tasks && !starting && chatId ? [chatId] : []}
                             onSelectionChange={keys => {
                                 if (keys === 'all') return;
                                 setChatId([...keys][0]?.toString());
                                 setTasks(false);
+                                setStarting(false);
                             }}
                         >
                             {chats.map(chat => (
@@ -172,6 +219,10 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
         >
             {tasks ? (
                 <TasksScreen />
+            ) : starting || (loaded && !error && chats.length === 0) ? (
+                <section className={layout.main} aria-label="New chat">
+                    <SharedChatStart choice={choice} initialMachineId={start?.machineId} onStarted={started} />
+                </section>
             ) : (
                 <section className={layout.main} aria-label="Chat">
                     {error ? (
@@ -186,9 +237,6 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
                                 <div className={header.line}>
                                     <Text variant="heading-4" truncate>
                                         {chat.title}
-                                    </Text>
-                                    <Text color="secondary" variant="sm">
-                                        Read-only
                                     </Text>
                                 </div>
                                 <div className={styles.title}>
@@ -217,6 +265,13 @@ const History = observer(function History({ choice }: { choice: SharedSpace }) {
                             ) : (
                                 <PanelLoadingState label="Loading messages…" />
                             )}
+                            <SharedChatReply
+                                key={chat.id}
+                                choice={choice}
+                                chat={chat}
+                                commands={commands?.chatId === chat.id ? commands.list : []}
+                                machineName={machineName ?? 'Machine'}
+                            />
                         </>
                     ) : (
                         <div className={layout.empty}>

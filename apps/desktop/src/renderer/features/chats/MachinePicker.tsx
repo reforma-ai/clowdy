@@ -4,15 +4,21 @@ import { ChevronDown } from '@clowdy/icons/10';
 
 import { backends } from '../backends/backendsStore';
 import { groupMachines, isThisComputer } from '../backends/backendsView';
+import { linkedSharedChats, linkedSpaceChoice } from '../backends/linkedSharedChats';
 import { useMachinesPolling } from '../backends/MachinesPage';
+import { chatMachineBlock } from '../backends/sharedChatMachines';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerName } from '../remote/remoteView';
 import { ComposerPill } from './ComposerPill';
 
 import type { Backends } from '../backends/backendsStore';
 
-/** The active daemon owns chat creation. Directory machines have no chat dispatch contract. */
-export function MachinePicker({ store = backends }: { store?: Backends }) {
+/**
+ * The active daemon owns chat creation in a local Space. Directory machines take chats only through a backend Space's own chat
+ * route (`SharedChatStart`), which pins the chat in that backend. In a project linked to a backend Space, a machine of that backend
+ * that can take a chat opens the Space's shared chats on the new-chat form with it; nothing here sends to another machine.
+ */
+export function MachinePicker({ store = backends, projectId }: { store?: Backends; projectId?: string }) {
     useMachinesPolling(store);
     const active =
         remoteEnvironments.bridge && !remoteEnvironments.state
@@ -20,6 +26,7 @@ export function MachinePicker({ store = backends }: { store?: Backends }) {
             : remoteEnvironments.remote
               ? (remoteEnvironments.active?.name ?? 'Current server')
               : thisComputerName();
+    const linked = projectId ? linkedSpaceChoice(projectId, '', store) : undefined;
 
     return (
         <MenuTrigger>
@@ -28,7 +35,19 @@ export function MachinePicker({ store = backends }: { store?: Backends }) {
             </ComposerPill>
             <Popover placement="top start" spacing="xs" width={300}>
                 <PopoverScroll maxHeight={360}>
-                    <Menu aria-label="Chat machine" selectionMode="single" selectedKeys={['active']}>
+                    <Menu
+                        aria-label="Chat machine"
+                        selectionMode="single"
+                        selectedKeys={['active']}
+                        onSelectionChange={keys => {
+                            if (keys === 'all' || !linked || !projectId) return;
+                            const key = [...keys].find(item => item !== 'active');
+                            if (typeof key !== 'string') return;
+                            const [connectionId, machineId] = JSON.parse(key) as [string, string];
+                            if (connectionId === linked.connection.id)
+                                linkedSharedChats.show(projectId, linked, machineId);
+                        }}
+                    >
                         <MenuItem id="active" text={active} />
                         {(store.readFailed ? [] : store.connected).flatMap(connection => {
                             const directory = store.directories.get(connection.id);
@@ -43,6 +62,11 @@ export function MachinePicker({ store = backends }: { store?: Backends }) {
                                         const current =
                                             !store.workerFailed &&
                                             isThisComputer(machine, connection.backendId, store.worker.memberships);
+                                        const ofSpace = linked?.connection.id === connection.id;
+                                        const block =
+                                            ofSpace && !current
+                                                ? chatMachineBlock(machine, linked.space.id, 'chat.create')
+                                                : undefined;
                                         return (
                                             <MenuItem
                                                 key={machine.id}
@@ -51,11 +75,15 @@ export function MachinePicker({ store = backends }: { store?: Backends }) {
                                                 description={
                                                     current
                                                         ? 'Current daemon'
-                                                        : machine.online
-                                                          ? 'Chat routing unavailable'
-                                                          : 'Offline'
+                                                        : ofSpace
+                                                          ? (block ?? 'Shared chat')
+                                                          : !machine.online
+                                                            ? 'Offline'
+                                                            : linked
+                                                              ? "Not this Space's backend"
+                                                              : 'Start from a shared Space'
                                                 }
-                                                isDisabled
+                                                isDisabled={current || !ofSpace || Boolean(block)}
                                             />
                                         );
                                     })}
@@ -75,7 +103,9 @@ export function MachinePicker({ store = backends }: { store?: Backends }) {
                                           : !store.loaded ||
                                               store.connected.some(connection => !store.directories.has(connection.id))
                                             ? 'Loading machines…'
-                                            : 'Other machines cannot start chats yet'
+                                            : linked
+                                              ? "This Space's machines start shared chats"
+                                              : 'Other machines start chats from a shared Space'
                                 }
                                 isDisabled
                             />
