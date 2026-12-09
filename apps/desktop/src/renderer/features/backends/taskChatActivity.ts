@@ -15,6 +15,30 @@ export interface TaskChatActivityRow {
     claim: boolean;
     /** The chat to open; absent when the member cannot read it. */
     chatId?: string;
+    /** The member's own local chat on this computer, to open in the project's local chats. */
+    localChatId?: string;
+    /** Where the member's own local chat is, when it is not on this computer. */
+    where?: string;
+}
+
+/** What the rows ask of this computer: the title of the member's own local chat, known only here, and the names of machines. */
+export interface TaskChatActivityOptions {
+    /** The local chat when `machineId` is this computer's machine on the backend and the chat exists in the selected project. */
+    localChatOf?: (machineId: string, localChatId: string) => { title: string } | undefined;
+    machineName?: (machineId: string) => string | undefined;
+}
+
+/** Resolves the member's own local chats against this computer: only its own machine on the backend, only chats the project holds. */
+export function localChatResolver(
+    backendId: string,
+    memberships: readonly { backendId: string; machineId: string }[],
+    chats: ReadonlyMap<string, { title: string }>
+): NonNullable<TaskChatActivityOptions['localChatOf']> {
+    return (machineId, localChatId) => {
+        const own = memberships.find(membership => membership.backendId === backendId);
+        const chat = own?.machineId === machineId ? chats.get(localChatId) : undefined;
+        return chat ? { title: chat.title } : undefined;
+    };
 }
 
 const RUN_STATUS: Record<string, string> = {
@@ -42,7 +66,8 @@ export function activityStatus(activity: Pick<BackendTaskChatActivity, 'state' |
  */
 export function taskChatActivityRows(
     activity: readonly BackendTaskChatActivity[],
-    nameOf: (userId: string) => string
+    nameOf: (userId: string) => string,
+    { localChatOf, machineName }: TaskChatActivityOptions = {}
 ): TaskChatActivityRow[] {
     return activity.map((item, index) =>
         item.readable
@@ -55,13 +80,42 @@ export function taskChatActivityRows(
                   claim: item.claim,
                   chatId: item.chatId,
               }
-            : {
-                  key: `private:${index}`,
-                  title: 'Private chat',
-                  who: nameOf(item.creatorUserId),
-                  status: activityStatus(item),
-                  private: true,
-                  claim: item.claim,
-              }
+            : item.localChat
+              ? localRow(
+                    item,
+                    index,
+                    nameOf,
+                    localChatOf?.(item.localChat.machineId, item.localChat.localChatId),
+                    machineName
+                )
+              : {
+                    key: `private:${index}`,
+                    title: 'Private chat',
+                    who: nameOf(item.creatorUserId),
+                    status: activityStatus(item),
+                    private: true,
+                    claim: item.claim,
+                }
     );
+}
+
+/** The member's own local chat: its title is read on this computer only, and never leaves it. */
+function localRow(
+    item: Extract<BackendTaskChatActivity, { readable: false }>,
+    index: number,
+    nameOf: (userId: string) => string,
+    own: { title: string } | undefined,
+    machineName: ((machineId: string) => string | undefined) | undefined
+): TaskChatActivityRow {
+    const { machineId, localChatId } = item.localChat!;
+    const base = {
+        key: `local:${machineId}:${localChatId || index}`,
+        who: nameOf(item.creatorUserId),
+        status: activityStatus(item),
+        private: true,
+        claim: item.claim,
+    };
+    if (own) return { ...base, title: own.title, localChatId };
+    const name = machineName?.(machineId);
+    return { ...base, title: 'Local chat', where: name ? `On ${name}` : 'On another machine' };
 }

@@ -26,11 +26,14 @@ type CreateBody = BackendChatRoutes['POST /v1/spaces/:space/chats']['body'];
 export const SharedChatStart = observer(function SharedChatStart({
     choice,
     initialMachineId,
+    task,
     onStarted,
 }: {
     choice: SharedSpace;
     /** The machine picked before the form opened (the local composer's menu of a linked project). */
     initialMachineId?: string;
+    /** A shared task the chat starts: the backend sends it as the first message when no text is given. */
+    task?: { id: string; key: string; title: string };
     onStarted: (chat: BackendChat) => void;
 }) {
     const { connection, space } = choice;
@@ -109,7 +112,7 @@ export const SharedChatStart = observer(function SharedChatStart({
                     : folders.length === 0
                       ? 'The Space has no folders yet'
                       : undefined;
-    const canSend = !unavailable && !sending && text.trim().length > 0 && Boolean(folder);
+    const canSend = !unavailable && !sending && (Boolean(task) || text.trim().length > 0) && Boolean(folder);
 
     const send = async () => {
         if (!canSend || !selected || !folder) return;
@@ -120,7 +123,8 @@ export const SharedChatStart = observer(function SharedChatStart({
             folderId: folder.id,
             workspace: worktree && folder.git ? { mode: 'worktree' } : { mode: 'root' },
             visibility,
-            text: text.trim(),
+            ...(task && { taskId: task.id }),
+            ...(text.trim() && { text: text.trim() }),
         };
         const gitFolders = (folders ?? []).filter(item => item.git);
         // The team identity is the only default: a personal identity is chosen in repository setup, never assumed.
@@ -150,9 +154,14 @@ export const SharedChatStart = observer(function SharedChatStart({
     return (
         <div className={styles.start}>
             <Text variant="heading-4">New chat</Text>
+            {task && (
+                <Text color="secondary" variant="sm">
+                    {`Task ${task.key}: ${task.title}`}
+                </Text>
+            )}
             <Textarea
                 aria-label="Message"
-                placeholder="What should the agent do?"
+                placeholder={task ? 'Add instructions, or start with the task' : 'What should the agent do?'}
                 value={text}
                 onChange={setText}
                 autoResize

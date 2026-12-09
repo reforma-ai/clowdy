@@ -671,6 +671,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             ({ actor, params: [space, task] }) => chats.taskActivity(actor, space, task),
         ],
         [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/local-chats$/,
+            ({ actor, params: [space, task], body, execution }) =>
+                tasks.recordLocalChat(actor, space, task, execution, body),
+        ],
+        [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/archive$/,
             ({ actor, params: [space], query }) =>

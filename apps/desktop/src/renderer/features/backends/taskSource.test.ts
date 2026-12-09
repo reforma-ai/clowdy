@@ -639,13 +639,13 @@ describe('BackendTaskSource writes', () => {
         ]);
     });
 
-    it('turns on what has a route, and leaves start, places, references and Linear off with a reason', async () => {
+    it('turns on what has a route, and leaves places, references and Linear off with a reason', async () => {
         await setup();
 
-        for (const capability of ['archive', 'delete', 'commentEdit', 'labelAdmin', 'chatTasks'] as const)
+        for (const capability of ['archive', 'delete', 'commentEdit', 'labelAdmin', 'chatTasks', 'start'] as const)
             expect(source.supports(capability)).toBe(true);
 
-        for (const capability of ['start', 'location', 'external'] as const) {
+        for (const capability of ['location', 'external'] as const) {
             expect(source.supports(capability)).toBe(false);
             expect(source.whyNot(capability)).toBeTruthy();
             expect(source.whyNot(capability)).not.toMatch(/\.$/);

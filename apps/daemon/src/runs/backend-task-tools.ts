@@ -32,6 +32,14 @@ const attachField = z
     .optional()
     .describe(`Files to upload to the task. ${SPACE_ATTACHMENTS_REFUSAL}`);
 
+/** An ordinary local chat of a linked project (not a routed backend chat), as its task tools need it. */
+export interface LocalTaskChat {
+    /** Remembers on this machine that the chat recorded its work on the task. */
+    record: (taskId: string) => void;
+    /** The tasks the chat recorded its work on. */
+    taskIds: () => string[];
+}
+
 function reference(text: string): BackendTaskReference {
     const match = /^([^:/\\]+):(.+)$/.exec(text.trim());
     return match ? { folderId: match[1], path: match[2] } : { folderId: 'default', path: text.trim() };
@@ -42,10 +50,11 @@ const spell = (item: BackendTaskReference) => `${item.folderId}:${item.path}`;
 /**
  * The task tools of a run whose project is linked to a collaboration backend Space. They carry the same names, so `clowdy task ...`
  * and MCP calls keep working, but every read and write goes to the backend with this machine's worker credential and the run's chat
- * and run IDs: agents and members read and write the same rows. The chat task list is the backend chat's: a run whose chat is not a
- * backend chat of this machine gets an explicit error from `task_link` and `mine`, and `task_create` says `linked: false`.
+ * and run IDs: agents and members read and write the same rows. The chat task list is the backend chat's. An ordinary local chat
+ * (`local`) records its work on a task instead: the backend learns only that the chat works on it and its run status, never its title
+ * or messages, and shows it as private activity; its creator alone learns where it is. A local chat holds no claim.
  */
-export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefinition[] {
+export function backendTaskTools(client: BackendTaskClient, run: Run, local?: LocalTaskChat): ToolDefinition[] {
     const board = () => client.request<BackendTaskBoard>('GET', '/tasks');
     const detail = (taskId: string) => client.request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
     const assignees = () => client.request<TaskAssignee[]>('GET', '/assignees');
@@ -54,6 +63,15 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
         return `/chats/${encodeURIComponent(run.chatId)}/tasks`;
     };
     const chatTasks = () => client.request<BackendTask[]>('GET', chatPath());
+    /** Records this local chat's work on the task, metadata only, and remembers it on this machine for the status that follows. */
+    const recordLocal = async (taskId: string, chat: LocalTaskChat) => {
+        const recorded = await client.request<{ taskId: string }>(
+            'POST',
+            `/tasks/${encodeURIComponent(taskId)}/local-chats`,
+            { runStatus: 'running' }
+        );
+        chat.record(recorded.taskId);
+    };
 
     async function assigneeId(value: string): Promise<string> {
         const users = await assignees();
@@ -151,7 +169,9 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                     };
                 }
                 const [context, users] = await Promise.all([board(), assignees()]);
-                const linked = input.mine ? new Set((await chatTasks()).map(task => task.id)) : undefined;
+                const linked = input.mine
+                    ? new Set(local ? local.taskIds() : (await chatTasks()).map(task => task.id))
+                    : undefined;
                 const status = input.status?.trim().toLowerCase();
                 const closed = new Set(
                     context.statuses.filter(item => ['done', 'canceled'].includes(item.category)).map(item => item.id)
@@ -252,7 +272,8 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
                 // The new task joins this chat's task list when the chat is a backend chat of this machine; the result says when not.
                 let linked: true | { linked: false; reason: string } = true;
                 try {
-                    await client.request('POST', chatPath(), { taskId: task.id });
+                    if (local) await recordLocal(task.id, local);
+                    else await client.request('POST', chatPath(), { taskId: task.id });
                 } catch (error) {
                     linked = { linked: false, reason: error instanceof Error ? error.message : 'failed' };
                 }
@@ -390,6 +411,10 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
             z.strictObject({ taskId: taskRef }),
             async input => {
                 if (!run.chatId) throw invalid('This run has no chat');
+                if (local)
+                    throw invalid(
+                        'A local chat holds no claim on a task of the Space: task_link records its work there as private activity, and a chat started from the task in the Space claims it'
+                    );
                 const pending = await client.request<BackendTaskClaim>(
                     'POST',
                     `/tasks/${encodeURIComponent(input.taskId)}/claims`
@@ -445,7 +470,8 @@ export function backendTaskTools(client: BackendTaskClient, run: Run): ToolDefin
             "Lists an existing task in this chat's task list on the collaboration backend. Archived and canceled tasks are refused. Does not change its status or claim it. Repeating the call is safe.",
             z.strictObject({ taskId: taskRef }),
             async input => {
-                await client.request('POST', chatPath(), { taskId: input.taskId });
+                if (local) await recordLocal(input.taskId, local);
+                else await client.request('POST', chatPath(), { taskId: input.taskId });
                 return { task: await described((await detail(input.taskId)).task) };
             },
             { cli: { positional: ['taskId'] } }

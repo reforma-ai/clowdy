@@ -56,6 +56,7 @@ const SUPPORTED: ReadonlySet<TaskCapability> = new Set([
     'commentEdit',
     'labelAdmin',
     'chatTasks',
+    'start',
     'referenceEdit',
 ]);
 

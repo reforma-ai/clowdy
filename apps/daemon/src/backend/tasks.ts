@@ -86,6 +86,30 @@ function relativePath(value: unknown): string {
     return path.replace(/^\.\/+/, '') || '.';
 }
 
+const LOCAL_RUN_STATUSES = new Set([
+    'queued',
+    'running',
+    'waiting_background',
+    'waiting_user',
+    'blocked',
+    'succeeded',
+    'failed',
+    'cancelled',
+    'interrupted',
+]);
+
+/** The ID a machine gives its own local chat: printable, short, no separators that could make it look like another kind of ID. */
+function localChatRef(value: unknown): string {
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(value))
+        throw invalid('The local chat ID is not valid');
+    return value;
+}
+
+function localRunStatus(value: unknown): string {
+    if (typeof value !== 'string' || !LOCAL_RUN_STATUSES.has(value)) throw invalid('Unknown run status');
+    return value;
+}
+
 /**
  * The canonical task service of one backend: numbering, graph, statuses, labels, comments, references, assignment, claims and
  * machine-qualified locations. Every call takes the authenticated principal and checks it against the Space first.
@@ -1005,6 +1029,7 @@ export class BackendTasks {
                 'task_claims',
                 'task_archive',
                 'chat_tasks',
+                'task_local_chats',
             ])
                 this.db.run(`DELETE FROM ${table} WHERE taskId=?`, [row.id]);
             this.db.run('DELETE FROM tasks WHERE id=?', [row.id]);
@@ -1248,6 +1273,100 @@ export class BackendTasks {
                 .all(spaceId, row.id, row.id) as { id: string }[]
         ).map(chat => chat.id);
         return { chatIds, claimChatId: claim?.chatId ?? null };
+    }
+
+    /**
+     * A worker records that an ordinary local chat of its machine works on the task: the chat named in `x-clowdy-chat`, which must
+     * not be a backend chat (those link with `chats/:chat/tasks`). Metadata only, owned by the machine's owner: no title, no transcript.
+     * The machine must still act in the Space for its owner; archived and canceled tasks are refused. Repeating it updates the status.
+     */
+    recordLocalChat(
+        principal: BackendPrincipal,
+        spaceId: string,
+        reference: string,
+        execution: BackendExecution,
+        body: Record<string, unknown>
+    ): { taskId: string; localChatId: string; runStatus: string | null } {
+        const { machine, chatId } = this.requireWorker(principal, spaceId, execution);
+        const localChatId = localChatRef(chatId);
+        const runStatus = body.runStatus === undefined ? null : localRunStatus(body.runStatus);
+        // Only this machine's own chats count, so the check tells nothing of other machines' chats.
+        if (this.db.query('SELECT 1 FROM chats WHERE id=? AND machineId=?').get(localChatId, machine.id))
+            throw new BackendError('conflict', 'A chat of the backend links its tasks through its own chat route');
+        return this.write(spaceId, () => {
+            const row = this.linkable(spaceId, reference);
+            const now = Date.now();
+            this.db.run(
+                `INSERT INTO task_local_chats VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(taskId, machineId, localChatId)
+                DO UPDATE SET runStatus=COALESCE(excluded.runStatus, task_local_chats.runStatus), ownerUserId=excluded.ownerUserId, updatedAt=excluded.updatedAt`,
+                [row.id, spaceId, machine.id, machine.ownerUserId, localChatId, runStatus, now, now]
+            );
+            const stored = this.db
+                .query('SELECT runStatus FROM task_local_chats WHERE taskId=? AND machineId=? AND localChatId=?')
+                .get(row.id, machine.id, localChatId) as { runStatus: string | null };
+            return { taskId: row.id, localChatId, runStatus: stored.runStatus };
+        });
+    }
+
+    /**
+     * The local chats recorded on a task whose machine still acts in the Space for its owner: a revoked machine, a withdrawn grant
+     * or an owner who left the Space hides them.
+     */
+    localChats(
+        spaceId: string,
+        reference: string
+    ): { machineId: string; ownerUserId: string; localChatId: string; runStatus: string | null }[] {
+        const row = this.row(spaceId, reference);
+        return (
+            this.db
+                .query(
+                    'SELECT machineId, ownerUserId, localChatId, runStatus FROM task_local_chats WHERE taskId=? AND spaceId=? ORDER BY createdAt, localChatId'
+                )
+                .all(row.id, spaceId) as {
+                machineId: string;
+                ownerUserId: string;
+                localChatId: string;
+                runStatus: string | null;
+            }[]
+        ).filter(local => {
+            try {
+                const { machine } = this.store.spaceFor(
+                    { backendId: this.store.backendId, kind: 'worker', machineId: local.machineId },
+                    spaceId
+                );
+                return machine?.ownerUserId === local.ownerUserId;
+            } catch (error) {
+                if (error instanceof BackendError) return false;
+                throw error;
+            }
+        });
+    }
+
+    /** A status the machine reports for its local chat: every task record of that chat follows, in Spaces it still acts in. */
+    localChatStatus(machineId: string, localChatId: unknown, runStatus: unknown): void {
+        let id: string;
+        let status: string;
+        try {
+            id = localChatRef(localChatId);
+            status = localRunStatus(runStatus);
+        } catch {
+            return;
+        }
+        const spaces = this.db
+            .query('SELECT DISTINCT spaceId FROM task_local_chats WHERE machineId=? AND localChatId=?')
+            .all(machineId, id) as { spaceId: string }[];
+        for (const { spaceId } of spaces) {
+            try {
+                this.store.spaceFor({ backendId: this.store.backendId, kind: 'worker', machineId }, spaceId);
+            } catch (error) {
+                if (error instanceof BackendError) continue;
+                throw error;
+            }
+            this.db.run(
+                'UPDATE task_local_chats SET runStatus=?, updatedAt=? WHERE machineId=? AND localChatId=? AND spaceId=? AND (runStatus IS NULL OR runStatus!=?)',
+                [status, Date.now(), machineId, id, spaceId, status]
+            );
+        }
     }
 
     /** The tasks linked to a chat, archived ones included; the caller checked that the actor reads the chat. */

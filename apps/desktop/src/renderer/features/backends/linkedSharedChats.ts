@@ -91,11 +91,57 @@ export function openSharedChat(
     chatId: string,
     store: Backends = backends
 ): boolean {
-    if (!project.backendOnly) {
-        const choice = linkedSpaceChoice(project.id, project.name, store);
-        if (!choice) return false;
-        if (!linkedSharedChats.of(project.id, choice)) linkedSharedChats.show(project.id, choice);
-    }
+    if (!showSharedChats(project, store)) return false;
     sharedChatRequests.request(project.id, chatId);
+    return true;
+}
+
+/** A task a new shared chat was asked for. */
+export interface SharedStartTask {
+    id: string;
+    key: string;
+    title: string;
+}
+
+/** A new shared chat another screen asked for (Start on a shared task), by project: the shared chat screen opens its form for the task. */
+class SharedStartRequests {
+    // Public so MobX observes it.
+    pending = new Map<string, SharedStartTask>();
+
+    constructor() {
+        makeAutoObservable(this);
+    }
+
+    of(projectId: string): SharedStartTask | undefined {
+        return this.pending.get(projectId);
+    }
+
+    request(projectId: string, task: SharedStartTask): void {
+        this.pending.set(projectId, task);
+    }
+
+    clear(projectId: string, taskId: string): void {
+        if (this.pending.get(projectId)?.id === taskId) this.pending.delete(projectId);
+    }
+}
+
+export const sharedStartRequests = new SharedStartRequests();
+
+/** Opens the new-chat form of the project's Space for a task; false when the shared chats cannot be shown (not signed in). */
+export function requestStart(
+    project: { id: string; name: string; backendOnly: boolean },
+    task: SharedStartTask,
+    store: Backends = backends
+): boolean {
+    if (!showSharedChats(project, store)) return false;
+    sharedStartRequests.request(project.id, task);
+    return true;
+}
+
+function showSharedChats(project: { id: string; name: string; backendOnly: boolean }, store: Backends): boolean {
+    if (project.backendOnly) return true;
+    const choice = linkedSpaceChoice(project.id, project.name, store);
+    if (!choice) return false;
+    if (!linkedSharedChats.of(project.id, choice)) linkedSharedChats.show(project.id, choice);
     return true;
 }

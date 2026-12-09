@@ -63,4 +63,55 @@ describe('shared task chats', () => {
             container.remove();
         }
     });
+
+    it("opens the member's own local chat of this computer, and leaves one of another machine without action", async () => {
+        const own = (machineId: string): BackendTaskChatActivity => ({
+            readable: false,
+            visibility: 'private',
+            creatorUserId: 'user_max',
+            state: 'ready',
+            runStatus: 'running',
+            claim: false,
+            local: true,
+            localChat: { machineId, localChatId: machineId === 'machine_here' ? 'chat_local' : 'chat_elsewhere' },
+        });
+        const source = {
+            taskChats: vi.fn(async () => [own('machine_here'), own('machine_other')]),
+            memberName: () => 'You',
+            machineNames: new Map([['machine_other', 'Studio Mac']]),
+        } as unknown as BackendTaskSource;
+        const onOpen = vi.fn();
+        const onOpenLocal = vi.fn();
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        try {
+            await act(async () =>
+                root.render(
+                    <SharedTaskChats
+                        taskId="tsk_1"
+                        source={source}
+                        onOpen={onOpen}
+                        onOpenLocal={onOpenLocal}
+                        localChatOf={(machineId, id) =>
+                            machineId === 'machine_here' && id === 'chat_local' ? { title: 'Footer fix' } : undefined
+                        }
+                    />
+                )
+            );
+            await settle();
+            const rows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+            expect(rows[0].textContent).toContain('Footer fix');
+            expect(rows[1].textContent).toContain('Local chat');
+            expect(rows[1].textContent).toContain('On Studio Mac');
+            await act(async () => rows[1].click());
+            expect(onOpenLocal).not.toHaveBeenCalled();
+            await act(async () => rows[0].click());
+            expect(onOpenLocal).toHaveBeenCalledWith('chat_local');
+            expect(onOpen).not.toHaveBeenCalled();
+        } finally {
+            act(() => root.unmount());
+            container.remove();
+        }
+    });
 });

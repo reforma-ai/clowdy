@@ -11,7 +11,7 @@ import { backends } from './backendsStore';
 import { openSharedChat, sharedChatRequests } from './linkedSharedChats';
 import { SharedHistory } from './SharedHistory';
 import { keyOf } from './sharedSpaceDirectory';
-import { activityStatus, taskChatActivityRows } from './taskChatActivity';
+import { activityStatus, localChatResolver, taskChatActivityRows } from './taskChatActivity';
 import { ME, mockBackends, ok, TEAM_BACKEND } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
@@ -252,6 +252,44 @@ describe('task chat activity', () => {
                 chatId: 'chat_team',
             },
         ]);
+    });
+
+    it('resolves the own local chat title on this computer only, and never opens other chats', () => {
+        const local = (creatorUserId: string, machineId?: string): BackendTaskChatActivity => ({
+            readable: false,
+            visibility: 'private',
+            creatorUserId,
+            state: 'ready',
+            runStatus: 'running',
+            claim: false,
+            local: true,
+            ...(machineId && { localChat: { machineId, localChatId: 'chat_local' } }),
+        });
+        const here = localChatResolver(
+            'backend',
+            [{ backendId: 'backend', machineId: 'machine_here' }],
+            new Map([['chat_local', { title: 'Footer fix' }]])
+        );
+        const options = {
+            localChatOf: here,
+            machineName: (id: string) => (id === 'machine_other' ? 'Studio Mac' : undefined),
+        };
+        const rows = taskChatActivityRows(
+            [local(ME.id, 'machine_here'), local(ME.id, 'machine_other'), local('user_bob')],
+            names,
+            options
+        );
+        expect(rows[0]).toMatchObject({ title: 'Footer fix', localChatId: 'chat_local' });
+        expect(rows[1]).toMatchObject({ title: 'Local chat', where: 'On Studio Mac' });
+        expect(rows[1].localChatId).toBeUndefined();
+        expect(rows[2]).toMatchObject({ title: 'Private chat', who: 'Bob' });
+        expect(rows[2].localChatId).toBeUndefined();
+        // This computer without the chat falls back to the place.
+        const missing = localChatResolver('backend', [{ backendId: 'backend', machineId: 'machine_here' }], new Map());
+        expect(taskChatActivityRows([local(ME.id, 'machine_here')], names, { localChatOf: missing })[0]).toMatchObject({
+            title: 'Local chat',
+            where: 'On another machine',
+        });
     });
 
     it('words every state', () => {

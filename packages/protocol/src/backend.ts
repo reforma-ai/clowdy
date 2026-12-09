@@ -396,9 +396,25 @@ export interface BackendChatRoutes {
      * One way only; a team chat answers as it is. Anyone else's private chat reads as missing (`404`).
      */
     'POST /v1/spaces/:space/chats/:chat/share': { response: BackendChat };
-    /** The chats working on or linked to a task, as the caller may see them (`BackendTaskChatActivity`). */
+    /**
+     * The chats working on or linked to a task, as the caller may see them (`BackendTaskChatActivity`), local chats that recorded
+     * their activity included.
+     */
     'GET /v1/spaces/:space/tasks/:task/chats': { response: BackendTaskChatActivity[] };
+    /**
+     * A worker records that an ordinary local chat of its machine (named in `x-clowdy-chat`, not a backend chat) works on the task:
+     * metadata only, private to the machine's owner, with no title or transcript. Its run status follows through the worker's
+     * transcript channel as `{ kind: 'status' }` entries for the chat ID `local:<localChatId>`; any other entry for such an ID is
+     * dropped. Archived and canceled tasks are refused; repeating the call is safe.
+     */
+    'POST /v1/spaces/:space/tasks/:task/local-chats': {
+        body: { runStatus?: string };
+        response: { taskId: string; localChatId: string; runStatus: string | null };
+    };
 }
+
+/** The transcript channel's chat ID prefix for a machine's own local chat: only `{ kind: 'status' }` entries count for it. */
+export const BACKEND_LOCAL_CHAT_PREFIX = 'local:';
 
 /**
  * A chat linked to a task (or holding its claim), as a member of the Space sees it. A chat the caller reads carries its ID, title
@@ -425,6 +441,13 @@ export type BackendTaskChatActivity =
           state: BackendChat['state'];
           runStatus: string | null;
           claim: boolean;
+          /**
+           * An ordinary chat on its creator's machine, not a chat of the backend: only that it works on the task and its run status
+           * reach the backend, never its title, messages or history. It holds no claim.
+           */
+          local?: true;
+          /** Only for the creator of a local chat: where it is, so their own machine can open it. */
+          localChat?: { machineId: BackendMachineId; localChatId: string };
       };
 
 /** Who wrote a task row: a member through a client, or an agent run on a granted machine. */

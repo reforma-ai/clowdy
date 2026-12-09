@@ -20,7 +20,7 @@ import header from '../chats/ConversationHeader.module.css';
 import { Screen as TasksScreen } from '../tasks/Screen';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
-import { sharedChatRequests } from './linkedSharedChats';
+import { sharedChatRequests, sharedStartRequests } from './linkedSharedChats';
 import { useMachinesPolling } from './MachinesPage';
 import { SharedChatReply } from './SharedChatReply';
 import { SharedChatStart } from './SharedChatStart';
@@ -28,6 +28,7 @@ import { chatPath, failureText, useSharedResponses } from './sharedChatActions';
 import { keyOf } from './sharedSpaceDirectory';
 
 import type { BackendChat, BackendChatCommand, BackendChatItem } from '@clowdy/protocol';
+import type { SharedStartTask } from './linkedSharedChats';
 import type { SharedSpace } from './sharedSpaceDirectory';
 
 function isCurrent(choice: SharedSpace) {
@@ -72,8 +73,20 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
         setChatId(requested);
         setTasks(false);
         setStarting(false);
+        setStartFor(undefined);
         sharedChatRequests.clear(project.id, requested);
     }, [requested, project.id]);
+
+    // A new chat for a task (Start on a shared task) opens the form with that task.
+    const startRequest = sharedStartRequests.of(project.id);
+    const [startFor, setStartFor] = useState<SharedStartTask>();
+    useEffect(() => {
+        if (!startRequest) return;
+        setStartFor(startRequest);
+        setTasks(false);
+        setStarting(true);
+        sharedStartRequests.clear(project.id, startRequest.id);
+    }, [startRequest, project.id]);
 
     useMachinesPolling(backends);
     useEffect(() => project.source?.watch(), [project.source]);
@@ -174,6 +187,7 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
         setChats(list => (list.some(item => item.id === created.id) ? list : [created, ...list]));
         setChatId(created.id);
         setStarting(false);
+        setStartFor(undefined);
         setTasks(false);
     };
     const openTask = (taskId: string) => {
@@ -214,6 +228,7 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                             variant="bordered"
                             onPress={() => {
                                 setStarting(true);
+                                setStartFor(undefined);
                                 setTasks(false);
                             }}
                         >
@@ -239,6 +254,7 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                                 setChatId([...keys][0]?.toString());
                                 setTasks(false);
                                 setStarting(false);
+                                setStartFor(undefined);
                             }}
                         >
                             {chats.map(chat => (
@@ -258,7 +274,13 @@ const History = observer(function History({ choice, start, onLocalChats }: Histo
                 <TasksScreen />
             ) : starting || (loaded && !error && chats.length === 0) ? (
                 <section className={layout.main} aria-label="New chat">
-                    <SharedChatStart choice={choice} initialMachineId={start?.machineId} onStarted={started} />
+                    <SharedChatStart
+                        key={startFor?.id}
+                        choice={choice}
+                        initialMachineId={start?.machineId}
+                        task={startFor}
+                        onStarted={started}
+                    />
                 </section>
             ) : (
                 <section className={layout.main} aria-label="Chat">

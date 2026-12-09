@@ -8,7 +8,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { settle } from '../remote/testing';
 import { backends } from './backendsStore';
-import { linkedSharedChats, linkedSpaceChoice } from './linkedSharedChats';
+import { linkedSharedChats, linkedSpaceChoice, requestStart } from './linkedSharedChats';
 import { commandNotice, replyBlock } from './SharedChatReply';
 import { SharedHistory } from './SharedHistory';
 import { chatMachineBlock } from './sharedChatMachines';
@@ -187,6 +187,86 @@ describe('shared chat routing', () => {
             expect(daemonCommands).not.toHaveBeenCalled();
             expect(page.container.textContent).toContain('Starting on Build server');
             expect(page.container.querySelector('textarea')).toBeNull();
+        } finally {
+            page.close();
+        }
+    });
+
+    it('starts a private chat for a shared task: the task is the first message unless text is typed', async () => {
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces': ok([SPACE]),
+            [`GET ${path}`]: ok([]),
+            'GET /v1/teams': ok([{ id: 'team', name: 'Design' }]),
+            'GET /v1/machines': ok([
+                machine({ id: 'machine_build', name: 'Build server', teamId: 'team', ...capable }),
+            ]),
+            'GET /v1/spaces/space/folders': ok([{ id: 'folder_docs', spaceId: 'space', name: 'docs', git: null }]),
+            [`POST ${path}`]: () => ok({ chat: created, command: command({ kind: 'create' }) }),
+            [`GET ${path}/chat_new/items?after=0`]: ok({ seq: 0, items: [] }),
+        });
+        const page = await mount(bridge);
+        try {
+            const task = { id: 'task_1', key: 'CLO-1', title: 'Fix the footer' };
+            expect(
+                requestStart(
+                    { id: keyOf({ connection: TEAM_BACKEND, space: SPACE }), name: 'Space', backendOnly: true },
+                    task
+                )
+            ).toBe(true);
+            await page.show(TEAM_BACKEND);
+            expect(page.container.textContent).toContain('Task CLO-1: Fix the footer');
+            await openMachines(page.container);
+            await press(rows().find(row => row.textContent === 'Build server'));
+            await press(button(page.container, 'Start chat'));
+            expect(writes(bridge)).toEqual([
+                {
+                    connectionId: TEAM_BACKEND.id,
+                    method: 'POST',
+                    path,
+                    body: {
+                        machineId: 'machine_build',
+                        folderId: 'folder_docs',
+                        workspace: { mode: 'root' },
+                        visibility: 'private',
+                        taskId: 'task_1',
+                        commandId: expect.any(String),
+                    },
+                },
+            ]);
+        } finally {
+            page.close();
+        }
+    });
+
+    it('sends the typed instructions with the task', async () => {
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces': ok([SPACE]),
+            [`GET ${path}`]: ok([]),
+            'GET /v1/teams': ok([{ id: 'team', name: 'Design' }]),
+            'GET /v1/machines': ok([
+                machine({ id: 'machine_build', name: 'Build server', teamId: 'team', ...capable }),
+            ]),
+            'GET /v1/spaces/space/folders': ok([{ id: 'folder_docs', spaceId: 'space', name: 'docs', git: null }]),
+            [`POST ${path}`]: () => ok({ chat: created, command: command({ kind: 'create' }) }),
+            [`GET ${path}/chat_new/items?after=0`]: ok({ seq: 0, items: [] }),
+        });
+        const page = await mount(bridge);
+        try {
+            const task = { id: 'task_1', key: 'CLO-1', title: 'Fix the footer' };
+            requestStart(
+                { id: keyOf({ connection: TEAM_BACKEND, space: SPACE }), name: 'Space', backendOnly: true },
+                task
+            );
+            await page.show(TEAM_BACKEND);
+            await openMachines(page.container);
+            await press(rows().find(row => row.textContent === 'Build server'));
+            await type(page.container, 'Keep it small');
+            await press(button(page.container, 'Start chat'));
+            expect(writes(bridge)[0].body).toMatchObject({
+                taskId: 'task_1',
+                text: 'Keep it small',
+                visibility: 'private',
+            });
         } finally {
             page.close();
         }

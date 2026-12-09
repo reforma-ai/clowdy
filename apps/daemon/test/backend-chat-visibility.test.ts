@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { BackendChats } from '../src/backend/chats';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
+import { BackendTasks } from '../src/backend/tasks';
 import { cleanTempDirs } from './helpers';
 
 import type { BackendChat, BackendTaskChatActivity } from '@clowdy/protocol';
@@ -29,13 +31,20 @@ async function fixture() {
     const server = startBackend(store);
     cleanup.push(() => server.stop(true));
     const url = `http://127.0.0.1:${server.port}`;
-    const call = async <T = any>(token: string, method: string, path: string, body?: unknown) => {
+    const call = async <T = any>(
+        token: string,
+        method: string,
+        path: string,
+        body?: unknown,
+        headers: Record<string, string> = {}
+    ) => {
         const response = await fetch(`${url}/v1/${path}`, {
             method,
             headers: {
                 authorization: `Bearer ${token}`,
                 'x-clowdy-backend-protocol': '1',
                 'content-type': 'application/json',
+                ...headers,
             },
             body: body === undefined ? undefined : JSON.stringify(body),
         });
@@ -81,7 +90,7 @@ async function fixture() {
             JSON.stringify({ id: `itm_${chatId}`, runId: 'run_1', seq: 1, body: { kind: 'user', text } }),
             null,
         ]);
-    return { store, admin, call, alice, aliceUser, bob, eve, team, space, other, machine, chat, item };
+    return { store, admin, call, alice, aliceUser, bob, eve, team, space, other, machine, machines, chat, item };
 }
 
 test('only its creator shares a private chat, its history then reads for the team, and it never goes back', async () => {
@@ -221,4 +230,152 @@ test('a member removed from the team loses the task activity and the share', asy
     expect(
         (f.store.db.query('SELECT visibility FROM chats WHERE id=?').get('cht_1') as { visibility: string }).visibility
     ).toBe('private');
+});
+
+test("a local chat's work on a shared task is private activity: who and how far for others, where only for its owner", async () => {
+    const f = await fixture();
+    f.machines.setSpaceGrant(f.alice.principal, f.machine.machine.id, f.space.id, true);
+    const task = (await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/tasks`, { title: 'Shared work' })).body;
+    const record = (
+        token: string,
+        chat: string | undefined,
+        body: unknown = { runStatus: 'running' },
+        ref = task.key
+    ) =>
+        f.call(
+            token,
+            'POST',
+            `spaces/${f.space.id}/tasks/${ref}/local-chats`,
+            body,
+            chat ? { 'x-clowdy-chat': chat } : {}
+        );
+    const worker = f.machine.credential.token;
+
+    const recorded = await record(worker, 'cht_local1');
+    expect(recorded.status).toBe(200);
+    expect(recorded.body).toEqual({ taskId: task.id, localChatId: 'cht_local1', runStatus: 'running' });
+    // Repeating is safe and keeps one record.
+    expect((await record(worker, 'cht_local1', {})).body.runStatus).toBe('running');
+
+    const activity = async (token: string) =>
+        (await f.call<BackendTaskChatActivity[]>(token, 'GET', `spaces/${f.space.id}/tasks/${task.key}/chats`)).body;
+    expect(await activity(f.bob.credential.token)).toEqual([
+        {
+            readable: false,
+            visibility: 'private',
+            creatorUserId: f.aliceUser.id,
+            state: 'ready',
+            runStatus: 'running',
+            claim: false,
+            local: true,
+        },
+    ]);
+    expect(await activity(f.alice.token)).toEqual([
+        expect.objectContaining({
+            readable: false,
+            local: true,
+            localChat: { machineId: f.machine.machine.id, localChatId: 'cht_local1' },
+        }),
+    ]);
+    // A local chat is not a backend chat: it is not listed, readable or shareable as one.
+    expect((await f.call(f.alice.token, 'GET', `spaces/${f.space.id}/chats/cht_local1`)).status).toBe(404);
+    expect((await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/chats/cht_local1/share`)).status).toBe(404);
+    // Nothing becomes a claim.
+    expect((await f.call(f.alice.token, 'GET', `spaces/${f.space.id}/tasks/${task.key}`)).body.task.claim).toBeNull();
+});
+
+test('only a granted worker records a local chat, for a valid local ID, on an open task', async () => {
+    const f = await fixture();
+    const task = (await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/tasks`, { title: 'Shared work' })).body;
+    const path = `spaces/${f.space.id}/tasks/${task.key}/local-chats`;
+    const worker = f.machine.credential.token;
+    const record = (token: string, chat?: string, ref = path) =>
+        f.call(token, 'POST', ref, { runStatus: 'running' }, chat ? { 'x-clowdy-chat': chat } : {});
+
+    // Not granted to the Space yet.
+    expect((await record(worker, 'cht_local1')).status).toBe(403);
+    f.machines.setSpaceGrant(f.alice.principal, f.machine.machine.id, f.space.id, true);
+    // Members' client credentials are not a machine's.
+    expect((await record(f.alice.token, 'cht_local1')).status).toBe(403);
+    expect((await record(f.eve.credential.token, 'cht_local1')).status).toBe(403);
+    // The chat must be named and look like a local ID; a backend chat links through its own route.
+    expect((await record(worker)).status).toBe(400);
+    expect((await record(worker, 'local:cht_x')).status).toBe(400);
+    f.chat('cht_9', 'team', f.aliceUser.id, 'Backend chat');
+    expect((await record(worker, 'cht_9')).status).toBe(409);
+    // Unknown status, missing task, another Space.
+    expect(
+        (await f.call(worker, 'POST', path, { runStatus: 'exploding' }, { 'x-clowdy-chat': 'cht_local1' })).status
+    ).toBe(400);
+    expect((await record(worker, 'cht_local1', `spaces/${f.space.id}/tasks/CLO-99/local-chats`)).status).toBe(404);
+    expect((await record(worker, 'cht_local1', `spaces/${f.other.id}/tasks/${task.key}/local-chats`)).status).toBe(403);
+    // A canceled task is refused.
+    await f.call(f.alice.token, 'PATCH', `spaces/${f.space.id}/tasks/${task.key}`, { status: 'canceled' });
+    expect((await record(worker, 'cht_local1')).status).toBe(400);
+    expect(f.store.db.query('SELECT COUNT(*) AS n FROM task_local_chats').get()).toEqual({ n: 0 });
+});
+
+test('an archived Space takes no new local chat record', async () => {
+    const f = await fixture();
+    f.machines.setSpaceGrant(f.alice.principal, f.machine.machine.id, f.space.id, true);
+    const task = (await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/tasks`, { title: 'Shared work' })).body;
+    f.store.updateSpace(f.alice.principal, f.team.id, f.space.id, { archived: true });
+    const recorded = await f.call(
+        f.machine.credential.token,
+        'POST',
+        `spaces/${f.space.id}/tasks/${task.key}/local-chats`,
+        { runStatus: 'running' },
+        { 'x-clowdy-chat': 'cht_local1' }
+    );
+    expect(recorded.status).toBe(409);
+    expect(f.store.db.query('SELECT COUNT(*) AS n FROM task_local_chats').get()).toEqual({ n: 0 });
+});
+
+test('a local chat reports only its status, only from its own machine, and leaves with the grant', async () => {
+    const f = await fixture();
+    f.machines.setSpaceGrant(f.alice.principal, f.machine.machine.id, f.space.id, true);
+    const task = (await f.call(f.alice.token, 'POST', `spaces/${f.space.id}/tasks`, { title: 'Shared work' })).body;
+    await f.call(
+        f.machine.credential.token,
+        'POST',
+        `spaces/${f.space.id}/tasks/${task.key}/local-chats`,
+        {},
+        { 'x-clowdy-chat': 'cht_local1' }
+    );
+    const chats = new BackendChats(f.store, new BackendMachines(f.store), new BackendTasks(f.store));
+    const pairing = f.machines.createPairing(f.admin.principal, f.bob.user.id);
+    const bobs = f.machines.pair({
+        code: pairing.code,
+        machineKey: 'bob-key',
+        name: 'Bob',
+        platform: 'linux',
+        arch: 'x64',
+    });
+    const stored = () =>
+        f.store.db.query('SELECT runStatus FROM task_local_chats WHERE localChatId=?').get('cht_local1') as {
+            runStatus: string | null;
+        };
+
+    chats.ingest(f.machine.machine.id, 'local:cht_local1', { kind: 'status', runStatus: 'waiting_user' });
+    expect(stored().runStatus).toBe('waiting_user');
+    // Another machine cannot move it; transcript items and unknown statuses are dropped and nothing of them is kept.
+    chats.ingest(bobs.machine.id, 'local:cht_local1', { kind: 'status', runStatus: 'failed' });
+    chats.ingest(f.machine.machine.id, 'local:cht_local1', { kind: 'status', runStatus: 'exploding' });
+    chats.ingest(f.machine.machine.id, 'local:cht_local1', {
+        kind: 'item',
+        item: { id: 'itm_1', runId: 'run_1', seq: 1, body: { kind: 'user', text: 'secret local words' } },
+    } as never);
+    expect(stored().runStatus).toBe('waiting_user');
+    expect(JSON.stringify(f.store.db.query('SELECT * FROM chat_items').all())).not.toContain('secret local words');
+    expect(f.store.db.query('SELECT COUNT(*) AS n FROM chats').get()).toEqual({ n: 0 });
+
+    // Withdrawing the machine's grant hides the record from everyone, and the machine no longer moves it.
+    f.machines.setSpaceGrant(f.alice.principal, f.machine.machine.id, f.space.id, false);
+    chats.ingest(f.machine.machine.id, 'local:cht_local1', { kind: 'status', runStatus: 'succeeded' });
+    expect(stored().runStatus).toBe('waiting_user');
+    expect((await f.call(f.alice.token, 'GET', `spaces/${f.space.id}/tasks/${task.key}/chats`)).body).toEqual([]);
+    // Deleting the task removes its records.
+    f.machines.setSpaceGrant(f.alice.principal, f.machine.machine.id, f.space.id, true);
+    expect((await f.call(f.alice.token, 'DELETE', `spaces/${f.space.id}/tasks/${task.key}`)).status).toBe(200);
+    expect(f.store.db.query('SELECT COUNT(*) AS n FROM task_local_chats').get()).toEqual({ n: 0 });
 });

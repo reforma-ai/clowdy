@@ -125,6 +125,23 @@ describe('startTask', () => {
         expect(ui.openTaskDraft).toHaveBeenCalledExactlyOnceWith('t-1', taskDraftDoc(task), { mode: 'new' });
     });
 
+    it('refuses a task of a linked project whose backend is not signed in, and opens no draft', () => {
+        const linked = {
+            id: 'project_linked',
+            backendOnly: false,
+            project: { name: 'App' },
+            tasks: new Map([[task.id, task]]),
+            source: { supports: () => true, whyNot: () => undefined },
+        } as unknown as ProjectState;
+        const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
+
+        expect(startTask(linked, ui, 't-1')).toBe(false);
+        expect(ui.openTaskDraft).not.toHaveBeenCalled();
+        expect(toasts.error).toHaveBeenCalledWith({
+            message: 'Sign in to the backend of this Space to start its chats',
+        });
+    });
+
     it('opens nothing for a task the project does not have', () => {
         const ui = { openTaskDraft: vi.fn() } as unknown as ProjectUi;
 

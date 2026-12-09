@@ -84,6 +84,8 @@ export class WorkerStore {
                 key TEXT, entry TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS transcript_outbox_key ON transcript_outbox(backendId, chatId, key);
             CREATE TABLE IF NOT EXISTS pending_authors (seq INTEGER PRIMARY KEY AUTOINCREMENT, localChatId TEXT NOT NULL, userId TEXT NOT NULL, text TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS local_task_chats (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
+                localChatId TEXT NOT NULL, taskId TEXT NOT NULL, PRIMARY KEY(backendId, localChatId, taskId));
         `);
         for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
         // Databases made before the chat's folder and creation identity were kept get the columns, empty for the old links.
@@ -227,6 +229,38 @@ export class WorkerStore {
             (this.db.query('SELECT * FROM chat_links WHERE localChatId=?').get(localChatId) as WorkerChatLink | null) ??
             undefined
         );
+    }
+
+    /** An ordinary local chat recorded its work on a backend task: only its run status follows it there. */
+    recordLocalTask(backendId: string, spaceId: string, localChatId: string, taskId: string): void {
+        this.db.run('INSERT OR IGNORE INTO local_task_chats VALUES (?,?,?,?)', [
+            backendId,
+            spaceId,
+            localChatId,
+            taskId,
+        ]);
+    }
+
+    /** The backend tasks a local chat recorded its work on. */
+    localTasks(backendId: string, localChatId: string): string[] {
+        return (
+            this.db
+                .query('SELECT taskId FROM local_task_chats WHERE backendId=? AND localChatId=? ORDER BY taskId')
+                .all(backendId, localChatId) as { taskId: string }[]
+        ).map(row => row.taskId);
+    }
+
+    /** The backends a local chat reports its status to. */
+    localTaskBackends(localChatId: string): string[] {
+        return (
+            this.db.query('SELECT DISTINCT backendId FROM local_task_chats WHERE localChatId=?').all(localChatId) as {
+                backendId: string;
+            }[]
+        ).map(row => row.backendId);
+    }
+
+    hasLocalTaskChats(): boolean {
+        return this.db.query('SELECT 1 FROM local_task_chats LIMIT 1').get() !== null;
     }
 
     chatLinks(): WorkerChatLink[] {

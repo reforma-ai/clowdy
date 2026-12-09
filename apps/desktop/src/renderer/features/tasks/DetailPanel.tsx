@@ -11,7 +11,9 @@ import { type ReactNode, type Ref, useState } from 'react';
 import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { openSharedChat } from '../backends/linkedSharedChats';
+import { backends } from '../backends/backendsStore';
+import { linkedSharedChats, openSharedChat } from '../backends/linkedSharedChats';
+import { localChatResolver } from '../backends/taskChatActivity';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import { AssigneeProperty } from './AssigneeProperty';
 import { archiveTasks } from './archiveActions';
@@ -242,6 +244,17 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                     <SharedTaskChats
                         taskId={task.id}
                         source={source}
+                        localChatOf={localChatResolver(
+                            source.target.backendId,
+                            backends.worker.memberships,
+                            project.chats
+                        )}
+                        onOpenLocal={localChatId => {
+                            // The member's own local chat lives in the linked project's local chats, not in the shared ones.
+                            if (project.backendOnly) return;
+                            linkedSharedChats.hide(project.id);
+                            void openChat(root, project, ui, localChatId);
+                        }}
                         onOpen={chatId => {
                             if (
                                 !openSharedChat(

@@ -1,4 +1,4 @@
-import { BACKEND_CHAT_ATTACHMENT_BYTES } from '@clowdy/protocol';
+import { BACKEND_CHAT_ATTACHMENT_BYTES, BACKEND_LOCAL_CHAT_PREFIX } from '@clowdy/protocol';
 
 import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
 import { REVOKED, UNDELIVERED_EARLIER } from './machines';
@@ -868,39 +868,57 @@ export class BackendChats {
         const { userId } = this.member(actor, spaceId);
         this.tasks.prepare(actor, spaceId);
         this.reconcile();
-        const { chatIds, claimChatId } = this.tasks.taskChats(spaceId, printable(taskRef, 'task'));
-        return chatIds.flatMap((chatId): BackendTaskChatActivity[] => {
-            const row = this.db
-                .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
-                .get(chatId, spaceId) as ChatRow | null;
-            if (!row) return [];
-            const claim = row.id === claimChatId;
-            if (!this.readable(row, userId))
+        const ref = printable(taskRef, 'task');
+        const { chatIds, claimChatId } = this.tasks.taskChats(spaceId, ref);
+        // A local chat stays on its machine: others see who works and how far; only its creator learns where it is.
+        const locals = this.tasks.localChats(spaceId, ref).map(
+            (local): BackendTaskChatActivity => ({
+                readable: false,
+                visibility: 'private',
+                creatorUserId: local.ownerUserId,
+                state: 'ready',
+                runStatus: local.runStatus,
+                claim: false,
+                local: true,
+                ...(local.ownerUserId === userId && {
+                    localChat: { machineId: local.machineId, localChatId: local.localChatId },
+                }),
+            })
+        );
+        return chatIds
+            .flatMap((chatId): BackendTaskChatActivity[] => {
+                const row = this.db
+                    .query('SELECT * FROM chats WHERE id=? AND spaceId=?')
+                    .get(chatId, spaceId) as ChatRow | null;
+                if (!row) return [];
+                const claim = row.id === claimChatId;
+                if (!this.readable(row, userId))
+                    return [
+                        {
+                            readable: false as const,
+                            visibility: 'private' as const,
+                            creatorUserId: row.creatorUserId,
+                            state: row.state,
+                            runStatus: row.runStatus,
+                            claim,
+                        },
+                    ];
                 return [
                     {
-                        readable: false as const,
-                        visibility: 'private' as const,
+                        readable: true as const,
+                        chatId: row.id,
+                        title: row.title,
+                        machineId: row.machineId,
+                        visibility: row.visibility,
                         creatorUserId: row.creatorUserId,
                         state: row.state,
                         runStatus: row.runStatus,
                         claim,
+                        updatedAt: row.updatedAt,
                     },
                 ];
-            return [
-                {
-                    readable: true as const,
-                    chatId: row.id,
-                    title: row.title,
-                    machineId: row.machineId,
-                    visibility: row.visibility,
-                    creatorUserId: row.creatorUserId,
-                    state: row.state,
-                    runStatus: row.runStatus,
-                    claim,
-                    updatedAt: row.updatedAt,
-                },
-            ];
-        });
+            })
+            .concat(locals);
     }
 
     private chatOf(actor: BackendPrincipal, spaceId: string, chatId: string): void {
@@ -976,6 +994,12 @@ export class BackendChats {
      */
     ingest(machineId: string, chatId: unknown, entry: BackendTranscriptEntry): void {
         if (typeof chatId !== 'string' || !entry || typeof entry !== 'object') return;
+        // A machine's own local chat reports only its run status for the tasks it recorded; no item of it is ever kept.
+        if (chatId.startsWith(BACKEND_LOCAL_CHAT_PREFIX)) {
+            if (entry.kind === 'status')
+                this.tasks.localChatStatus(machineId, chatId.slice(BACKEND_LOCAL_CHAT_PREFIX.length), entry.runStatus);
+            return;
+        }
         const chat = this.db
             .query(
                 'SELECT chats.machineId, chats.spaceId, machines.ownerUserId FROM chats JOIN machines ON machines.id=chats.machineId WHERE chats.id=?'
