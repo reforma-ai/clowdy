@@ -6,6 +6,7 @@ import {
     type BackendsBridge,
 } from '../../shared/backends';
 import { BackendInputError } from './service';
+import { checkBackendSsh } from './ssh';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 
@@ -17,6 +18,7 @@ function parseRemoteInput(value: unknown): BackendRemoteInput {
     if (
         typeof input !== 'object' ||
         input === null ||
+        Array.isArray(input) ||
         !isText(input.name, 200) ||
         !isText(input.url, 2048) ||
         !isText(input.token, 512) ||
@@ -25,7 +27,50 @@ function parseRemoteInput(value: unknown): BackendRemoteInput {
         throw new BackendInputError('Enter the backend details');
     }
 
+    if (
+        (input.id !== undefined && (!isText(input.id, 100) || !input.id.trim() || /[\0\r\n]/.test(input.id))) ||
+        (input.fingerprint !== undefined &&
+            (!isText(input.fingerprint, 51) || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(input.fingerprint))) ||
+        (input.fingerprint !== undefined && input.ssh === undefined)
+    ) {
+        throw new BackendInputError('The connection is not valid');
+    }
+
+    let ssh: BackendRemoteInput['ssh'];
+    if (input.ssh !== undefined) {
+        if (typeof input.ssh !== 'object' || input.ssh === null || Array.isArray(input.ssh)) {
+            throw new BackendInputError('Enter valid SSH host settings');
+        }
+        const target = input.ssh as Record<string, unknown>;
+        if (
+            Object.keys(target).some(key => !['host', 'user', 'port', 'identityFile'].includes(key)) ||
+            (target.identityFile !== undefined && (!isText(target.identityFile, 4096) || !target.identityFile.trim()))
+        ) {
+            throw new BackendInputError('Enter valid SSH host settings');
+        }
+        try {
+            ssh = checkBackendSsh(target as unknown as NonNullable<BackendRemoteInput['ssh']>);
+            const url = new URL(input.url);
+            if (
+                url.protocol !== 'http:' ||
+                url.hostname !== '127.0.0.1' ||
+                url.pathname !== '/' ||
+                url.search ||
+                url.hash ||
+                url.username ||
+                url.password
+            ) {
+                throw new Error('Invalid SSH backend address');
+            }
+        } catch {
+            throw new BackendInputError('Enter valid SSH backend settings');
+        }
+    }
+
     return {
+        ...(input.id !== undefined && { id: input.id }),
+        ...(ssh && { ssh }),
+        ...(input.fingerprint !== undefined && { fingerprint: input.fingerprint }),
         name: input.name,
         url: input.url,
         token: input.token,
@@ -57,7 +102,15 @@ function parseRequest(value: unknown): BackendRequest {
 function parseSignIn(value: unknown): BackendSignInInput {
     const input = value as Record<string, unknown> | null;
 
-    if (typeof input !== 'object' || input === null) throw new BackendInputError('Enter the backend details');
+    if (
+        typeof input !== 'object' ||
+        input === null ||
+        Array.isArray(input) ||
+        input.ssh !== undefined ||
+        input.fingerprint !== undefined
+    ) {
+        throw new BackendInputError('Enter the backend details');
+    }
 
     if (input.connectionId !== undefined) return { connectionId: parseId(input.connectionId) };
 
