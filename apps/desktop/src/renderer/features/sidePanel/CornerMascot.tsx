@@ -451,7 +451,7 @@ export const CornerMascot = observer(function CornerMascot() {
                                     className={styles.closedEyes}
                                     fill="none"
                                     stroke="currentColor"
-                                    strokeWidth="4.5"
+                                    strokeWidth="3.5"
                                     strokeLinecap="round"
                                 >
                                     <path d="M36 47q4 6 8 0 M56 47q4 6 8 0" />
@@ -500,7 +500,14 @@ export const CornerMascot = observer(function CornerMascot() {
                                 />
                                 <circle className={styles.smallMouth} cx="50" cy="59" r="2.5" />
                                 <ellipse className={styles.openMouth} cx="50" cy="59" rx="3" ry="4" />
-                                <path className={styles.happyMouth} d="M44 57h12a6 6 0 0 1-12 0" />
+                                <path
+                                    className={styles.happyMouth}
+                                    d="M45 57q5 7 10 0"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="3.5"
+                                    strokeLinecap="round"
+                                />
                             </g>
                         </g>
                     </svg>
