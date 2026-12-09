@@ -361,20 +361,22 @@ export async function main(argv: string[]): Promise<number> {
             return 0;
         }
         case 'unit': {
-            const [home, serverDir, envFile] = args;
+            const [home, serverDir, envFile, dataDir, ...writablePaths] = args;
 
             if (!home || !serverDir || !envFile) break;
 
-            process.stdout.write(renderUnit({ home, serverDir, envFile }));
+            process.stdout.write(
+                renderUnit({ home, serverDir, envFile, dataDir, writablePaths: writablePaths.filter(Boolean) })
+            );
 
             return 0;
         }
         case 'backend-unit': {
-            const [home, serverDir, envFile] = args;
+            const [home, serverDir, envFile, dataDir] = args;
 
             if (!home || !serverDir || !envFile) break;
 
-            process.stdout.write(renderBackendUnit({ home, serverDir, envFile }));
+            process.stdout.write(renderBackendUnit({ home, serverDir, envFile, dataDir }));
 
             return 0;
         }

@@ -1,9 +1,19 @@
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    closeSync,
+    existsSync,
+    fsyncSync,
+    mkdirSync,
+    openSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { acquireLock } from '../instance';
 import { configuredGitHubIssuer } from './githubExecution';
-import { readLocalBackendNetwork } from './network';
+import { readBackendTLS, readLocalBackendNetwork } from './network';
 import { startBackend } from './server';
 import { BackendStore } from './store';
 import { loadBackendWeb } from './web';
@@ -15,6 +25,20 @@ const bundleVersion = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_B
 const configuredDirectory = process.env.CLOWDY_BACKEND_DATA_DIR;
 if (!configuredDirectory) throw new Error('CLOWDY_BACKEND_DATA_DIR is required');
 const directory = resolve(configuredDirectory);
+// New SQLite sidecars and credentials must be private from creation.
+process.umask(0o077);
+mkdirSync(directory, { recursive: true, mode: 0o700 });
+chmodSync(directory, 0o700);
+const database = join(directory, 'backend.sqlite');
+closeSync(openSync(database, 'a', 0o600));
+for (const path of [
+    database,
+    `${database}-wal`,
+    `${database}-shm`,
+    join(directory, 'local-credentials.json'),
+    join(directory, 'endpoint.json'),
+])
+    if (existsSync(path)) chmodSync(path, 0o600);
 const releaseLock = acquireLock(directory);
 let store: BackendStore | undefined;
 let server: ReturnType<typeof startBackend> | undefined;
@@ -60,7 +84,7 @@ try {
     server = startBackend(store, {
         port,
         hostname,
-        ...(cert && key && { tls: { cert: readFileSync(cert, 'utf8'), key: readFileSync(key, 'utf8') } }),
+        ...(cert && key && { tls: readBackendTLS(cert, key) }),
         allowedHosts,
         githubIssuer: configuredGitHubIssuer(store),
         web,

@@ -114,7 +114,7 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
     const folder = (
         await api<BackendFolder>(alice.token, 'POST', `spaces/${space.id}/folders`, {
             name: 'app',
-            gitUrl: origin,
+            gitUrl: 'https://example.test/app.git',
         })
     ).body;
 
@@ -129,6 +129,13 @@ async function fixture(engineA: AgentEngine = new GateEngine()) {
     };
     const machineA = await pair(a, alice.token);
     const machineB = await pair(b, bob.credential.token);
+    workerStoreFor(a.config.dataDir).mapFolder(store.backendId, space.id, folder.id, origin);
+    workerStoreFor(b.config.dataDir).mapFolder(
+        store.backendId,
+        space.id,
+        folder.id,
+        makeRepo(tempDir('bob-origin'), 'app')
+    );
     expect((await api(alice.token, 'PATCH', `machines/${machineA.id}`, { teamId: team.id })).status).toBe(200);
     await api(alice.token, 'POST', `machines/${machineA.id}/spaces`, { spaceId: space.id, granted: true });
     await api(bob.credential.token, 'POST', `machines/${machineB.id}/spaces`, { spaceId: space.id, granted: true });
@@ -957,3 +964,37 @@ test('shared history is safe: retries must match, an edit never drops a teammate
     });
     expect(kept.body.chat.visibility).toBe('private');
 }, 90_000);
+
+test('transcript ingest drops entries after the machine Space grant is revoked', async () => {
+    const f = await fixture();
+    const created = await f.api(f.alice.token, 'POST', `spaces/${f.space.id}/chats`, {
+        commandId: 'grant-ingest',
+        machineId: f.machineA.id,
+        text: 'before revocation',
+    });
+    expect(created.status).toBe(200);
+    const chatId = created.body.chat.id;
+    await until(async () => (await f.chatOf(f.alice.token, chatId)).chat.state === 'ready', 'chat ready');
+    const chats = new BackendChats(f.store, new BackendMachines(f.store), new BackendTasks(f.store));
+    const entry = {
+        kind: 'item' as const,
+        item: { id: 'grant-entry', runId: 'fixture', seq: 100, body: { kind: 'assistant', text: 'before' } },
+    };
+    chats.ingest(f.machineA.id, chatId, entry as never);
+    expect(
+        (await f.itemsOf(f.alice.token, chatId)).items.some((item: BackendChatItem) => item.itemId === 'grant-entry')
+    ).toBe(true);
+    expect(
+        (
+            await f.api(f.alice.token, 'POST', `machines/${f.machineA.id}/spaces`, {
+                spaceId: f.space.id,
+                granted: false,
+            })
+        ).status
+    ).toBe(200);
+    const before = await f.itemsOf(f.alice.token, chatId);
+    chats.ingest(f.machineA.id, chatId, { ...entry, item: { ...entry.item, id: 'revoked-entry' } } as never);
+    chats.ingest(f.machineA.id, chatId, { kind: 'status', runStatus: 'failed' });
+    chats.ingest(f.machineA.id, chatId, { kind: 'truncate', runId: 'fixture', fromSeq: 0 });
+    expect(await f.itemsOf(f.alice.token, chatId)).toEqual(before);
+});

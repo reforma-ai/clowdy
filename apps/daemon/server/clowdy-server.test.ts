@@ -469,12 +469,18 @@ describe('closing the data folder', () => {
         mkdirSync(join(home, '.config/clowdy'), { recursive: true });
         writeFileSync(join(home, '.config/clowdy/server.env'), `CLOWDY_DATA_DIR=${data}\n`);
 
+        chmodSync(join(home, '.config/clowdy'), 0o700);
+        chmodSync(join(home, '.config/clowdy/server.env'), 0o600);
         expect(sh('cmd_prepare_data').code).toBe(0);
         expect(statSync(data).mode & 0o777).toBe(0o700);
 
+        chmodSync(join(home, '.config/clowdy/server.env'), 0o644);
+        expect(sh('cmd_prepare_data').code).not.toBe(0);
+        chmodSync(join(home, '.config/clowdy/server.env'), 0o600);
+        expect(sh('chmod() { return 1; }; cmd_prepare_data').code).not.toBe(0);
         chmodSync(home, 0o755);
         writeFileSync(join(home, '.config/clowdy/server.env'), `CLOWDY_DATA_DIR=${home}\n`);
-        sh('cmd_prepare_data');
+        expect(sh('cmd_prepare_data').code).not.toBe(0);
         expect(statSync(home).mode & 0o777).toBe(0o755);
     });
 });
@@ -569,6 +575,9 @@ describe.skipIf(Bun.which('sha256sum') === null)('the checksum of a package', ()
         const ok = sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' ${sum}`);
         const bad = sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' ${'0'.repeat(64)}`);
 
+        expect(sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' ''`).code).not.toBe(0);
+        expect(sh(`verify_checksum '${join(dir, '-odd:name.tar.gz')}' '' 1`).code).toBe(0);
+        expect(sh(`chmod() { return 1; }; secure_data_dir`).code).not.toBe(0);
         expect(ok.out).toBe('checksum:  verified\n');
         expect(bad.code).not.toBe(0);
         expect(bad.err).toContain('checksum mismatch');

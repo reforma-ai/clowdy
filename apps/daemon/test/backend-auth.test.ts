@@ -347,3 +347,19 @@ test('the session list marks only the session of the request as current', async 
     expect(seenByFirst.find(row => row.current)!.id).not.toBe(seenBySecond.find(row => row.current)!.id);
     expect(Object.keys(seenByFirst[0]!).sort()).toEqual(['current', 'expiresAt', 'id']);
 });
+
+test('credential reset ends browser sessions and approved desktop authorizations', async () => {
+    const { store, local, auth } = fixture();
+    const origin = 'http://localhost:1234';
+    await auth.setup(auth.setupLink(local.admin.principal, local.user.id), 'alice', 'a long synthetic password');
+    const session = await auth.login('alice', 'a long synthetic password', origin);
+    const flow = auth.start('r'.repeat(43));
+    auth.authorize(local.user.id, flow.id, 'r'.repeat(43), true, flow.verificationCode);
+    const old = store.issue({ backendId: store.backendId, kind: 'client', userId: local.user.id });
+    const reset = store.resetCredential(local.admin.principal, local.user.id);
+    expect(() => auth.session(session.token, session.proof, origin)).toThrow();
+    expect(() => auth.poll(flow.id, flow.pollSecret, 'r'.repeat(43))).toThrow();
+    expect(() => store.authenticate(old.token)).toThrow();
+    expect(store.authenticate(reset.credential.token).kind).toBe('client');
+    expect((await auth.login('alice', 'a long synthetic password', origin)).userId).toBe(local.user.id);
+});

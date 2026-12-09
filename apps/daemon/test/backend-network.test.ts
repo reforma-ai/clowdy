@@ -1,9 +1,9 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { readLocalBackendNetwork } from '../src/backend/network';
+import { readBackendTLS, readLocalBackendNetwork } from '../src/backend/network';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { pairWithBackend } from '../src/backend/worker/pair';
@@ -213,9 +213,11 @@ test('mismatched keys and expired certificates cannot enable network access', ()
     certificate(other);
     configure(dir, config(dir, { keyFile: join(other, 'key.pem') }));
     expect(() => readLocalBackendNetwork(dir)).toThrow();
+    expect(() => readBackendTLS(join(dir, 'cert.pem'), join(other, 'key.pem'))).toThrow();
     configure(dir, config(dir));
     try {
         setSystemTime(new Date('2100-01-01T00:00:00Z'));
+        expect(() => readBackendTLS(join(dir, 'cert.pem'), join(dir, 'key.pem'))).toThrow();
         expect(() => readLocalBackendNetwork(dir)).toThrow();
     } finally {
         setSystemTime();
@@ -246,4 +248,15 @@ test('a failed TLS listener bind closes the primary listener', async () => {
     const recovered = startBackend(store, { port });
     cleanup.push(() => recovered.stop(true));
     expect(recovered.port).toBe(port);
+});
+
+test('both TLS configuration paths refuse a readable private key', () => {
+    const dir = directory();
+    certificate(dir);
+    configure(dir, config(dir));
+    chmodSync(join(dir, 'key.pem'), 0o644);
+    expect(() => readLocalBackendNetwork(dir)).toThrow();
+    expect(() => readBackendTLS(join(dir, 'cert.pem'), join(dir, 'key.pem'))).toThrow();
+    chmodSync(join(dir, 'key.pem'), 0o600);
+    expect(readBackendTLS(join(dir, 'cert.pem'), join(dir, 'key.pem')).cert).toContain('CERTIFICATE');
 });

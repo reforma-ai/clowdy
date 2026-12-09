@@ -6,9 +6,8 @@ import { resolvePlace } from '../../domain/places';
 import { requireProject } from '../../domain/projects';
 import { GitHubGitTransport } from '../../github/gitTransport';
 import { inheritedEnv } from '../../process/env';
-import { runProgram } from '../../process/run';
 import { WorkspaceProvisioner } from '../../workspace-provisioning';
-import { runTeamGit } from '../githubOperations';
+import { checkTeamPush, runTeamGit } from '../githubOperations';
 import { BackendError } from '../store';
 
 import type { Services } from '../../commands';
@@ -68,7 +67,8 @@ export function workerGitResolver(
             if (!root || !localFolder || realpathSync(root.rootPath) !== realpathSync(localFolder.path))
                 throw new BackendError('forbidden');
             const place = resolvePlace(services.store, project, localFolder.id, chat.workspace?.id);
-            return { cwd: place.path };
+            if (scope.operation === 'push' && !chat.workspace?.branch) throw new BackendError('forbidden');
+            return { cwd: place.path, expectedBranch: chat.workspace?.branch };
         };
         if (scope.operation === 'clone') {
             const pinned = scope as EphemeralGitScope & { chatId: string; folderId: string };
@@ -115,25 +115,14 @@ export function workerGitResolver(
             };
         }
         const initial = mapped();
+        if (scope.operation === 'push') await checkTeamPush(initial.cwd, initial.expectedBranch!);
         return async (token: string, signal: AbortSignal) => {
             const mapping = mapped();
-            if (mapping.cwd !== initial.cwd) throw new BackendError('forbidden');
+            if (mapping.cwd !== initial.cwd || mapping.expectedBranch !== initial.expectedBranch)
+                throw new BackendError('forbidden');
             let pushBranch: string | undefined;
             if (scope.operation === 'push') {
-                const result = await runProgram(
-                    'git',
-                    ['-c', 'core.hooksPath=', 'symbolic-ref', '--quiet', '--short', 'HEAD'],
-                    {
-                        cwd: mapping.cwd,
-                        env: inheritedEnv(),
-                        timeoutMs: 10_000,
-                        maxChars: 1024,
-                        signal,
-                        untilGone: true,
-                    }
-                );
-                if (result.code !== 0 || result.error) throw new BackendError('forbidden');
-                pushBranch = result.stdout.trim();
+                pushBranch = await checkTeamPush(mapping.cwd, mapping.expectedBranch!);
             }
             if (mapped().cwd !== mapping.cwd) throw new BackendError('forbidden');
             await execute({

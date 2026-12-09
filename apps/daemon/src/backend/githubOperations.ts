@@ -1,5 +1,5 @@
 import { GitHubApi } from '../github/api';
-import { GitHubGitTransport } from '../github/gitTransport';
+import { GitHubGitTransport, teamGitEnv } from '../github/gitTransport';
 import { runProgram } from '../process/run';
 import { BackendError } from './store';
 
@@ -48,6 +48,7 @@ export async function runTeamGit(
         throw new BackendError('invalid');
     const transport = new GitHubGitTransport({
         directory: input.credentialDirectory,
+        team: true,
         tokens: {
             ...tokensFor(repository, input.token),
             async withRepositoryToken(owner, name, use) {
@@ -78,6 +79,29 @@ export async function runTeamGit(
         if (operation === 'clone' && !mapping.cloneDestination) throw new BackendError('invalid');
         if (operation === 'push' && (!mapping.pushBranch || !/^[a-z\d][a-z\d/_-]*$/i.test(mapping.pushBranch)))
             throw new BackendError('invalid');
+        if (operation === 'push') {
+            // Private repositories require authentication to advertise HEAD. The read gets its own
+            // one-shot helper for the same repository token, and completes before any push starts.
+            await transport.run(target, 'read', env, async (config, scoped, remote) => {
+                const result = await program('git', [...config, 'ls-remote', '--symref', '--', remote, 'HEAD'], {
+                    cwd: mapping.cwd,
+                    env: scoped,
+                    signal,
+                    timeoutMs: 10_000,
+                    maxChars: 4096,
+                    untilGone: true,
+                });
+                const defaultBranch = /^ref: refs\/heads\/(.+)\s+HEAD$/m.exec(result.stdout)?.[1];
+                if (
+                    result.code !== 0 ||
+                    result.error ||
+                    result.timedOut ||
+                    !defaultBranch ||
+                    mapping.pushBranch === defaultBranch
+                )
+                    throw new BackendError('forbidden');
+            });
+        }
         await transport.run(target, operation === 'push' ? 'write' : 'read', env, async (config, scoped, remote) => {
             if (!credentialGranted || config.length === 0) throw new BackendError('forbidden');
             const args =
@@ -85,7 +109,13 @@ export async function runTeamGit(
                     ? ['clone', '--', remote, mapping.cloneDestination!]
                     : operation === 'fetch'
                       ? ['fetch', '--prune', '--no-recurse-submodules', '--', remote]
-                      : ['push', '--no-verify', '--', remote, `HEAD:refs/heads/${mapping.pushBranch}`];
+                      : [
+                            'push',
+                            '--no-verify',
+                            '--',
+                            remote,
+                            `refs/heads/${mapping.pushBranch}:refs/heads/${mapping.pushBranch}`,
+                        ];
             const result = await program('git', [...config, ...args], {
                 cwd: mapping.cwd,
                 env: scoped,
@@ -135,4 +165,22 @@ export function createTeamPullRequest(
             api.stop();
         }
     });
+}
+
+/** Local preflight never uses a credential; the authenticated transport checks remote HEAD separately */
+export async function checkTeamPush(cwd: string, expected: string, program = runProgram): Promise<string> {
+    if (!expected) throw new BackendError('forbidden');
+    const env = teamGitEnv(
+        Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined))
+    );
+    const result = await program('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], {
+        cwd,
+        env,
+        timeoutMs: 10_000,
+        maxChars: 4096,
+        untilGone: true,
+    });
+    if (result.code !== 0 || result.error || result.timedOut || result.stdout.trim() !== expected)
+        throw new BackendError('forbidden');
+    return expected;
 }

@@ -323,3 +323,48 @@ test('disabled accounts stop everywhere at once and come back; recovery rotates 
     expect(everything.events.map(event => event.action)).toContain('credential.reset');
     expect(JSON.stringify(everything)).not.toContain(recovered.credential.token);
 });
+
+test('pairing owner overrides and worker access cannot confer client authority', async () => {
+    const { store, sam, ada, worker, machineToken, machines, as } = fixture();
+    const pairing = machines.createPairing(as(sam), ada.user.id);
+    const paired = machines.pair({
+        code: pairing.code,
+        machineKey: 'owner-check',
+        name: 'Fixture',
+        platform: 'linux',
+        arch: 'x64',
+    });
+    expect(paired.machine.ownerUserId).toBe(sam.user.id);
+    expect(code(() => machines.createPairing(worker, ada.user.id))).toBe('forbidden');
+    const server = startBackend(store);
+    cleanup.push(() => server.stop(true));
+    const response = await fetch(`http://127.0.0.1:${server.port}/v1/pairings`, {
+        method: 'POST',
+        headers: {
+            authorization: `Bearer ${machineToken}`,
+            'x-clowdy-backend-protocol': '1',
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({ ownerUserId: ada.user.id }),
+    });
+    expect(response.status).toBe(403);
+    const memberResponse = await fetch(`http://127.0.0.1:${server.port}/v1/pairings`, {
+        method: 'POST',
+        headers: {
+            authorization: `Bearer ${sam.credential.token}`,
+            'x-clowdy-backend-protocol': '1',
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({ ownerUserId: ada.user.id }),
+    });
+    expect(memberResponse.status).toBe(200);
+    const memberPairing = await memberResponse.json();
+    const memberMachine = machines.pair({
+        code: memberPairing.code,
+        machineKey: 'http-owner-check',
+        name: 'Fixture',
+        platform: 'linux',
+        arch: 'x64',
+    });
+    expect(memberMachine.machine.ownerUserId).toBe(sam.user.id);
+});

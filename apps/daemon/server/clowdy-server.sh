@@ -17,6 +17,7 @@
 #
 # Written for POSIX sh (dash, busybox ash, bash); `local` is the one extension, which all three have.
 set -eu
+umask 077
 
 PROG=clowdy-server
 UNIT=clowdy-daemon.service
@@ -183,6 +184,7 @@ normalize_roles() {
 
 roles_set() {
     mkdir -p "$SERVER_DIR"
+    chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     printf '%s\n' "$1" >"$ROLES_FILE.$$"
     mv -f "$ROLES_FILE.$$" "$ROLES_FILE"
 }
@@ -295,6 +297,7 @@ acquire_lock() {
     [ ! -L "$SERVER_DIR/.lock" ] || die 'installation refused: lock is a link'
     [ ! -e "$SERVER_DIR/.lock" ] || [ -f "$SERVER_DIR/.lock" ] || die 'installation refused: invalid lock file'
     mkdir -p "$SERVER_DIR"
+    chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     exec 9>>"$SERVER_DIR/.lock"
     flock -n 9 || die "another $PROG command is changing this installation: wait for it to finish"
 }
@@ -375,6 +378,7 @@ state_get() {
 state_set() {
     local tmp="$SERVER_DIR/state.$$"
     mkdir -p "$SERVER_DIR"
+    chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     { [ -f "$SERVER_DIR/state" ] && grep -v "^$1=" "$SERVER_DIR/state" || true; printf '%s=%s\n' "$1" "$2"; } >"$tmp"
     mv -f "$tmp" "$SERVER_DIR/state"
 }
@@ -546,7 +550,7 @@ describe_wait_failure() {
 # Writes the unit that the release at `dir` describes; true when the file changed.
 write_unit() {
     local dir="$1" text current_text=
-    text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$SERVER_DIR" "$ENV_FILE")
+    text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$SERVER_DIR" "$ENV_FILE" "$(data_dir)" "$(env_file_get CLOWDY_PROJECTS_DIR)" "$(env_file_get CLOWDY_WORKSPACES_DIR)")
     [ ! -f "$UNIT_DIR/$UNIT" ] || current_text=$(cat "$UNIT_DIR/$UNIT")
     [ "$text" != "$current_text" ] || return 1
     mkdir -p "$UNIT_DIR"
@@ -559,7 +563,7 @@ write_unit() {
 write_backend_unit() {
     local dir="$1" text current_text=
     # Called in conditions, where `set -e` is off: a release whose helper cannot render the unit must not leave an empty one.
-    text=$("$dir/bun/bun" "$dir/lib/ctl.js" backend-unit "$HOME" "$SERVER_DIR" "$BACKEND_ENV_FILE") && [ -n "$text" ] ||
+    text=$("$dir/bun/bun" "$dir/lib/ctl.js" backend-unit "$HOME" "$SERVER_DIR" "$BACKEND_ENV_FILE" "$(backend_data_dir)") && [ -n "$text" ] ||
         die "the release at $dir cannot write the backend unit"
     [ ! -f "$UNIT_DIR/$BACKEND_UNIT" ] || current_text=$(cat "$UNIT_DIR/$BACKEND_UNIT")
     [ "$text" != "$current_text" ] || return 1
@@ -571,7 +575,19 @@ write_backend_unit() {
 
 # The backend's folder holds its credentials (`local-credentials.json`) and every team's tasks: private, and never a folder of the daemon's or
 # the home folder. Run by the backend unit before every start, which does not start when this fails.
+# Startup cannot repair configuration outside the unit's writable data paths.
+check_private_env() {
+    local file="$1" mode parent
+    [ -e "$file" ] || return 0
+    parent=$(dirname "$file")
+    mode=$(stat -c %a "$parent" 2>/dev/null || stat -f %Lp "$parent") || die "cannot inspect credential directory"
+    [ "$mode" = 700 ] || die "credential directory $parent must be private (0700)"
+    mode=$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file") || die "cannot inspect credential file"
+    [ "$mode" = 600 ] || die "credential file $file must be private (0600)"
+}
+
 secure_backend_data_dir() {
+    check_private_env "$BACKEND_ENV_FILE"
     local data daemon_data
     data=$(backend_data_dir)
     daemon_data=$(data_dir)
@@ -593,7 +609,7 @@ secure_backend_data_dir() {
     "${data%/}"/*) die "your home folder is inside $data: give the backend a folder of its own" ;;
     esac
     mkdir -p "$data"
-    chmod 700 "$data" 2>/dev/null || warn "could not make $data private"
+    chmod 700 "$data" 2>/dev/null || die "could not make $data private (0700)"
 }
 
 # A port that is free now, from the bundled Bun; nothing when it cannot tell.
@@ -605,8 +621,10 @@ free_port() {
 # here once: paired machines keep the URL they paired with, and a backend that picked a new port at every start would leave them offline.
 write_backend_env_template() {
     local port
-    [ ! -e "$BACKEND_ENV_FILE" ] || return 0
     mkdir -p "$(dirname "$BACKEND_ENV_FILE")"
+    chmod 700 "$(dirname "$BACKEND_ENV_FILE")" || die "could not make credential directory private"
+    [ ! -f "$BACKEND_ENV_FILE" ] || chmod 600 "$BACKEND_ENV_FILE" || die "could not make credentials private"
+    [ ! -e "$BACKEND_ENV_FILE" ] || return 0
     port=$(free_port)
     case $port in '' | *[!0-9]*) port= ;; esac
     [ -n "$port" ] || warn "could not pick a port for the backend: set CLOWDY_BACKEND_PORT in $BACKEND_ENV_FILE, or paired machines lose it at every restart"
@@ -722,21 +740,24 @@ start_roles() {
 # the folder is closed to everyone else before every start (the unit's ExecStartPre; the files inside keep the modes the daemon gives them,
 # `daemon.json` 0600). Only a folder that is plainly the daemon's own: never the root or the home folder, whatever CLOWDY_DATA_DIR says.
 secure_data_dir() {
+    check_private_env "$ENV_FILE"
     local data
     data=$(data_dir)
     case $data in
-    '' | / | "$HOME" | "$HOME"/) return 0 ;;
+    '' | / | "$HOME" | "$HOME"/) die 'refusing unsafe data directory' ;;
     /*) ;;
-    *) return 0 ;;
+    *) die 'data directory must be absolute' ;;
     esac
     mkdir -p "$data"
-    chmod 700 "$data" 2>/dev/null || warn "could not make $data private"
+    chmod 700 "$data" 2>/dev/null || die "could not make $data private (0700)"
 }
 
 # An environment file the account edits: it survives upgrades, the unit does not. Mode 0600, because API keys go there.
 write_env_template() {
-    [ ! -e "$ENV_FILE" ] || return 0
     mkdir -p "$(dirname "$ENV_FILE")"
+    chmod 700 "$(dirname "$ENV_FILE")" || die "could not make credential directory private"
+    [ ! -f "$ENV_FILE" ] || chmod 600 "$ENV_FILE" || die "could not make credentials private"
+    [ ! -e "$ENV_FILE" ] || return 0
     (
         umask 077
         cat >"$ENV_FILE" <<'EOF'
@@ -796,7 +817,7 @@ Commands:
   start | stop | restart       Control the service
   logs [-f] [-n <lines>]       The daemon's log (journalctl --user -u clowdy-daemon)
   run                          Run the daemon in the foreground, for a host without systemd or a container
-  upgrade <tarball> [--force] [--sha256 <hex>]
+  upgrade <tarball> [--force] [--sha256 <hex>] [--allow-unverified-package]
                                Install a newer package beside this one and switch to it, with database backups first;
                                refused (exit 3) while runs are active, or when health is unknown; with the backend role an
                                older package is refused unless --force (use rollback)
@@ -1255,10 +1276,11 @@ cmd_roles() {
 
 # Unpacks `tarball` beside the installed releases and upgrades to it.
 cmd_upgrade() {
-    local tarball='' force=0 sha=''
+    local tarball='' force=0 sha='' unverified=0
     while [ $# -gt 0 ]; do
         case $1 in
         --force) force=1 ;;
+        --allow-unverified-package) unverified=1 ;;
         --sha256)
             [ $# -ge 2 ] || usage_error 'upgrade: --sha256 needs a value'
             sha=$2
@@ -1277,7 +1299,7 @@ cmd_upgrade() {
     [ -n "$(current_version || true)" ] || die "nothing is installed: unpack the package and run its install.sh"
 
     acquire_lock
-    verify_checksum "$tarball" "$sha"
+    verify_checksum "$tarball" "$sha" "$unverified"
 
     mkdir -p "$SERVER_DIR/releases"
     STAGING=$(mktemp -d "$SERVER_DIR/releases/.staging-unpack-XXXXXX")
@@ -1291,13 +1313,14 @@ cmd_upgrade() {
 
 # Checks the tarball against `<tarball>.sha256` (sha256sum format) or an explicit hash, when there is one.
 verify_checksum() {
-    local tarball="$1" given="$2" expected actual
+    local tarball="$1" given="$2" unverified="${3:-0}" expected actual
     if [ -n "$given" ]; then
         expected=$given
     elif [ -f "$tarball.sha256" ]; then
         expected=$(awk '{print $1; exit}' "$tarball.sha256")
     else
-        warn "no $(basename "$tarball").sha256 beside the package: its checksum was not verified"
+        [ "$unverified" = 1 ] || die "checksum required: provide --sha256 or a .sha256 file; --allow-unverified-package accepts an unverified package"
+        warn "installing an unverified package by explicit operator request"
         return 0
     fi
     command -v sha256sum >/dev/null 2>&1 || die 'sha256sum is missing, so the checksum cannot be verified'

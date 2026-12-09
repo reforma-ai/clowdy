@@ -1,5 +1,6 @@
 import { BACKEND_CHAT_ATTACHMENT_BYTES } from '@clowdy/protocol';
 
+import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
 import { REVOKED, UNDELIVERED_EARLIER } from './machines';
 import { BackendError, nameOf } from './store';
 
@@ -153,21 +154,14 @@ export class BackendChats {
         const name = nameOf(body.name as string);
         let gitUrl: string | null = null;
         if (body.gitUrl !== undefined) {
-            // A URL or scp-style remote, never an option to git and never a credential-bearing URL.
-            if (
-                typeof body.gitUrl !== 'string' ||
-                !body.gitUrl ||
-                body.gitUrl.length > 2000 ||
-                body.gitUrl.startsWith('-') ||
-                /\s/.test(body.gitUrl) ||
-                /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(body.gitUrl.replace(/^ssh:\/\/git@/i, 'ssh://'))
-            )
-                throw invalid('The Git URL must be a remote without credentials');
+            if (!isRemoteGitUrl(body.gitUrl))
+                throw invalid('The Git URL must be an HTTPS or SSH remote without credentials');
             gitUrl = body.gitUrl;
         }
         return this.db
             .transaction(() => {
-                this.member(actor, spaceId);
+                const { space } = this.member(actor, spaceId);
+                this.store.assertTeamAdmin(actor, space.teamId);
                 this.store.assertSpaceWritable(spaceId);
                 const row = { id: newId('fld'), spaceId, name, gitUrl };
                 this.db.run('INSERT INTO space_folders VALUES (?,?,?,?,?)', [
@@ -923,7 +917,12 @@ export class BackendChats {
             .get(chatId) as { machineId: string; spaceId: string; ownerUserId: string } | null;
         if (!chat || chat.machineId !== machineId) return;
         // The machine writes for its owner: once the owner no longer reaches the Space, nothing more enters its chats.
-        if (!this.store.access.canUseSpace(chat.spaceId, chat.ownerUserId)) return;
+        try {
+            this.store.spaceFor({ backendId: this.store.backendId, kind: 'worker', machineId }, chat.spaceId);
+        } catch (error) {
+            if (error instanceof BackendError) return;
+            throw error;
+        }
         this.db
             .transaction(() => {
                 const next = () => {

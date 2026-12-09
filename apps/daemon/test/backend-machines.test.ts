@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { workerStoreFor } from '../src/backend/client';
+import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { pairWithBackend } from '../src/backend/worker/pair';
@@ -735,4 +736,49 @@ test('pairing after removal keeps identity within an account and separates diffe
     expect(b.store.db.query('SELECT ownerUserId FROM machines WHERE id=?').get(first.machine.id)).toEqual({
         ownerUserId: first.machine.ownerUserId,
     });
+});
+
+test('opportunistic cleanup removes expired pairings and old settled requests while preserving active records', () => {
+    const b = backend();
+    const { store } = b;
+    const principal = store.authenticate(b.alice.token)!;
+    const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
+    store.db.run('INSERT INTO pairings VALUES (?,?,?)', ['expired', b.alice.id, old]);
+    store.db.run('INSERT INTO pairings VALUES (?,?,?)', ['active', b.alice.id, Date.now() + 60_000]);
+    store.db.run(
+        `INSERT INTO machines (id,machineKey,name,ownerUserId,platform,arch,createdAt) VALUES ('retention','key','Test',?,'linux','arm64',?)`,
+        [b.alice.id, old]
+    );
+    for (const [id, state, updated] of [
+        ['old', 'completed', old],
+        ['history', 'completed', old],
+        ['pending', 'pending', old],
+        ['accepted', 'accepted', old],
+        ['delivered', 'delivered', old],
+        ['recent', 'failed', Date.now()],
+    ] as const) {
+        store.db.run(
+            `INSERT INTO machine_requests (id,machineId,requesterUserId,op,payload,state,createdAt,updatedAt,expiresAt) VALUES (?,'retention',?,'machine.ping','null',?,?,?,?)`,
+            [id, b.alice.id, state, old, updated, Date.now() + 60_000]
+        );
+    }
+    store.db.run(
+        `INSERT INTO chats (id,spaceId,machineId,visibility,creatorUserId,title,workspace,state,createdAt,updatedAt) VALUES ('retained-chat',?,'retention','private',?,'Test','test','ready',?,?)`,
+        [b.space.id, b.alice.id, old, old]
+    );
+    store.db.run("INSERT INTO chat_commands VALUES ('retained-chat',?,'command','create',NULL,'history',?)", [
+        b.alice.id,
+        old,
+    ]);
+    new BackendMachines(store).createPairing(principal);
+    expect(store.db.query("SELECT hash FROM pairings WHERE hash IN ('expired','active')").all()).toEqual([
+        { hash: 'active' },
+    ]);
+    expect(store.db.query('SELECT id FROM machine_requests ORDER BY id').all()).toEqual([
+        { id: 'accepted' },
+        { id: 'delivered' },
+        { id: 'history' },
+        { id: 'pending' },
+        { id: 'recent' },
+    ]);
 });

@@ -501,6 +501,8 @@ export class BackendStore {
                     "DELETE FROM credentials WHERE json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=?",
                     [userId]
                 );
+                this.db.run('DELETE FROM browser_sessions WHERE userId=?', [userId]);
+                this.db.run('DELETE FROM desktop_authorizations WHERE userId=?', [userId]);
                 this.audit(actor, 'credential.reset', null, userId, this.teamsOf(userId));
                 return { credential: this.issue({ backendId: this.backendId, kind: 'client', userId }) };
             })

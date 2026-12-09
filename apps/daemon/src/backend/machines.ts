@@ -77,9 +77,28 @@ const isOp = (op: unknown): op is BackendMachineOp => typeof op === 'string' && 
  * Pairing, sharing and durable requests of the machines of one backend. Who may use a machine is decided here for every
  * request, and again before each delivery, so a revoked membership or share stops requests that were still waiting.
  */
+export const MACHINE_REQUEST_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const MACHINE_CLEANUP_INTERVAL_MS = 60_000;
+
 export class BackendMachines {
     /** Called after requests may have reached a final state, so the chat service settles what waits on them. */
     onSettled: () => void = () => {};
+
+    private nextCleanup = 0;
+
+    private cleanup(): void {
+        const now = Date.now();
+        if (now < this.nextCleanup) return;
+        this.db.run('DELETE FROM pairings WHERE expiresAt<?', [now]);
+        this.db.run(
+            `DELETE FROM machine_requests WHERE state IN ('completed','failed','expired') AND updatedAt<?
+             AND NOT EXISTS (SELECT 1 FROM chat_commands
+                 WHERE chat_commands.requestId=machine_requests.id
+                 AND chat_commands.actorUserId=machine_requests.requesterUserId)`,
+            [now - MACHINE_REQUEST_RETENTION_MS]
+        );
+        this.nextCleanup = now + MACHINE_CLEANUP_INTERVAL_MS;
+    }
 
     constructor(private readonly store: BackendStore) {}
 
@@ -124,6 +143,7 @@ export class BackendMachines {
             if (!machine) throw new BackendError('not_found', 'Machine not found');
             return machine;
         }
+        this.cleanup();
         const { machine, userId } = this.usable(actor, machineId);
         if (machine.ownerUserId !== userId) throw new BackendError('forbidden', 'Only the owner manages the machine');
         return machine;
@@ -160,6 +180,7 @@ export class BackendMachines {
     }
 
     createPairing(actor: BackendPrincipal, ownerUserId?: unknown): BackendPairing {
+        this.cleanup();
         let owner: string;
         if (actor.backendId === this.store.backendId && actor.kind === 'admin') {
             owner = printable(ownerUserId, 'ownerUserId');
@@ -261,6 +282,7 @@ export class BackendMachines {
     get(actor: BackendPrincipal, machineId: string, online: boolean): BackendMachineView {
         if (actor.backendId === this.store.backendId && actor.kind === 'admin')
             return this.view(this.owned(actor, machineId), null, online);
+        this.cleanup();
         const { machine, userId } = this.usable(actor, machineId);
         return this.view(machine, userId, online);
     }
@@ -398,6 +420,7 @@ export class BackendMachines {
     }
 
     expire(machineId: string): void {
+        this.cleanup();
         // Only a request never put on a connection expires: one that was delivered may already run on the worker.
         const { changes } = this.db.run(
             "UPDATE machine_requests SET state='expired', updatedAt=? WHERE machineId=? AND state='pending' AND expiresAt<?",
@@ -431,6 +454,7 @@ export class BackendMachines {
         body: Record<string, unknown>,
         internal = false
     ): BackendMachineRequest {
+        this.cleanup();
         const { machine, userId } = this.usable(actor, machineId);
         const id = printable(body.requestId, 'requestId', 300);
         if (!isOp(body.op)) throw new BackendError('invalid', 'Unknown operation');

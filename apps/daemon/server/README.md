@@ -26,7 +26,7 @@ The command builds and installs the matching package. For a custom SSH port or k
 
 ### Manual installation
 
-Download a matching Linux package from [Releases](https://github.com/reforma-ai/clowdy/releases), copy it to the host, unpack it and run its `install.sh`. The installer starts the service for your user without root. To check it, run `~/.local/bin/clowdy-server status`.
+Build a matching Linux package with `./clowdy server build linux-x64` (or `linux-arm64`), copy it to the host, unpack it and run its `install.sh`. The installer starts the service for your user without root. To check it, run `~/.local/bin/clowdy-server status`.
 
 To build a package yourself, use `./clowdy server build [linux-x64|linux-arm64]`; the packages appear in `apps/daemon/dist/server`. Use `--tarball <file> --version <v>` with the install command to install a previously built package.
 
@@ -342,3 +342,17 @@ bun apps/daemon/src/backend/worker/cli.ts pair <url> <code> '<name>'  # pair the
 ```
 
 The daemon's data folder is `~/Library/Application Support/Clowdy/daemon` on macOS and `%LOCALAPPDATA%\Clowdy\daemon` on Windows (`CLOWDY_DATA_DIR` moves it). Give the backend a folder of its own beside it, `…/Clowdy/backend`, which is where the desktop app keeps its local backend, and a fixed `CLOWDY_BACKEND_PORT`. Do not start a second daemon or backend on the folders of a desktop app that runs on the same account: each role takes a lock on its folder, and the second one refuses to start. Back up with SQLite's `VACUUM INTO` (`sqlite3 clowdy.db "VACUUM INTO 'copy.db'"`, likewise for `backend.sqlite`) while the role runs. None of this has been run on macOS or Windows as a headless host.
+
+Upgrade requires a matching SHA-256 via `--sha256` or an adjacent `<package>.sha256`.
+Obtain it through a trusted channel. `--allow-unverified-package` accepts the risk
+of an unverified package when no checksum is available; mismatches are always refused.
+Packages are not signed; a replaced checksum and package cannot establish authenticity.
+
+Both units use UMask=0077 and conservative systemd hardening. The backend can write
+its data directory. ProtectHome=no preserves access to binaries and TLS files under
+home. The daemon can also write home for projects and provider state. Projects outside
+the configured CLOWDY_PROJECTS_DIR and CLOWDY_WORKSPACES_DIR roots need an operator
+drop-in extending ReadWritePaths. Those configured roots are included when generating
+the unit. No syscall filters or capability
+drops restrict developer tools. Create custom data directories before service startup;
+rerun installation after changing the data path to regenerate ReadWritePaths.

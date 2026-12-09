@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { BackendId, BackendMachineId, BackendRequestEnvelope, BackendWorkerMessage } from '@clowdy/protocol';
@@ -63,7 +63,10 @@ export class WorkerStore {
     readonly db: Database;
     constructor(dataDir: string) {
         mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+        chmodSync(dataDir, 0o700);
         const path = join(dataDir, FILE);
+        closeSync(openSync(path, 'a', 0o600));
+        for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
         this.db = new Database(path, { create: true });
         chmodSync(path, 0o600);
         this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
@@ -82,6 +85,7 @@ export class WorkerStore {
             CREATE INDEX IF NOT EXISTS transcript_outbox_key ON transcript_outbox(backendId, chatId, key);
             CREATE TABLE IF NOT EXISTS pending_authors (seq INTEGER PRIMARY KEY AUTOINCREMENT, localChatId TEXT NOT NULL, userId TEXT NOT NULL, text TEXT NOT NULL);
         `);
+        for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
         // Databases made before the chat's folder and creation identity were kept get the columns, empty for the old links.
         const chatColumns = new Set(
             (this.db.query('PRAGMA table_info(chat_links)').all() as { name: string }[]).map(column => column.name)

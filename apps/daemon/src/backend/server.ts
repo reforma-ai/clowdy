@@ -1,16 +1,17 @@
+import { networkInterfaces } from 'node:os';
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
 import { isLoopbackHost } from '../http/guard';
 import { BackendAuth } from './auth';
-import { BackendAuthHttp } from './authHttp';
+import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, AUTH_RATE_WINDOW_MS, BackendAuthHttp } from './authHttp';
 import { BackendChats } from './chats';
 import { BackendGitHub } from './github';
 import { EphemeralGitChannel } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
 import { BackendMachines } from './machines';
 import { BackendSettingsService } from './settings';
-import { BackendError, type BackendStore } from './store';
+import { BackendError, type BackendStore, digest } from './store';
 import { BackendTasks } from './tasks';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
@@ -162,6 +163,20 @@ class WorkerHub {
             this.send(socket, { type: 'transcript-ack', seq: message.seq });
         }
     }
+}
+
+/**
+ * A socket peer on this host: loopback, or one of the host's own addresses. The admin CLI reaches a TLS backend by the public name in
+ * `endpoint.json`, which the host connects to from its own address, not from 127.0.0.1; a remote peer cannot present either.
+ */
+export function isLocalPeer(address: string | undefined, interfaces = networkInterfaces()): boolean {
+    if (!address) return false;
+    const peer = address.replace(/%.*$/, '').toLowerCase();
+    if (peer === '::1' || /^(?:::ffff:)?127(?:\.\d{1,3}){3}$/.test(peer)) return true;
+    const bare = peer.replace(/^::ffff:/, '');
+    return Object.values(interfaces).some(list =>
+        list?.some(entry => entry.address.toLowerCase() === peer || entry.address.toLowerCase() === bare)
+    );
 }
 
 /**
@@ -809,6 +824,18 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             },
             async fetch(request, server) {
                 try {
+                    const ratePath = new URL(request.url).pathname;
+                    const credentialRoute =
+                        request.method === 'POST' &&
+                        (ratePath.startsWith('/auth/') ||
+                            ratePath === '/v1/pair' ||
+                            ratePath === '/v1/pairings' ||
+                            /^\/v1\/users(?:\/[^/]+\/(?:credentials|setup))?$/.test(ratePath));
+                    if (credentialRoute)
+                        browserAuth.limiter.consume(
+                            `peer:${server.requestIP(request)?.address ?? 'unknown'}`,
+                            AUTH_RATE_PEER_LIMIT
+                        );
                     // The static pages answer before the API's guards: no credential, no protocol header, and module scripts carry an
                     // `Origin`. Only their exact paths, to GET and HEAD, from an allowed host; anything else meets the guards below.
                     if (web && hostAllowed(request.headers.get('host'))) {
@@ -826,13 +853,25 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const url = new URL(request.url);
                     // The only route without a bearer: the one-time code is the credential.
                     if (request.method === 'POST' && url.pathname === '/v1/pair') {
-                        const paired = machines.pair(await readBody(request));
+                        const body = await readBody(request);
+                        if (typeof body.code === 'string')
+                            browserAuth.limiter.consume(`pair:${digest(body.code)}`, AUTH_RATE_ACCOUNT_LIMIT);
+                        const paired = machines.pair(body);
                         hub.disconnect(paired.machine.id);
                         return Response.json(paired);
                     }
                     const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
                     if (!token) throw new BackendError('unauthorized');
                     const actor = store.authenticate(token);
+                    if (actor.kind === 'admin') {
+                        // Socket identity only: Host and forwarded headers cannot establish local authority.
+                        if (!isLocalPeer(server.requestIP(request)?.address)) throw new BackendError('unauthorized');
+                    }
+                    if (credentialRoute)
+                        browserAuth.limiter.consume(
+                            `principal:${actor.kind === 'client' ? actor.userId : digest(token)}`,
+                            AUTH_RATE_ACCOUNT_LIMIT
+                        );
                     if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
                         if (actor.kind !== 'client') throw new BackendError('forbidden');
                         auth.revokeToken(actor.userId, token);
@@ -868,7 +907,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     if (error instanceof BackendError)
                         return Response.json(
                             { error: error.code, ...(error.detail && { message: error.detail }) },
-                            { status: STATUS[error.code] }
+                            {
+                                status: STATUS[error.code],
+                                ...(error.code === 'rate_limited' && {
+                                    headers: { 'retry-after': String(AUTH_RATE_WINDOW_MS / 1000) },
+                                }),
+                            }
                         );
                     console.error('Backend request failed', error instanceof Error ? error.name : 'unknown');
                     return Response.json({ error: 'internal' }, { status: 500 });

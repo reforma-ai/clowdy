@@ -80,15 +80,16 @@ test('team worktree rejects an unavailable remote base without native fetch', as
     ).rejects.toBeInstanceOf(Error);
     expect(f.worker.chatLink('backend', 'chat')).toBeUndefined();
 });
-test('owner explicit personal identity may clone its selected repository', async () => {
+test('owner explicit personal identity may use its mapped repository', async () => {
     const f = await fixture();
     const source = makeRepo(tempDir('initial-git-personal'), 'source');
+    f.worker.mapFolder('backend', 'space', 'folder', source);
     await expect(
         Promise.resolve(
             f.create(
                 {
                     ...f.payload,
-                    folders: [{ id: 'folder', git: { url: source } }],
+                    folders: f.payload.folders,
                     gitIdentities: { folder: 'personal' },
                 },
                 true
@@ -116,3 +117,24 @@ test('team base rejects another remote that was not authenticated by initial ori
     expect(Bun.spawnSync(['git', 'update-ref', 'refs/remotes/upstream/main', 'HEAD'], { cwd: root }).exitCode).toBe(0);
     await expect(teamWorktreeBase(root, 'upstream/main')).rejects.toMatchObject({ code: 'forbidden' });
 });
+
+test.each(['/local/repo', 'file:///local/repo', 'ext::invalid', 'git://example.test/repo'])(
+    'worker refuses nonremote folder source %s before provisioning',
+    async url => {
+        const f = await fixture();
+        await expect(
+            Promise.resolve(
+                f.create(
+                    {
+                        ...f.payload,
+                        folders: [{ id: 'folder', git: { url } }],
+                        gitIdentities: { folder: 'personal' },
+                    },
+                    true
+                )
+            )
+        ).rejects.toMatchObject({ code: 'invalid' });
+        expect(existsSync(f.managed + '/folders')).toBe(false);
+        expect(f.worker.chatLink('backend', 'chat')).toBeUndefined();
+    }
+);
