@@ -1,7 +1,7 @@
 import { formatTokens, tokensOf } from '../../shared/tokens';
 import { type UsageTone, usageTone } from '../settings/providers/providerView';
 
-import type { RunContext } from '@clowdy/protocol';
+import type { RunContext, RunUsage } from '@clowdy/protocol';
 
 /** What the ring and its tooltip say of a reading. */
 export interface ContextFill {
@@ -29,5 +29,16 @@ export function contextFill(context: RunContext): ContextFill {
         used: `~${formatTokens(used)}`,
         size: formatTokens(size),
         label: `${percent}% full`,
+    };
+}
+
+/** The weighted cache hit rate across requests with reported cache data. */
+export function cacheReadout(usage: RunUsage | undefined) {
+    const cache = usage?.cache;
+    if (!cache || cache.inputTokens <= 0) return undefined;
+
+    return {
+        label: `${Math.round((cache.readTokens * 100) / cache.inputTokens)}%`,
+        detail: `Reported input tokens only. Cache read: ${formatTokens(cache.readTokens)}, Cache write: ${formatTokens(cache.writeTokens)}, Uncached: ${formatTokens(cache.inputTokens - cache.readTokens - cache.writeTokens)}`,
     };
 }

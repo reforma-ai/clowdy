@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
-import type { ToolImageData } from '@clowdy/protocol';
+import type { CacheUsage, ToolImageData } from '@clowdy/protocol';
 import type { EngineEvent } from '../types';
 
 /*
@@ -567,6 +567,18 @@ export interface Tokens {
     outputTokens?: number | null;
     cachedReadTokens?: number | null;
     cachedWriteTokens?: number | null;
+    /** Aggregated cache data in v2; null means no measured requests in the aggregate. */
+    cache?: CacheUsage | null;
+}
+
+export function cacheOf(tokens: Tokens | null | undefined): CacheUsage | undefined {
+    if (tokens?.cache !== undefined) return tokens.cache ?? undefined;
+    if (tokens?.cachedReadTokens == null || tokens.inputTokens == null) return undefined;
+    return {
+        inputTokens: tokens.inputTokens + tokens.cachedReadTokens + (tokens.cachedWriteTokens ?? 0),
+        readTokens: tokens.cachedReadTokens,
+        writeTokens: tokens.cachedWriteTokens ?? 0,
+    };
 }
 
 /** What a prompt used: its tokens, and the rise of the session's cumulative cost over `costBefore` (unknown for a session this daemon never measured). */
@@ -581,9 +593,11 @@ export function usageEvent(
         return [];
     }
 
+    const cache = cacheOf(tokens);
     return [
         {
             type: 'usage',
+            ...(cache && { cache }),
             // The prompt as the model read it, cached parts included.
             inputTokens:
                 (tokens?.inputTokens ?? 0) + (tokens?.cachedReadTokens ?? 0) + (tokens?.cachedWriteTokens ?? 0),

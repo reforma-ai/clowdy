@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
 import { GridList } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Meter } from '@clowdy/components/ProgressBar';
@@ -12,7 +13,7 @@ import { placeRef } from '../changes/gitFacts';
 import { accessHint, accessHintTitle } from '../changes/gitSummary';
 import { ChangesNote } from './ChangesItem';
 import { compactState } from './compactState';
-import { contextFill } from './contextUsage';
+import { cacheReadout, contextFill } from './contextUsage';
 import styles from './SummaryBlocks.module.css';
 import { SummaryGroup, SummaryRow } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
@@ -26,6 +27,7 @@ import type { ReactNode } from 'react';
 export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined }) {
     const { agents } = useAgents();
     const fill = run?.context && run.context.size > 0 ? contextFill(run.context) : undefined;
+    const cache = cacheReadout(run?.usage);
     const compacts = compactState(chat, run, agents);
     const { compact, isPending } = useCompact(chat.id);
 
@@ -72,6 +74,9 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
             >
                 {fill.label}
             </SummaryRow>
+            {cache && (
+                <SummaryRow detail={<Chip tooltip={cache.detail}>{cache.label}</Chip>}>Cache hit rate</SummaryRow>
+            )}
         </SummaryGroup>
     );
 }

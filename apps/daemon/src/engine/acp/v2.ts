@@ -28,6 +28,7 @@ import {
 } from './conversation';
 import { classifyThrown, failureEvent, processEnded } from './failure';
 import { BACKGROUND_HANDOFF_MS, BACKGROUND_REPORT_MS } from './layer';
+import { cacheOf, type Tokens } from './mapper-core';
 import { UpdateMapperV2 } from './mapper-v2';
 import { paramsOfV2 } from './permission';
 import { promptImages } from './prompt-images';
@@ -47,7 +48,6 @@ import type { EngineEvent, EngineFork } from '../types';
 import type { AgentProtocol } from './catalog';
 import type { SelectOption, SteerRequest, SteerResponse } from './conversation';
 import type { LayerHost, ProtocolLayer } from './layer';
-import type { Tokens } from './mapper-core';
 import type { ResolvedAgent } from './registry';
 
 /**
@@ -135,9 +135,20 @@ function summed(total: Tokens | undefined, more: Tokens | null | undefined): Tok
         return total;
     }
 
-    const add = (key: keyof Tokens) => (total?.[key] ?? 0) + (more[key] ?? 0);
+    const add = (key: Exclude<keyof Tokens, 'cache'>) => (total?.[key] ?? 0) + (more[key] ?? 0);
 
+    const previousCache = cacheOf(total);
+    const nextCache = cacheOf(more);
+    const cache =
+        previousCache || nextCache
+            ? {
+                  inputTokens: (previousCache?.inputTokens ?? 0) + (nextCache?.inputTokens ?? 0),
+                  readTokens: (previousCache?.readTokens ?? 0) + (nextCache?.readTokens ?? 0),
+                  writeTokens: (previousCache?.writeTokens ?? 0) + (nextCache?.writeTokens ?? 0),
+              }
+            : undefined;
     return {
+        cache: cache ?? null,
         inputTokens: add('inputTokens'),
         outputTokens: add('outputTokens'),
         cachedReadTokens: add('cachedReadTokens'),
