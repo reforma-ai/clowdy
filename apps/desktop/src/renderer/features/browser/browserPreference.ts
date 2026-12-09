@@ -11,24 +11,9 @@ import { browserStorage, type KeyValueStorage, readStored, writeStored } from '.
 
 const KEY = 'clowdy:browser:link-destinations';
 
-/** The switch the two choices replaced: a person who turned it on or off keeps that answer for both kinds of link. */
-const LEGACY_KEY = 'clowdy:browser:internal-links';
-
-/** The stored choices, or the answer of the old switch when only that is stored, or the defaults. */
+/** The stored choices, or the defaults. */
 export function readLinkDestinations(storage: KeyValueStorage | undefined): LinkDestinations {
-    const stored = parseLinkDestinations(readStored(storage, KEY));
-
-    if (stored) return stored;
-
-    const legacy = readStored(storage, LEGACY_KEY);
-
-    if (typeof legacy === 'boolean') {
-        const destination = legacy ? 'clowdy' : 'system';
-
-        return { web: destination, local: destination };
-    }
-
-    return DEFAULT_LINK_DESTINATIONS;
+    return parseLinkDestinations(readStored(storage, KEY)) ?? DEFAULT_LINK_DESTINATIONS;
 }
 
 class BrowserPreference {

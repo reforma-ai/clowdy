@@ -100,7 +100,6 @@ interface StoredProjectUi {
     agentsFoldedByChat: Record<ChatId, boolean>;
     sidePanelOpen: boolean;
     sidePanelTab: SidePanelTab;
-    sidePanelExpanded?: boolean;
     sidePanelExpandedTabs?: Partial<Record<SidePanelTab, boolean>>;
     tasksView: TasksView;
     tasksScope: TaskId | null;
@@ -356,12 +355,17 @@ export class ProjectUi {
             this.chatOrder = Array.isArray(stored.chatOrder)
                 ? [...new Set(stored.chatOrder.filter(id => typeof id === 'string'))]
                 : [];
-            this.groupByFolder = stored.groupByFolder !== false;
+            if (
+                typeof stored.groupByFolder === 'boolean' &&
+                typeof stored.groupByWorktree === 'boolean' &&
+                (stored.groupByFolder || !stored.groupByWorktree)
+            ) {
+                this.groupByFolder = stored.groupByFolder;
+                this.groupByWorktree = stored.groupByWorktree;
+            }
             this.collapsedFolders = Array.isArray(stored.collapsedFolders)
                 ? stored.collapsedFolders.filter(id => typeof id === 'string')
                 : [];
-            this.groupByWorktree =
-                typeof stored.groupByWorktree === 'boolean' ? stored.groupByWorktree : stored.groupByFolder !== false;
             const strings = (value: unknown): string[] =>
                 Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string'))] : [];
             this.worktreeOrder = strings(stored.worktreeOrder);
@@ -382,7 +386,6 @@ export class ProjectUi {
                     )
                 );
             this.collapsedWorktrees = strings(stored.collapsedWorktrees);
-            // A project-wide choice from an older version cannot identify which chat was opened.
             if (
                 agentsFolded === undefined &&
                 stored.agentsFoldedByChat &&
@@ -400,8 +403,6 @@ export class ProjectUi {
                     const knownTab = SIDE_PANEL_TABS.find(candidate => candidate === tab);
                     if (knownTab && typeof expanded === 'boolean') this.sidePanelExpandedTabs[knownTab] = expanded;
                 }
-            } else if (stored.sidePanelExpanded === true) {
-                this.sidePanelExpandedTabs[this.sidePanelTab] = true;
             }
             this.tasksView = stored.tasksView === 'list' ? 'list' : 'board';
             this.tasksScope = idOrNull(stored.tasksScope);
@@ -415,7 +416,6 @@ export class ProjectUi {
         Object.assign(this, initialView);
         if (initialView.groupByFolder === false && initialView.groupByWorktree === undefined)
             this.groupByWorktree = false;
-        // The old worktree-only layout becomes the nested layout, which keeps its worktree cards visible.
         if (this.groupByWorktree) this.groupByFolder = true;
         makeAutoObservable(this, {
             projectId: false,
