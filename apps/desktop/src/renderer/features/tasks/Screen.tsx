@@ -125,6 +125,7 @@ export function Screen() {
     const waiting = !!source && !source.loaded && !unavailable;
     const selected = ui.taskId ? project.tasks.get(ui.taskId) : undefined;
     const { reading: opened, retry: retryOpened } = useTaskById(selected ? null : ui.taskId);
+    const hasDetail = ui.taskId !== null && (selected !== undefined || opened.status !== 'missing');
 
     const move = (taskId: string, statusId: string) => {
         if (project.tasks.get(taskId)?.statusId !== statusId)
@@ -393,7 +394,7 @@ export function Screen() {
         <div
             ref={screen}
             className={styles.screen}
-            data-task-open={ui.taskId !== null || undefined}
+            data-task-open={hasDetail || undefined}
             onKeyDownCapture={onKeyDownCapture}
             onBlur={onBlur}
         >
@@ -423,7 +424,7 @@ export function Screen() {
                     onCloseTask={() => nav.openTask(null)}
                 />
 
-                <div className={styles.canvas} inert={isTaskPage && ui.taskId !== null}>
+                <div className={styles.canvas} inert={isTaskPage && hasDetail}>
                     {(waiting || unavailable !== undefined) && (
                         <TasksUnavailable reason={unavailable ?? 'Loading tasks…'} />
                     )}
@@ -500,7 +501,7 @@ export function Screen() {
                 </div>
             </div>
 
-            <div className={styles.detail} hidden={waiting || !!unavailable || ui.taskId === null}>
+            <div className={styles.detail} hidden={waiting || !!unavailable || !hasDetail}>
                 {!waiting && !unavailable && selected && (
                     <DetailPanel
                         key={selected.id}

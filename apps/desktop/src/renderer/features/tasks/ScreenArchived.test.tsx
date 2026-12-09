@@ -330,6 +330,8 @@ describe('the panel of an archived task', () => {
 
         expect(panel('CAR-40')).toBeNull();
         expect(page.container.querySelector('aside')).toBeNull();
+        expect(page.container.querySelector('[data-task-open]')).toBeNull();
+        expect(page.container.querySelector('[inert]')).toBeNull();
     });
 
     it('follows a change of the archived task from elsewhere, such as a new title', async () => {
