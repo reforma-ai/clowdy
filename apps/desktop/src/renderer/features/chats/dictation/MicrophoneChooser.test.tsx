@@ -18,7 +18,6 @@ let root: Root;
 let container: HTMLDivElement;
 const source = { access: async () => 'allowed' as const, devices: async () => [], onChange: () => () => undefined };
 const render = () => act(async () => root.render(<Chooser microphones={source} />));
-const enable = () => act(async () => container.querySelector('button')!.click());
 beforeEach(() => {
     vi.mocked(openMicrophonePreview).mockReset();
     microphoneChoice.choose(null);
@@ -31,13 +30,11 @@ afterEach(() => {
     container.remove();
 });
 
-it('opens no audio until enabled and closes the preview on device switch and unmount', async () => {
+it('opens preview automatically and closes it on device switch and unmount', async () => {
     const first = { close: vi.fn(), level: () => 0.5 };
     const second = { close: vi.fn(), level: () => 0.2 };
     vi.mocked(openMicrophonePreview).mockResolvedValueOnce(first).mockResolvedValueOnce(second);
     await render();
-    expect(openMicrophonePreview).not.toHaveBeenCalled();
-    await enable();
     expect(openMicrophonePreview).toHaveBeenCalledWith(undefined);
     await act(async () => microphoneChoice.choose({ id: 'usb', label: 'USB' }));
     expect(first.close).toHaveBeenCalledOnce();
@@ -55,7 +52,6 @@ it('closes a microphone which finishes opening after the chooser is removed', as
         })
     );
     await render();
-    await enable();
     act(() => root.unmount());
     root = createRoot(container);
     const close = vi.fn();
@@ -63,22 +59,17 @@ it('closes a microphone which finishes opening after the chooser is removed', as
     expect(close).toHaveBeenCalledOnce();
 });
 
-it('shows activation failures and allows retry', async () => {
+it('shows preview failures without requiring an activation button', async () => {
     vi.mocked(openMicrophonePreview).mockRejectedValueOnce(new Error('denied'));
     await render();
-    await enable();
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
-    vi.mocked(openMicrophonePreview).mockResolvedValue({ close: vi.fn(), level: () => 0 });
-    await enable();
-    expect(openMicrophonePreview).toHaveBeenCalledTimes(2);
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(openMicrophonePreview).toHaveBeenCalledOnce();
 });
 
-it('releases preview as soon as dictation starts and does not restart it automatically', async () => {
+it('releases preview as soon as dictation starts and resumes when dictation ends', async () => {
     const close = vi.fn();
     vi.mocked(openMicrophonePreview).mockResolvedValue({ close, level: () => 0 });
     await render();
-    await enable();
     await act(async () =>
         runInAction(() => {
             dictation.phase = { kind: 'permission' };
@@ -90,5 +81,5 @@ it('releases preview as soon as dictation starts and does not restart it automat
             dictation.phase = { kind: 'idle' };
         })
     );
-    expect(openMicrophonePreview).toHaveBeenCalledOnce();
+    expect(openMicrophonePreview).toHaveBeenCalledTimes(2);
 });

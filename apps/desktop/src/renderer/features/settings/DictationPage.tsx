@@ -119,7 +119,7 @@ function ModelDescription({ state }: { state: SpeechState }) {
 
 /**
  * Settings > Dictation: the speech model on this computer (download with its progress, cancel, retry, and removal after a confirmation) and the
- * microphone dictation records from. Opening the page asks for nothing and records nothing; its chooser enables a live preview only on an explicit press. `microphones` replaces the page's device list in tests.
+ * microphone dictation records from. Opening the page asks for nothing and records nothing; opening its chooser starts a live preview. `microphones` replaces the page's device list in tests.
  */
 export function DictationPage({ microphones }: { microphones?: MicrophoneSource } = {}) {
     const { state, bridge } = dictation;
@@ -161,7 +161,7 @@ export function DictationPage({ microphones }: { microphones?: MicrophoneSource 
                     <SettingsLayout.Card>
                         <SettingsLayout.Row
                             title="Input device"
-                            description="Choose a microphone and enable a live preview before your next dictation"
+                            description="Choose the microphone used for dictation"
                             controlWidth="14rem"
                         >
                             <MicrophoneSettings microphones={microphones} />

@@ -2,6 +2,7 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { ListBox, ListBoxItem } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
+import { Separator } from '@clowdy/components/Separator';
 import { Text } from '@clowdy/components/Text';
 import { reaction } from 'mobx';
 import { type RefObject, useEffect, useRef, useState } from 'react';
@@ -16,7 +17,7 @@ import { VoiceWaveform } from './VoiceWaveform';
 const silent = () => 0;
 
 export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSource }) {
-    const [enabled, setEnabled] = useState(false);
+    const [visible, setVisible] = useState(() => !document.hidden);
     const [revision, setRevision] = useState(0);
     const [preview, setPreview] = useState<MicrophonePreview>();
     const [error, setError] = useState<string>();
@@ -25,7 +26,14 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
     const busy = dictation.busy;
 
     useEffect(() => {
-        if (!enabled || busy) return;
+        const onVisibility = () => setVisible(!document.hidden);
+        document.addEventListener('visibilitychange', onVisibility);
+
+        return () => document.removeEventListener('visibilitychange', onVisibility);
+    }, []);
+
+    useEffect(() => {
+        if (!visible || busy || document.hidden) return;
         let disposed = false;
         let current: MicrophonePreview | undefined;
         setError(undefined);
@@ -33,7 +41,6 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
             disposed = true;
             current?.close();
             setPreview(undefined);
-            setEnabled(false);
         };
         const unwatch = reaction(
             () => dictation.busy,
@@ -60,8 +67,7 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
                 setRevision(value => value + 1);
             } catch {
                 if (!disposed) {
-                    setError("Couldn't preview this microphone. Check microphone access and try again.");
-                    setEnabled(false);
+                    setError("Couldn't access the microphone");
                 }
             }
         })();
@@ -72,38 +78,18 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
             unwatch();
             document.removeEventListener('visibilitychange', hide);
         };
-    }, [enabled, chosen?.id, busy]);
+    }, [visible, chosen?.id, busy]);
 
     const devices = list.kind === 'listed' ? list.devices : [];
     const unlisted = chosen && !devices.some(device => device.id === chosen.id);
     const missing = !!unlisted && list.kind === 'listed';
     return (
-        <Box gap="sm">
-            <Text weight="medium">{chosen?.label ?? 'System default'}</Text>
-            <VoiceWaveform level={preview?.level ?? silent} active={!!preview} />
-            <Button size="sm" variant="filling" isDisabled={busy} onPress={() => setEnabled(value => !value)}>
-                {enabled ? 'Stop preview' : 'Enable microphone preview'}
-            </Button>
-            <Text variant="xs" color="secondary">
-                {busy
-                    ? 'Finish dictation before previewing a microphone'
-                    : 'Preview stays on only while this chooser is open'}
-            </Text>
-            {error && (
-                <Text role="alert" variant="sm" color="danger">
-                    {error}
+        <Box gap="xs">
+            <Box paddingX="md" paddingY="xs">
+                <Text as="h2" weight="medium">
+                    Microphone
                 </Text>
-            )}
-            {missing && (
-                <Text variant="xs" color="secondary">
-                    This microphone isn't connected, so dictation records from the system default
-                </Text>
-            )}
-            {list.kind === 'locked' && (
-                <Text variant="xs" color="secondary">
-                    Enable preview to allow microphone access and list your devices
-                </Text>
-            )}
+            </Box>
             <ListBox
                 aria-label="Microphone"
                 selectionMode="single"
@@ -130,6 +116,28 @@ export function MicrophoneChooser({ microphones }: { microphones?: MicrophoneSou
                     />
                 )}
             </ListBox>
+            <Separator spacing={0} />
+            <Box paddingX="md" paddingY="sm" gap="xs">
+                <Text variant="xs" color="secondary">
+                    Live preview
+                </Text>
+                <VoiceWaveform level={preview?.level ?? silent} active={!!preview} />
+                {busy && (
+                    <Text variant="xs" color="secondary">
+                        Dictation in progress
+                    </Text>
+                )}
+                {error && (
+                    <Text role="alert" variant="sm" color="danger">
+                        {error}
+                    </Text>
+                )}
+                {missing && (
+                    <Text variant="xs" color="secondary">
+                        This microphone isn't connected, so dictation uses the system default
+                    </Text>
+                )}
+            </Box>
         </Box>
     );
 }
@@ -147,7 +155,7 @@ export function MicrophonePopover({
 }) {
     return (
         open && (
-            <Popover triggerRef={anchor} isOpen onOpenChange={onOpenChange} placement="top" spacing="md" width={320}>
+            <Popover triggerRef={anchor} isOpen onOpenChange={onOpenChange} placement="top" spacing="xs" width={320}>
                 <Dialog aria-label="Microphone preferences" style={{ outline: 'none' }}>
                     <MicrophoneChooser microphones={microphones} />
                 </Dialog>
