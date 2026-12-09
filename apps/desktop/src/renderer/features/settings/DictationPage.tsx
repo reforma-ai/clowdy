@@ -63,7 +63,7 @@ function ModelAction({ state }: { state: SpeechState }) {
         case 'ready':
             return (
                 <Button
-                    variant="filling"
+                    variant="ghost"
                     color="danger"
                     size="sm"
                     isDisabled={dictation.busy}
