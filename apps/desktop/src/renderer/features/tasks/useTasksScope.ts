@@ -32,7 +32,7 @@ export function useTasksScope({ cursor, filter, runsOfTask }: UseTasksScopeOptio
     const scopeId = ui.resolveTasksScope(project.tasks);
     const scope = scopeId === null ? undefined : project.tasks.get(scopeId);
     const view: TasksView = scopeId === null ? ui.tasksView : ui.taskPageView;
-    const isArchive = ui.tasksArchive;
+    const isArchive = ui.tasksArchive && project.source?.supports('archive') !== false;
     const keep = isFiltering(filter) ? keepAmong(filterTasks(tasks, filter, runsOfTask)) : undefined;
     const content = scopeContent(tree, project.statuses, scopeId, tasksMode(view, ui.tasksSubtasks), {
         collapsed: ui.tasksCollapsed,
@@ -76,7 +76,7 @@ export function useTasksScope({ cursor, filter, runsOfTask }: UseTasksScopeOptio
         view: () => view,
         setView,
         scope: () => scopeId,
-        isArchive: () => ui.tasksArchive,
+        isArchive: () => isArchive,
         rows: () => content.rows,
         setFolded: (taskId, folded) => {
             if (ui.tasksCollapsed.includes(taskId) !== folded) ui.toggleTaskCollapsed(taskId);

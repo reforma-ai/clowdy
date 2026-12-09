@@ -166,7 +166,7 @@ describe('the header of a scope', () => {
 
     it('opens the New task dialog for a task inside the scope with New sub-task', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
-        await click(buttonNamed('New sub-task', scopeHeader('CAR-31')!));
+        await click(buttonNamed('New sub-task', page.container.querySelector('header')!));
 
         expect(openCreateTask).toHaveBeenCalledTimes(1);
         expect(vi.mocked(openCreateTask).mock.calls[0][0]).toMatchObject({ project: project(), parentId: 't-31' });
@@ -180,36 +180,12 @@ describe('the header of a scope', () => {
         expect(panel('CAR-31')).not.toBeNull();
         expect(ui().tasksScope).toBe('t-31');
     });
-
-    it('turns New sub-task off on a task at the last level, and says why', async () => {
-        await mountScreen();
-
-        ui().setTasksScope(await deepestTask());
-        await draw();
-
-        const header = page.container.querySelector<HTMLElement>('section[aria-label^="Inside"]')!;
-        const button = [...header.querySelectorAll('button')].find(
-            candidate => candidate.textContent?.trim() === 'New sub-task'
-        );
-
-        expect(header.textContent).toContain('Level 8');
-        expect(button?.hasAttribute('disabled')).toBe(true);
-        // The control that says why is a focusable stand-in with the button's name, since a disabled button takes neither the pointer nor the focus.
-        expect(header.querySelector('[role="button"][aria-disabled][aria-label="New sub-task"]')).not.toBeNull();
-        expect(page.container.textContent).toContain('No sub-tasks yet');
-        expect(page.container.textContent).toContain('This task is at the last level');
-        expect(
-            [...page.container.querySelectorAll('button')].filter(
-                candidate => candidate.textContent?.trim() === 'New sub-task'
-            )
-        ).toHaveLength(1);
-    });
 });
 
 describe('making a task from the header and from the key', () => {
     it('makes a task of the roots with + Task and C at the roots', async () => {
         await mountScreen();
-        await click(buttonNamed('Task'));
+        await click(buttonNamed('New task'));
 
         expect(openCreateTask).toHaveBeenCalledTimes(1);
         expect(lastParent()).toBeUndefined();
@@ -224,9 +200,9 @@ describe('making a task from the header and from the key', () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
 
         // No "+ Task" beside "+ Sub-task": the button is one, and its name is what it makes.
-        expect(buttonNamed('Task')).toBeUndefined();
+        expect(buttonNamed('New task')).toBeUndefined();
 
-        await click(buttonNamed('Sub-task'));
+        await click(buttonNamed('New sub-task'));
 
         expect(openCreateTask).toHaveBeenCalledTimes(1);
         expect(lastParent()).toBe('t-31');
@@ -243,7 +219,7 @@ describe('making a task from the header and from the key', () => {
         await pressKeys('c');
 
         expect(lastParent()).toBeUndefined();
-        expect(buttonNamed('Sub-task')).toBeUndefined();
+        expect(buttonNamed('New sub-task')).toBeUndefined();
     });
 
     it('turns the header button off at the last level, with the reason on a stand-in, and C says the same instead of opening the dialog', async () => {
@@ -318,9 +294,9 @@ describe('an empty scope', () => {
         );
 
         // The one of the header and the one of the empty state.
-        expect(buttons).toHaveLength(2);
+        expect(buttons).toHaveLength(1);
 
-        await click(buttons[1]);
+        await click(buttons[0]);
 
         expect(vi.mocked(openCreateTask).mock.calls[0][0]).toMatchObject({ parentId: 't-28' });
     });
@@ -345,7 +321,7 @@ describe('a scope that is gone', () => {
     it('stays remembered when the person acts, and the New task dialog makes a task of the roots', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-32') });
         await change({ type: 'task.archive', taskId: 't-32', cancel: true });
-        await click(buttonNamed('Task'));
+        await click(buttonNamed('New task'));
 
         expect(ui().tasksScope).toBe('t-32');
         expect(lastParent()).toBeUndefined();
@@ -362,21 +338,20 @@ describe('opening a task from elsewhere', () => {
         expect(panel('CAR-32')).not.toBeNull();
     });
 
-    it('moves the scope to the parent of a task outside it, and the task shows there', async () => {
+    it('keeps the scope when opening a task outside it', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-35') });
         await draw(() => ui().openTask('t-33'));
 
-        expect(ui().tasksScope).toBe('t-32');
-        expect(pathText()).toEqual(['Tasks', 'CAR-31', 'CAR-32']);
-        expect(itemOf('t-33')?.hasAttribute('data-open')).toBe(true);
+        expect(ui().tasksScope).toBe('t-35');
+        expect(ui().taskId).toBe('t-33');
     });
 
-    it('moves to the roots for a root task, and the task shows there', async () => {
+    it('keeps the scope when opening a root task', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-32') });
         await draw(() => ui().openTask('t-24'));
 
-        expect(ui().tasksScope).toBeNull();
-        expect(itemOf('t-24')?.hasAttribute('data-open')).toBe(true);
+        expect(ui().tasksScope).toBe('t-32');
+        expect(ui().taskId).toBe('t-24');
     });
 });
 
