@@ -177,7 +177,9 @@ export function backendEnvironment(env: NodeJS.ProcessEnv, dataDir: string): Rec
     }
 
     result.CLOWDY_BACKEND_DATA_DIR = dataDir;
-    // The backend of this app serves this computer only, and no web pages (they ship with the server package).
+    result.CLOWDY_BACKEND_LOCAL = '1';
+    // Local mode keeps the private endpoint; opt-in TLS comes only from its data folder's network.json.
+    // Web pages ship with the server package, not Desktop.
     delete result.CLOWDY_BACKEND_HOST;
     delete result.CLOWDY_BACKEND_TLS_CERT;
     delete result.CLOWDY_BACKEND_TLS_KEY;

@@ -20,6 +20,31 @@ Use a dedicated directory, separate from `CLOWDY_DATA_DIR`. The process generate
 
 By default the backend binds to `127.0.0.1` over plain HTTP. Native API requests reject browser Origins, and the backend accepts only loopback and configured Host names. Static web pages (`web.ts`): when a `web/` folder sits beside `backend.js` (the Linux server package) or `CLOWDY_BACKEND_WEB_DIR` names one, the exact paths of its files answer `GET` and `HEAD` from an allowed host without a credential or the protocol header, whatever the Origin, with a strict content security policy. The dedicated browser authentication service uses `/auth/*`; native `/v1/*` requests retain their existing protocol and Origin guards (`../../server/README.md`, Web pages). No universal password, provider runtime or execution filesystem access is present.
 
+## Desktop local backend network access
+
+Desktop starts its backend in local mode (`CLOWDY_BACKEND_LOCAL=1`), with the same data folder and loopback HTTP endpoint as before. It ignores the hosted backend's bind and TLS environment variables. Without `network.json` in that backend data folder, no network listener opens.
+
+To let another machine connect, create `network.json` in the private backend data folder:
+
+```json
+{
+    "enabled": true,
+    "hostname": "0.0.0.0",
+    "port": 8443,
+    "url": "https://my-machine.example:8443",
+    "certFile": "/absolute/private/cert-chain.pem",
+    "keyFile": "/absolute/private/key.pem"
+}
+```
+
+`hostname` is the IP address to bind (or `localhost`); `0.0.0.0` binds every IPv4 interface and `::` every IPv6 interface. `url` is the HTTPS origin other machines use, with the same port. The certificate must be current, match that URL's host and have the matching private key. Use a certificate from a trusted authority, or explicitly supply its CA through the existing backend connection and worker enrollment settings. Clients still verify the certificate and host; the server does not distribute trust automatically. Keep the key private and choose an address reachable by the other machine; Clowdy does not configure DNS, routing or firewalls.
+
+Settings take effect on the next backend process start, not when the file is saved or Desktop reconnects to an already running backend. After stopping that backend, start it again through Desktop or run `CLOWDY_BACKEND_LOCAL=1 CLOWDY_BACKEND_DATA_DIR=/absolute/private/backend bun src/backend/main.ts`. Never open a second process on the same data folder. `endpoint.json` continues to advertise the loopback `url` for Desktop and the local worker; its optional `networkUrl` advertises the additional listener only after both listeners bind successfully.
+
+Remote enrollment uses the existing member-issued, single-use pairing codes and revocable worker credentials. The TLS listener shares the local listener's account, Space and machine checks and live worker connections. It does not grant administrative access or access to execution files.
+
+Invalid settings, unreadable or mismatched TLS files and bind failures refuse startup and release the backend lock. To recover or return to private operation, stop the backend, remove `network.json` or set it to `{"enabled": false}`, and start the backend again. Its identity, credentials, Spaces and history stay in the same data folder. Renew certificates by replacing their files and starting the backend again; enrollment credentials and grants remain unchanged.
+
 The schema version is `PRAGMA user_version` (13). At startup, v9 through v12 upgrade through each subsequent schema to v13. Each step takes a private, compatible backup beside the database (`backend.v9-<time>-<suffix>.sqlite`, `backend.v10-<time>-<suffix>.sqlite`, `backend.v11-<time>-<suffix>.sqlite` or `backend.v12-<time>-<suffix>.sqlite`) and runs in a transaction. An unsupported schema is refused. Recovery requires a compatible backup, a stopped backend and preservation of the current database first; changes made after the backup are not in the restored database. See the server README for package recovery.
 
 Every native API request requires `Authorization: Bearer TOKEN` and `x-clowdy-backend-protocol: 1`. See `BackendRoutes` in `packages/protocol/src/backend.ts`. Worker principals confer no client or administrative authority.

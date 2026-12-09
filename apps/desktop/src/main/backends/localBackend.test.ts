@@ -59,6 +59,7 @@ describe('launch settings', () => {
             {
                 PATH: '/bin',
                 ELECTRON_RUN_AS_NODE: '1',
+                CLOWDY_BACKEND_LOCAL: '0',
                 CLOWDY_BACKEND_HOST: '0.0.0.0',
                 CLOWDY_BACKEND_TLS_CERT: '/c',
                 CLOWDY_BACKEND_TLS_KEY: '/k',
@@ -68,7 +69,7 @@ describe('launch settings', () => {
             '/data/backend'
         );
 
-        expect(env).toEqual({ PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: '/data/backend' });
+        expect(env).toEqual({ PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: '/data/backend', CLOWDY_BACKEND_LOCAL: '1' });
     });
 });
 
@@ -139,7 +140,7 @@ describe('ensureLocalBackend', () => {
                 bun: '/bun',
                 entry: '/repo/apps/daemon/src/backend/main.ts',
                 cwd: '/repo/apps/daemon',
-                env: { PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: '/data' },
+                env: { PATH: '/bin', CLOWDY_BACKEND_DATA_DIR: '/data', CLOWDY_BACKEND_LOCAL: '1' },
                 logPath: '/data/backend.log',
             },
         ]);

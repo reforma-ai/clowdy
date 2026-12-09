@@ -14,7 +14,7 @@ import { BackendError, type BackendStore } from './store';
 import { BackendTasks } from './tasks';
 
 import type { BackendPrincipal, BackendServerMessage, BackendWorkerMessage } from '@clowdy/protocol';
-import type { ServerWebSocket } from 'bun';
+import type { Server, ServerWebSocket } from 'bun';
 import type { TeamGitHubIssuer } from './github';
 import type { BackendExecution } from './tasks';
 import type { BackendWeb } from './web';
@@ -55,8 +55,17 @@ export interface BackendServeOptions {
     tls?: { cert: string; key: string };
     /** Host names (no port) that requests may be addressed to besides loopback names; the hostname is one of them. */
     allowedHosts?: string[];
+    /** An opt-in TLS listener for the local backend, sharing the same authorization and worker connections. */
+    network?: BackendNetworkListener;
     /** The web pages to serve (`web.ts`); none without it. */
     web?: BackendWeb;
+}
+
+export interface BackendNetworkListener {
+    hostname: string;
+    port: number;
+    tls: { cert: string; key: string };
+    allowedHosts: string[];
 }
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -167,21 +176,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         allowedHosts = [],
         githubIssuer,
         web,
+        network,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if ((hostname === '0.0.0.0' || hostname === '::') && !allowedHosts.length)
         throw new Error('A backend on every address needs the host names it is reached by');
     const auth = new BackendAuth(store);
     const browserAuth = new BackendAuthHttp(auth);
-    const hosts = new Set(
-        [...allowedHosts, ...(LOOPBACK.has(hostname) ? [] : [hostname])].map(host => host.toLowerCase())
-    );
-    const hostAllowed = (host: string | null) => {
-        if (isLoopbackHost(host)) return true;
-        if (!host) return false;
-        const name = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.replace(/:\d+$/, '');
-        return hosts.has(name.toLowerCase());
-    };
     const github = new BackendGitHub(store);
     const tasks = new BackendTasks(store);
     const settings = new BackendSettingsService(store);
@@ -772,92 +773,124 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         return body as Body;
     };
 
-    const server = Bun.serve<WorkerSocketData>({
-        hostname,
-        port,
-        ...(tls && { tls }),
-        maxRequestBodySize: 256 * 1024,
-        websocket: {
-            maxPayloadLength: 1024 * 1024,
-            idleTimeout: 60,
-            sendPings: true,
-            open: socket => hub.open(socket),
-            close: socket => hub.close(socket),
-            message: (socket, raw) => {
+    const listen = (
+        hostname: string,
+        port: number,
+        tls: BackendServeOptions['tls'],
+        allowedHosts: string[]
+    ): Server<WorkerSocketData> => {
+        const hosts = new Set(
+            [...allowedHosts, ...(LOOPBACK.has(hostname) ? [] : [hostname])].map(host => host.toLowerCase())
+        );
+        const hostAllowed = (host: string | null) => {
+            if (isLoopbackHost(host)) return true;
+            if (!host) return false;
+            const name = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.replace(/:\d+$/, '');
+            return hosts.has(name.toLowerCase());
+        };
+        return Bun.serve<WorkerSocketData>({
+            hostname,
+            port,
+            ...(tls && { tls }),
+            maxRequestBodySize: 256 * 1024,
+            websocket: {
+                maxPayloadLength: 1024 * 1024,
+                idleTimeout: 60,
+                sendPings: true,
+                open: socket => hub.open(socket),
+                close: socket => hub.close(socket),
+                message: (socket, raw) => {
+                    try {
+                        hub.message(socket, store.backendId, raw);
+                    } catch (error) {
+                        socket.close(4002, error instanceof BackendError ? error.code : 'Invalid message');
+                    }
+                },
+            },
+            async fetch(request, server) {
                 try {
-                    hub.message(socket, store.backendId, raw);
+                    // The static pages answer before the API's guards: no credential, no protocol header, and module scripts carry an
+                    // `Origin`. Only their exact paths, to GET and HEAD, from an allowed host; anything else meets the guards below.
+                    if (web && hostAllowed(request.headers.get('host'))) {
+                        const page = web.respond(request.method, new URL(request.url).pathname);
+                        if (page) return page;
+                    }
+                    if (web && new URL(request.url).pathname.startsWith('/auth/')) {
+                        if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
+                        return await browserAuth.respond(request);
+                    }
+                    if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
+                        throw new BackendError('forbidden');
+                    if (request.headers.get('x-clowdy-backend-protocol') !== String(BACKEND_PROTOCOL_VERSION))
+                        return Response.json({ error: 'protocol_mismatch' }, { status: 426 });
+                    const url = new URL(request.url);
+                    // The only route without a bearer: the one-time code is the credential.
+                    if (request.method === 'POST' && url.pathname === '/v1/pair') {
+                        const paired = machines.pair(await readBody(request));
+                        hub.disconnect(paired.machine.id);
+                        return Response.json(paired);
+                    }
+                    const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
+                    if (!token) throw new BackendError('unauthorized');
+                    const actor = store.authenticate(token);
+                    if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
+                        if (actor.kind !== 'client') throw new BackendError('forbidden');
+                        auth.revokeToken(actor.userId, token);
+                        return Response.json({ ok: true });
+                    }
+                    const setup = /^\/v1\/users\/([^/]+)\/setup$/.exec(url.pathname);
+                    if (setup && request.method === 'POST')
+                        return Response.json({ token: auth.setupLink(actor, decodeURIComponent(setup[1]!)) });
+                    if (url.pathname === '/v1/worker/connect') {
+                        if (request.method !== 'GET' || actor.kind !== 'worker') throw new BackendError('forbidden');
+                        if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
+                        throw new BackendError('invalid', 'Expected a WebSocket upgrade');
+                    }
+                    for (const [method, pattern, route] of routes) {
+                        const match = pattern.exec(url.pathname);
+                        if (!match || method !== request.method) continue;
+                        const body =
+                            method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
+                        let params: string[];
+                        try {
+                            params = match.slice(1).map(decodeURIComponent);
+                        } catch {
+                            throw new BackendError('invalid', 'The path is not valid');
+                        }
+                        const execution: BackendExecution = {
+                            chatId: header(request, 'x-clowdy-chat'),
+                            runId: header(request, 'x-clowdy-run'),
+                        };
+                        return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
+                    }
+                    return Response.json({ error: 'not_found' }, { status: 404 });
                 } catch (error) {
-                    socket.close(4002, error instanceof BackendError ? error.code : 'Invalid message');
+                    if (error instanceof BackendError)
+                        return Response.json(
+                            { error: error.code, ...(error.detail && { message: error.detail }) },
+                            { status: STATUS[error.code] }
+                        );
+                    console.error('Backend request failed', error instanceof Error ? error.name : 'unknown');
+                    return Response.json({ error: 'internal' }, { status: 500 });
                 }
             },
-        },
-        async fetch(request, server) {
-            try {
-                // The static pages answer before the API's guards: no credential, no protocol header, and module scripts carry an
-                // `Origin`. Only their exact paths, to GET and HEAD, from an allowed host; anything else meets the guards below.
-                if (web && hostAllowed(request.headers.get('host'))) {
-                    const page = web.respond(request.method, new URL(request.url).pathname);
-                    if (page) return page;
-                }
-                if (web && new URL(request.url).pathname.startsWith('/auth/')) {
-                    if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
-                    return await browserAuth.respond(request);
-                }
-                if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
-                    throw new BackendError('forbidden');
-                if (request.headers.get('x-clowdy-backend-protocol') !== String(BACKEND_PROTOCOL_VERSION))
-                    return Response.json({ error: 'protocol_mismatch' }, { status: 426 });
-                const url = new URL(request.url);
-                // The only route without a bearer: the one-time code is the credential.
-                if (request.method === 'POST' && url.pathname === '/v1/pair') {
-                    const paired = machines.pair(await readBody(request));
-                    hub.disconnect(paired.machine.id);
-                    return Response.json(paired);
-                }
-                const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
-                if (!token) throw new BackendError('unauthorized');
-                const actor = store.authenticate(token);
-                if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
-                    if (actor.kind !== 'client') throw new BackendError('forbidden');
-                    auth.revokeToken(actor.userId, token);
-                    return Response.json({ ok: true });
-                }
-                const setup = /^\/v1\/users\/([^/]+)\/setup$/.exec(url.pathname);
-                if (setup && request.method === 'POST')
-                    return Response.json({ token: auth.setupLink(actor, decodeURIComponent(setup[1]!)) });
-                if (url.pathname === '/v1/worker/connect') {
-                    if (request.method !== 'GET' || actor.kind !== 'worker') throw new BackendError('forbidden');
-                    if (server.upgrade(request, { data: { machineId: actor.machineId, ready: false } })) return;
-                    throw new BackendError('invalid', 'Expected a WebSocket upgrade');
-                }
-                for (const [method, pattern, route] of routes) {
-                    const match = pattern.exec(url.pathname);
-                    if (!match || method !== request.method) continue;
-                    const body =
-                        method === 'POST' || method === 'PATCH' || method === 'PUT' ? await readBody(request) : {};
-                    let params: string[];
-                    try {
-                        params = match.slice(1).map(decodeURIComponent);
-                    } catch {
-                        throw new BackendError('invalid', 'The path is not valid');
-                    }
-                    const execution: BackendExecution = {
-                        chatId: header(request, 'x-clowdy-chat'),
-                        runId: header(request, 'x-clowdy-run'),
-                    };
-                    return Response.json(await route({ actor, params, body, query: url.searchParams, execution }));
-                }
-                return Response.json({ error: 'not_found' }, { status: 404 });
-            } catch (error) {
-                if (error instanceof BackendError)
-                    return Response.json(
-                        { error: error.code, ...(error.detail && { message: error.detail }) },
-                        { status: STATUS[error.code] }
-                    );
-                console.error('Backend request failed', error instanceof Error ? error.name : 'unknown');
-                return Response.json({ error: 'internal' }, { status: 500 });
-            }
-        },
-    });
-    return Object.assign(server, { workers: hub });
+        });
+    };
+    const server = listen(hostname, port, tls, allowedHosts);
+    try {
+        if (network && (!LOOPBACK.has(hostname) || tls || !network.tls))
+            throw new Error('An additional network listener requires a plain loopback primary listener');
+        const networkServer = network && listen(network.hostname, network.port, network.tls, network.allowedHosts);
+        const stop = server.stop.bind(server);
+        return Object.assign(server, {
+            workers: hub,
+            network: networkServer,
+            stop: async (closeActiveConnections?: boolean) => {
+                await Promise.all([stop(closeActiveConnections), networkServer?.stop(closeActiveConnections)]);
+            },
+        });
+    } catch (error) {
+        server.stop(true);
+        throw error;
+    }
 }

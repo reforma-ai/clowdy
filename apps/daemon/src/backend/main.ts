@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 
 import { acquireLock } from '../instance';
 import { configuredGitHubIssuer } from './githubExecution';
+import { readLocalBackendNetwork } from './network';
 import { startBackend } from './server';
 import { BackendStore } from './store';
 import { loadBackendWeb } from './web';
@@ -19,6 +20,8 @@ let store: BackendStore | undefined;
 let server: ReturnType<typeof startBackend> | undefined;
 const endpoint = join(directory, 'endpoint.json');
 try {
+    const local = process.env.CLOWDY_BACKEND_LOCAL === '1';
+    const network = local ? readLocalBackendNetwork(directory) : undefined;
     store = new BackendStore(directory);
     store.bootstrap(bootstrap => {
         // This runs inside the bootstrap transaction: a failed file write rolls it back.
@@ -41,9 +44,9 @@ try {
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid backend port');
     // Beyond loopback only with TLS: CLOWDY_BACKEND_HOST, CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY (PEM files), and
     // CLOWDY_BACKEND_ALLOWED_HOSTS (comma-separated names the backend is reached by, such as a Tailscale name).
-    const hostname = process.env.CLOWDY_BACKEND_HOST?.trim() || '127.0.0.1';
-    const cert = process.env.CLOWDY_BACKEND_TLS_CERT;
-    const key = process.env.CLOWDY_BACKEND_TLS_KEY;
+    const hostname = local ? '127.0.0.1' : process.env.CLOWDY_BACKEND_HOST?.trim() || '127.0.0.1';
+    const cert = local ? undefined : process.env.CLOWDY_BACKEND_TLS_CERT;
+    const key = local ? undefined : process.env.CLOWDY_BACKEND_TLS_KEY;
     if (!cert !== !key) throw new Error('CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY go together');
     const allowedHosts = (process.env.CLOWDY_BACKEND_ALLOWED_HOSTS ?? '')
         .split(',')
@@ -61,6 +64,7 @@ try {
         allowedHosts,
         githubIssuer: configuredGitHubIssuer(store),
         web,
+        ...(network && { network: network.listener }),
     });
     const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;
     const url = `${cert ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${server.port}`;
@@ -72,6 +76,7 @@ try {
             port: server.port,
             url,
             pid: process.pid,
+            ...(network && { networkUrl: network.url }),
             ...(bundleVersion && { version: bundleVersion }),
         }),
         { mode: 0o600 }
