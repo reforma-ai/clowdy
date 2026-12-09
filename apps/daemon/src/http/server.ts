@@ -21,7 +21,6 @@ import type { Server, ServerWebSocket } from 'bun';
 import type { BrowserConnection } from '../browser/broker';
 import type { Services } from '../commands';
 import type { FsWatchSocketData } from './fs-watch-socket';
-import type { Route } from './routes';
 import type { TerminalSocketData } from './terminals';
 
 type SocketData = TerminalSocketData | FsWatchSocketData | { browser: true };
@@ -33,9 +32,6 @@ export interface ServerOptions {
     heartbeatMs?: number;
     /** Stops the daemon after the response to `POST /v1/shutdown` went out. */
     shutdown(): void;
-    direct?: { host: string; port: number; token?: string; digest?: string };
-    /** Routes reserved for the loopback listener. They are never exposed via Direct. */
-    localRoutes?: Route[];
 }
 
 function decode(segment: string): string {
@@ -53,11 +49,9 @@ export function startServer({
     startedAt,
     heartbeatMs,
     shutdown,
-    direct,
-    localRoutes,
 }: ServerOptions): Server<SocketData> {
     const { config } = services;
-    const token = direct?.digest ? { digest: direct.digest } : (direct?.token ?? config.token);
+    const token = config.token;
     const context = {
         services,
         version,
@@ -66,12 +60,7 @@ export function startServer({
         shutdown,
         keepOpen: (request: Request) => server.timeout(request, 0),
     };
-    const routes = [
-        ...createRoutes(context),
-        ...fsRoutes(context),
-        ...terminalRoutes(context),
-        ...(direct ? [] : (localRoutes ?? [])),
-    ];
+    const routes = [...createRoutes(context), ...fsRoutes(context), ...terminalRoutes(context)];
 
     async function route(request: Request): Promise<Response> {
         const url = new URL(request.url);
@@ -98,7 +87,7 @@ export function startServer({
             });
         }
 
-        if ((!match.open || direct) && !tokenMatches(request.headers.get('authorization'), token)) {
+        if (!match.open && !tokenMatches(request.headers.get('authorization'), token)) {
             return unauthorized();
         }
 
@@ -137,8 +126,7 @@ export function startServer({
         const origin = request.headers.get('origin');
 
         const host = request.headers.get('host');
-        const directHost = direct && (direct.host.includes(':') ? `[${direct.host}]` : direct.host);
-        if (!isLoopbackHost(host) && (!direct || (host !== `${directHost}:${direct.port}` && host !== directHost))) {
+        if (!isLoopbackHost(host)) {
             return forbidden('The request was not addressed to an allowed host');
         }
 
@@ -204,13 +192,9 @@ export function startServer({
             });
         }
 
-        // The direct listener is reachable off the machine. Until the bearer is present it answers nothing else, not the
-        // protocol it speaks and not whether a path exists. A browser preflight carries no bearer and was answered above.
         let response: Response;
 
-        if (direct && !tokenMatches(request.headers.get('authorization'), token)) {
-            response = unauthorized();
-        } else if (protocolMismatch(request.headers.get(PROTOCOL_HEADER))) {
+        if (protocolMismatch(request.headers.get(PROTOCOL_HEADER))) {
             response = failure('invalid', `This daemon speaks protocol major ${PROTOCOL_VERSION}`, {
                 supported: PROTOCOL_VERSION,
             });
@@ -228,8 +212,8 @@ export function startServer({
     const terminal = terminalSocket(services.terminals);
     const browsers = new WeakMap<ServerWebSocket<SocketData>, BrowserConnection>();
     const server: Server<SocketData> = Bun.serve<SocketData>({
-        hostname: direct?.host ?? '127.0.0.1',
-        port: direct?.port ?? config.port,
+        hostname: '127.0.0.1',
+        port: config.port,
         // Bun applies one limit to every route; the biggest body any of them takes (an upload) is what it may let in.
         maxRequestBodySize: Math.max(JSON_BODY_LIMIT, ...routes.map(candidate => candidate.maxBody ?? 0)),
         fetch: (request, socketServer) => handle(request, socketServer),

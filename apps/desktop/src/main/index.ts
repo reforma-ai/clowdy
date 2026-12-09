@@ -68,7 +68,6 @@ import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
-import { directInterfaces } from './directInterfaces';
 import { registerIpc } from './ipc';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { attachNativeScroll } from './nativeScroll';
@@ -812,23 +811,6 @@ function start(): void {
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;
 
-        const directRequest = async (path: string, input?: object) => {
-            const info = await attachDaemon(context);
-            if (!info) throw new Error('Could not reach this computer’s daemon');
-            const response = await fetch(`http://127.0.0.1:${info.port}/v1/local/direct${path}`, {
-                method: path ? 'POST' : 'GET',
-                headers: { authorization: `Bearer ${info.token}`, 'content-type': 'application/json' },
-                ...(input && { body: JSON.stringify(input) }),
-                redirect: 'error',
-                signal: AbortSignal.timeout(5000),
-            });
-            if (!response.ok) {
-                const body = await response.json().catch(() => null);
-                const reason = body?.error?.message ?? body?.error;
-                throw new Error(typeof reason === 'string' ? reason : 'Could not update incoming access');
-            }
-            return response.status === 204 ? undefined : response.json();
-        };
         registerIpc(ipcMain, trustedOrigin, {
             setThemeSource: theme => {
                 nativeTheme.themeSource = theme;
@@ -844,14 +826,6 @@ function start(): void {
                 const info = await attachDaemon(context);
 
                 return info && daemonAddress(info);
-            },
-            localDirectAddress: async () => (await attachDaemon(context))?.directAddress,
-            localDirectStatus: () => directRequest(''),
-            localDirectInterfaces: async () => directInterfaces(),
-            enableLocalDirectAccess: input => directRequest('/enable', input),
-            rotateLocalDirectKey: () => directRequest('/rotate'),
-            revokeLocalDirectAccess: async () => {
-                await directRequest('/revoke');
             },
             ready: () => ota.ready(),
             restartToUpdate: () => ota.restart(),

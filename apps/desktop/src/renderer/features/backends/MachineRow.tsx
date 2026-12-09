@@ -16,7 +16,6 @@ import { CardRow } from '../../shared/CardRow';
 import { reasonOf } from '../remote/remoteActions';
 import { shareMachine, unpairMachine } from './backendActions';
 import { machineDescription } from './backendsView';
-import { LocalConnectionDetails } from './LocalConnectionDetails';
 
 import type { BackendMachineView, BackendTeam } from '@clowdy/protocol';
 import type { BackendConnection } from '../../../shared/backends';
@@ -182,7 +181,6 @@ function MachineSettings({ store, connection, machine, teams, isThisComputer }: 
                     </Select>
                 )}
             </FormField>
-            {connection.kind === 'local' && isThisComputer && <LocalConnectionDetails />}
             {canUnpair && (
                 <Button
                     variant="filled"

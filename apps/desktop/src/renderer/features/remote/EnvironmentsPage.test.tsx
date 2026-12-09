@@ -195,13 +195,12 @@ describe('Environments page', () => {
         }
     );
 
-    it('shows a token refusal for a direct connection', async () => {
-        const state = stateOf('env_build', { state: 'failed', failure: 'auth', message: 'denied' });
+    it('keeps retired Direct records out of the connection list without altering saved state', async () => {
+        const state = stateOf(null);
         state.environments[0] = { ...state.environments[0], transport: 'direct' };
         await draw(state);
-
-        expect(text(card('Build server'))).toContain('Token refused');
-        expect(text(card('Build server'))).toContain('The server refused the token');
+        expect(card('Build server')).toBeFalsy();
+        expect(state.environments[0].transport).toBe('direct');
     });
 
     it('retries a failed connection', async () => {

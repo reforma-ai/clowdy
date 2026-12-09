@@ -1,6 +1,6 @@
 # Clowdy server for Linux
 
-The Clowdy daemon as a per-user service on a Linux host you control. It keeps your chats, tasks, agents and terminals running when your laptop is closed. The desktop app reaches it through an SSH tunnel; the daemon listens on `127.0.0.1` by default. An optional direct listener can also bind a trusted network address.
+The Clowdy daemon as a per-user service on a Linux host you control. It keeps your chats, tasks, agents and terminals running when your laptop is closed. The desktop app reaches it through an SSH tunnel; the daemon listens on `127.0.0.1` by default. Backend enrollment is the primary way to connect machines across computers.
 
 Everything here installs for one account, without root. The package is a tarball with the daemon, the collaboration backend, the Bun they run on, ripgrep, the system skills, an installer and the `clowdy-server` command.
 
@@ -30,7 +30,7 @@ Download a matching Linux package from [Releases](https://github.com/reforma-ai/
 
 To build a package yourself, use `./clowdy server build [linux-x64|linux-arm64]`; the packages appear in `apps/daemon/dist/server`. Use `--tarball <file> --version <v>` with the install command to install a previously built package.
 
-For direct access to an already configured server, see [Direct connections on a trusted network](#direct-connections-on-a-trusted-network).
+SSH installation and the desktop SSH tunnel remain available without opening a daemon port to the network.
 
 ## What the host needs
 
@@ -178,29 +178,15 @@ The browser is on the Mac, never on the host, so a login that sends the browser 
 
 An agent that has an API key variable can also use it: put it in `~/.config/clowdy/server.env` (see Settings below) and restart the service.
 
-## Direct connections on a trusted network
+## Connections and optional SSH tunnels
 
-Direct access is optional and off by default. Use SSH for a new Linux installation. On a desktop host, open Settings → Machines → this computer → Connection and choose **Turn on incoming access**. Pick a local interface address and port (desktop default: `4747`), then copy the access token shown after enabling. On another desktop, choose Add machine → Direct and enter the host, port and access token.
+Enroll machines with a collaboration backend for scoped shared chats and history. A local backend stays on loopback unless its network access is explicitly enabled. Prefer a private VPN or an SSH tunnel for access across computers; enrollment does not require public exposure.
 
-The desktop shows the access token only after enabling or rotating it. The daemon stores its SHA-256 digest, never the token itself. If you lose the token, choose **Rotate token** and update your clients. Rotation disconnects existing clients immediately. **Turn off** closes the listener and its connections and removes the stored token digest; enabling again creates a new token. These changes take effect without restarting the daemon. The chosen address, port and digest persist across daemon restarts; a bind failure appears in Connection settings and leaves local access available.
+The existing Linux installation over SSH and desktop SSH tunnel remain supported. SSH forwards the daemon's loopback transport and authenticates the host; it does not use the retired Direct API-key listener. An operator may also tunnel a backend's configured loopback port with SSH and use that forwarded backend address. This is optional and does not enable a network listener or change backend membership, machine grants or permissions.
 
-A listener configured through environment variables is managed by the server configuration. Desktop settings show its address but cannot enable, rotate or turn it off. The Linux package retains the commands below.
+Legacy Direct connections, incoming-access controls and Direct server commands have been retired. Existing saved connection records, credentials and stored settings remain on disk and are not converted to SSH or deleted. They no longer open a listener or connect. Choose this computer, enroll the machine with a backend, or configure SSH explicitly.
 
-Set up and administer Tailscale, OpenVPN or another trusted network yourself. The daemon does not detect a VPN or encrypt this connection: HTTP and WebSocket traffic, including the access token, is plaintext. Anyone with the access token has full daemon access, including terminals and files. Restrict the network and firewall to trusted clients; do not bind a public interface.
-
-After installing the package on the host, find the host's IP address on that network and use a fixed unused port. For example, replace the address and port below with your own:
-
-```sh
-clowdy-server direct-enable 100.100.100.100 49152
-clowdy-server restart
-clowdy-server token-show
-```
-
-The command creates a random access token in `~/.config/clowdy/server.env` (mode 0600), or keeps an existing valid token. It refuses a malformed existing token; use `clowdy-server token-rotate` to replace it. `token-show` intentionally prints the secret: copy it securely to the desktop and keep it out of logs and shared terminals. The direct address is `http://<IP>:<port>` (put IPv6 addresses in brackets, as in `http://[fd00::1]:49152`); authenticated HTTP requests use `Authorization: Bearer <token>`. Terminal WebSockets use the existing Clowdy token subprotocol. The Host header must name the configured IP or a loopback host; a local desktop splice can use its own loopback port. The normal loopback endpoint and SSH tunnel remain available. A separately configured direct credential is independent of local access; the server token commands below manage only the legacy shared credential.
-
-For a legacy shared credential, run `clowdy-server token-rotate`, then `clowdy-server restart` and securely copy the new token with `clowdy-server token-show`. Existing connections close at restart. To disable direct access, run `clowdy-server direct-disable` and restart. The old token remains for loopback until rotated. These settings commands do not restart the daemon themselves; a restart interrupts active work.
-
-If restart fails, check `clowdy-server logs`: the IP must be assigned to this host and the port must be free. Disable direct access and restart to restore loopback-only operation. With `clowdy-server run`, stop and restart the foreground process instead. The daemon refuses incomplete settings, wildcard addresses, invalid ports and missing or malformed tokens. Direct health requires the access token too.
+Shared chats do not provide remote files, terminals, Changes, browser or provider management. See `.briefback/unified-machine-connections/stage4-evidence.md` for the remaining scoped-operation gaps.
 
 ## Web pages
 

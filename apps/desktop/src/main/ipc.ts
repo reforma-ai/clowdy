@@ -97,12 +97,6 @@ export interface IpcActions {
     setThemeSource: (theme: Theme) => void;
     /** Where the daemon is, or `undefined` when none answers. */
     getDaemon: () => Promise<DesktopBridge['daemon']>;
-    localDirectStatus?: NonNullable<DesktopBridge['localDirectStatus']>;
-    localDirectInterfaces?: NonNullable<DesktopBridge['localDirectInterfaces']>;
-    enableLocalDirectAccess?: NonNullable<DesktopBridge['enableLocalDirectAccess']>;
-    rotateLocalDirectKey?: NonNullable<DesktopBridge['rotateLocalDirectKey']>;
-    localDirectAddress?: NonNullable<DesktopBridge['localDirectAddress']>;
-    revokeLocalDirectAccess?: NonNullable<DesktopBridge['revokeLocalDirectAccess']>;
     /** The page rendered: an OTA bundle on its first launch stays. */
     ready: () => Promise<void>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
@@ -133,12 +127,6 @@ export function registerIpc(
     {
         setThemeSource,
         getDaemon,
-        localDirectStatus,
-        localDirectInterfaces,
-        enableLocalDirectAccess,
-        rotateLocalDirectKey,
-        localDirectAddress,
-        revokeLocalDirectAccess,
         ready,
         restartToUpdate,
         getUpdateStatus,
@@ -152,43 +140,6 @@ export function registerIpc(
         backends,
     }: IpcActions
 ): void {
-    ipcMain.handle(IPC_CHANNELS.localDirectStatus, event => {
-        assertTrustedSender(event, trustedOrigin);
-        if (!localDirectStatus) throw new Error('Incoming access settings are unavailable');
-        return localDirectStatus();
-    });
-    ipcMain.handle(IPC_CHANNELS.localDirectInterfaces, event => {
-        assertTrustedSender(event, trustedOrigin);
-        return localDirectInterfaces?.() ?? [];
-    });
-    ipcMain.handle(IPC_CHANNELS.enableLocalDirectAccess, (event, input: unknown) => {
-        assertTrustedSender(event, trustedOrigin);
-        if (!enableLocalDirectAccess) throw new Error('Incoming access settings are unavailable');
-        if (
-            !input ||
-            typeof input !== 'object' ||
-            !('host' in input) ||
-            !('port' in input) ||
-            typeof input.host !== 'string' ||
-            typeof input.port !== 'number'
-        )
-            throw new Error('Invalid address or port');
-        return enableLocalDirectAccess({ host: input.host, port: input.port });
-    });
-    ipcMain.handle(IPC_CHANNELS.rotateLocalDirectKey, event => {
-        assertTrustedSender(event, trustedOrigin);
-        if (!rotateLocalDirectKey) throw new Error('Incoming access settings are unavailable');
-        return rotateLocalDirectKey();
-    });
-    ipcMain.handle(IPC_CHANNELS.localDirectAddress, event => {
-        assertTrustedSender(event, trustedOrigin);
-        return localDirectAddress?.();
-    });
-    ipcMain.handle(IPC_CHANNELS.revokeLocalDirectAccess, event => {
-        assertTrustedSender(event, trustedOrigin);
-        if (!revokeLocalDirectAccess) throw new Error('Remote access settings are unavailable');
-        return revokeLocalDirectAccess();
-    });
     ipcMain.handle(IPC_CHANNELS.systemAccessStatus, event => {
         assertTrustedSender(event, trustedOrigin);
         if (process.platform !== 'darwin') throw new Error('System access is available on macOS only');

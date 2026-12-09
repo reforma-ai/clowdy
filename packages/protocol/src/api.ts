@@ -429,18 +429,6 @@ export interface Health {
     cpuLoad?: number;
 }
 
-/** Incoming access state; credentials are never included in a status response. */
-export type LocalDirectStatus =
-    | { status: 'off' }
-    | { status: 'on'; host: string; port: number }
-    | { status: 'failed'; host: string; port: number; reason: string }
-    | { status: 'managed-by-env'; host: string; port: number };
-
-/** Returned only by enable and rotate, once per generated key. */
-export interface LocalDirectKey {
-    key: string;
-}
-
 /** What a client needs to find a running daemon; the daemon writes it to its data dir on start. */
 export interface DaemonInfo {
     pid: number;
@@ -448,8 +436,6 @@ export interface DaemonInfo {
     token: string;
     protocol: number;
     startedAt: number;
-    /** Address of an already configured direct listener, without credentials; null when it is disabled. */
-    directAddress?: { host: string; port: number } | null;
 }
 
 export interface TaskDetail {
