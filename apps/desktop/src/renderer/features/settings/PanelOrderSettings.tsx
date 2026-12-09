@@ -1,3 +1,4 @@
+import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { SortableList } from '@clowdy/components/SortableList';
@@ -5,6 +6,7 @@ import { SortableList } from '@clowdy/components/SortableList';
 import { PressesHotkey } from '../../hotkeys';
 import { SIDE_PANEL_TAB_LABELS } from '../sidePanel/commands';
 import { panelOrder } from '../sidePanel/panelOrder';
+import { SIDE_PANEL_TAB_ICONS } from '../sidePanel/tabIcons';
 
 /** The rail's order and the digit assigned to each position. */
 export function PanelOrderSettings() {
@@ -18,22 +20,36 @@ export function PanelOrderSettings() {
                 onChange={items => panelOrder.setOrder(items)}
                 getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
             >
-                {tab => (
-                    <SettingsLayout.Card>
-                        <SettingsLayout.Row title={SIDE_PANEL_TAB_LABELS[tab]}>
-                            <PressesHotkey
-                                presses={[
-                                    [
-                                        'mod',
-                                        tab === 'info'
-                                            ? '0'
-                                            : String(panelOrder.order.filter(item => item !== 'info').indexOf(tab) + 1),
-                                    ],
-                                ]}
-                            />
-                        </SettingsLayout.Row>
-                    </SettingsLayout.Card>
-                )}
+                {tab => {
+                    const { icon: Icon, size } = SIDE_PANEL_TAB_ICONS[tab];
+                    return (
+                        <SettingsLayout.Card>
+                            <SettingsLayout.Row
+                                title={
+                                    <Box as="span" direction="row" gap="md">
+                                        <Box as="span" align="center" justify="center" style={{ width: 16 }}>
+                                            <Icon width={size} height={size} aria-hidden />
+                                        </Box>
+                                        {SIDE_PANEL_TAB_LABELS[tab]}
+                                    </Box>
+                                }
+                            >
+                                <PressesHotkey
+                                    presses={[
+                                        [
+                                            'mod',
+                                            tab === 'info'
+                                                ? '0'
+                                                : String(
+                                                      panelOrder.order.filter(item => item !== 'info').indexOf(tab) + 1
+                                                  ),
+                                        ],
+                                    ]}
+                                />
+                            </SettingsLayout.Row>
+                        </SettingsLayout.Card>
+                    );
+                }}
             </SortableList>
             <Button variant="ghost" color="secondary" size="sm" onPress={() => panelOrder.reset()}>
                 Reset order
