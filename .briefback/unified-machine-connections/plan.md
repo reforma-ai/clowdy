@@ -202,11 +202,11 @@
 
 **Depends on:** Stage 6.
 
-**Tasks:** CLO-689, CLO-690, CLO-691, CLO-692 (independent defensive security review, remediation and beta acceptance).
+**Tasks:** CLO-689, CLO-690, CLO-691, CLO-692, CLO-704 (independent defensive security review, remediation and beta acceptance).
 
-- [ ] Complete
+- [x] Complete
   - [x] Independent review of authorization and data preservation
-  - [ ] Opus interface and product copy review
+  - [x] Opus interface and product copy review
   - [x] Disposable packaged backend and worker lifecycle acceptance with separate accounts
   - [x] Record remaining user-run platform checks and update task statuses
 
@@ -216,6 +216,6 @@
 
 **Verify:** Focused integrated suites, affected typechecks and lint, disposable visual checks. Full monorepo suite and real installations remain subject to the project's release process.
 
-**Commits:** 1b03c757b — preserve SSH backend settings across IPC; 35 IPC tests and desktop types passed. 819fdaed3 — membership and machine ownership boundaries; 26 focused tests and daemon typecheck passed. 45057bdfc — beta defensive hardening; 353 tests passed, 1 existing skip, daemon typecheck and scoped lint passed. Independent final review ran 122 local daemon and 228 focused desktop tests (all passed), built both Linux packages, and verified arm64 packaged systemd lifecycle in a disposable environment. Conditional GO for direct-HTTPS public beta under documented deployment requirements; not a security certification.
+**Commits:** 1b03c757b — preserve SSH backend settings across IPC; 35 IPC tests and desktop types passed. 819fdaed3 — membership and machine ownership boundaries; 26 focused tests and daemon typecheck passed. 45057bdfc — beta defensive hardening; 353 tests passed, 1 existing skip, daemon typecheck and scoped lint passed. Independent final review ran 122 local daemon and 228 focused desktop tests (all passed), built both Linux packages, and verified arm64 packaged systemd lifecycle in a disposable environment. Conditional GO for direct-HTTPS public beta under documented deployment requirements; not a security certification. 0e3df14e0 — deployment conditions documented. a7854b06d — UI acceptance fixes following Opus review: 478 desktop tests, types, scoped lint and independent review passed; isolated Electron captures succeeded after duplicate-key fix.
 
-**Open acceptance:** live Desktop visual review, native Windows SSH, a real provider run and GitHub App push remain unverified. Remote files, terminal, Git status/diff and other unsupported collaboration operations remain out of scope until scoped contracts exist. See local security review and beta acceptance records.
+**Open acceptance:** installed/packaged Desktop visual acceptance, dark theme, native Windows SSH, a real provider run and GitHub App push remain unverified. Remote files, terminal, Git status/diff and other unsupported collaboration operations remain out of scope until scoped contracts exist. See local security review and beta acceptance records.
