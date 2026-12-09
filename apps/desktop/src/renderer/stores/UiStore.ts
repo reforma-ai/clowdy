@@ -3,6 +3,7 @@ import { makeAutoObservable, observable, observableRef, reaction } from 'mobx';
 import { isDraftSending } from '../features/chats/draftSending';
 import { NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
+import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
 
 import type { ComposerDoc } from '@clowdy/components/RichInput';
@@ -178,6 +179,8 @@ export function initialUiFromSearch(search: string): InitialProjectUi {
 /** What a project's window shows, remembered per project. The `open*` actions are how one place links to another. */
 export class ProjectUi {
     readonly newChatDrafts: NewChatDrafts;
+    /** The draft of the New task window, kept with the window state. */
+    readonly taskDraft: TaskComposerDraft;
     draftId: string | null = null;
     navigationVersion = 0;
     sidePanelPlace: Place | null = null;
@@ -308,6 +311,7 @@ export class ProjectUi {
         browserEnabled: () => boolean = () => true
     ) {
         this.newChatDrafts = new NewChatDrafts(projectId, storage);
+        this.taskDraft = new TaskComposerDraft(projectId, storage);
         const key = uiKey(projectId);
         const completionKey = completionsKey(projectId);
         const completions = readStored(storage, completionKey) as Partial<StoredChatCompletions> | undefined;
@@ -414,6 +418,7 @@ export class ProjectUi {
         if (this.groupByWorktree) this.groupByFolder = true;
         makeAutoObservable(this, {
             projectId: false,
+            taskDraft: false,
             draftWorkspace: observableRef,
             draftWorkspaceRow: observableRef,
             sidePanelPlace: observableRef,
@@ -1152,5 +1157,6 @@ export class UiStore {
 
         removeStored(this.storage, uiKey(projectId));
         removeStored(this.storage, completionsKey(projectId));
+        TaskComposerDraft.forget(projectId, this.storage);
     }
 }

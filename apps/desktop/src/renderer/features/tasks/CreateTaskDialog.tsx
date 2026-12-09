@@ -37,8 +37,14 @@ export interface CreateTaskDialogProps {
  * `onClose` runs when the dialog is closed, however it was: the window hands focus back after it, so a caller that wants it elsewhere acts a tick later.
  */
 export function openCreateTask(props: CreateTaskDialogProps, { onClose }: { onClose?: () => void } = {}): void {
+    // The form says what becomes of its work once the window is gone, however it went: an outside click keeps it as the draft.
+    const session: DialogSession = {};
+
     Modal.create({
-        onClose,
+        onClose: () => {
+            session.onClosed?.();
+            onClose?.();
+        },
         width: 720,
         shadow: true,
         clickOut: true,
@@ -51,11 +57,16 @@ export function openCreateTask(props: CreateTaskDialogProps, { onClose }: { onCl
             // The window is drawn outside the screen's tree: the pills read the project from here.
             <RootStoreProvider value={props.root}>
                 <ProjectProvider value={props.project}>
-                    <CreateTaskForm {...props} />
+                    <CreateTaskForm {...props} session={session} />
                 </ProjectProvider>
             </RootStoreProvider>
         ),
     });
+}
+
+/** What the window and its form share: the form's last word on its work, run when the window closes. */
+interface DialogSession {
+    onClosed?: () => void;
 }
 
 /** A sub-task written in the window, made after the task. */
@@ -71,32 +82,59 @@ function createdKey(data: unknown): string | undefined {
     return task && typeof task === 'object' && 'key' in task && typeof task.key === 'string' ? task.key : undefined;
 }
 
-function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) {
+function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDialogProps & { session: DialogSession }) {
     const { modal } = useModalContext();
-    const [draft, setDraft] = useState(() => emptyDraft(project.statuses, parentId ?? null));
-    // What the window held when it opened or was emptied for the next task: a draft that differs from it is the person's work.
-    const [baseline, setBaseline] = useState(draft);
+    const openedFor = parentId ?? null;
+    const store = ui.taskDraft;
+    // The project's draft comes back in a window opened for the parent it was written for.
+    const [restored] = useState(() => (store.matches(openedFor) ? store.saved : null));
+    const [draft, setDraft] = useState(() => restored?.draft ?? emptyDraft(project.statuses, openedFor));
+    // What the window held when it was emptied for the next task, or an empty one: a draft that differs from it is the person's work.
+    const [baseline, setBaseline] = useState(() => emptyDraft(project.statuses, openedFor));
     const [generation, setGeneration] = useState(0);
     const [createMore, setCreateMore] = useState(false);
-    const [subtasks, setSubtasks] = useState<SubtaskDraft[]>([]);
-    const [card, setCard] = useState<{ draft: TaskDraft; generation: number } | null>(null);
+    const nextId = useRef(0);
+    const [subtasks, setSubtasks] = useState<SubtaskDraft[]>(
+        () => restored?.subtasks.map(subtask => ({ id: nextId.current++, draft: subtask })) ?? []
+    );
+    const [card, setCard] = useState<{ draft: TaskDraft; generation: number } | null>(() =>
+        restored?.card ? { draft: restored.card, generation: 0 } : null
+    );
     const [error, setError] = useState('');
     const [isPending, setIsPending] = useState(false);
-    const nextId = useRef(0);
-    // Files are kept here and uploaded once the task exists: an attachment belongs to a task.
-    const [files, setFiles] = useState<File[]>([]);
+    // Files are kept here and uploaded once the task exists: an attachment belongs to a task. A draft keeps them only while the app runs.
+    const [files, setFiles] = useState<File[]>(() => (restored ? [...store.files] : []));
     const picker = useRef<HTMLInputElement>(null);
-    const hasWork =
-        !sameDraft(draft, baseline) ||
-        subtasks.length > 0 ||
-        files.length > 0 ||
-        (card !== null && !sameDraft(card.draft, emptyDraft(project.statuses)));
+    const cardHasWork = card !== null && !sameDraft(card.draft, emptyDraft(project.statuses));
+    const hasWork = !sameDraft(draft, baseline) || subtasks.length > 0 || files.length > 0 || cardHasWork;
 
-    // A click outside closes an empty window only: with work in it, the window stays, and Escape and Close ask first.
+    // Files of a draft read after a restart are gone: said once, when the draft comes back.
     useEffect(() => {
-        modal.setDismissable(!hasWork);
-    }, [modal, hasWork]);
+        if (restored?.hadFiles && store.files.length === 0)
+            toast.info({ message: 'Attached files were not kept with the draft' });
+    }, [restored, store]);
 
+    // What becomes of the work when the window goes: kept as the draft, unless it was made or thrown away. Read at close, so it sees the last state.
+    const outcome = useRef<'keep' | 'discard' | 'created'>('keep');
+    const snapshot = () => ({
+        openedFor,
+        draft,
+        subtasks: subtasks.map(subtask => subtask.draft),
+        card: cardHasWork && card ? card.draft : null,
+    });
+    const latest = useRef({ hasWork, snapshot, files });
+
+    latest.current = { hasWork, snapshot, files };
+    session.onClosed = () => {
+        if (outcome.current === 'created') return;
+
+        if (outcome.current === 'keep' && latest.current.hasWork)
+            store.save(latest.current.snapshot(), latest.current.files);
+        // Emptied by hand, or discarded: the draft this window took back goes. A window that took none leaves the project's draft alone.
+        else if (store.matches(openedFor)) store.clear();
+    };
+
+    /** Close and Escape: an empty window just closes; one with work asks whether to keep it. */
     const close = () => {
         if (!hasWork) {
             modal.cancel();
@@ -105,13 +143,18 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
         }
 
         openConfirmModal({
-            title: 'Discard this task?',
-            message: 'What you wrote here will be lost',
-            confirmLabel: 'Discard',
-            cancelLabel: 'Keep editing',
-            destructive: true,
+            title: 'Save to drafts?',
+            message: 'You can finish this task later from your drafts',
+            confirmLabel: 'Save',
             onConfirm: () => {
                 modal.cancel();
+            },
+            secondaryAction: {
+                label: 'Discard',
+                onPress: () => {
+                    outcome.current = 'discard';
+                    modal.cancel();
+                },
             },
         });
     };
@@ -182,6 +225,9 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
 
         setIsPending(false);
 
+        // The draft became a task.
+        if (store.matches(openedFor)) store.clear();
+
         if (createMore) {
             // The window stays for the next task, empty but for its properties.
             setDraft(nextDraft(draft));
@@ -198,6 +244,7 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
             return;
         }
 
+        outcome.current = 'created';
         modal.cancel();
 
         // The daemon's event may come after this reply, so the new task is not always in the project yet: `madeIn` puts the screen where it will show.
@@ -235,6 +282,11 @@ function CreateTaskForm({ root, project, ui, parentId }: CreateTaskDialogProps) 
                         {parent ? 'New sub-task' : 'New task'}
                     </Text>
                 </nav>
+                {hasWork && (
+                    <Button size="sm" variant="bordered" onPress={() => modal.cancel()}>
+                        Save as draft
+                    </Button>
+                )}
                 <Button iconOnly size="sm" variant="filling" aria-label="Close" tooltip="Close" onPress={close}>
                     <Close />
                 </Button>

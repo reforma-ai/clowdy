@@ -34,6 +34,8 @@ export interface TasksHeaderProps {
     /** Why the button is off (the task is at the last level), or nothing while it works. */
     createHint?: string;
     onCreate: () => void;
+    /** The New task window the button opens has a draft to take back: a dot on the button says so. */
+    hasDraft?: boolean;
     filter: TaskFilter;
     onFilterChange: (filter: TaskFilter) => void;
     statuses: readonly TaskStatus[];
@@ -63,6 +65,7 @@ export function TasksHeader(props: TasksHeaderProps) {
         inTask,
         createHint,
         onCreate,
+        hasDraft = false,
         filter,
         onFilterChange,
         statuses,
@@ -146,14 +149,16 @@ export function TasksHeader(props: TasksHeaderProps) {
                     <Button
                         color="primary"
                         size="sm"
-                        aria-label={inTask ? 'New sub-task' : 'New task'}
-                        tooltip={inTask ? 'New sub-task' : 'New task'}
+                        aria-label={`${inTask ? 'New sub-task' : 'New task'}${hasDraft ? ' (draft saved)' : ''}`}
+                        tooltip={`${inTask ? 'New sub-task' : 'New task'}${hasDraft ? ' (draft saved)' : ''}`}
+                        className={styles.create}
                         isDisabled={createHint !== undefined}
                         disabledReason={createHint}
                         onPress={onCreate}
                     >
                         <Plus />
                         <span className={styles.label}>{inTask ? 'New sub-task' : 'Task'}</span>
+                        {hasDraft && <span aria-hidden className={styles.draftDot} data-draft-dot="" />}
                     </Button>
                 )}
             </div>

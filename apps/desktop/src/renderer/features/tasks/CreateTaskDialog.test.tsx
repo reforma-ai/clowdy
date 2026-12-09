@@ -11,6 +11,7 @@ import { overrideTransport } from '../../daemon/testing';
 import { RootStore } from '../../stores';
 import { openCreateTask } from './CreateTaskDialog';
 import { lateTaskEvents, memoryStorage } from './screenHarness';
+import { emptyDraft } from './taskDraft';
 
 import type { CommandInput } from '../../daemon/transport';
 
@@ -28,6 +29,7 @@ vi.mock('@clowdy/components/Modal', () => ({
 
 const toasts = vi.hoisted(() => ({
     error: vi.fn<(options: { title?: string; message?: string }) => void>(),
+    info: vi.fn<(options: { message?: string }) => void>(),
     success: vi.fn<(options: { message?: string }) => void>(),
 }));
 
@@ -42,10 +44,12 @@ let sent: CommandInput[];
 let late: ReturnType<typeof lateTaskEvents>;
 /** The titles the daemon refuses to make, as a refusal of its own. */
 let refused: Set<string>;
+let storage: ReturnType<typeof memoryStorage>;
 
 beforeEach(async () => {
     sent = [];
     refused = new Set();
+    storage = memoryStorage();
     late = lateTaskEvents();
     container = document.createElement('div');
     document.body.append(container);
@@ -64,7 +68,7 @@ beforeEach(async () => {
                 return base.command(input);
             },
         }),
-        { storage: memoryStorage() }
+        { storage }
     );
     await root.load();
 });
@@ -77,9 +81,12 @@ afterEach(() => {
     modal.cancel.mockClear();
     modal.setDismissable.mockClear();
     toasts.error.mockClear();
+    toasts.info.mockClear();
     toasts.success.mockClear();
     document.body.querySelectorAll('[data-modal-clickout-layer], [role="listbox"]').forEach(layer => layer.remove());
 });
+
+const emptyTaskDraft = () => emptyDraft(root.selectedProject!.statuses);
 
 /** Opens the dialog the way a screen does and draws its form. */
 async function open(parentId?: string) {
@@ -562,92 +569,228 @@ describe('the New task composer', () => {
         expect(toasts.error).not.toHaveBeenCalled();
     });
 
-    describe('keeping a draft', () => {
+    describe('drafts', () => {
+        const store = () => root.ui.forProject(FIXTURE_PROJECT_ID).taskDraft;
+        /** The window as the last `openCreateTask` made it, with the close it runs however it goes. */
+        const windowOptions = () =>
+            modal.create.mock.calls.findLast(([options]) => (options as { ariaLabel?: string }).ariaLabel)![0] as {
+                onClose: () => void;
+            };
+        /** The window goes: an outside click, Escape on an empty window, or the form's own `modal.cancel()`. */
+        const closeWindow = () => act(async () => windowOptions().onClose());
+        const confirmation = () =>
+            modal.create.mock.calls
+                .map(([options]) => (options.component as { props: Record<string, unknown> }).props)
+                .find(props => props.title === 'Save to drafts?') as
+                | {
+                      message: string;
+                      confirmLabel: string;
+                      onConfirm: () => void;
+                      secondaryAction: { label: string; onPress: () => void };
+                  }
+                | undefined;
         const escape = () =>
             act(async () => {
                 container
                     .querySelector('input[aria-label="Title"]')!
                     .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
             });
-        /** The confirmation the window opened, as the options its component was given. */
-        const confirmation = () =>
-            modal.create.mock.calls
-                .map(([options]) => (options.component as { props: Record<string, unknown> }).props)
-                .find(props => props.title === 'Discard this task?') as
-                | { confirmLabel: string; onConfirm: () => void }
-                | undefined;
+        const title = () => container.querySelector<HTMLInputElement>('input[aria-label="Title"]')!.value;
 
-        it('closes on an outside click and Escape while it is empty', async () => {
+        it('closes an empty window with nothing to keep, and shows no Save as draft', async () => {
             await open();
 
-            expect(modal.setDismissable).toHaveBeenLastCalledWith(true);
+            expect(button('Save as draft')).toBeUndefined();
 
-            await escape();
             await press(container.querySelector('button[aria-label="Close"]')!);
+            await closeWindow();
 
             expect(confirmation()).toBeUndefined();
-            // Escape is the window's own while it is dismissable; Close closes it at once.
-            expect(modal.cancel).toHaveBeenCalledTimes(1);
+            expect(store().saved).toBeNull();
         });
 
-        it('ignores an outside click once something is written, and asks before Escape or Close discard it', async () => {
+        it('saves the draft and closes with Save as draft', async () => {
             await open();
             await typeTitle('Half written');
-
-            expect(modal.setDismissable).toHaveBeenLastCalledWith(false);
-
-            await escape();
-
-            expect(confirmation()?.confirmLabel).toBe('Discard');
-            expect(modal.cancel).not.toHaveBeenCalled();
-
-            act(() => confirmation()!.onConfirm());
+            await press(button('Save as draft'));
 
             expect(modal.cancel).toHaveBeenCalledTimes(1);
+
+            await closeWindow();
+
+            expect(store().saved).toMatchObject({ openedFor: null, draft: { title: 'Half written' } });
         });
 
-        it('lets Escape in a filled sub-task card close the card only', async () => {
+        it('saves the draft without a question on an outside click', async () => {
             await open();
-            await typeTitle('The task');
-            await press(button('Add'));
+            await typeTitle('Clicked away');
+            await closeWindow();
 
-            const card = container.querySelector<HTMLElement>('[aria-label="New sub-task"]')!;
-
-            await typeTitle('Half a step', card);
-            await act(async () => {
-                card.querySelector('input')!.dispatchEvent(
-                    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-                );
-            });
-
-            expect(container.querySelector('[aria-label="New sub-task"]')).toBeNull();
             expect(confirmation()).toBeUndefined();
+            expect(store().saved?.draft.title).toBe('Clicked away');
         });
 
-        it('counts a changed pill and a listed sub-task as work, and an emptied title as none', async () => {
+        it('asks on Close: Save keeps the draft', async () => {
             await open();
-            await press(container.querySelector('button[aria-label^="Priority,"]')!);
-            await settle();
-            await act(async () => {
-                document
-                    .querySelector('[data-picker-popover] input')!
-                    .dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+            await typeTitle('Keep me');
+            await press(container.querySelector('button[aria-label="Close"]')!);
+
+            expect(confirmation()).toMatchObject({
+                message: 'You can finish this task later from your drafts',
+                confirmLabel: 'Save',
+                secondaryAction: { label: 'Discard' },
             });
 
-            expect(modal.setDismissable).toHaveBeenLastCalledWith(false);
+            act(() => confirmation()!.onConfirm());
+            await closeWindow();
 
-            modal.create.mockClear();
+            expect(store().saved?.draft.title).toBe('Keep me');
+        });
+
+        it('asks on Escape: Discard throws the draft away, the one it came back from too', async () => {
+            store().save(
+                { openedFor: null, draft: { ...emptyTaskDraft(), title: 'Old' }, subtasks: [], card: null },
+                []
+            );
             await open();
-            await typeTitle('Then gone');
-            await typeTitle('');
+            await escape();
 
-            expect(modal.setDismissable).toHaveBeenLastCalledWith(true);
+            expect(confirmation()).toBeDefined();
 
+            act(() => confirmation()!.secondaryAction.onPress());
+
+            expect(modal.cancel).toHaveBeenCalledTimes(1);
+
+            await closeWindow();
+
+            expect(store().saved).toBeNull();
+        });
+
+        it('leaves the window open on Cancel, which the confirmation itself closes', async () => {
+            await open();
+            await typeTitle('Still here');
+            await press(container.querySelector('button[aria-label="Close"]')!);
+
+            expect(confirmation()).toBeDefined();
+            expect(modal.cancel).not.toHaveBeenCalled();
+            expect(store().saved).toBeNull();
+        });
+
+        it('brings the draft back, sub-tasks and all, when the window opens again', async () => {
+            await open();
+            await typeTitle('Back again');
             await press(button('Add'));
             await typeTitle('A step', container.querySelector('[aria-label="New sub-task"]')!);
             await press(button('Add sub-task'));
+            await typeTitle('Half a step', container.querySelector('[aria-label="New sub-task"]')!);
+            await closeWindow();
 
-            expect(modal.setDismissable).toHaveBeenLastCalledWith(false);
+            modal.create.mockClear();
+            await open();
+
+            expect(title()).toBe('Back again');
+            expect(
+                [...container.querySelectorAll('[aria-label="Sub-tasks to create"] [role="row"]')].map(
+                    row => row.textContent
+                )
+            ).toEqual(['A step']);
+            expect(
+                container.querySelector<HTMLInputElement>('[aria-label="New sub-task"] input[aria-label="Title"]')!
+                    .value
+            ).toBe('Half a step');
+        });
+
+        it('clears the draft once the task is created', async () => {
+            store().save(
+                { openedFor: null, draft: { ...emptyTaskDraft(), title: 'Made' }, subtasks: [], card: null },
+                []
+            );
+            await open();
+            await act(async () => {
+                container
+                    .querySelector('input[aria-label="Title"]')!
+                    .dispatchEvent(
+                        new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })
+                    );
+            });
+            await settle();
+            await closeWindow();
+
+            expect(sent[0]).toMatchObject({ type: 'task.create', title: 'Made' });
+            expect(store().saved).toBeNull();
+        });
+
+        it('keeps a draft to the parent it was written for', async () => {
+            await open();
+            await typeTitle('At the roots');
+            await closeWindow();
+
+            modal.create.mockClear();
+            await open('t-31');
+
+            expect(title()).toBe('');
+
+            // An empty window for another parent leaves the roots' draft alone.
+            await closeWindow();
+
+            expect(store().saved?.draft.title).toBe('At the roots');
+
+            modal.create.mockClear();
+            await open('t-31');
+            await typeTitle('Inside Payments');
+            await closeWindow();
+
+            modal.create.mockClear();
+            await open();
+
+            expect(title()).toBe('');
+
+            modal.create.mockClear();
+            await open('t-31');
+
+            expect(title()).toBe('Inside Payments');
+            expect(path()).toBe('CAR-31New sub-task');
+        });
+
+        it('keeps the draft across a reload of the window state', async () => {
+            await open();
+            await typeTitle('Survives');
+            await closeWindow();
+
+            const reloaded = new RootStore(new FixtureTransport(), { storage });
+
+            await reloaded.load();
+
+            expect(reloaded.ui.forProject(FIXTURE_PROJECT_ID).taskDraft.saved?.draft.title).toBe('Survives');
+            reloaded.dispose();
+        });
+
+        it('says once that picked files were not kept, for a draft read after a restart', async () => {
+            storage.setItem(
+                `clowdy:ui:${FIXTURE_PROJECT_ID}:task-draft`,
+                JSON.stringify({
+                    openedFor: null,
+                    draft: { ...emptyTaskDraft(), title: 'Had files' },
+                    subtasks: [],
+                    card: null,
+                    hadFiles: true,
+                })
+            );
+
+            const reloaded = new RootStore(new FixtureTransport(), { storage });
+
+            await reloaded.load();
+            openCreateTask({
+                root: reloaded,
+                project: reloaded.selectedProject!,
+                ui: reloaded.ui.forProject(FIXTURE_PROJECT_ID),
+            });
+            await act(async () => reactRoot.render(null));
+            await act(async () => reactRoot.render(modal.create.mock.calls.at(-1)![0].component as never));
+
+            expect(title()).toBe('Had files');
+            expect(toasts.info).toHaveBeenCalledWith({ message: 'Attached files were not kept with the draft' });
+            reloaded.dispose();
         });
     });
 

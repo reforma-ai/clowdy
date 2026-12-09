@@ -433,6 +433,7 @@ export function Screen() {
                     inTask={scope !== undefined}
                     createHint={isFull ? DEPTH_LIMIT_HINT : (unavailable ?? (waiting ? 'Loading tasks' : undefined))}
                     onCreate={createTask}
+                    hasDraft={ui.taskDraft.matches(scope?.id ?? null)}
                     filter={filter}
                     onFilterChange={setFilter}
                     statuses={project.statuses}
